@@ -61,9 +61,15 @@ private struct PrintNoteWidgetView: View {
 
   var body: some View {
     Group {
-      switch family {
-      case .systemSmall:
-        SmallPrintNoteWidget(snapshot: entry.snapshot)
+      if let agenda = entry.snapshot.agenda, family != .systemLarge,
+        family != .accessoryCircular
+      {
+        // 学習マネージャーの予定がある日は、「次にやること」を出す。
+        AgendaWidget(agenda: agenda, snapshot: entry.snapshot, family: family)
+      } else {
+        switch family {
+        case .systemSmall:
+          SmallPrintNoteWidget(snapshot: entry.snapshot)
       case .systemMedium:
         MediumPrintNoteWidget(snapshot: entry.snapshot)
       case .systemLarge:
@@ -74,8 +80,9 @@ private struct PrintNoteWidgetView: View {
         RectangularPrintNoteWidget(snapshot: entry.snapshot)
       case .accessoryInline:
         InlinePrintNoteWidget(snapshot: entry.snapshot)
-      default:
-        SmallPrintNoteWidget(snapshot: entry.snapshot)
+        default:
+          SmallPrintNoteWidget(snapshot: entry.snapshot)
+        }
       }
     }
     .containerBackground(for: .widget) {
@@ -85,6 +92,73 @@ private struct PrintNoteWidgetView: View {
         endPoint: .bottomTrailing
       )
     }
+  }
+}
+
+/// 学習マネージャーの「次にやること」。押すと今日の予定を開く。
+private struct AgendaWidget: View {
+  let agenda: PrintNoteAgendaSnapshot
+  let snapshot: PrintNoteWidgetSnapshot
+  let family: WidgetFamily
+
+  private var allDone: Bool { agenda.done >= agenda.total }
+  private var headline: String {
+    allDone ? "今日の予定はすべて完了" : [agenda.subject, agenda.task].filter { !$0.isEmpty }.joined(separator: " ")
+  }
+
+  var body: some View {
+    Group {
+      switch family {
+      case .accessoryInline:
+        Label(allDone ? "予定 完了" : "次: \(headline)", systemImage: "calendar")
+      case .accessoryRectangular:
+        VStack(alignment: .leading, spacing: 1) {
+          Text(allDone ? "予定 完了" : "\(agenda.time) \(agenda.slot)")
+            .font(.caption2.weight(.semibold))
+          Text(headline).font(.caption).lineLimit(2)
+          Text("\(agenda.done)/\(agenda.total) 完了").font(.caption2).foregroundStyle(.secondary)
+        }
+      case .systemMedium:
+        HStack(alignment: .top, spacing: 14) {
+          card
+          VStack(alignment: .leading, spacing: 6) {
+            Text("\(snapshot.dueReviews)")
+              .font(.system(size: 30, weight: .bold, design: .rounded))
+            Text("件の復習").font(.caption).foregroundStyle(.secondary)
+            Text("\(snapshot.streakDays)日 継続中").font(.caption2).foregroundStyle(.secondary)
+          }
+          .frame(width: 80, alignment: .leading)
+        }
+      default:
+        card
+      }
+    }
+    .widgetURL(URL(string: "printnote://quick-action/agenda"))
+    .accessibilityLabel(allDone ? "今日の予定はすべて完了" : "次は\(agenda.slot)、\(headline)")
+  }
+
+  private var card: some View {
+    VStack(alignment: .leading, spacing: 5) {
+      Label("今日の予定", systemImage: "calendar")
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.orange)
+      if !allDone {
+        Text([agenda.time, agenda.slot].filter { !$0.isEmpty }.joined(separator: " "))
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+      }
+      Text(headline)
+        .font(.subheadline.weight(.semibold))
+        .lineLimit(3)
+      Spacer(minLength: 0)
+      ProgressView(value: Double(agenda.done), total: Double(max(agenda.total, 1)))
+        .tint(.orange)
+      Text("\(agenda.done)/\(agenda.total) 完了")
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 

@@ -261,7 +261,8 @@ class SharedInboxItem {
 enum IosQuickAction {
   scan,
   blank,
-  lastNote;
+  lastNote,
+  agenda;
 
   static IosQuickAction? tryParse(dynamic value) {
     final raw = switch (value) {
@@ -296,6 +297,35 @@ class IosRecentNoteSnapshot {
       };
 }
 
+/// ウィジェットに出す、学習マネージャーの「次にやること」。
+@immutable
+class IosAgendaSnapshot {
+  const IosAgendaSnapshot({
+    required this.slot,
+    required this.subject,
+    required this.task,
+    required this.time,
+    required this.done,
+    required this.total,
+  });
+
+  final String slot;
+  final String subject;
+  final String task;
+  final String time;
+  final int done;
+  final int total;
+
+  Map<String, dynamic> toMap() => {
+        'slot': slot,
+        'subject': subject,
+        'task': task,
+        'time': time,
+        'done': done,
+        'total': total,
+      };
+}
+
 @immutable
 class IosWidgetSnapshot {
   const IosWidgetSnapshot({
@@ -308,8 +338,10 @@ class IosWidgetSnapshot {
     required this.recentNotes,
     this.lastNoteId,
     this.lastNoteTitle,
+    this.agenda,
   });
 
+  final IosAgendaSnapshot? agenda;
   final int version;
   final int totalNotes;
   final int totalPages;
@@ -330,5 +362,6 @@ class IosWidgetSnapshot {
         'lastNoteTitle': lastNoteTitle,
         'updatedAt': updatedAt.toUtc().toIso8601String(),
         'recentNotes': [for (final note in recentNotes) note.toMap()],
+        if (agenda != null) 'agenda': agenda!.toMap(),
       };
 }

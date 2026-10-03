@@ -15,3 +15,6 @@ study_app/android/app/google-services.json
 study_app/ios/Runner/GoogleService-Info.plist
 study_app/macos/Runner/GoogleService-Info.plist
 study_app/lib/firebase_options.dart
+
+# Pythonのキャッシュ
+__pycache__/

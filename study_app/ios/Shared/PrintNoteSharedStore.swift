@@ -76,6 +76,16 @@ struct PrintNoteRecentNoteSnapshot: Codable, Equatable, Identifiable {
   let subject: String
 }
 
+/// 学習マネージャーの「次にやること」(ウィジェットに出す)。
+struct PrintNoteAgendaSnapshot: Codable, Equatable {
+  let slot: String
+  let subject: String
+  let task: String
+  let time: String
+  let done: Int
+  let total: Int
+}
+
 struct PrintNoteWidgetSnapshot: Codable, Equatable {
   static let currentVersion = 1
 
@@ -88,6 +98,7 @@ struct PrintNoteWidgetSnapshot: Codable, Equatable {
   let lastNoteTitle: String?
   let updatedAt: String
   let recentNotes: [PrintNoteRecentNoteSnapshot]
+  var agenda: PrintNoteAgendaSnapshot? = nil
 
   static var generic: PrintNoteWidgetSnapshot {
     PrintNoteWidgetSnapshot(
@@ -108,6 +119,7 @@ enum PrintNoteQuickAction: String, Codable, CaseIterable {
   case scan
   case blank
   case lastNote
+  case agenda
 }
 
 /// Runner、Share Extension、WidgetKit が共有するファイルベースの受信箱。
@@ -432,7 +444,18 @@ final class PrintNoteSharedStore {
         lastNoteTitle: normalizedOptional(arguments["lastNoteTitle"] as? String),
         updatedAt: normalizedOptional(arguments["updatedAt"] as? String)
           ?? ISO8601DateFormatter().string(from: Date()),
-        recentNotes: recentNotes
+        recentNotes: recentNotes,
+        agenda: (arguments["agenda"] as? [String: Any]).flatMap { value in
+          guard let total = value["total"] as? Int, total > 0 else { return nil }
+          return PrintNoteAgendaSnapshot(
+            slot: normalizedOptional(value["slot"] as? String) ?? "",
+            subject: normalizedOptional(value["subject"] as? String) ?? "",
+            task: normalizedOptional(value["task"] as? String) ?? "",
+            time: normalizedOptional(value["time"] as? String) ?? "",
+            done: nonnegativeInteger(value["done"]),
+            total: total
+          )
+        }
       )
       let data = try encoder.encode(snapshot)
       try data.write(to: widgetSnapshotURL, options: [.atomic])

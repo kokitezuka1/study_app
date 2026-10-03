@@ -952,7 +952,9 @@ class DocumentController extends ChangeNotifier {
 
   /// 1枚だけめくる/隠し直す。
   void toggleStickerRevealed(StudyPage page, Sticker sticker) {
-    if (!_revealedStickers.remove(sticker.id)) _revealedStickers.add(sticker.id);
+    if (!_revealedStickers.remove(sticker.id)) {
+      _revealedStickers.add(sticker.id);
+    }
     notifyListeners();
   }
 
@@ -1219,6 +1221,23 @@ class DocumentController extends ChangeNotifier {
 
   // ---- ページ操作 ----
 
+  /// 無限フリーボードのON/OFF。OFFにしても、広がった範囲と書き込みは残す。
+  void setInfiniteBoard(StudyPage page, bool infinite) {
+    if (page.infiniteBoard == infinite) return;
+    page.infiniteBoard = infinite;
+    if (infinite &&
+        page.boardLeft == 0 &&
+        page.boardTop == 0 &&
+        page.boardRight == 0 &&
+        page.boardBottom == 0) {
+      // まわりに少し余白がある状態から始める。
+      page.boardLeft = page.boardRight = page.imageWidth * 0.3;
+      page.boardTop = page.boardBottom = page.imageWidth * 0.3;
+    }
+    _save();
+    notifyListeners();
+  }
+
   void setFreeboardExpansion(StudyPage page, double expansion) {
     final next = expansion.clamp(0.0, 1.0).toDouble();
     if (page.freeboardExpansion == next) return;
@@ -1372,10 +1391,10 @@ class DocumentController extends ChangeNotifier {
     rotated.backgroundTemplateStyle = null;
     final h = source.imageHeight;
     Offset turn(Offset p) => Offset(h - p.dy, p.dx);
-    Rect turnRect(Rect r) => Rect.fromLTWH(h - r.top - r.height, r.left,
-        r.height, r.width);
-    void turnPoints(List<Offset> points, [Offset origin = Offset.zero,
-        Offset newOrigin = Offset.zero]) {
+    Rect turnRect(Rect r) =>
+        Rect.fromLTWH(h - r.top - r.height, r.left, r.height, r.width);
+    void turnPoints(List<Offset> points,
+        [Offset origin = Offset.zero, Offset newOrigin = Offset.zero]) {
       for (var i = 0; i < points.length; i++) {
         points[i] = turn(points[i] + origin) - newOrigin;
       }
@@ -1498,7 +1517,8 @@ class DocumentController extends ChangeNotifier {
     final quietFor = DateTime.now().difference(_lastLocalEdit);
     if (quietFor < const Duration(seconds: 2) || _savePending) {
       _remoteRetry?.cancel();
-      _remoteRetry = Timer(const Duration(seconds: 2), () => _onRemoteChange(id));
+      _remoteRetry =
+          Timer(const Duration(seconds: 2), () => _onRemoteChange(id));
       return;
     }
     final fresh = _repo.documentById(doc.id);
@@ -1678,6 +1698,12 @@ class DocumentController extends ChangeNotifier {
   }
 
   void _save() {
+    // 無限フリーボードは、書いたものが端に近づいたらその向きへ広げる。
+    final page = currentPage;
+    if (page.infiniteBoard) {
+      final content = pageContentBounds(page);
+      if (content != null) growBoardFor(page, content);
+    }
     _lastLocalEdit = DateTime.now();
     contentRevision++;
     _savePending = true;

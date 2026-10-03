@@ -32,9 +32,9 @@ class PdfExportService {
 
   Future<Uint8List> _renderPagePng(StudyPage page, StudyRepository repo) async {
     final baseImage = await repo.uiImage(page.imageKey);
-    final margin = freeboardMargin(page);
-    final width = page.imageWidth + margin * 2;
-    final height = page.imageHeight + margin * 2;
+    final insets = freeboardInsets(page);
+    final width = page.imageWidth + insets.horizontal;
+    final height = page.imageHeight + insets.vertical;
 
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
@@ -52,7 +52,7 @@ class PdfExportService {
 
     // メモ類もストロークと同じく、ページ原点から余白分だけ平行移動する。
     canvas.save();
-    canvas.translate(margin, margin);
+    canvas.translate(insets.left, insets.top);
 
     if (page.layerSettings.isVisible(PageLayer.text)) {
       for (final t in page.textNotes) {

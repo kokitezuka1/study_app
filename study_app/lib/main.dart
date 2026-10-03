@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/cupertino.dart';
@@ -8,6 +10,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
 
+import 'data/agenda_service.dart';
 import 'data/folder_store.dart';
 import 'data/app_theme.dart';
 import 'data/import_service.dart';
@@ -60,6 +63,9 @@ Future<void> main() async {
   // 前回の起動で作っていたPodcastの続きを待つ。
   PodcastService.instance.resume();
   FolderStore.instance.load();
+  // 学習マネージャーの予定が変わったら、時間帯の通知を予約し直す。
+  AgendaService.instance.addListener(
+      () => unawaited(notifications.syncAgenda(AgendaService.instance)));
   final sharedContentImport = SharedContentImportService(
     repository: repo,
     importService: ImportService(),

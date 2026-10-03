@@ -84,17 +84,17 @@ class _PageContentThumbnailState extends State<PageContentThumbnail> {
   @override
   Widget build(BuildContext context) {
     final page = widget.page;
-    final margin = freeboardMargin(page);
-    final boardWidth = page.imageWidth + margin * 2;
-    final boardHeight = page.imageHeight + margin * 2;
+    final insets = freeboardInsets(page);
+    final boardWidth = page.imageWidth + insets.horizontal;
+    final boardHeight = page.imageHeight + insets.vertical;
     if (boardWidth <= 0 || boardHeight <= 0) {
       return const ColoredBox(color: Colors.white);
     }
 
     final theme = Theme.of(context);
     final pageRect = Rect.fromLTWH(
-      margin,
-      margin,
+      insets.left,
+      insets.top,
       page.imageWidth,
       page.imageHeight,
     );
@@ -121,7 +121,7 @@ class _PageContentThumbnailState extends State<PageContentThumbnail> {
                   ),
                   Positioned.fromRect(
                     rect: pageRect,
-                    child: _backgroundPage(page, margin),
+                    child: _backgroundPage(page, insets),
                   ),
                   Positioned.fill(
                     child: IgnorePointer(
@@ -131,21 +131,21 @@ class _PageContentThumbnailState extends State<PageContentThumbnail> {
                           strokes: handwritingVisible ? page.strokes : const [],
                           drawImage: false,
                           revision: widget.revision,
-                          workspaceInsets: EdgeInsets.all(margin),
+                          workspaceInsets: insets,
                         ),
                       ),
                     ),
                   ),
                   if (page.layerSettings.isVisible(PageLayer.images))
                     for (final note in page.imageNotes)
-                      _imageNote(note, margin),
+                      _imageNote(note, insets),
                   if (page.layerSettings.isVisible(PageLayer.text))
-                    for (final note in page.textNotes) _textNote(note, margin),
+                    for (final note in page.textNotes) _textNote(note, insets),
                   if (page.layerSettings.isVisible(PageLayer.studyMarks)) ...[
                     for (final (index, sticker) in page.stickers.indexed)
-                      _sticker(page, sticker, index, margin),
+                      _sticker(page, sticker, index, insets),
                     for (final marker in page.questionMarkers)
-                      _questionMarker(page, marker, margin),
+                      _questionMarker(page, marker, insets),
                   ],
                 ],
               ),
@@ -156,7 +156,7 @@ class _PageContentThumbnailState extends State<PageContentThumbnail> {
     );
   }
 
-  Widget _backgroundPage(StudyPage page, double margin) {
+  Widget _backgroundPage(StudyPage page, EdgeInsets insets) {
     final visible = page.layerSettings.isVisible(PageLayer.background);
     final bytes = _backgroundBytes;
     final radius = page.imageWidth * 0.004;
@@ -164,7 +164,7 @@ class _PageContentThumbnailState extends State<PageContentThumbnail> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(radius),
-        boxShadow: margin <= 0
+        boxShadow: insets == EdgeInsets.zero || page.infiniteBoard
             ? null
             : [
                 BoxShadow(
@@ -228,12 +228,12 @@ class _PageContentThumbnailState extends State<PageContentThumbnail> {
     );
   }
 
-  Rect _onBoard(Rect rect, double margin) => rect.shift(Offset(margin, margin));
+  Rect _onBoard(Rect rect, EdgeInsets insets) => rect.shift(Offset(insets.left, insets.top));
 
-  Widget _imageNote(ImageNote note, double margin) {
+  Widget _imageNote(ImageNote note, EdgeInsets insets) {
     return Positioned.fromRect(
       key: ValueKey('thumbnail-image-note-${note.id}:${note.imageKey}'),
-      rect: _onBoard(note.rect, margin),
+      rect: _onBoard(note.rect, insets),
       child: IgnorePointer(
         child: ClipRRect(
           borderRadius: BorderRadius.circular(4),
@@ -247,10 +247,10 @@ class _PageContentThumbnailState extends State<PageContentThumbnail> {
     );
   }
 
-  Widget _textNote(TextNote note, double margin) {
+  Widget _textNote(TextNote note, EdgeInsets insets) {
     return Positioned.fromRect(
       key: ValueKey('thumbnail-text-note-${note.id}'),
-      rect: _onBoard(note.rect, margin),
+      rect: _onBoard(note.rect, insets),
       child: IgnorePointer(
         child: ClipRect(
           child: Padding(
@@ -274,13 +274,13 @@ class _PageContentThumbnailState extends State<PageContentThumbnail> {
     StudyPage page,
     Sticker sticker,
     int index,
-    double margin,
+    EdgeInsets insets,
   ) {
     final color = Color(sticker.color);
     final dotSize = (page.imageWidth * 0.012).clamp(6.0, 24.0);
     return Positioned.fromRect(
       key: ValueKey('thumbnail-sticker-${sticker.id}'),
-      rect: _onBoard(sticker.rect, margin),
+      rect: _onBoard(sticker.rect, insets),
       child: IgnorePointer(
         child: DecoratedBox(
           decoration: BoxDecoration(
@@ -335,13 +335,13 @@ class _PageContentThumbnailState extends State<PageContentThumbnail> {
   Widget _questionMarker(
     StudyPage page,
     QuestionMarker marker,
-    double margin,
+    EdgeInsets insets,
   ) {
     final color = marker.resolved ? Colors.green : Colors.orange;
     final badgeSize = (page.imageWidth * 0.035).clamp(18.0, 64.0);
     return Positioned.fromRect(
       key: ValueKey('thumbnail-question-${marker.id}'),
-      rect: _onBoard(marker.rect, margin),
+      rect: _onBoard(marker.rect, insets),
       child: IgnorePointer(
         child: DecoratedBox(
           decoration: BoxDecoration(

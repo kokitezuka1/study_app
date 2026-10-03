@@ -54,6 +54,13 @@ PODCAST_PYTHON = os.path.expanduser(
 PODCAST_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                               "podcast_job.py")
 _podcast_slot = threading.Semaphore(1)
+
+# 学習マネージャー(今日の予定づくり、agenda_job.py)。
+AGENDA_DIR = os.path.expanduser(
+    os.environ.get("AGENDA_DIR", "~/printnote-ai/agenda-jobs"))
+AGENDA_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                             "agenda_job.py")
+_agenda_slot = threading.Semaphore(1)
 MAX_IMAGES = 40
 MAX_SUGGESTIONS = 15
 
@@ -438,6 +445,72 @@ def _podcast_worker(job: str, req: dict) -> None:
         _write_job(job, state="error", stage="失敗しました", error=str(error)[:500])
 
 
+def start_agenda(req: dict) -> str:
+    os.makedirs(AGENDA_DIR, exist_ok=True)
+    limit = time.time() - 3 * 24 * 3600
+    for name in os.listdir(AGENDA_DIR):
+        path = os.path.join(AGENDA_DIR, name)
+        try:
+            if os.path.getmtime(path) < limit:
+                os.remove(path)
+        except OSError:
+            pass
+    job = os.urandom(8).hex()
+    status_path = os.path.join(AGENDA_DIR, job + ".json")
+    with open(status_path, "w") as f:
+        json.dump({"state": "queued", "stage": "順番を待っています", "at": time.time()}, f)
+    threading.Thread(target=_agenda_worker, args=(job, req), daemon=True).start()
+    return job
+
+
+def _agenda_worker(job: str, req: dict) -> None:
+    status_path = os.path.join(AGENDA_DIR, job + ".json")
+    date = str(req.get("date") or "")
+    if date and not re.match(r"^\d{4}-\d{2}-\d{2}$", date):
+        date = ""
+    args = [sys.executable, AGENDA_SCRIPT, "--source", "app", "--status", status_path,
+            "--request", str(req.get("request") or "")[:1500]]
+    if date:
+        args += ["--date", date]
+    try:
+        with _agenda_slot:
+            proc = subprocess.run(args, capture_output=True, text=True, timeout=1800)
+        log(f"agenda {job} exited {proc.returncode}")
+        if proc.returncode != 0 and agenda_status(job).get("state") != "error":
+            with open(status_path, "w") as f:
+                json.dump({"state": "error", "stage": "失敗しました",
+                           "error": (proc.stderr or proc.stdout).strip()[-500:],
+                           "at": time.time()}, f, ensure_ascii=False)
+    except subprocess.TimeoutExpired:
+        with open(status_path, "w") as f:
+            json.dump({"state": "error", "stage": "失敗しました",
+                       "error": "時間内に終わりませんでした", "at": time.time()}, f,
+                      ensure_ascii=False)
+
+
+GRADE_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "grade_job.py")
+
+
+def start_grading() -> None:
+    """提出された問題の採点を裏で始める(grade_job.py が重ならないように自分で鍵をかける)。"""
+    def run() -> None:
+        try:
+            proc = subprocess.run([sys.executable, GRADE_SCRIPT], capture_output=True,
+                                  text=True, timeout=3600)
+            log(f"grade exited {proc.returncode}: {(proc.stdout or proc.stderr).strip()[-300:]}")
+        except subprocess.TimeoutExpired:
+            log("grade timed out")
+    threading.Thread(target=run, daemon=True).start()
+
+
+def agenda_status(job: str) -> dict:
+    try:
+        with open(os.path.join(AGENDA_DIR, job + ".json")) as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return {"state": "missing"}
+
+
 def podcast_status(job: str) -> dict:
     status_path, audio_path, _ = _job_paths(job)
     try:
@@ -487,6 +560,16 @@ class Handler(BaseHTTPRequestHandler):
         if "/podcast" in path:
             self._podcast_get(path)
             return
+        if "/agenda/" in path:
+            if not self._authorized():
+                self._send(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+                return
+            job = path.rsplit("/", 1)[-1]
+            if not _JOB_ID.match(job):
+                self._send(HTTPStatus.NOT_FOUND, {"error": "not found"})
+                return
+            self._send(HTTPStatus.OK, agenda_status(job))
+            return
         if path.endswith("/health"):
             self._send(HTTPStatus.OK, {"ok": True, "authorized": self._authorized(),
                                        "model": CLAUDE_MODEL})
@@ -528,6 +611,10 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0].rstrip("/")
         if path.endswith("/podcast"):
             kind = "podcast"
+        elif path.endswith("/agenda"):
+            kind = "agenda"
+        elif path.endswith("/grade"):
+            kind = "grade"
         elif path.endswith("/marker-suggestions"):
             kind = "markers"
         elif path.endswith("/generate"):
@@ -562,6 +649,14 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("prompt is required")
         except (ValueError, json.JSONDecodeError) as error:
             self._send(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+            return
+
+        if kind == "agenda":
+            self._send(HTTPStatus.ACCEPTED, {"job": start_agenda(req)})
+            return
+        if kind == "grade":
+            start_grading()
+            self._send(HTTPStatus.ACCEPTED, {"ok": True})
             return
 
         if kind == "podcast":

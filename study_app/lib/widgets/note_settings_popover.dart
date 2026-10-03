@@ -385,9 +385,11 @@ class _NoteSettingsPopoverState extends State<NoteSettingsPopover> {
           GlassRow(
             icon: LucideIcons.expand300,
             label: 'ページを展開',
-            value: ctrl.currentPage.freeboardExpansion > 0
-                ? '${(ctrl.currentPage.freeboardExpansion * 100).round()}%'
-                : 'なし',
+            value: ctrl.currentPage.infiniteBoard
+                ? '無限'
+                : ctrl.currentPage.freeboardExpansion > 0
+                    ? '${(ctrl.currentPage.freeboardExpansion * 100).round()}%'
+                    : 'なし',
             onTap: _close(actions.freeboard),
           ),
           GlassRow(

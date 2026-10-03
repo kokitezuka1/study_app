@@ -2,12 +2,15 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
 
+import '../data/agenda_service.dart';
 import '../data/assignment_service.dart';
 import '../data/claude_service.dart';
 import '../data/folder_store.dart';
+import '../data/notebook_template.dart';
 import '../data/note_lock.dart';
 import '../data/import_service.dart';
 import '../data/ios_integration_service.dart';
@@ -30,6 +33,7 @@ import '../widgets/streak_banner.dart';
 import '../widgets/theme_settings_sheet.dart';
 import '../widgets/sync_sheet.dart';
 import '../widgets/home_server_sheet.dart';
+import 'agenda_screen.dart';
 import 'assignments_screen.dart';
 import 'document_screen.dart';
 import 'quiz_screen.dart';
@@ -179,12 +183,38 @@ class _LibraryScreenState extends State<LibraryScreen>
   bool _foldersExpanded = true;
   final Set<String> _expandedFolders = {};
 
+  /// 複数選択の最中か、選んでいるノートのID。
+  bool _selecting = false;
+  final Set<String> _selected = {};
+
+  /// ノートの並び順(端末に覚えておく)。
+  _LibrarySort _sort = _LibrarySort.load();
+
+  List<StudyDocument> _sorted(Iterable<StudyDocument> docs) =>
+      _sort.apply(docs.toList());
+
+  void _setSort(_LibrarySort sort) {
+    setState(() => _sort = sort);
+    sort.save();
+  }
+
+  void _toggleSelect(StudyDocument doc) => setState(() {
+        if (!_selected.remove(doc.id)) _selected.add(doc.id);
+      });
+
+  void _endSelecting() => setState(() {
+        _selecting = false;
+        _selected.clear();
+      });
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    AgendaService.instance.addListener(_onAgendaChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _bindIosIntegration();
+      _bindNotificationTaps();
       AssignmentService.instance.loadCache();
       unawaited(_refreshAssignments());
     });
@@ -194,7 +224,98 @@ class _LibraryScreenState extends State<LibraryScreen>
   Future<void> _refreshAssignments() async {
     final repo = context.read<StudyRepository>();
     await repo.homeSync.ready.catchError((_) {});
-    if (mounted) await AssignmentService.instance.refresh(repo);
+    if (!mounted) return;
+    await Future.wait([
+      AssignmentService.instance.refresh(repo),
+      AgendaService.instance.refresh(repo, AgendaService.today),
+    ]);
+  }
+
+  Future<void> _openAgenda() => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const AgendaScreen()),
+      );
+
+  /// ウィジェットに出す「次にやること」(予定が無ければnull)。
+  IosAgendaSnapshot? _agendaSnapshot() {
+    final today = AgendaService.today;
+    final agenda = AgendaService.instance.agendaFor(today);
+    if (agenda == null || agenda.items.isEmpty) return null;
+    final left = _agendaLeft();
+    final next = left.isEmpty ? null : left.first;
+    var slot = '', time = '';
+    if (next != null) {
+      for (final b in agenda.blocks) {
+        if (b.items.contains(next)) {
+          slot = b.slot;
+          time = b.start;
+        }
+      }
+    }
+    return IosAgendaSnapshot(
+      slot: slot,
+      subject: next?.subject ?? '',
+      task: next?.task ?? '',
+      time: time,
+      done: agenda.items.length - left.length,
+      total: agenda.items.length,
+    );
+  }
+
+  /// 今日の予定の、残りの項目。
+  List<AgendaItem> _agendaLeft() {
+    final today = AgendaService.today;
+    final agenda = AgendaService.instance.agendaFor(today);
+    if (agenda == null) return const [];
+    return [
+      for (final i in agenda.items)
+        if (!AgendaService.instance.isChecked(today, i.id)) i,
+    ];
+  }
+
+  /// トップの「今日の予定」カード(次にやること・進み具合)。
+  Widget _agendaCard(BuildContext context, {required bool compact}) {
+    return AnimatedBuilder(
+      animation: AgendaService.instance,
+      builder: (context, _) {
+        final agenda = AgendaService.instance.agendaFor(AgendaService.today);
+        if (agenda == null) return const SizedBox.shrink();
+        final theme = Theme.of(context);
+        final left = _agendaLeft();
+        final total = agenda.items.length;
+        final next = left.isEmpty ? null : left.first;
+        String slotOf(AgendaItem item) {
+          for (final b in agenda.blocks) {
+            if (b.items.contains(item)) return b.slot;
+          }
+          return '';
+        }
+
+        return Card(
+          margin: compact
+              ? const EdgeInsets.fromLTRB(12, 2, 12, 2)
+              : const EdgeInsets.fromLTRB(16, 4, 16, 4),
+          color: theme.colorScheme.tertiaryContainer,
+          child: ListTile(
+            dense: compact,
+            contentPadding:
+                compact ? const EdgeInsets.symmetric(horizontal: 12) : null,
+            leading: Icon(CupertinoIcons.calendar_today,
+                color: theme.colorScheme.tertiary),
+            title: Text(
+                next == null
+                    ? '今日の予定はすべて完了'
+                    : '次: ${next.subject.isEmpty ? '' : '${next.subject} '}${next.task}',
+                maxLines: compact ? 1 : 2,
+                overflow: TextOverflow.ellipsis),
+            subtitle: Text('${total - left.length}/$total 完了'
+                '${next == null ? '' : ' ・ ${slotOf(next)}'}'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _openAgenda,
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _openAssignments() => Navigator.push(
@@ -382,6 +503,8 @@ class _LibraryScreenState extends State<LibraryScreen>
           images: images,
         );
         if (created != null && mounted) await _openDocument(created);
+      case IosQuickAction.agenda:
+        await _openAgenda();
       case IosQuickAction.scan:
         if (!_import.scannerAvailable) {
           _showMessage('この端末では書類スキャンを使えません');
@@ -416,8 +539,34 @@ class _LibraryScreenState extends State<LibraryScreen>
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  StreamSubscription<String>? _notificationTaps;
+
+  /// 予定の通知を押したら、今日の予定を開く。
+  void _bindNotificationTaps() {
+    final NotificationService notifications;
+    try {
+      notifications = context.read<NotificationService>();
+    } on ProviderNotFoundException {
+      return;
+    }
+    _notificationTaps = notifications.taps.listen((payload) {
+      if (payload == 'agenda' && mounted) _openAgenda();
+    });
+    if (notifications.launchPayload == 'agenda') {
+      notifications.launchPayload = null;
+      _openAgenda();
+    }
+  }
+
+  /// 予定やチェックが変わったら、ウィジェットに出す「次にやること」を更新する。
+  void _onAgendaChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    AgendaService.instance.removeListener(_onAgendaChanged);
+    unawaited(_notificationTaps?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_sharedItemsSubscription?.cancel());
     unawaited(_quickActionSubscription?.cancel());
@@ -481,11 +630,45 @@ class _LibraryScreenState extends State<LibraryScreen>
     }
   }
 
+  /// 無限フリーボードのノートを作る(白紙1枚。書くほど上下左右に広がる)。
+  Future<void> _createFreeboard() async {
+    final now = DateTime.now();
+    final meta = await _askMeta(
+      initialTitle: 'フリーボード ${now.month}/${now.day}',
+      initialGroup:
+          _page == _LibraryPage.folder && _folder.isNotEmpty ? _folder : null,
+    );
+    if (meta == null || !mounted) return;
+    final lib = context.read<LibraryProvider>();
+    final repo = context.read<StudyRepository>();
+    // 横長の白紙を「元のページ」にして、まわりに少し広がった状態から始める。
+    final blank = await _import.notebookPageBytes(
+      const NotebookPageTemplate(style: NotebookPageStyle.blank),
+      width: 2400,
+      height: 1600,
+    );
+    final doc = await lib.createDocument(
+      title: meta.$1,
+      subject: meta.$2,
+      group: meta.$3,
+      images: [blank],
+    );
+    if (doc == null || !mounted) return;
+    final page = doc.pages.first
+      ..infiniteBoard = true
+      ..freeboardExpansion = 0;
+    page.boardLeft = page.boardRight = page.imageWidth * 0.5;
+    page.boardTop = page.boardBottom = page.imageWidth * 0.5;
+    await repo.save(doc);
+    if (mounted) await _openDocument(doc);
+  }
+
   Future<void> _addDocument() async {
     final images = await pickImages(
       context,
       _import,
       onZipImport: _importZip,
+      onFreeboard: _createFreeboard,
       sheetTitle: '新しいノート',
     );
     if (images.isEmpty || !mounted) return;
@@ -751,6 +934,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     }
     final lastNote = documents.isEmpty ? null : documents.first;
     final snapshot = IosWidgetSnapshot(
+      agenda: _agendaSnapshot(),
       totalNotes: documents.length,
       totalPages: totalPages,
       dueReviews: _dueReviewCount(documents),
@@ -899,19 +1083,27 @@ class _LibraryScreenState extends State<LibraryScreen>
       appBar: AppBar(
         toolbarHeight: compact ? 58 : 70,
         automaticallyImplyLeading: false,
-        leading: showSidebar
-            ? null
-            : Builder(
-                builder: (context) => IconButton(
-                  tooltip: 'サイドメニュー',
-                  icon: const Icon(CupertinoIcons.sidebar_left),
-                  onPressed: () => wide
-                      ? setState(() => _sidebarOpen = true)
-                      : Scaffold.of(context).openDrawer(),
-                ),
-              ),
+        leadingWidth: _selecting ? 96 : null,
+        leading: _selecting
+            ? TextButton(
+                onPressed: _endSelecting,
+                child: const Text('キャンセル'),
+              )
+            : showSidebar
+                ? null
+                : Builder(
+                    builder: (context) => IconButton(
+                      tooltip: 'サイドメニュー',
+                      icon: const Icon(CupertinoIcons.sidebar_left),
+                      onPressed: () => wide
+                          ? setState(() => _sidebarOpen = true)
+                          : Scaffold.of(context).openDrawer(),
+                    ),
+                  ),
         title: Text(
-          title,
+          _selecting
+              ? (_selected.isEmpty ? '選択' : '${_selected.length}冊を選択')
+              : title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: (compact
@@ -923,58 +1115,91 @@ class _LibraryScreenState extends State<LibraryScreen>
           ),
         ),
         centerTitle: false,
-        actions: [
-          AnimatedBuilder(
-            animation: AssignmentService.instance,
-            builder: (context, _) {
-              final count = AssignmentService.instance.todoCount;
-              return IconButton(
-                tooltip: '問題',
-                icon: Badge(
-                  isLabelVisible: count > 0,
-                  label: Text('$count'),
-                  child: const Icon(CupertinoIcons.doc_checkmark),
+        actions: _selecting
+            ? [
+                TextButton(
+                  onPressed: () {
+                    final visible = _visibleDocs(lib);
+                    setState(() {
+                      if (visible.every((d) => _selected.contains(d.id))) {
+                        _selected.clear();
+                      } else {
+                        _selected.addAll(visible.map((d) => d.id));
+                      }
+                    });
+                  },
+                  child: Text(
+                      _visibleDocs(lib).every((d) => _selected.contains(d.id))
+                          ? 'すべて解除'
+                          : 'すべて選択'),
                 ),
-                onPressed: _openAssignments,
-              );
-            },
-          ),
-          if (_page != _LibraryPage.trash) ...[
-            IconButton(
-              tooltip: '新しいフォルダ',
-              icon: const Icon(CupertinoIcons.folder_badge_plus),
-              onPressed: () =>
-                  _createFolder(_page == _LibraryPage.folder ? _folder : ''),
-            ),
-            if (!compact)
-              IconButton(
-                tooltip: '新しいノート',
-                icon: const Icon(CupertinoIcons.square_pencil),
-                onPressed: _addDocument,
-              ),
-          ],
-          if (!showSidebar)
-            IconButton(
-              tooltip: 'その他',
-              icon: const Icon(CupertinoIcons.ellipsis_circle),
-              onPressed: _openMoreMenu,
-            ),
-          const SizedBox(width: 4),
-        ],
+                const SizedBox(width: 8),
+              ]
+            : [
+                _sortButton(),
+                IconButton(
+                  tooltip: '選択',
+                  icon: const Icon(CupertinoIcons.checkmark_circle),
+                  onPressed: () => setState(() {
+                    _selecting = true;
+                    _selected.clear();
+                  }),
+                ),
+                AnimatedBuilder(
+                  animation: AssignmentService.instance,
+                  builder: (context, _) {
+                    final count = AssignmentService.instance.todoCount;
+                    return IconButton(
+                      tooltip: '問題',
+                      icon: Badge(
+                        isLabelVisible: count > 0,
+                        label: Text('$count'),
+                        child: const Icon(CupertinoIcons.doc_checkmark),
+                      ),
+                      onPressed: _openAssignments,
+                    );
+                  },
+                ),
+                if (_page != _LibraryPage.trash) ...[
+                  IconButton(
+                    tooltip: '新しいフォルダ',
+                    icon: const Icon(CupertinoIcons.folder_badge_plus),
+                    onPressed: () => _createFolder(
+                        _page == _LibraryPage.folder ? _folder : ''),
+                  ),
+                  if (!compact)
+                    IconButton(
+                      tooltip: '新しいノート',
+                      icon: const Icon(CupertinoIcons.square_pencil),
+                      onPressed: _addDocument,
+                    ),
+                ],
+                if (!showSidebar)
+                  IconButton(
+                    tooltip: 'その他',
+                    icon: const Icon(CupertinoIcons.ellipsis_circle),
+                    onPressed: _openMoreMenu,
+                  ),
+                const SizedBox(width: 4),
+              ],
       ),
-      floatingActionButton:
-          compact && lib.documents.isNotEmpty && _page != _LibraryPage.trash
-              ? FloatingActionButton(
-                  tooltip: '新しいノート',
-                  onPressed: _addDocument,
-                  child: const Icon(CupertinoIcons.square_pencil),
-                )
-              : null,
+      bottomNavigationBar: _selecting ? _selectionBar(context, lib) : null,
+      floatingActionButton: !_selecting &&
+              compact &&
+              lib.documents.isNotEmpty &&
+              _page != _LibraryPage.trash
+          ? FloatingActionButton(
+              tooltip: '新しいノート',
+              onPressed: _addDocument,
+              child: const Icon(CupertinoIcons.square_pencil),
+            )
+          : null,
       body: Column(
         children: [
           _librarySearchBar(context, compact: compact),
           if (query.isEmpty && atHome) ...[
             StreakBanner(compact: compact),
+            _agendaCard(context, compact: compact),
             _assignmentsCard(context, compact: compact),
             _todayReviewCard(context, todayTargets, compact: compact),
           ],
@@ -1039,6 +1264,8 @@ class _LibraryScreenState extends State<LibraryScreen>
     setState(() {
       _page = page;
       _folder = folder;
+      _selecting = false;
+      _selected.clear();
       // 開いたフォルダの親は、サイドメニューでも開いておく。
       var p = FolderStore.parentOf(folder);
       while (p.isNotEmpty) {
@@ -1084,6 +1311,21 @@ class _LibraryScreenState extends State<LibraryScreen>
               ],
             ),
             const SizedBox(height: 8),
+            AnimatedBuilder(
+              animation: AgendaService.instance,
+              builder: (context, _) => _sidebarRow(
+                context,
+                icon: CupertinoIcons.calendar_today,
+                label: '今日の予定',
+                count: _agendaLeft().length,
+                highlightCount: true,
+                selected: false,
+                onTap: () {
+                  if (inDrawer) Navigator.maybePop(context);
+                  _openAgenda();
+                },
+              ),
+            ),
             _sidebarRow(
               context,
               icon: CupertinoIcons.square_grid_2x2,
@@ -1304,6 +1546,233 @@ class _LibraryScreenState extends State<LibraryScreen>
     );
   }
 
+  // ---- 複数選択・並び替え ----
+
+  /// 選択中: 押すと選ぶ/外す。右上に丸いチェックを出す。
+  Widget _selectableCard(StudyDocument doc, Widget body) {
+    final selected = _selected.contains(doc.id);
+    final tint = Theme.of(context).colorScheme.primary;
+    return GestureDetector(
+      key: ValueKey('select-${doc.id}'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _toggleSelect(doc),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          AbsorbPointer(
+            child: AnimatedScale(
+              scale: selected ? 0.95 : 1,
+              duration: const Duration(milliseconds: 140),
+              child: body,
+            ),
+          ),
+          if (selected)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Container(
+                  margin: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: tint, width: 2.5),
+                  ),
+                ),
+              ),
+            ),
+          Positioned(
+            top: 10,
+            right: 10,
+            child: Container(
+              width: 26,
+              height: 26,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: selected ? tint : Colors.white.withValues(alpha: 0.85),
+                border: Border.all(
+                    color: selected ? tint : Colors.black26, width: 1.5),
+              ),
+              child: selected
+                  ? const Icon(Icons.check, size: 18, color: Colors.white)
+                  : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 今の画面に出ているノート(すべて選択に使う)。
+  List<StudyDocument> _visibleDocs(LibraryProvider lib) {
+    final query = _libraryQuery.trim().toLowerCase();
+    if (query.isNotEmpty) {
+      return lib.documents
+          .where((doc) =>
+              doc.title.toLowerCase().contains(query) ||
+              doc.subject.toLowerCase().contains(query) ||
+              doc.group.toLowerCase().contains(query))
+          .toList();
+    }
+    return switch (_page) {
+      _LibraryPage.trash => lib.trash,
+      _LibraryPage.unfiled => [
+          for (final d in lib.documents)
+            if (d.group.isEmpty) d
+        ],
+      _LibraryPage.folder => [
+          for (final d in lib.documents)
+            if (d.group == _folder) d
+        ],
+    };
+  }
+
+  List<StudyDocument> _selectedDocs(LibraryProvider lib) => [
+        for (final d in [...lib.documents, ...lib.trash])
+          if (_selected.contains(d.id)) d,
+      ];
+
+  /// 選択中に画面の下に出す操作。
+  Widget _selectionBar(BuildContext context, LibraryProvider lib) {
+    final count = _selected.length;
+    final enabled = count > 0;
+    final inTrash = _page == _LibraryPage.trash;
+    final red = Colors.red.shade700;
+    return Material(
+      elevation: 8,
+      color: Theme.of(context).colorScheme.surfaceContainer,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            children: [
+              Text('$count冊を選択中',
+                  style: Theme.of(context).textTheme.titleSmall),
+              const Spacer(),
+              if (inTrash) ...[
+                TextButton.icon(
+                  onPressed: enabled ? () => _restoreSelected(lib) : null,
+                  icon: const Icon(CupertinoIcons.arrow_uturn_left),
+                  label: const Text('元に戻す'),
+                ),
+                TextButton.icon(
+                  onPressed: enabled ? () => _deleteSelected(lib) : null,
+                  style: TextButton.styleFrom(foregroundColor: red),
+                  icon: const Icon(Icons.delete_forever_outlined),
+                  label: const Text('完全に削除'),
+                ),
+              ] else ...[
+                TextButton.icon(
+                  onPressed: enabled ? () => _moveSelected(lib) : null,
+                  icon: const Icon(CupertinoIcons.folder),
+                  label: const Text('フォルダに移動'),
+                ),
+                TextButton.icon(
+                  onPressed: enabled ? () => _trashSelected(lib) : null,
+                  style: TextButton.styleFrom(foregroundColor: red),
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('ゴミ箱に入れる'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _moveSelected(LibraryProvider lib) async {
+    final docs = _selectedDocs(lib);
+    final target = await _pickFolder(
+        title: '${docs.length}冊の移動先',
+        current: docs.length == 1 ? docs.single.group : '\u0000');
+    if (target == null) return;
+    for (final doc in docs) {
+      await lib.moveToFolder(doc, target);
+    }
+    if (!mounted) return;
+    _endSelecting();
+    _message(target.isEmpty
+        ? '${docs.length}冊をフォルダの外に出しました'
+        : '${docs.length}冊を「${FolderStore.nameOf(target)}」に移しました');
+  }
+
+  Future<void> _trashSelected(LibraryProvider lib) async {
+    final docs = _selectedDocs(lib);
+    for (final doc in docs) {
+      await lib.moveToTrash(doc);
+    }
+    if (!mounted) return;
+    _endSelecting();
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text('${docs.length}冊をゴミ箱に入れました'),
+        action: SnackBarAction(
+          label: '元に戻す',
+          onPressed: () async {
+            for (final doc in docs) {
+              await lib.restore(doc);
+            }
+          },
+        ),
+      ));
+  }
+
+  Future<void> _restoreSelected(LibraryProvider lib) async {
+    final docs = _selectedDocs(lib);
+    for (final doc in docs) {
+      await lib.restore(doc);
+    }
+    if (!mounted) return;
+    _endSelecting();
+    _message('${docs.length}冊を元に戻しました');
+  }
+
+  Future<void> _deleteSelected(LibraryProvider lib) async {
+    final docs = _selectedDocs(lib);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('完全に削除'),
+        content: Text('${docs.length}冊を完全に削除しますか?\nこの操作は元に戻せません。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('キャンセル')),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('削除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    for (final doc in docs) {
+      await lib.delete(doc);
+    }
+    if (mounted) _endSelecting();
+  }
+
+  void _message(String text) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Widget _sortButton() => PopupMenuButton<_LibrarySort>(
+        tooltip: '並び替え',
+        icon: const Icon(CupertinoIcons.arrow_up_arrow_down),
+        onSelected: _setSort,
+        itemBuilder: (context) => [
+          for (final sort in _LibrarySort.values)
+            CheckedPopupMenuItem(
+              value: sort,
+              checked: sort == _sort,
+              child: Text(sort.label),
+            ),
+        ],
+      );
+
   // ---- 未分類・ゴミ箱 ----
 
   Widget _docGrid(
@@ -1345,10 +1814,10 @@ class _LibraryScreenState extends State<LibraryScreen>
   Widget _unfiledView(
       BuildContext context, StudyRepository repo, LibraryProvider lib,
       {required bool compact}) {
-    final docs = [
+    final docs = _sorted([
       for (final d in lib.documents)
         if (d.group.isEmpty) d
-    ];
+    ]);
     if (docs.isEmpty) {
       return _emptyMessage(context, 'フォルダに入っていないノートはありません。');
     }
@@ -1422,6 +1891,15 @@ class _LibraryScreenState extends State<LibraryScreen>
       {required bool compact}) {
     final left = LibraryProvider.trashDays -
         DateTime.now().difference(doc.trashedAt!).inDays;
+    if (_selecting) {
+      return _selectableCard(
+        doc,
+        Opacity(
+          opacity: 0.75,
+          child: _docCardBody(context, repo, doc, compact: compact),
+        ),
+      );
+    }
     return GestureDetector(
       onTap: () => _showTrashMenu(lib, doc),
       child: Stack(
@@ -1736,10 +2214,10 @@ class _LibraryScreenState extends State<LibraryScreen>
       });
     }
     final folders = store.childrenOf(_folder, lib.documents);
-    final docs = [
+    final docs = _sorted([
       for (final d in lib.documents)
         if (d.group == _folder) d
-    ];
+    ]);
     final theme = Theme.of(context);
     final pad = compact ? 12.0 : 16.0;
     final batches =
@@ -2250,7 +2728,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     required bool compact,
   }) {
     final grouped = <String, List<StudyDocument>>{};
-    for (final d in docs) {
+    for (final d in _sorted(docs)) {
       grouped.putIfAbsent(d.group, () => []).add(d);
     }
     final groupKeys = grouped.keys.where((k) => k.isNotEmpty).toList();
@@ -2363,6 +2841,10 @@ class _LibraryScreenState extends State<LibraryScreen>
     StudyDocument doc, {
     required bool compact,
   }) {
+    if (_selecting) {
+      return _selectableCard(
+          doc, _docCardBody(context, repo, doc, compact: compact));
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final card = _docCardBody(context, repo, doc, compact: compact);
@@ -2594,3 +3076,46 @@ class _LibraryScreenState extends State<LibraryScreen>
 
 /// ライブラリで見ている場所。
 enum _LibraryPage { folder, unfiled, trash }
+
+/// ノートの並び順。
+enum _LibrarySort {
+  updatedDesc('更新日(新しい順)'),
+  updatedAsc('更新日(古い順)'),
+  createdDesc('作成日(新しい順)'),
+  createdAsc('作成日(古い順)'),
+  nameAsc('名前順'),
+  nameDesc('名前順(逆)');
+
+  const _LibrarySort(this.label);
+  final String label;
+
+  static const _key = 'librarySort';
+
+  static _LibrarySort load() {
+    final box =
+        Hive.isBoxOpen('settings') ? Hive.box<dynamic>('settings') : null;
+    final name = box?.get(_key);
+    return _LibrarySort.values.firstWhere((s) => s.name == name,
+        orElse: () => _LibrarySort.updatedDesc);
+  }
+
+  void save() {
+    if (Hive.isBoxOpen('settings')) {
+      unawaited(Hive.box<dynamic>('settings').put(_key, name));
+    }
+  }
+
+  List<StudyDocument> apply(List<StudyDocument> docs) {
+    int byName(StudyDocument a, StudyDocument b) =>
+        a.title.toLowerCase().compareTo(b.title.toLowerCase());
+    return docs
+      ..sort(switch (this) {
+        updatedDesc => (a, b) => b.updatedAt.compareTo(a.updatedAt),
+        updatedAsc => (a, b) => a.updatedAt.compareTo(b.updatedAt),
+        createdDesc => (a, b) => b.createdAt.compareTo(a.createdAt),
+        createdAsc => (a, b) => a.createdAt.compareTo(b.createdAt),
+        nameAsc => byName,
+        nameDesc => (a, b) => byName(b, a),
+      });
+  }
+}

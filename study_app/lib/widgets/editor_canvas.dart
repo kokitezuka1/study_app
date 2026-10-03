@@ -129,6 +129,66 @@ class _EditorCanvasState extends State<EditorCanvas>
   Size _canvasViewportSize = Size.zero;
   Offset _boardViewportOrigin = Offset.zero;
 
+  // 無限フリーボード: 広がったときに、見ている位置と大きさを保つための前回の値。
+  bool _boardViewReady = false;
+  EdgeInsets? _lastBoardInsets;
+  double _lastFit = 0;
+  Offset _lastCenterOffset = Offset.zero;
+
+  /// ページ(元の紙)が画面にちょうど収まる倍率。
+  double get _pageFit {
+    final v = _canvasViewportSize;
+    if (v.isEmpty) return 1;
+    return math.min(
+        v.width / widget.page.imageWidth, v.height / widget.page.imageHeight);
+  }
+
+  /// 見た目の拡大率(1でページが画面に収まる)。無限フリーボードはボードが
+  /// 広がっても変わらないよう、ボード全体の倍率ではなくページを基準にする。
+  double get _visualZoom {
+    final zoom = _transformationController.value.getMaxScaleOnAxis();
+    if (!widget.page.infiniteBoard || _lastFit <= 0) return zoom;
+    return zoom * _lastFit / _pageFit;
+  }
+
+  /// 無限フリーボードの表示を合わせる。最初はページが画面に収まるように、
+  /// ボードが広がったとき(・画面の大きさが変わったとき)は見た目を動かさない。
+  /// コントローラの行列を直接書き換える(この後に描かれるので通知は要らない)。
+  void _syncInfiniteBoardView(
+      double vw, double vh, double fit, double fw, double fh) {
+    final insets = _boardInsets;
+    final center = Offset((vw - fw) / 2, (vh - fh) / 2);
+    final origin = Offset(insets.left, insets.top);
+    final matrix = _transformationController.value;
+    Matrix4 at(double zoom, Offset t) => Matrix4.identity()
+      ..setEntry(0, 0, zoom)
+      ..setEntry(1, 1, zoom)
+      ..setTranslationRaw(t.dx, t.dy, 0);
+    if (!_boardViewReady) {
+      _boardViewReady = true;
+      final page = widget.page;
+      final pageFit = math.min(vw / page.imageWidth, vh / page.imageHeight);
+      final zoom = pageFit / fit;
+      final pageCenter = Offset(page.imageWidth / 2, page.imageHeight / 2);
+      final t = Offset(vw / 2, vh / 2) -
+          (center + (origin + pageCenter) * fit) * zoom;
+      matrix.setFrom(at(zoom, t));
+    } else if (_lastBoardInsets != insets || _lastFit != fit) {
+      final previous = _lastBoardInsets!;
+      final zoom = matrix.getMaxScaleOnAxis();
+      final t = Offset(matrix.storage[12], matrix.storage[13]);
+      final nextZoom = zoom * _lastFit / fit;
+      final next = t +
+          (_lastCenterOffset + Offset(previous.left, previous.top) * _lastFit) *
+              zoom -
+          (center + origin * fit) * nextZoom;
+      matrix.setFrom(at(nextZoom, next));
+    }
+    _lastBoardInsets = insets;
+    _lastFit = fit;
+    _lastCenterOffset = center;
+  }
+
   // ---- 投げ縄選択 ----
   List<Offset>? _lasso;
   final Set<Stroke> _selected = {};
@@ -257,7 +317,7 @@ class _EditorCanvasState extends State<EditorCanvas>
   /// 消しゴムの半径(画像座標)。拡大していても画面上の大きさが変わらないよう、
   /// 拡大率で割る(拡大するほど細かく消せる)。
   double _eraserRadius(DocumentController ctrl) {
-    final zoom = _transformationController.value.getMaxScaleOnAxis();
+    final zoom = _visualZoom;
     return ctrl.eraserRadius(widget.page) / (zoom > 0 ? zoom : 1);
   }
 
@@ -401,11 +461,13 @@ class _EditorCanvasState extends State<EditorCanvas>
   ///
   /// 保存済みデータは従来どおりページ左上を(0, 0)とし、左・上の余白は
   /// 負の座標として扱う。これにより既存の書き込み位置を変えずに拡張できる。
-  double get _boardMargin => freeboardMargin(widget.page);
 
   Rect get _boardBounds => freeboardBounds(widget.page);
 
   EdgeInsets get _boardInsets => freeboardInsets(widget.page);
+
+  /// ページ左上(画像座標の0,0)が、ボードの左上からどれだけ離れているか。
+  Offset get _boardOrigin => Offset(_boardInsets.left, _boardInsets.top);
 
   Offset _clampToBoard(Offset p) => Offset(
         p.dx.clamp(_boardBounds.left, _boardBounds.right),
@@ -413,14 +475,14 @@ class _EditorCanvasState extends State<EditorCanvas>
       );
 
   Offset _toImagePoint(Offset canvasPoint, double scale) =>
-      canvasPoint / scale - Offset(_boardMargin, _boardMargin);
+      canvasPoint / scale - _boardOrigin;
 
   Offset _toCanvasPoint(Offset imagePoint, double scale) =>
-      (imagePoint + Offset(_boardMargin, _boardMargin)) * scale;
+      (imagePoint + _boardOrigin) * scale;
 
   Rect _toCanvasRect(Rect imageRect, double scale) => Rect.fromLTWH(
-        (imageRect.left + _boardMargin) * scale,
-        (imageRect.top + _boardMargin) * scale,
+        (imageRect.left + _boardInsets.left) * scale,
+        (imageRect.top + _boardInsets.top) * scale,
         imageRect.width * scale,
         imageRect.height * scale,
       );
@@ -600,7 +662,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     final scale = zoom * canvasBox.size.width / _boardBounds.width;
     final style = ctrl.currentPenStyle;
     return NativeInkConfig(
-      origin: origin + Offset(_boardMargin, _boardMargin) * scale,
+      origin: origin + _boardOrigin * scale,
       scale: scale,
       clip: viewportBox.localToGlobal(Offset.zero) & viewportBox.size,
       board: _boardBounds,
@@ -1795,6 +1857,8 @@ class _EditorCanvasState extends State<EditorCanvas>
       final drawing = ctrl.tool != EditorTool.view;
       _canvasViewportSize = Size(vw, vh);
       _boardViewportOrigin = Offset((vw - fw) / 2, (vh - fh) / 2);
+      final infinite = widget.page.infiniteBoard;
+      if (infinite) _syncInfiniteBoardView(vw, vh, scale, fw, fh);
 
       return InteractiveViewer(
         key: _viewportKey,
@@ -1802,9 +1866,10 @@ class _EditorCanvasState extends State<EditorCanvas>
         panEnabled: !drawing,
         scaleEnabled: true,
         // キャンバス自由移動: ページの外まで動かし、小さく縮小もできる。
-        minScale: ctrl.freeCanvas ? 0.4 : 1.0,
-        maxScale: 8.0,
-        boundaryMargin: ctrl.freeCanvas
+        // 無限フリーボードは、ボードが広がっても同じだけ拡大できるようにする。
+        minScale: infinite ? 0.2 : (ctrl.freeCanvas ? 0.4 : 1.0),
+        maxScale: infinite ? math.max(8.0, 8.0 * _pageFit / scale) : 8.0,
+        boundaryMargin: infinite || ctrl.freeCanvas
             ? const EdgeInsets.all(double.infinity)
             : EdgeInsets.zero,
         child: SizedBox(
@@ -1851,6 +1916,7 @@ class _EditorCanvasState extends State<EditorCanvas>
                                   strokes: const [],
                                   workspaceInsets: _boardInsets,
                                   boardColor: Colors.white,
+                                  seamlessBoard: widget.page.infiniteBoard,
                                   pageImageVisible: widget.page.layerSettings
                                       .isVisible(PageLayer.background),
                                 ),

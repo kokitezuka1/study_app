@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -9,6 +11,7 @@ import 'home_server.dart';
 import 'home_sync_api.dart';
 import 'import_service.dart';
 import 'page_text_layout.dart';
+import 'recording_insights.dart';
 import 'repository.dart';
 
 /// 学習支援の問題1件(PocketBaseの `assignments` の1行)。
@@ -34,6 +37,7 @@ class Assignment {
     this.answerKeys = const [],
     this.submittedAt = '',
     this.result,
+    this.content = const {},
   });
 
   final String recordId;
@@ -52,12 +56,26 @@ class Assignment {
   final String submittedAt;
   final Map<String, dynamic>? result;
 
+  /// PDFの代わりの、文章の問題・解答(学習マネージャーが作る問題など)。
+  final Map<String, dynamic> content;
+
+  String get problemsText => content['problems_markdown'] is String
+      ? content['problems_markdown'] as String
+      : '';
+  String get answersText => content['answers_markdown'] is String
+      ? content['answers_markdown'] as String
+      : '';
+
+  bool get hasProblems => problemKey.isNotEmpty || problemsText.isNotEmpty;
+  bool get hasAnswers => answerKey.isNotEmpty || answersText.isNotEmpty;
+
   static Assignment? fromRecord(Map<String, dynamic> r) {
     final id = r['assignment_id'];
     if (id is! String || id.isEmpty || r['deleted'] == true) return null;
     String str(String key) => r[key] is String ? r[key] as String : '';
     final result = r['result'];
     final source = r['source'];
+    final content = r['content'];
     return Assignment(
       recordId: str('id'),
       assignmentId: id,
@@ -80,6 +98,7 @@ class Assignment {
       result: result is Map && result.isNotEmpty
           ? result.cast<String, dynamic>()
           : null,
+      content: content is Map ? content.cast<String, dynamic>() : const {},
     );
   }
 
@@ -99,6 +118,7 @@ class Assignment {
         'answer_keys': answerKeys,
         'submitted_at': submittedAt,
         'result': result ?? const {},
+        'content': content,
       };
 
   String get displayTitle => title.isNotEmpty
@@ -251,14 +271,23 @@ class AssignmentService extends ChangeNotifier {
   }) async {
     final existing = a.noteId.isEmpty ? null : repo.documentById(a.noteId);
     if (existing != null && !existing.trashed) return existing;
-    if (a.problemKey.isEmpty) throw HomeServerException('問題のPDFがまだありません');
-    onProgress?.call('問題をダウンロードしています…');
-    final pdf = await _api(repo).downloadBlob(a.problemKey);
-    if (pdf == null || pdf.isEmpty) {
-      throw HomeServerException('問題のPDFがサーバーに見つかりませんでした');
+    if (!a.hasProblems) throw HomeServerException('問題がまだありません');
+    final import = importService ?? ImportService();
+    final List<Uint8List> images;
+    if (a.problemKey.isEmpty) {
+      // 文章の問題は、そのままページにする。
+      onProgress?.call('ページを作っています…');
+      images = await import.textPages(plainFromMarkdown(a.problemsText),
+          title: a.displayTitle);
+    } else {
+      onProgress?.call('問題をダウンロードしています…');
+      final pdf = await _api(repo).downloadBlob(a.problemKey);
+      if (pdf == null || pdf.isEmpty) {
+        throw HomeServerException('問題のPDFがサーバーに見つかりませんでした');
+      }
+      onProgress?.call('ページを作っています…');
+      images = await import.fromPdfBytes(pdf);
     }
-    onProgress?.call('ページを作っています…');
-    final images = await (importService ?? ImportService()).fromPdfBytes(pdf);
     final doc = await library.createDocument(
       title: a.displayTitle,
       subject: a.subject,
@@ -290,11 +319,29 @@ class AssignmentService extends ChangeNotifier {
       await api.uploadBlob(key, await _renderPage(repo, doc.pages[i]));
       keys.add(key);
     }
-    return _patch(repo, a, {
+    final submitted = await _patch(repo, a, {
       'status': 'submitted',
       'answer_keys': keys,
       'submitted_at': DateTime.now().toUtc().toIso8601String(),
     });
+    unawaited(_requestGrading());
+    return submitted;
+  }
+
+  /// 家のサーバーに、すぐ採点してもらう(届かなくても、10分ごとの見回りで採点される)。
+  Future<void> _requestGrading() async {
+    try {
+      final config = HomeServerConfig.load();
+      if (!config.hasAi) return;
+      await HomeServerClient(config).request(
+        'POST',
+        '/ai/grade',
+        body: utf8.encode('{}'),
+        contentType: ContentType.json,
+      );
+    } catch (error) {
+      debugPrint('Grading request failed: $error');
+    }
   }
 
   /// 提出したページ画像の blobs の key。提出し直しても上書きしないよう、時刻を入れる。
@@ -359,7 +406,12 @@ class AssignmentService extends ChangeNotifier {
     required StudyRepository repo,
     ImportService? importService,
   }) async {
-    if (a.answerKey.isEmpty) throw HomeServerException('解答のPDFがありません');
+    if (a.answerKey.isEmpty) {
+      if (a.answersText.isEmpty) throw HomeServerException('解答がありません');
+      return (importService ?? ImportService()).textPages(
+          plainFromMarkdown(a.answersText),
+          title: '${a.displayTitle} 解答');
+    }
     final pdf = await _api(repo).downloadBlob(a.answerKey);
     if (pdf == null || pdf.isEmpty) {
       throw HomeServerException('解答のPDFがサーバーに見つかりませんでした');

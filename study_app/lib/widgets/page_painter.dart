@@ -26,6 +26,7 @@ class PagePainter extends CustomPainter {
     this.boardColor,
     this.pageImageVisible = true,
     this.multiplyHighlights = true,
+    this.seamlessBoard = false,
     super.repaint,
   }) : assert(
           image != null || (!drawImage && imageSize != null),
@@ -69,6 +70,10 @@ class PagePainter extends CustomPainter {
   /// 蛍光ペンを乗算で重ねて下の文字を透かす(ハイライトブレンド「自動」)。
   /// falseなら普通に重ねる(「通常」)。
   final bool multiplyHighlights;
+
+  /// 無限フリーボード: ページの縁や影を描かず、ボード全体を1枚の紙として
+  /// ドット方眼を敷く。
+  final bool seamlessBoard;
 
   BlendMode get _highlightBlend =>
       multiplyHighlights ? BlendMode.multiply : BlendMode.srcOver;
@@ -123,7 +128,14 @@ class PagePainter extends CustomPainter {
               _imageHeight * scale,
             )
           : Offset.zero & size;
-      if (hasWorkspace) {
+      if (seamlessBoard) {
+        canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
+        if (pageImageVisible) {
+          canvas.drawImageRect(renderedImage, src, destination,
+              Paint()..filterQuality = FilterQuality.medium);
+        }
+        _paintDotGrid(canvas, size, scale);
+      } else if (hasWorkspace) {
         final shadowPath = Path()
           ..addRRect(
               RRect.fromRectAndRadius(destination, const Radius.circular(2)));
@@ -134,7 +146,9 @@ class PagePainter extends CustomPainter {
           false,
         );
       }
-      if (pageImageVisible) {
+      if (seamlessBoard) {
+        // 上で描いた。
+      } else if (pageImageVisible) {
         canvas.drawImageRect(
           renderedImage,
           src,
@@ -424,9 +438,35 @@ class PagePainter extends CustomPainter {
     }
   }
 
+  /// ボード全体にドット方眼を敷く。ページの左上(画像座標の0,0)に揃えるので、
+  /// ボードが広がってもドットの位置は変わらない。
+  void _paintDotGrid(Canvas canvas, Size size, double scale) {
+    final spacing = _imageWidth / 36 * scale;
+    if (spacing < 4) return;
+    final originX = workspaceInsets.left * scale;
+    final originY = workspaceInsets.top * scale;
+    final startX = originX - (originX / spacing).floor() * spacing;
+    final startY = originY - (originY / spacing).floor() * spacing;
+    final points = <Offset>[];
+    for (var y = startY; y <= size.height; y += spacing) {
+      for (var x = startX; x <= size.width; x += spacing) {
+        points.add(Offset(x, y));
+      }
+    }
+    canvas.drawPoints(
+      ui.PointMode.points,
+      points,
+      Paint()
+        ..color = const Color(0x33000000)
+        ..strokeWidth = (spacing * 0.08).clamp(1.2, 3.0)
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
   @override
   bool shouldRepaint(PagePainter oldDelegate) {
     if (drawImage != oldDelegate.drawImage ||
+        seamlessBoard != oldDelegate.seamlessBoard ||
         image != oldDelegate.image ||
         imageSize != oldDelegate.imageSize ||
         workspaceInsets != oldDelegate.workspaceInsets ||

@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../data/study_log.dart';
 import '../data/recording_insights.dart';
 import '../data/assignment_service.dart';
 import '../data/export_service.dart';
@@ -339,6 +340,8 @@ class _DocumentScreenState extends State<DocumentScreen>
       if (mounted) unawaited(_backfillVocabularyLocations());
     });
     NoteTabs.open(widget.doc.id);
+    // 勉強時間の記録(学習マネージャー・Study Record)。
+    StudyLog.instance.open(widget.doc);
     _podcastSub = PodcastService.instance.completed.listen((job) {
       if (!mounted || job.docId != widget.doc.id) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -356,6 +359,7 @@ class _DocumentScreenState extends State<DocumentScreen>
 
   @override
   void dispose() {
+    StudyLog.instance.close(widget.doc);
     _podcastSub?.cancel();
     _unlockInput.dispose();
     WidgetsBinding.instance.removeObserver(this);
@@ -610,7 +614,8 @@ class _DocumentScreenState extends State<DocumentScreen>
     final page = _ctrl.currentPage;
     var enabled = page.freeboardExpansion > 0;
     var expansion = enabled ? page.freeboardExpansion : 0.18;
-    final selected = await showModalBottomSheet<double>(
+    var infinite = page.infiniteBoard;
+    final selected = await showModalBottomSheet<(double, bool)>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -630,6 +635,13 @@ class _DocumentScreenState extends State<DocumentScreen>
                 const SizedBox(height: 4),
                 const Text('このページだけに適用されます。'),
                 const SizedBox(height: 10),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('無限に広げる(フリーボード)'),
+                  subtitle: const Text('書いたところが端に近づくと、その向きへ自動で広がります'),
+                  value: infinite,
+                  onChanged: (value) => setSheetState(() => infinite = value),
+                ),
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('フリーボード領域を追加'),
@@ -698,7 +710,7 @@ class _DocumentScreenState extends State<DocumentScreen>
                     FilledButton(
                       onPressed: () => Navigator.pop(
                         sheetContext,
-                        enabled ? expansion : 0.0,
+                        (enabled ? expansion : 0.0, infinite),
                       ),
                       child: const Text('適用'),
                     ),
@@ -711,7 +723,8 @@ class _DocumentScreenState extends State<DocumentScreen>
       ),
     );
     if (selected != null && mounted) {
-      _ctrl.setFreeboardExpansion(page, selected);
+      _ctrl.setFreeboardExpansion(page, selected.$1);
+      _ctrl.setInfiniteBoard(page, selected.$2);
     }
   }
 
@@ -2063,9 +2076,11 @@ class _DocumentScreenState extends State<DocumentScreen>
               leading: const Icon(Icons.open_in_full),
               title: const Text('ページ周囲の拡張'),
               subtitle: Text(
-                ctrl.currentPage.freeboardExpansion > 0
-                    ? '${(ctrl.currentPage.freeboardExpansion * 100).round()}% 拡張中'
-                    : '拡張なし',
+                ctrl.currentPage.infiniteBoard
+                    ? '無限フリーボード'
+                    : ctrl.currentPage.freeboardExpansion > 0
+                        ? '${(ctrl.currentPage.freeboardExpansion * 100).round()}% 拡張中'
+                        : '拡張なし',
               ),
               trailing: const Icon(CupertinoIcons.chevron_forward, size: 18),
               onTap: () => Navigator.pop(sheetContext, 'freeboard'),
@@ -2697,6 +2712,8 @@ class _DocumentScreenState extends State<DocumentScreen>
             '${insights.auto ? '。文字起こしと要約を始めます' : ''}'),
       ));
       unawaited(insights.onRecordingSaved(saved, noteTitle: _ctrl.doc.title));
+      StudyLog.instance.recording(
+          '「${_ctrl.doc.title}」の録音(${NoteRecorder.format(saved.duration)})');
       return;
     }
     try {
@@ -3310,478 +3327,502 @@ class _DocumentScreenState extends State<DocumentScreen>
           final screenWidth = MediaQuery.sizeOf(context).width;
           final phoneLayout = screenWidth < 600;
           final compactTopBar = screenWidth < 760;
-          return Scaffold(
-            resizeToAvoidBottomInset: !phoneLayout,
-            // iPadなどの広い画面では、上部バーの代わりにページの上へ浮かぶ
-            // ツールバーを出す(自由ノートと同じ配置)。
-            appBar: !phoneLayout
-                ? null
-                : AppBar(
-                    toolbarHeight: phoneLayout ? 54 : null,
-                    title: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          doc.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: phoneLayout
-                              ? Theme.of(context).textTheme.titleSmall
-                              : Theme.of(context).textTheme.titleMedium,
-                        ),
-                        Text(
-                          [
-                            if (doc.subject.isNotEmpty) doc.subject,
-                            '${ctrl.pageIndex + 1} / ${doc.pages.length}ページ',
-                          ].join('  ·  '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style:
-                              Theme.of(context).textTheme.labelSmall?.copyWith(
+          return Listener(
+              // 書く・めくるなどの操作があれば、勉強している時間として数える。
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: (_) => StudyLog.instance.activity(),
+              child: Scaffold(
+                resizeToAvoidBottomInset: !phoneLayout,
+                // iPadなどの広い画面では、上部バーの代わりにページの上へ浮かぶ
+                // ツールバーを出す(自由ノートと同じ配置)。
+                appBar: !phoneLayout
+                    ? null
+                    : AppBar(
+                        toolbarHeight: phoneLayout ? 54 : null,
+                        title: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              doc.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: phoneLayout
+                                  ? Theme.of(context).textTheme.titleSmall
+                                  : Theme.of(context).textTheme.titleMedium,
+                            ),
+                            Text(
+                              [
+                                if (doc.subject.isNotEmpty) doc.subject,
+                                '${ctrl.pageIndex + 1} / ${doc.pages.length}ページ',
+                              ].join('  ·  '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .labelSmall
+                                  ?.copyWith(
                                     color: Theme.of(context)
                                         .colorScheme
                                         .onSurfaceVariant,
                                     fontWeight: FontWeight.w400,
                                   ),
-                        ),
-                      ],
-                    ),
-                    actions: [
-                      // 自由ノート方式: ページの付箋をまとめて隠す/表示する。
-                      // 隠している間は、指でタップした付箋だけめくれる。
-                      if (ctrl.currentPage.stickers.isNotEmpty)
-                        IconButton(
-                          tooltip: ctrl.stickersHidden(ctrl.currentPage)
-                              ? '付箋をすべて表示'
-                              : '付箋をすべて隠す',
-                          isSelected: ctrl.stickersHidden(ctrl.currentPage),
-                          icon: const Icon(Icons.visibility_off_outlined),
-                          selectedIcon: const Icon(Icons.visibility_off),
-                          onPressed: () => ctrl.setStickersHidden(
-                            ctrl.currentPage,
-                            !ctrl.stickersHidden(ctrl.currentPage),
-                          ),
-                        ),
-                      if (!compactTopBar)
-                        IconButton(
-                          tooltip: '暗記モード',
-                          icon: const Icon(Icons.style_outlined),
-                          onPressed: doc.stickerCount > 0 ? _startQuiz : null,
-                        ),
-                      if (!phoneLayout)
-                        Builder(
-                          builder: (buttonContext) => IconButton(
-                            tooltip: 'ページめくりの方法: ${ctrl.pageTurnMode.label}',
-                            icon: Icon(switch (ctrl.pageTurnMode) {
-                              PageTurnMode.horizontal =>
-                                LucideIcons.galleryHorizontal300,
-                              PageTurnMode.vertical =>
-                                LucideIcons.galleryVertical300,
-                              PageTurnMode.twoPage => LucideIcons.bookOpen300,
-                            }),
-                            onPressed: () async {
-                              await PageTurnSettings.show(
-                                buttonContext,
-                                ctrl: ctrl,
-                                anchor: globalRectOf(buttonContext),
-                              );
-                              // めくり方が変わったら、今のページへ表示を合わせる。
-                              WidgetsBinding.instance.addPostFrameCallback((_) {
-                                if (_pageController.hasClients) {
-                                  _pageController.jumpToPage(ctrl.pageIndex);
-                                }
-                              });
-                            },
-                          ),
-                        ),
-                      if (!compactTopBar)
-                        IconButton(
-                          tooltip: 'ページ一覧',
-                          icon: const Icon(CupertinoIcons.square_grid_2x2),
-                          onPressed:
-                              doc.pages.length > 1 ? _openOverview : null,
-                        ),
-                      if (!phoneLayout)
-                        IconButton(
-                          tooltip: '学習アシスタント',
-                          isSelected: !compactTopBar && _sidebarVisible,
-                          selectedIcon: const Icon(CupertinoIcons.sparkles),
-                          icon: const Icon(CupertinoIcons.sparkles),
-                          onPressed: _toggleAiPanel,
-                        ),
-                      if (!phoneLayout)
-                        IconButton(
-                          tooltip: 'ページを追加',
-                          icon: const Icon(
-                              CupertinoIcons.rectangle_stack_badge_plus),
-                          onPressed: _addPages,
-                        ),
-                      PopupMenuButton<String>(
-                        onSelected: (v) {
-                          if (v == 'study') _startQuiz();
-                          if (v == 'overview') _openOverview();
-                          if (v == 'liveText') _openLiveText();
-                          if (v == 'vocabulary') _openVocabulary();
-                          if (v == 'aiStickers') _suggestStickerLocations();
-                          if (v == 'questions') _openQuestions();
-                          if (v == 'layers') _showLayers();
-                          if (v == 'addImage') _addImageToCurrentPage();
-                          if (v == 'displaySettings') _openDisplaySettings();
-                          if (v == 'export') _openExportOptions();
-                          if (v == 'deletePage') _deletePage();
-                        },
-                        itemBuilder: (context) => [
-                          if (compactTopBar)
-                            PopupMenuItem(
-                              value: 'study',
-                              enabled: doc.stickerCount > 0,
-                              child: const _MenuRow(
-                                icon: Icons.style_outlined,
-                                label: '暗記モード',
-                              ),
-                            ),
-                          if (compactTopBar)
-                            PopupMenuItem(
-                              value: 'overview',
-                              enabled: doc.pages.length > 1,
-                              child: const _MenuRow(
-                                icon: CupertinoIcons.square_grid_2x2,
-                                label: 'ページ一覧',
-                              ),
-                            ),
-                          if (LiveTextService.isAvailablePlatform)
-                            PopupMenuItem(
-                              value: 'liveText',
-                              enabled: !_liveTextOpening,
-                              child: const _MenuRow(
-                                icon: Icons.text_snippet_outlined,
-                                label: '文字を選択して調べる',
-                              ),
-                            ),
-                          PopupMenuItem(
-                            value: 'vocabulary',
-                            child: _MenuRow(
-                              icon: Icons.menu_book_outlined,
-                              label: '単語帳 (${doc.vocabulary.length})',
-                            ),
-                          ),
-                          PopupMenuItem(
-                            value: 'aiStickers',
-                            enabled: !_aiStickerSuggesting,
-                            child: _MenuRow(
-                              icon: Icons.auto_awesome,
-                              label: _aiStickerSuggesting
-                                  ? 'Claudeが暗記箇所を解析中…'
-                                  : 'AIで暗記マーカーを提案',
-                            ),
-                          ),
-                          PopupMenuItem(
-                            value: 'questions',
-                            child: _MenuRow(
-                              icon: Icons.help_outline,
-                              label: 'あとで質問 (${doc.unresolvedQuestionCount})',
-                            ),
-                          ),
-                          const PopupMenuItem(
-                            value: 'layers',
-                            child: _MenuRow(
-                              icon: Icons.layers_outlined,
-                              label: 'レイヤー',
-                            ),
-                          ),
-                          const PopupMenuItem(
-                            value: 'addImage',
-                            child: _MenuRow(
-                              icon: Icons.add_photo_alternate_outlined,
-                              label: '現在のページに画像を追加',
-                            ),
-                          ),
-                          const PopupMenuDivider(),
-                          const PopupMenuItem(
-                            value: 'displaySettings',
-                            child: _MenuRow(
-                              icon: Icons.tune,
-                              label: '表示と編集',
-                            ),
-                          ),
-                          const PopupMenuItem(
-                            value: 'export',
-                            child: _MenuRow(
-                              icon: CupertinoIcons.share,
-                              label: '書き出し・共有',
-                            ),
-                          ),
-                          const PopupMenuDivider(),
-                          PopupMenuItem(
-                            value: 'deletePage',
-                            enabled: doc.pages.length > 1,
-                            child: _MenuRow(
-                              icon: CupertinoIcons.trash,
-                              label: 'このページを削除',
-                              color: doc.pages.length > 1
-                                  ? Theme.of(context).colorScheme.error
-                                  : null,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-            body: _withTabs(ctrl, phoneLayout, LayoutBuilder(
-              builder: (context, constraints) {
-                final inlineAi =
-                    _sidebarVisible && constraints.maxWidth >= 1050;
-                return Focus(
-                  autofocus: true,
-                  onKeyEvent: _handleKeyEvent,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          children: [
-                            AnimatedSize(
-                              duration: const Duration(milliseconds: 200),
-                              child: !_aiGenerating
-                                  ? const SizedBox(width: double.infinity)
-                                  : Container(
-                                      width: double.infinity,
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .primaryContainer,
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 16, vertical: 8),
-                                      child: Row(
-                                        children: [
-                                          const SizedBox(
-                                            width: 16,
-                                            height: 16,
-                                            child: CircularProgressIndicator(
-                                                strokeWidth: 2),
-                                          ),
-                                          const SizedBox(width: 12),
-                                          Text(
-                                            'AIが問題を作成中(バックグラウンド実行中)...',
-                                            style: TextStyle(
-                                              color: Theme.of(context)
-                                                  .colorScheme
-                                                  .onPrimaryContainer,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                            ),
-                            if (ctrl.redoMode)
-                              MaterialBanner(
-                                content:
-                                    const Text('解き直しモード: 自分の書き込みとメモを隠しています'),
-                                leading:
-                                    const Icon(Icons.visibility_off_outlined),
-                                actions: [
-                                  TextButton(
-                                    onPressed: ctrl.toggleRedoMode,
-                                    child: const Text('終了'),
-                                  ),
-                                ],
-                              ),
-                            Expanded(
-                              child: Builder(
-                                builder: (context) {
-                                  final vertical = ctrl.pageTurnMode ==
-                                      PageTurnMode.vertical;
-                                  final pageView = PageView.builder(
-                                    key: ValueKey(vertical),
-                                    controller: _pageController,
-                                    scrollDirection: vertical
-                                        ? Axis.vertical
-                                        : Axis.horizontal,
-                                    physics:
-                                        const NeverScrollableScrollPhysics(),
-                                    itemCount: doc.pages.length,
-                                    onPageChanged: ctrl.setPageIndex,
-                                    itemBuilder: (context, i) => _canvasFor(
-                                      ctrl,
-                                      doc.pages[i],
-                                      swipeAxis: vertical
-                                          ? Axis.vertical
-                                          : Axis.horizontal,
-                                      onPageSwipe: (direction) {
-                                        final target =
-                                            (ctrl.pageIndex + direction)
-                                                .clamp(0, doc.pages.length - 1)
-                                                .toInt();
-                                        if (target != ctrl.pageIndex) {
-                                          _pageController.animateToPage(
-                                            target,
-                                            duration: const Duration(
-                                                milliseconds: 260),
-                                            curve: Curves.easeOutCubic,
-                                          );
-                                        }
-                                      },
-                                    ),
-                                  );
-                                  final suggestionBar = _suggestionBar(ctrl);
-                                  if (phoneLayout) {
-                                    return Column(
-                                      children: [
-                                        Expanded(
-                                          child: Stack(
-                                            children: [
-                                              Positioned.fill(child: pageView),
-                                              if (suggestionBar != null)
-                                                Positioned(
-                                                  top: 8,
-                                                  left: 8,
-                                                  right: 8,
-                                                  child: Center(
-                                                    child: FittedBox(
-                                                      fit: BoxFit.scaleDown,
-                                                      child: suggestionBar,
-                                                    ),
-                                                  ),
-                                                ),
-                                            ],
-                                          ),
-                                        ),
-                                        _toolbar(ctrl),
-                                      ],
-                                    );
-                                  }
-                                  final mainView = ctrl.spreadView
-                                      ? _spreadView(ctrl)
-                                      : pageView;
-                                  if (_presenting) {
-                                    return Stack(
-                                      children: [
-                                        Positioned.fill(child: mainView),
-                                        Positioned(
-                                          bottom: 16,
-                                          left: 0,
-                                          right: 0,
-                                          child: Center(
-                                            child: _presentationControls(ctrl),
-                                          ),
-                                        ),
-                                      ],
-                                    );
-                                  }
-                                  return Stack(
-                                    children: [
-                                      Positioned.fill(
-                                        child: _duplicateIndex == null
-                                            ? mainView
-                                            : Row(
-                                                children: [
-                                                  Expanded(child: mainView),
-                                                  VerticalDivider(
-                                                    width: 1,
-                                                    color: AppleDesign.hairline(
-                                                        context),
-                                                  ),
-                                                  Expanded(
-                                                    child: _duplicatePane(ctrl),
-                                                  ),
-                                                ],
-                                              ),
-                                      ),
-                                      if (suggestionBar != null)
-                                        Positioned(
-                                          top: MediaQuery.paddingOf(context)
-                                                  .top +
-                                              70,
-                                          left: 12,
-                                          right: PenCaseRail.width + 24,
-                                          child: Center(child: suggestionBar),
-                                        ),
-                                      Positioned(
-                                        left: ctrl.railOnLeft
-                                            ? PenCaseRail.width + 20
-                                            : 0,
-                                        right: ctrl.railOnLeft
-                                            ? 0
-                                            : PenCaseRail.width + 20,
-                                        bottom: 4,
-                                        child:
-                                            _toolbar(ctrl, penCaseRail: true),
-                                      ),
-                                      // 自由ノートと同じく、ペンケースは端の縦レール
-                                      // (設定の「サイドバーの位置」で左右を選べる)。
-                                      Positioned(
-                                        right: ctrl.railOnLeft ? null : 12,
-                                        left: ctrl.railOnLeft ? 12 : null,
-                                        top: MediaQuery.paddingOf(context).top +
-                                            72,
-                                        bottom: 12,
-                                        child: Center(
-                                          child: PenCaseRail(
-                                            ctrl: ctrl,
-                                            onOpenVocabulary: _openVocabulary,
-                                          ),
-                                        ),
-                                      ),
-                                      if (ctrl.writingFlag('pomoflight',
-                                          fallback: true))
-                                        Positioned(
-                                          bottom: 20,
-                                          right: ctrl.railOnLeft
-                                              ? 16
-                                              : PenCaseRail.width + 28,
-                                          child: const PomoflightButton(),
-                                        ),
-                                      Positioned(
-                                        top: MediaQuery.paddingOf(context).top +
-                                            10,
-                                        left: ctrl.railOnLeft
-                                            ? PenCaseRail.width + 24
-                                            : 12,
-                                        right: ctrl.railOnLeft
-                                            ? 12
-                                            : PenCaseRail.width + 24,
-                                        child: Align(
-                                          alignment: Alignment.topLeft,
-                                          child: _topToolbar(ctrl),
-                                        ),
-                                      ),
-                                    ],
-                                  );
-                                },
-                              ),
                             ),
                           ],
                         ),
+                        actions: [
+                          // 自由ノート方式: ページの付箋をまとめて隠す/表示する。
+                          // 隠している間は、指でタップした付箋だけめくれる。
+                          if (ctrl.currentPage.stickers.isNotEmpty)
+                            IconButton(
+                              tooltip: ctrl.stickersHidden(ctrl.currentPage)
+                                  ? '付箋をすべて表示'
+                                  : '付箋をすべて隠す',
+                              isSelected: ctrl.stickersHidden(ctrl.currentPage),
+                              icon: const Icon(Icons.visibility_off_outlined),
+                              selectedIcon: const Icon(Icons.visibility_off),
+                              onPressed: () => ctrl.setStickersHidden(
+                                ctrl.currentPage,
+                                !ctrl.stickersHidden(ctrl.currentPage),
+                              ),
+                            ),
+                          if (!compactTopBar)
+                            IconButton(
+                              tooltip: '暗記モード',
+                              icon: const Icon(Icons.style_outlined),
+                              onPressed:
+                                  doc.stickerCount > 0 ? _startQuiz : null,
+                            ),
+                          if (!phoneLayout)
+                            Builder(
+                              builder: (buttonContext) => IconButton(
+                                tooltip:
+                                    'ページめくりの方法: ${ctrl.pageTurnMode.label}',
+                                icon: Icon(switch (ctrl.pageTurnMode) {
+                                  PageTurnMode.horizontal =>
+                                    LucideIcons.galleryHorizontal300,
+                                  PageTurnMode.vertical =>
+                                    LucideIcons.galleryVertical300,
+                                  PageTurnMode.twoPage =>
+                                    LucideIcons.bookOpen300,
+                                }),
+                                onPressed: () async {
+                                  await PageTurnSettings.show(
+                                    buttonContext,
+                                    ctrl: ctrl,
+                                    anchor: globalRectOf(buttonContext),
+                                  );
+                                  // めくり方が変わったら、今のページへ表示を合わせる。
+                                  WidgetsBinding.instance
+                                      .addPostFrameCallback((_) {
+                                    if (_pageController.hasClients) {
+                                      _pageController
+                                          .jumpToPage(ctrl.pageIndex);
+                                    }
+                                  });
+                                },
+                              ),
+                            ),
+                          if (!compactTopBar)
+                            IconButton(
+                              tooltip: 'ページ一覧',
+                              icon: const Icon(CupertinoIcons.square_grid_2x2),
+                              onPressed:
+                                  doc.pages.length > 1 ? _openOverview : null,
+                            ),
+                          if (!phoneLayout)
+                            IconButton(
+                              tooltip: '学習アシスタント',
+                              isSelected: !compactTopBar && _sidebarVisible,
+                              selectedIcon: const Icon(CupertinoIcons.sparkles),
+                              icon: const Icon(CupertinoIcons.sparkles),
+                              onPressed: _toggleAiPanel,
+                            ),
+                          if (!phoneLayout)
+                            IconButton(
+                              tooltip: 'ページを追加',
+                              icon: const Icon(
+                                  CupertinoIcons.rectangle_stack_badge_plus),
+                              onPressed: _addPages,
+                            ),
+                          PopupMenuButton<String>(
+                            onSelected: (v) {
+                              if (v == 'study') _startQuiz();
+                              if (v == 'overview') _openOverview();
+                              if (v == 'liveText') _openLiveText();
+                              if (v == 'vocabulary') _openVocabulary();
+                              if (v == 'aiStickers') _suggestStickerLocations();
+                              if (v == 'questions') _openQuestions();
+                              if (v == 'layers') _showLayers();
+                              if (v == 'addImage') _addImageToCurrentPage();
+                              if (v == 'displaySettings') {
+                                _openDisplaySettings();
+                              }
+                              if (v == 'export') _openExportOptions();
+                              if (v == 'deletePage') _deletePage();
+                            },
+                            itemBuilder: (context) => [
+                              if (compactTopBar)
+                                PopupMenuItem(
+                                  value: 'study',
+                                  enabled: doc.stickerCount > 0,
+                                  child: const _MenuRow(
+                                    icon: Icons.style_outlined,
+                                    label: '暗記モード',
+                                  ),
+                                ),
+                              if (compactTopBar)
+                                PopupMenuItem(
+                                  value: 'overview',
+                                  enabled: doc.pages.length > 1,
+                                  child: const _MenuRow(
+                                    icon: CupertinoIcons.square_grid_2x2,
+                                    label: 'ページ一覧',
+                                  ),
+                                ),
+                              if (LiveTextService.isAvailablePlatform)
+                                PopupMenuItem(
+                                  value: 'liveText',
+                                  enabled: !_liveTextOpening,
+                                  child: const _MenuRow(
+                                    icon: Icons.text_snippet_outlined,
+                                    label: '文字を選択して調べる',
+                                  ),
+                                ),
+                              PopupMenuItem(
+                                value: 'vocabulary',
+                                child: _MenuRow(
+                                  icon: Icons.menu_book_outlined,
+                                  label: '単語帳 (${doc.vocabulary.length})',
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: 'aiStickers',
+                                enabled: !_aiStickerSuggesting,
+                                child: _MenuRow(
+                                  icon: Icons.auto_awesome,
+                                  label: _aiStickerSuggesting
+                                      ? 'Claudeが暗記箇所を解析中…'
+                                      : 'AIで暗記マーカーを提案',
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: 'questions',
+                                child: _MenuRow(
+                                  icon: Icons.help_outline,
+                                  label:
+                                      'あとで質問 (${doc.unresolvedQuestionCount})',
+                                ),
+                              ),
+                              const PopupMenuItem(
+                                value: 'layers',
+                                child: _MenuRow(
+                                  icon: Icons.layers_outlined,
+                                  label: 'レイヤー',
+                                ),
+                              ),
+                              const PopupMenuItem(
+                                value: 'addImage',
+                                child: _MenuRow(
+                                  icon: Icons.add_photo_alternate_outlined,
+                                  label: '現在のページに画像を追加',
+                                ),
+                              ),
+                              const PopupMenuDivider(),
+                              const PopupMenuItem(
+                                value: 'displaySettings',
+                                child: _MenuRow(
+                                  icon: Icons.tune,
+                                  label: '表示と編集',
+                                ),
+                              ),
+                              const PopupMenuItem(
+                                value: 'export',
+                                child: _MenuRow(
+                                  icon: CupertinoIcons.share,
+                                  label: '書き出し・共有',
+                                ),
+                              ),
+                              const PopupMenuDivider(),
+                              PopupMenuItem(
+                                value: 'deletePage',
+                                enabled: doc.pages.length > 1,
+                                child: _MenuRow(
+                                  icon: CupertinoIcons.trash,
+                                  label: 'このページを削除',
+                                  color: doc.pages.length > 1
+                                      ? Theme.of(context).colorScheme.error
+                                      : null,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
-                      if (_searchVisible && constraints.maxWidth >= 900) ...[
-                        VerticalDivider(
-                            width: 1, color: AppleDesign.hairline(context)),
-                        SizedBox(
-                          width: 330,
-                          child: NoteSearchPanel(
-                            ctrl: ctrl,
-                            onClose: () =>
-                                setState(() => _searchVisible = false),
-                            onOpenPage: _goToPage,
+                body: _withTabs(ctrl, phoneLayout, LayoutBuilder(
+                  builder: (context, constraints) {
+                    final inlineAi =
+                        _sidebarVisible && constraints.maxWidth >= 1050;
+                    return Focus(
+                      autofocus: true,
+                      onKeyEvent: _handleKeyEvent,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              children: [
+                                AnimatedSize(
+                                  duration: const Duration(milliseconds: 200),
+                                  child: !_aiGenerating
+                                      ? const SizedBox(width: double.infinity)
+                                      : Container(
+                                          width: double.infinity,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .primaryContainer,
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 16, vertical: 8),
+                                          child: Row(
+                                            children: [
+                                              const SizedBox(
+                                                width: 16,
+                                                height: 16,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                        strokeWidth: 2),
+                                              ),
+                                              const SizedBox(width: 12),
+                                              Text(
+                                                'AIが問題を作成中(バックグラウンド実行中)...',
+                                                style: TextStyle(
+                                                  color: Theme.of(context)
+                                                      .colorScheme
+                                                      .onPrimaryContainer,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                ),
+                                if (ctrl.redoMode)
+                                  MaterialBanner(
+                                    content: const Text(
+                                        '解き直しモード: 自分の書き込みとメモを隠しています'),
+                                    leading: const Icon(
+                                        Icons.visibility_off_outlined),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: ctrl.toggleRedoMode,
+                                        child: const Text('終了'),
+                                      ),
+                                    ],
+                                  ),
+                                Expanded(
+                                  child: Builder(
+                                    builder: (context) {
+                                      final vertical = ctrl.pageTurnMode ==
+                                          PageTurnMode.vertical;
+                                      final pageView = PageView.builder(
+                                        key: ValueKey(vertical),
+                                        controller: _pageController,
+                                        scrollDirection: vertical
+                                            ? Axis.vertical
+                                            : Axis.horizontal,
+                                        physics:
+                                            const NeverScrollableScrollPhysics(),
+                                        itemCount: doc.pages.length,
+                                        onPageChanged: ctrl.setPageIndex,
+                                        itemBuilder: (context, i) => _canvasFor(
+                                          ctrl,
+                                          doc.pages[i],
+                                          swipeAxis: vertical
+                                              ? Axis.vertical
+                                              : Axis.horizontal,
+                                          onPageSwipe: (direction) {
+                                            final target = (ctrl.pageIndex +
+                                                    direction)
+                                                .clamp(0, doc.pages.length - 1)
+                                                .toInt();
+                                            if (target != ctrl.pageIndex) {
+                                              _pageController.animateToPage(
+                                                target,
+                                                duration: const Duration(
+                                                    milliseconds: 260),
+                                                curve: Curves.easeOutCubic,
+                                              );
+                                            }
+                                          },
+                                        ),
+                                      );
+                                      final suggestionBar =
+                                          _suggestionBar(ctrl);
+                                      if (phoneLayout) {
+                                        return Column(
+                                          children: [
+                                            Expanded(
+                                              child: Stack(
+                                                children: [
+                                                  Positioned.fill(
+                                                      child: pageView),
+                                                  if (suggestionBar != null)
+                                                    Positioned(
+                                                      top: 8,
+                                                      left: 8,
+                                                      right: 8,
+                                                      child: Center(
+                                                        child: FittedBox(
+                                                          fit: BoxFit.scaleDown,
+                                                          child: suggestionBar,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                ],
+                                              ),
+                                            ),
+                                            _toolbar(ctrl),
+                                          ],
+                                        );
+                                      }
+                                      final mainView = ctrl.spreadView
+                                          ? _spreadView(ctrl)
+                                          : pageView;
+                                      if (_presenting) {
+                                        return Stack(
+                                          children: [
+                                            Positioned.fill(child: mainView),
+                                            Positioned(
+                                              bottom: 16,
+                                              left: 0,
+                                              right: 0,
+                                              child: Center(
+                                                child:
+                                                    _presentationControls(ctrl),
+                                              ),
+                                            ),
+                                          ],
+                                        );
+                                      }
+                                      return Stack(
+                                        children: [
+                                          Positioned.fill(
+                                            child: _duplicateIndex == null
+                                                ? mainView
+                                                : Row(
+                                                    children: [
+                                                      Expanded(child: mainView),
+                                                      VerticalDivider(
+                                                        width: 1,
+                                                        color: AppleDesign
+                                                            .hairline(context),
+                                                      ),
+                                                      Expanded(
+                                                        child: _duplicatePane(
+                                                            ctrl),
+                                                      ),
+                                                    ],
+                                                  ),
+                                          ),
+                                          if (suggestionBar != null)
+                                            Positioned(
+                                              top: MediaQuery.paddingOf(context)
+                                                      .top +
+                                                  70,
+                                              left: 12,
+                                              right: PenCaseRail.width + 24,
+                                              child:
+                                                  Center(child: suggestionBar),
+                                            ),
+                                          Positioned(
+                                            left: ctrl.railOnLeft
+                                                ? PenCaseRail.width + 20
+                                                : 0,
+                                            right: ctrl.railOnLeft
+                                                ? 0
+                                                : PenCaseRail.width + 20,
+                                            bottom: 4,
+                                            child: _toolbar(ctrl,
+                                                penCaseRail: true),
+                                          ),
+                                          // 自由ノートと同じく、ペンケースは端の縦レール
+                                          // (設定の「サイドバーの位置」で左右を選べる)。
+                                          Positioned(
+                                            right: ctrl.railOnLeft ? null : 12,
+                                            left: ctrl.railOnLeft ? 12 : null,
+                                            top: MediaQuery.paddingOf(context)
+                                                    .top +
+                                                72,
+                                            bottom: 12,
+                                            child: Center(
+                                              child: PenCaseRail(
+                                                ctrl: ctrl,
+                                                onOpenVocabulary:
+                                                    _openVocabulary,
+                                              ),
+                                            ),
+                                          ),
+                                          if (ctrl.writingFlag('pomoflight',
+                                              fallback: true))
+                                            Positioned(
+                                              bottom: 20,
+                                              right: ctrl.railOnLeft
+                                                  ? 16
+                                                  : PenCaseRail.width + 28,
+                                              child: const PomoflightButton(),
+                                            ),
+                                          Positioned(
+                                            top: MediaQuery.paddingOf(context)
+                                                    .top +
+                                                10,
+                                            left: ctrl.railOnLeft
+                                                ? PenCaseRail.width + 24
+                                                : 12,
+                                            right: ctrl.railOnLeft
+                                                ? 12
+                                                : PenCaseRail.width + 24,
+                                            child: Align(
+                                              alignment: Alignment.topLeft,
+                                              child: _topToolbar(ctrl),
+                                            ),
+                                          ),
+                                        ],
+                                      );
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
-                      if (inlineAi && !_searchVisible) ...[
-                        const VerticalDivider(width: 1),
-                        SizedBox(
-                          width:
-                              (constraints.maxWidth * 0.29).clamp(330.0, 390.0),
-                          child: _aiSidebar(
-                            onClose: () =>
-                                setState(() => _sidebarVisible = false),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                );
-              },
-            )),
-          );
+                          if (_searchVisible &&
+                              constraints.maxWidth >= 900) ...[
+                            VerticalDivider(
+                                width: 1, color: AppleDesign.hairline(context)),
+                            SizedBox(
+                              width: 330,
+                              child: NoteSearchPanel(
+                                ctrl: ctrl,
+                                onClose: () =>
+                                    setState(() => _searchVisible = false),
+                                onOpenPage: _goToPage,
+                              ),
+                            ),
+                          ],
+                          if (inlineAi && !_searchVisible) ...[
+                            const VerticalDivider(width: 1),
+                            SizedBox(
+                              width: (constraints.maxWidth * 0.29)
+                                  .clamp(330.0, 390.0),
+                              child: _aiSidebar(
+                                onClose: () =>
+                                    setState(() => _sidebarVisible = false),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    );
+                  },
+                )),
+              ));
         },
       ),
     );

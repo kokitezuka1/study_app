@@ -8,8 +8,10 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import '../models/models.dart';
 import 'fsrs.dart';
+import 'agenda_service.dart';
 import 'folder_store.dart';
 import 'recording_sync.dart';
+import 'study_log.dart';
 import 'home_sync_engine.dart';
 import 'image_sync.dart';
 import 'srs.dart';
@@ -84,6 +86,9 @@ class StudyRepository implements HomeSyncLocal {
     await RecordingSync.instance.attach(homeSync);
     // 空のフォルダやフォルダの色も同期する。
     FolderStore.instance.attach(homeSync);
+    // 学習マネージャーの予定と、勉強の記録。
+    AgendaService.instance.attach(homeSync);
+    StudyLog.instance.attach(homeSync);
     await _importLegacyGroupQuizzes();
   }
 
@@ -269,6 +274,7 @@ class StudyRepository implements HomeSyncLocal {
       correct: grade.recalled,
       grade: grade,
     ));
+    StudyLog.instance.review(doc, correct: grade.recalled);
     await save(doc);
   }
 

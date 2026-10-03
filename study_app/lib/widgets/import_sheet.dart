@@ -24,7 +24,9 @@ Future<NotebookPageTemplate?> showNotebookTemplateSheet(
 /// [onZipImport]を渡すと「共有されたプリント(zip)を読み込む」を表示し、
 /// 選択時はシートを閉じてコールバックを呼ぶ(戻り値は空リスト)。
 Future<List<Uint8List>> pickImages(BuildContext context, ImportService service,
-    {VoidCallback? onZipImport, String sheetTitle = 'ページを追加'}) async {
+    {VoidCallback? onZipImport,
+    VoidCallback? onFreeboard,
+    String sheetTitle = 'ページを追加'}) async {
   final choice = await showModalBottomSheet<int>(
     context: context,
     isScrollControlled: true,
@@ -51,6 +53,13 @@ Future<List<Uint8List>> pickImages(BuildContext context, ImportService service,
                 ),
               ),
             ),
+            if (onFreeboard != null)
+              ListTile(
+                leading: const Icon(Icons.all_out),
+                title: const Text('フリーボード'),
+                subtitle: const Text('書くほど上下左右に広がる、無限のボード'),
+                onTap: () => Navigator.pop(sheetContext, 8),
+              ),
             ListTile(
               leading: const Icon(Icons.note_add_outlined),
               title: const Text('白紙・罫線入りページを作成'),
@@ -128,6 +137,9 @@ Future<List<Uint8List>> pickImages(BuildContext context, ImportService service,
         return await service.fromScanner();
       case 6:
         onZipImport?.call();
+        return [];
+      case 8:
+        onFreeboard?.call();
         return [];
       case 7:
         final images = await service.fromGallery();

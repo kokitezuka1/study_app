@@ -9,6 +9,11 @@ final math.Random _rand = math.Random();
 String newId() => '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}'
     '${_rand.nextInt(0x7FFFF).toRadixString(36)}';
 
+double _boardSide(Object? board, int i) =>
+    board is List && board.length > i && board[i] is num
+        ? (board[i] as num).toDouble()
+        : 0;
+
 double _r2(num v) => (v * 100).round() / 100;
 
 /// 記述問題の採点で、この点数(0-100)以上を正解扱いにする。
@@ -445,6 +450,11 @@ class StudyPage {
     this.extractedText,
     this.handwrittenText,
     this.freeboardExpansion = 0,
+    this.infiniteBoard = false,
+    this.boardLeft = 0,
+    this.boardTop = 0,
+    this.boardRight = 0,
+    this.boardBottom = 0,
     PageLayerSettings? layerSettings,
     this.originalImageKey,
     this.backgroundTemplateStyle,
@@ -471,6 +481,15 @@ class StudyPage {
   /// 0=拡張なし、0.2=各辺へページ幅の20%を追加。
   double freeboardExpansion;
 
+  /// 無限フリーボード: 書いたところに合わせて、上下左右へいくらでも広がる。
+  bool infiniteBoard;
+
+  /// 無限フリーボードで、ページの外へ広がった分(画像座標、左・上・右・下)。
+  double boardLeft;
+  double boardTop;
+  double boardRight;
+  double boardBottom;
+
   /// AI(Claude)で抽出したページの全文テキスト。全文検索に使う。
   /// null=未取り込み。
   String? extractedText;
@@ -489,6 +508,14 @@ class StudyPage {
         'w': imageWidth,
         'h': imageHeight,
         'boardExpansion': _r2(freeboardExpansion),
+        if (infiniteBoard) 'inf': true,
+        if (boardLeft > 0 || boardTop > 0 || boardRight > 0 || boardBottom > 0)
+          'board': [
+            _r2(boardLeft),
+            _r2(boardTop),
+            _r2(boardRight),
+            _r2(boardBottom),
+          ],
         if (extractedText != null) 'txt': extractedText,
         if (handwrittenText != null) 'handwrittenText': handwrittenText,
         'layers': layerSettings.toJson(),
@@ -510,6 +537,11 @@ class StudyPage {
         imageHeight: (j['h'] as num).toDouble(),
         // 可変設定導入前は18%固定だったため、キーのない旧データは18%で復元する。
         freeboardExpansion: (j['boardExpansion'] as num?)?.toDouble() ?? 0.18,
+        infiniteBoard: j['inf'] == true,
+        boardLeft: _boardSide(j['board'], 0),
+        boardTop: _boardSide(j['board'], 1),
+        boardRight: _boardSide(j['board'], 2),
+        boardBottom: _boardSide(j['board'], 3),
         extractedText: j['txt'] as String?,
         handwrittenText: j['handwrittenText'] as String?,
         layerSettings: PageLayerSettings.fromJson(

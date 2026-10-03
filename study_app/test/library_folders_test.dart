@@ -188,4 +188,87 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     debugDefaultTargetPlatformOverride = null;
   });
+
+  testWidgets('並び替えと、複数選択でまとめてフォルダへ移す', (tester) async {
+    tester.view.physicalSize = const Size(1180, 820);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    StudyDocument dated(String id, String title, int day) => StudyDocument(
+          id: id,
+          title: title,
+          subject: '',
+          createdAt: DateTime.utc(2026, 9, day),
+          updatedAt: DateTime.utc(2026, 9, day),
+          pages: [
+            StudyPage(id: 'p$id', imageKey: 'k$id', imageWidth: 3, imageHeight: 4)
+          ],
+        );
+    final docs = [
+      dated('b', 'Bノート', 3),
+      dated('a', 'Aノート', 1),
+      dated('c', 'Cノート', 2),
+    ];
+    final repository = _Repository(docs);
+    final library = LibraryProvider(repository);
+    final streak = StreakService();
+    final integration = IosIntegrationService(channel: channel);
+    addTearDown(library.dispose);
+    addTearDown(streak.dispose);
+    addTearDown(integration.dispose);
+    FolderStore.instance.create('', '英語');
+
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        Provider<StudyRepository>.value(value: repository),
+        ChangeNotifierProvider<LibraryProvider>.value(value: library),
+        ChangeNotifierProvider<StreakService>.value(value: streak),
+        Provider<IosIntegrationService>.value(value: integration),
+        Provider<SharedContentImportService>.value(
+            value: SharedContentImportService(repository: repository)),
+      ],
+      child: const MaterialApp(home: LibraryScreen()),
+    ));
+    await tester.pump();
+    await tester.pump();
+
+    List<String> order() {
+      final cards = ['a', 'b', 'c']
+          .map((id) => (id, tester.getTopLeft(find.byKey(ValueKey('document-card-$id')))))
+          .toList()
+        ..sort((x, y) => x.$2.dx.compareTo(y.$2.dx));
+      return [for (final c in cards) c.$1];
+    }
+
+    expect(order(), ['b', 'c', 'a'], reason: '最初は更新日の新しい順');
+    await tester.tap(find.byTooltip('並び替え'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('名前順'));
+    await tester.pumpAndSettle();
+    expect(order(), ['a', 'b', 'c']);
+
+    // 選択して、まとめて「英語」へ移す。
+    await tester.tap(find.byTooltip('選択'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('select-a')));
+    await tester.tap(find.byKey(const ValueKey('select-c')));
+    await tester.pump();
+    expect(find.text('2冊を選択中'), findsOneWidget);
+    await tester.tap(find.text('フォルダに移動'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, '英語'));
+    await tester.pumpAndSettle();
+    expect(docs.map((d) => '${d.id}:${d.group}'), ['b:', 'a:英語', 'c:英語']);
+    expect(find.text('2冊を選択中'), findsNothing, reason: '移したら選択を終える');
+
+    // 選択して、まとめてゴミ箱へ。
+    await tester.tap(find.byTooltip('選択'));
+    await tester.pump();
+    await tester.tap(find.text('すべて選択'));
+    await tester.pump();
+    await tester.tap(find.text('ゴミ箱に入れる'));
+    await tester.pumpAndSettle();
+    expect(docs.firstWhere((d) => d.id == 'b').trashed, isTrue);
+    FolderStore.instance.remove('英語');
+    debugDefaultTargetPlatformOverride = null;
+  });
 }

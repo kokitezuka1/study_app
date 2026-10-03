@@ -334,7 +334,7 @@ class _ResultSheet extends StatelessWidget {
                 icon: const Icon(LucideIcons.notebookPen300),
                 label: const Text('解いたノートを開く'),
               ),
-            if (hasNote && a.answerKey.isNotEmpty) ...[
+            if (hasNote && a.hasAnswers) ...[
               const SizedBox(height: 8),
               FilledButton.icon(
                 onPressed: () => Navigator.pop(context, 'answers'),
