@@ -1,0 +1,489 @@
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:cunning_document_scanner/cunning_document_scanner.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
+import 'package:image/image.dart' as img;
+import 'package:image_picker/image_picker.dart';
+import 'package:printing/printing.dart';
+
+import 'notebook_template.dart';
+import 'scan_correction_service.dart';
+
+enum PdfImportPhase { reading, rendering }
+
+@immutable
+class PdfImportProgress {
+  const PdfImportProgress({required this.phase, this.completedPages = 0});
+
+  final PdfImportPhase phase;
+  final int completedPages;
+}
+
+/// プリント画像の取り込み。カメラ / 写真・ファイル選択 / PDFに対応。
+/// 保存サイズを抑えるため長辺2200pxに縮小して取り込む。
+class ImportService {
+  final ImagePicker _picker = ImagePicker();
+
+  static const double _maxSide = 2200;
+  static const int _quality = 88;
+
+  /// PDFページを画像にするときの長辺(px)。iPadの画面(約2700px)で拡大しても
+  /// 文字がにじまないよう、A4ならおよそ300dpiになる大きさにする。
+  static const double _pdfLongSide = 3600;
+  static const double _pdfMinDpi = 36;
+  static const double _pdfMaxDpi = 400;
+
+  /// これより大きいPNG(写真やスキャンのページ)は、高画質JPEGにして容量を抑える。
+  static const int _pdfPngLimit = 5 * 1024 * 1024;
+  final ScanCorrectionService _scanCorrection = const ScanCorrectionService();
+
+  bool get cameraAvailable =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.android);
+
+  /// 書類スキャナ(iOS=VisionKit / Android=ML Kit)が使えるか。
+  bool get scannerAvailable => cameraAvailable;
+
+  /// 書類スキャナで撮影する。輪郭の自動検出・台形補正・影除去は
+  /// OS側のスキャナUIが行い、複数ページ連続スキャンできる。
+  /// 圧縮は取り込み後のcompressForSyncに任せる。
+  Future<List<Uint8List>> fromScanner() async {
+    final paths = await CunningDocumentScanner.getPictures() ?? [];
+    return [for (final p in paths) await File(p).readAsBytes()];
+  }
+
+  Future<List<Uint8List>> fromCamera() async {
+    final x = await _picker.pickImage(
+      source: ImageSource.camera,
+      maxWidth: _maxSide,
+      maxHeight: _maxSide,
+      imageQuality: _quality,
+    );
+    if (x == null) return [];
+    return [await x.readAsBytes()];
+  }
+
+  /// ギャラリーから写真を1枚選ぶ(画像メモ挿入用)。
+  Future<List<Uint8List>> pickSingleImage() async {
+    final x = await _picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: _maxSide,
+      maxHeight: _maxSide,
+      imageQuality: _quality,
+    );
+    if (x == null) return [];
+    return [await x.readAsBytes()];
+  }
+
+  Future<List<Uint8List>> fromGallery() async {
+    final xs = await _picker.pickMultiImage(
+      maxWidth: _maxSide,
+      maxHeight: _maxSide,
+      imageQuality: _quality,
+    );
+    final result = <Uint8List>[];
+    for (final x in xs) {
+      result.add(await x.readAsBytes());
+    }
+    return result;
+  }
+
+  /// 選択した写真に対し、紙の外側トリミング・微小な傾き・
+  /// 明るさとコントラストを自動補正する。
+  Future<List<Uint8List>> correctScans(
+    List<Uint8List> images, {
+    ValueChanged<int>? onProgress,
+  }) =>
+      _scanCorrection.correctAll(images, onProgress: onProgress);
+
+  /// PDFファイルを選び、各ページを画像化してページ一覧として取り込む。
+  Future<List<Uint8List>> fromPdf({
+    ValueChanged<PdfImportProgress>? onProgress,
+  }) async {
+    final picked = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['pdf'],
+      // 実機では一度メモリへ複製せず、選択後にpathから非同期で読む。
+      // 大きいPDFほどファイルピッカーが閉じるまでの待ち時間を短縮できる。
+      withData: kIsWeb,
+    );
+    if (picked == null || picked.files.isEmpty) return [];
+
+    final file = picked.files.single;
+    onProgress?.call(
+      const PdfImportProgress(phase: PdfImportPhase.reading),
+    );
+    // iCloud等のクラウドプロバイダ経由だと withData:true でも bytes が
+    // null で返ることがあるため、その場合は path から読み直す。
+    var bytes = file.bytes;
+    if (bytes == null && !kIsWeb && file.path != null) {
+      bytes = await File(file.path!).readAsBytes();
+    }
+    if (bytes == null) {
+      throw Exception('選択したPDFを読み込めませんでした');
+    }
+
+    return fromPdfBytes(bytes, onProgress: onProgress);
+  }
+
+  /// ファイルピッカーを開かず、PDFのバイト列を各ページ画像へ変換する。
+  /// Share Extensionなど、OS側が既に取得したPDFの共通取り込み経路。
+  Future<List<Uint8List>> fromPdfBytes(
+    Uint8List bytes, {
+    ValueChanged<PdfImportProgress>? onProgress,
+  }) async {
+    if (bytes.isEmpty) throw const FormatException('PDFが空です');
+
+    onProgress?.call(
+      const PdfImportProgress(phase: PdfImportPhase.rendering),
+    );
+    // まず小さく画像化して各ページの大きさ(インチ)を調べ、ページごとに
+    // 長辺が約3600pxになる解像度を決める(ポスターのような大判でも重くしない)。
+    const probeDpi = 9.0;
+    final longInches = <double>[
+      await for (final probe in Printing.raster(bytes, dpi: probeDpi))
+        math.max(probe.width, probe.height) / probeDpi,
+    ];
+    if (longInches.isEmpty) throw const FormatException('PDFにページがありません');
+
+    // ページのデコード・PNG化を次ページのラスタライズと重ねて実行する
+    // (直列処理をやめてパイプライン化)。同時実行数は上限を設けて、
+    // ページ数の多いPDFでもメモリを使いすぎないようにする。
+    const maxInFlight = 2;
+    final tasks = <Future<Uint8List>>[];
+    var completed = 0;
+    for (var index = 0; index < longInches.length; index++) {
+      final dpi = pdfRasterDpi(longInches[index]);
+      final page = await Printing.raster(bytes, pages: [index], dpi: dpi).first;
+      tasks.add(_encodePdfPage(page).then((encoded) {
+        completed++;
+        onProgress?.call(
+          PdfImportProgress(
+            phase: PdfImportPhase.rendering,
+            completedPages: completed,
+          ),
+        );
+        return encoded;
+      }));
+      if (tasks.length >= maxInFlight) {
+        await tasks[tasks.length - maxInFlight];
+      }
+    }
+    return Future.wait(tasks);
+  }
+
+  /// 長辺がlongInchesインチのページを画像にするときの解像度。
+  @visibleForTesting
+  static double pdfRasterDpi(double longInches) {
+    if (longInches <= 0) return _pdfMinDpi;
+    return (_pdfLongSide / longInches).clamp(_pdfMinDpi, _pdfMaxDpi);
+  }
+
+  /// URLやテキスト共有を、画像ページとして保存できる白背景のページへ変換する。
+  /// 長文は約1000文字ごとに複数ページへ分割し、共有内容を切り捨てない。
+  Future<List<Uint8List>> textPages(
+    String text, {
+    String title = '共有されたテキスト',
+  }) async {
+    final normalized = text.replaceAll('\r\n', '\n').trim();
+    if (normalized.isEmpty) throw const FormatException('テキストが空です');
+    final chunks = _splitTextIntoPages(normalized);
+    final pageCount = chunks.length;
+    final pages = <Uint8List>[];
+    for (var pageIndex = 0; pageIndex < pageCount; pageIndex++) {
+      pages.add(await _textPageBytes(
+        chunks[pageIndex],
+        title: title,
+        pageNumber: pageIndex + 1,
+        pageCount: pageCount,
+      ));
+    }
+    return pages;
+  }
+
+  /// 改行が多いテキストでも末尾をellipsisで失わないよう、
+  /// 実際のTextPainterの行数を使って1ページずつ分割する。
+  List<String> _splitTextIntoPages(String text) {
+    final codePoints = text.runes.toList(growable: false);
+    final chunks = <String>[];
+    var start = 0;
+    while (start < codePoints.length) {
+      // 一度にレイアウトする文字数を抑え、極端に長い共有でも
+      // UI isolateを長時間塞がない。
+      final upper = (start + 1200).clamp(0, codePoints.length);
+      var low = start + 1;
+      var high = upper;
+      var best = low;
+      while (low <= high) {
+        final middle = (low + high) >> 1;
+        final candidate = String.fromCharCodes(
+          codePoints.sublist(start, middle),
+        );
+        if (_fitsSharedTextPage(candidate)) {
+          best = middle;
+          low = middle + 1;
+        } else {
+          high = middle - 1;
+        }
+      }
+      chunks.add(String.fromCharCodes(codePoints.sublist(start, best)));
+      start = best;
+    }
+    return chunks;
+  }
+
+  bool _fitsSharedTextPage(String text) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: _sharedTextStyle),
+      maxLines: 27,
+      ellipsis: '…',
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: 1360);
+    return !painter.didExceedMaxLines;
+  }
+
+  static const _sharedTextStyle = TextStyle(
+    color: ui.Color(0xFF2C2C2E),
+    fontSize: 42,
+    height: 1.48,
+  );
+
+  Future<Uint8List> _textPageBytes(
+    String text, {
+    required String title,
+    required int pageNumber,
+    required int pageCount,
+  }) async {
+    const width = 1600.0;
+    const height = 2100.0;
+    const horizontalPadding = 120.0;
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder)
+      ..drawRect(
+        const ui.Rect.fromLTWH(0, 0, width, height),
+        ui.Paint()..color = const ui.Color(0xFFFFFFFF),
+      );
+
+    final titlePainter = TextPainter(
+      text: TextSpan(
+        text: title,
+        style: const TextStyle(
+          color: ui.Color(0xFF1C1C1E),
+          fontSize: 66,
+          fontWeight: FontWeight.w700,
+          height: 1.15,
+        ),
+      ),
+      maxLines: 2,
+      ellipsis: '…',
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: width - horizontalPadding * 2);
+    titlePainter.paint(canvas, const ui.Offset(horizontalPadding, 110));
+
+    final bodyTop = 150 + titlePainter.height;
+    final bodyPainter = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: _sharedTextStyle,
+      ),
+      maxLines: 27,
+      ellipsis: '…',
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: width - horizontalPadding * 2);
+    bodyPainter.paint(canvas, ui.Offset(horizontalPadding, bodyTop));
+
+    if (pageCount > 1) {
+      final numberPainter = TextPainter(
+        text: TextSpan(
+          text: '$pageNumber / $pageCount',
+          style: const TextStyle(
+            color: ui.Color(0xFF8E8E93),
+            fontSize: 30,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      numberPainter.paint(
+        canvas,
+        ui.Offset(width - horizontalPadding - numberPainter.width, 2020),
+      );
+    }
+
+    final picture = recorder.endRecording();
+    final rendered = await picture.toImage(width.toInt(), height.toInt());
+    picture.dispose();
+    try {
+      final data = await rendered.toByteData(format: ui.ImageByteFormat.png);
+      if (data == null) throw StateError('テキストページを生成できませんでした');
+      return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    } finally {
+      rendered.dispose();
+    }
+  }
+
+  /// raster済みページを画像にする。文字がにじまないようPNGにするが、
+  /// 写真やスキャンで大きくなりすぎるページだけ高画質JPEGにする。
+  Future<Uint8List> _encodePdfPage(PdfRaster page) async {
+    final rendered = await page.toImage();
+    try {
+      final data = await rendered.toByteData(format: ui.ImageByteFormat.png);
+      if (data == null) throw StateError('PDFページを画像化できませんでした');
+      final png =
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      if (png.length <= _pdfPngLimit) return png;
+      return await compute(_pngToJpeg, png);
+    } finally {
+      rendered.dispose();
+    }
+  }
+
+  /// 白紙・罫線・方眼などのノートページを生成する。
+  Future<List<Uint8List>> notebookPage(NotebookPageTemplate template) async {
+    return [await notebookPageBytes(template)];
+  }
+
+  /// 既存ページの背景差し替えにも使えるよう、任意サイズで1枚生成する。
+  Future<Uint8List> notebookPageBytes(
+    NotebookPageTemplate template, {
+    double width = 1600,
+    double height = 2100,
+  }) async {
+    final w = width.round().clamp(320, 4096).toDouble();
+    final h = height.round().clamp(320, 4096).toDouble();
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+
+    canvas.drawRect(
+      ui.Rect.fromLTWH(0, 0, w, h),
+      ui.Paint()..color = const ui.Color(0xFFFFFFFF),
+    );
+
+    final spacing =
+        template.spacingMm.clamp(4.0, 20.0).toDouble() * (w / 210.0);
+    final linePaint = ui.Paint()
+      ..color = const ui.Color(0xFFD6DFEA)
+      ..strokeWidth = 1.5;
+    final dotPaint = ui.Paint()..color = const ui.Color(0xFFB8C5D5);
+
+    void drawHorizontalLines() {
+      for (var y = spacing; y < h; y += spacing) {
+        canvas.drawLine(
+            ui.Offset.zero.translate(0, y), ui.Offset(w, y), linePaint);
+      }
+    }
+
+    void drawVerticalLines() {
+      for (var x = spacing; x < w; x += spacing) {
+        canvas.drawLine(ui.Offset(x, 0), ui.Offset(x, h), linePaint);
+      }
+    }
+
+    switch (template.style) {
+      case NotebookPageStyle.blank:
+        break;
+      case NotebookPageStyle.horizontalLines:
+        drawHorizontalLines();
+      case NotebookPageStyle.verticalLines:
+        drawVerticalLines();
+      case NotebookPageStyle.grid:
+        drawHorizontalLines();
+        drawVerticalLines();
+      case NotebookPageStyle.dotGrid:
+        for (var y = spacing; y < h; y += spacing) {
+          for (var x = spacing; x < w; x += spacing) {
+            canvas.drawCircle(ui.Offset(x, y), 2.2, dotPaint);
+          }
+        }
+    }
+
+    final picture = recorder.endRecording();
+    final rendered = await picture.toImage(w.toInt(), h.toInt());
+    picture.dispose();
+    final data = await rendered.toByteData(format: ui.ImageByteFormat.png);
+    rendered.dispose();
+    if (data == null) throw StateError('ノートページを生成できませんでした');
+    return data.buffer.asUint8List();
+  }
+
+  Future<List<Uint8List>> blankPage() => notebookPage(
+        const NotebookPageTemplate(style: NotebookPageStyle.blank),
+      );
+
+  /// 動作確認用のサンプルプリントを生成する(デバッグビルドのみ表示)。
+  Future<List<Uint8List>> sampleImage() async {
+    const w = 1600.0;
+    const h = 2100.0;
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+
+    canvas.drawRect(const ui.Rect.fromLTWH(0, 0, w, h),
+        ui.Paint()..color = const ui.Color(0xFFFFFFFF));
+
+    void drawText(String text, double x, double y,
+        {double size = 52,
+        ui.Color color = const ui.Color(0xFF202124),
+        bool bold = false}) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(
+            color: color,
+            fontSize: size,
+            fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(x, y));
+    }
+
+    drawText('英単語テスト  No.1', 110, 100, size: 68, bold: true);
+    drawText('次の英単語の意味を答えなさい。', 110, 210,
+        size: 40, color: const ui.Color(0xFF5F6368));
+
+    const words = [
+      ['apple', 'りんご'],
+      ['journey', '旅'],
+      ['brave', '勇敢な'],
+      ['increase', '増える'],
+      ['decision', '決定'],
+      ['environment', '環境'],
+      ['patient', '我慢強い'],
+      ['improve', '改善する'],
+      ['knowledge', '知識'],
+      ['average', '平均'],
+      ['opportunity', '機会'],
+      ['describe', '説明する'],
+    ];
+
+    final linePaint = ui.Paint()
+      ..color = const ui.Color(0xFFDADCE0)
+      ..strokeWidth = 2;
+
+    for (var i = 0; i < words.length; i++) {
+      final y = 360.0 + i * 140;
+      drawText('${i + 1}.  ${words[i][0]}', 130, y);
+      drawText(words[i][1], 850, y);
+      canvas.drawLine(
+          ui.Offset(110, y + 100), ui.Offset(w - 110, y + 100), linePaint);
+    }
+
+    final picture = recorder.endRecording();
+    final img = await picture.toImage(w.toInt(), h.toInt());
+    final data = await img.toByteData(format: ui.ImageByteFormat.png);
+    img.dispose();
+    if (data == null) return [];
+    return [data.buffer.asUint8List()];
+  }
+}
+
+Uint8List _pngToJpeg(Uint8List png) {
+  final decoded = img.decodePng(png);
+  if (decoded == null) return png;
+  return img.encodeJpg(decoded, quality: 93);
+}

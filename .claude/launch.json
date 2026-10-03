@@ -1,0 +1,14 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "study_app_web",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-lc",
+        "cd '/Users/kokitezukak/dev/study_app/study_app' && /opt/homebrew/bin/flutter run -d web-server --web-port 8642"
+      ],
+      "port": 8642
+    }
+  ]
+}

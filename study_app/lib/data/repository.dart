@@ -1,0 +1,470 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+
+import '../models/models.dart';
+import 'fsrs.dart';
+import 'folder_store.dart';
+import 'recording_sync.dart';
+import 'home_sync_engine.dart';
+import 'image_sync.dart';
+import 'srs.dart';
+
+Future<ui.Image> decodeUiImage(Uint8List bytes) async {
+  final codec = await ui.instantiateImageCodec(bytes);
+  try {
+    final frame = await codec.getNextFrame();
+    return frame.image;
+  } finally {
+    codec.dispose();
+  }
+}
+
+/// ノートの保存と、自宅サーバーとのデバイス間同期。
+/// ドキュメント(タイトル・ページ構成・手書き・付箋・正誤履歴)は
+/// Hiveの`documents`ボックスにローカル永続化する(この端末での唯一の読み取り元)。
+/// [StudyDocument.syncEnabled] なドキュメントだけ、[HomeSyncEngine] が
+/// 自宅サーバーへ送り、他の端末の変更をローカルboxへ取り込む。
+///
+/// 画像本体はローカルではHiveの`images`ボックスへ保存し、自宅サーバーにも置く。
+/// 以前Firebaseへ送った画像は、手元に無ければFirebaseから読んで自宅サーバーへ移す。
+class StudyRepository implements HomeSyncLocal {
+  StudyRepository() {
+    homeSync = HomeSyncEngine(this);
+  }
+
+  /// 自宅サーバーとの同期(状態の表示や「今すぐ同期」に使う)。
+  late final HomeSyncEngine homeSync;
+
+  static const _groupQuizzesBoxName = 'group_quizzes_v1';
+  late Box<dynamic> _groupQuizzes;
+  bool _homeSyncStarted = false;
+
+  static const _imagesBoxName = 'images';
+  static const _documentsBoxName = 'documents';
+  static const _imageSyncBoxName = 'image_sync_v2';
+  static const _imageCacheCapacity = 4;
+
+  late Box<dynamic> _images;
+  late Box<dynamic> _documents;
+  late Box<dynamic> _imageSync;
+  final Map<String, ui.Image> _imageCache = {};
+
+  Future<void> _documentWriteTail = Future.value();
+
+  String _syncId = '';
+
+  /// Hive は呼び出し側(main)で initFlutter 済みである前提。
+  Future<void> init() async {
+    _images = await Hive.openBox<dynamic>(_imagesBoxName);
+    _documents = await Hive.openBox<dynamic>(_documentsBoxName);
+    _imageSync = await Hive.openBox<dynamic>(_imageSyncBoxName);
+    _groupQuizzes = await Hive.openBox<dynamic>(_groupQuizzesBoxName);
+  }
+
+  /// 他の端末の変更を取り込んだノートのID(開いているノートの更新に使う)。
+  Stream<String> get remoteDocumentChanges => homeSync.remoteChanges;
+
+  /// 以前のFirebase同期の連携コード。手元に無い画像をFirebaseから読む
+  /// (自宅サーバーへの移行用)ためだけに使う。同期そのものは自宅サーバー。
+  void setSyncId(String id) {
+    _syncId = id;
+    if (_homeSyncStarted) return;
+    _homeSyncStarted = true;
+    unawaited(_startHomeSync());
+  }
+
+  Future<void> _startHomeSync() async {
+    await homeSync.start();
+    // 録音と、その文字起こし・要約も同期する。
+    await RecordingSync.instance.attach(homeSync);
+    // 空のフォルダやフォルダの色も同期する。
+    FolderStore.instance.attach(homeSync);
+    await _importLegacyGroupQuizzes();
+  }
+
+  /// Firebaseにだけあったグループ問題を、一度だけ端末と自宅サーバーへ移す。
+  Future<void> _importLegacyGroupQuizzes() async {
+    final col = _groupQuizzesCol;
+    if (col == null || _imageSync.get('legacyGroupQuizzesImported') == true) {
+      return;
+    }
+    try {
+      final snapshot = await col.get();
+      for (final d in snapshot.docs) {
+        if (_groupQuizzes.containsKey(d.id)) continue;
+        await _groupQuizzes.put(d.id, d.data());
+        await homeSync.putKv('groupQuiz:${d.id}', d.data());
+      }
+      await _imageSync.put('legacyGroupQuizzesImported', true);
+    } catch (error) {
+      debugPrint('Legacy group quiz import failed: $error');
+    }
+  }
+
+  // ---- HomeSyncLocal(同期エンジンからの読み書き) ----
+
+  @override
+  Iterable<String> localDocumentIds() =>
+      _documents.keys.whereType<String>().toList();
+
+  @override
+  Map<String, dynamic>? localDocumentJson(String id) {
+    final value = _documents.get(id);
+    return value is Map ? Map<String, dynamic>.from(value) : null;
+  }
+
+  @override
+  Future<void> putLocalDocumentJson(String id, Map<String, dynamic> json) =>
+      _enqueueDocumentWrite(() => _documents.put(id, json));
+
+  @override
+  Future<void> removeLocalDocument(String id) =>
+      _enqueueDocumentWrite(() => _documents.delete(id));
+
+  @override
+  Set<String> imageKeysOfJson(Map<String, dynamic> json) {
+    try {
+      return referencedImageKeys(StudyDocument.fromJson(json));
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  @override
+  Future<void> putLocalGroupQuiz(String id, Map<String, dynamic>? json) async {
+    if (json == null) {
+      await _groupQuizzes.delete(id);
+    } else {
+      await _groupQuizzes.put(id, json);
+    }
+  }
+
+  Future<void> _enqueueDocumentWrite(Future<void> Function() operation) {
+    final result = _documentWriteTail.then((_) => operation());
+    _documentWriteTail = result.catchError(
+      (Object error, StackTrace stackTrace) {
+        // 1回の失敗で後続のローカル保存まで止めない。
+        debugPrint('Document write failed: $error\n$stackTrace');
+      },
+    );
+    return result;
+  }
+
+  /// 画面離脱時のflushなど、すでにrepositoryへ渡った書き込みが
+  /// 完了するまで待つ。Share Extensionから既存ノートに追加する
+  /// 直前に使い、編集画面の古いsnapshotとの上書き競合を防ぐ。
+  Future<void> waitForPendingDocumentWrites() => _documentWriteTail;
+
+  /// 画像manifest／旧版の直接Blobを保存するコレクション。
+  CollectionReference<Map<String, dynamic>> _imagesColFor(String syncId) {
+    return FirebaseFirestore.instance
+        .collection('users')
+        .doc(syncId)
+        .collection('images');
+  }
+
+  CollectionReference<Map<String, dynamic>>? get _groupQuizzesCol {
+    if (_syncId.isEmpty) return null;
+    return FirebaseFirestore.instance
+        .collection('users')
+        .doc(_syncId)
+        .collection('groupQuizzes');
+  }
+
+  Reference _imageRefFor(String syncId, String key) {
+    return FirebaseStorage.instance.ref('users/$syncId/images/$key.jpg');
+  }
+
+  List<StudyDocument> _localDocs() {
+    final docs = <StudyDocument>[];
+    for (final v in _documents.values) {
+      try {
+        docs.add(StudyDocument.fromJson(Map<String, dynamic>.from(v as Map)));
+      } catch (_) {
+        // 壊れたデータは読み飛ばす
+      }
+    }
+    docs.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    return docs;
+  }
+
+  /// Share Extensionなど、一覧の購読開始前にID指定で保存先を解決する用。
+  /// 壊れたデータや削除済みIDはnullとし、別の既存ノートへは返さない。
+  StudyDocument? documentById(String id) {
+    final value = _documents.get(id);
+    if (value is! Map) return null;
+    try {
+      return StudyDocument.fromJson(Map<String, dynamic>.from(value));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// ドキュメント一覧をリアルタイム購読する。ローカルboxが読み取りの
+  /// 単一ソース(同期中の変更もsetSyncIdのリスナー経由でboxに反映される)。
+  Stream<List<StudyDocument>> watchAll() async* {
+    yield _localDocs();
+    yield* _documents.watch().map((_) => _localDocs());
+  }
+
+  Future<void> save(StudyDocument doc) async {
+    doc.updatedAt = DateTime.now();
+    final data = doc.toJson();
+    await _enqueueDocumentWrite(() async {
+      await _documents.put(doc.id, data);
+    });
+    if (data['sync'] == true) {
+      // ローカル保存は待たせず、変更をまとめて自宅サーバーへ送る。
+      homeSync.schedulePush(doc.id);
+    }
+  }
+
+  Iterable<String> _imageKeysOf(StudyDocument doc) => referencedImageKeys(doc);
+
+  /// 起動・前面復帰時など、今すぐ自宅サーバーと送受信する。
+  Future<void> repairImageSync() => homeSync.syncNow();
+
+  Future<void> deleteDocument(StudyDocument doc) async {
+    await _enqueueDocumentWrite(() => _documents.delete(doc.id));
+    final keys = _imageKeysOf(doc).toList();
+    if (doc.syncEnabled) {
+      unawaited(homeSync.removeRemote(doc.id, keys));
+    }
+    for (final key in keys) {
+      await deleteImage(key);
+    }
+  }
+
+  /// プリントごとのクラウド同期ON/OFFを切り替える。
+  /// ONにした場合はドキュメント本体と全画像を自宅サーバーへ送り、
+  /// OFFにした場合はサーバー上のコピーを削除する(ローカルは残す)。
+  Future<void> setDocumentSync(StudyDocument doc, bool enabled) async {
+    doc.syncEnabled = enabled;
+    doc.updatedAt = DateTime.now();
+    final data = doc.toJson();
+    await _enqueueDocumentWrite(() => _documents.put(doc.id, data));
+    if (enabled) {
+      homeSync.schedulePush(doc.id);
+    } else {
+      unawaited(homeSync.removeRemote(doc.id, const []));
+    }
+  }
+
+  /// 教科横断の「今日の復習」など、単一のDocumentControllerを介さずに
+  /// 付箋の正誤を記録する(document_controllerのrecordAnswerと同じ処理)。
+  Future<void> recordStickerAnswer(StudyDocument doc, StudyPage page,
+      Sticker sticker, ReviewGrade grade) async {
+    final now = DateTime.now();
+    applySrs(sticker, grade, now);
+    doc.reviews.add(ReviewRecord(
+      stickerId: sticker.id,
+      pageId: page.id,
+      label: sticker.label,
+      at: now,
+      correct: grade.recalled,
+      grade: grade,
+    ));
+    await save(doc);
+  }
+
+  /// グループ横断のAI問題セット一覧(端末に保存し、自宅サーバーで同期する)。
+  Stream<List<GroupQuizBatch>> watchGroupQuizzes() async* {
+    yield _localGroupQuizzes();
+    yield* _groupQuizzes.watch().map((_) => _localGroupQuizzes());
+  }
+
+  List<GroupQuizBatch> _localGroupQuizzes() {
+    final batches = <GroupQuizBatch>[];
+    for (final value in _groupQuizzes.values) {
+      try {
+        batches.add(
+            GroupQuizBatch.fromJson(Map<String, dynamic>.from(value as Map)));
+      } catch (_) {
+        // 壊れたデータは読み飛ばす
+      }
+    }
+    batches.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return batches;
+  }
+
+  Future<void> saveGroupQuizBatch(GroupQuizBatch batch) async {
+    final json = batch.toJson();
+    await _groupQuizzes.put(batch.id, json);
+    await homeSync.putKv('groupQuiz:${batch.id}', json);
+  }
+
+  Future<void> deleteGroupQuizBatch(GroupQuizBatch batch) async {
+    await _groupQuizzes.delete(batch.id);
+    await homeSync.putKv('groupQuiz:${batch.id}', null);
+  }
+
+  Future<Uint8List?> _downloadImage(String key) async {
+    final syncId = _syncId;
+    if (syncId.isEmpty) return null;
+    try {
+      final bytes = await _imageRefFor(syncId, key).getData(maxCloudImageBytes);
+      if (bytes != null) return bytes;
+    } catch (_) {
+      // Storageに無い場合はFirestoreの分割画像／旧Blobを試す。
+    }
+    return _downloadImageFromFirestore(syncId, key);
+  }
+
+  Future<Uint8List?> _downloadImageFromFirestore(
+    String syncId,
+    String key,
+  ) async {
+    try {
+      final imageDocument = _imagesColFor(syncId).doc(key);
+      // 過去の取得失敗が永続キャッシュに残っている場合もあるため、
+      // 画像本体はサーバーの最新状態を明示的に取得する。
+      final snapshot = await imageDocument.get(
+        const GetOptions(source: Source.server),
+      );
+      final data = snapshot.data();
+      if (data == null) return null;
+
+      // Storage移行前の単一Blob形式も継続して読める。
+      final legacyBytes = _firestoreBytes(data['bytes']);
+      if (legacyBytes != null) return legacyBytes;
+      if (data['format'] != 'chunks-v1') return null;
+
+      final chunkCount = (data['chunkCount'] as num?)?.toInt();
+      final byteLength = (data['byteLength'] as num?)?.toInt();
+      if (chunkCount == null ||
+          byteLength == null ||
+          chunkCount <= 0 ||
+          chunkCount > maxCloudImageChunks ||
+          byteLength <= 0 ||
+          byteLength > maxCloudImageBytes) {
+        throw const FormatException('画像manifestが不正です');
+      }
+
+      final chunks = List<Uint8List?>.filled(chunkCount, null);
+      const downloadConcurrency = 8;
+      for (var start = 0; start < chunkCount; start += downloadConcurrency) {
+        final end = (start + downloadConcurrency < chunkCount)
+            ? start + downloadConcurrency
+            : chunkCount;
+        final snapshots = await Future.wait([
+          for (var index = start; index < end; index++)
+            imageDocument
+                .collection('chunks')
+                .doc(index.toString().padLeft(4, '0'))
+                .get(const GetOptions(source: Source.server)),
+        ]);
+        for (var offset = 0; offset < snapshots.length; offset++) {
+          final value = snapshots[offset].data()?['bytes'];
+          final bytes = _firestoreBytes(value);
+          if (bytes == null) {
+            throw FormatException(
+              '画像チャンク${start + offset}が不足または不正です'
+              ' (exists: ${snapshots[offset].exists}, type: ${value.runtimeType})',
+            );
+          }
+          chunks[start + offset] = bytes;
+        }
+      }
+      return joinCloudImage(
+        chunks.cast<Uint8List>(),
+        expectedLength: byteLength,
+      );
+    } catch (error, stackTrace) {
+      debugPrint('Firestore image download failed: $error\n$stackTrace');
+      return null;
+    }
+  }
+
+  /// FirestoreのApple SDKはバージョンやキャッシュ経路により
+  /// BlobをUint8Listや`List<dynamic>`として返すことがある。
+  /// いずれも同じ原始バイトとして扱う。
+  Uint8List? _firestoreBytes(Object? value) {
+    if (value is Blob) return value.bytes;
+    return normalizeCloudImageBytes(value);
+  }
+
+  /// 画像を保存する。ローカル(Hive)には渡されたバイト列をそのまま保存する
+  /// (端末内保存に上限は関係ないため画質はそのまま)。[sync]がtrueのときだけ
+  /// 同じバイト列をクラウドへも非同期にアップロードする。Storageが未作成の
+  /// プロジェクトではFirestoreの分割Blobへ自動フォールバックする。
+  Future<String> saveImage(Uint8List bytes, {bool sync = true}) async {
+    final key = newId();
+    await saveImageWithKey(key, bytes, sync: sync);
+    return key;
+  }
+
+  /// 指定キーで画像を保存する(zip読み込みでの復元用)。
+  Future<void> saveImageWithKey(String key, Uint8List bytes,
+      {bool sync = true}) async {
+    // 自宅サーバーへは、この画像を使うノートを送るときに一緒に置く。
+    await _images.put(key, bytes);
+  }
+
+  Future<void> deleteImage(String key) async {
+    _imageCache.remove(key)?.dispose();
+    await _images.delete(key);
+  }
+
+  @override
+  Uint8List? imageBytes(String key) {
+    final v = _images.get(key);
+    if (v is Uint8List) return v;
+    if (v is List) return Uint8List.fromList(v.cast<int>());
+    return null;
+  }
+
+  /// ローカルキャッシュに無ければStorage、Firestore分割画像、旧単一Blobの
+  /// 順で取得して補う。送信直後の一時的な未反映を短い再試行で吸収する。
+  Future<Uint8List?> ensureImageBytes(String key) async {
+    final cached = imageBytes(key);
+    if (cached != null) return cached;
+    const retryDelays = [
+      Duration.zero,
+      Duration(milliseconds: 600),
+      Duration(seconds: 2),
+    ];
+    for (final delay in retryDelays) {
+      if (delay > Duration.zero) await Future<void>.delayed(delay);
+      final fromHome = await homeSync.downloadImage(key);
+      if (fromHome != null) {
+        await _images.put(key, fromHome);
+        return fromHome;
+      }
+      // 自宅サーバーへ移す前にFirebaseへ送った画像は、Firebaseから読んで移す。
+      final legacy = await _downloadImage(key);
+      if (legacy != null) {
+        await _images.put(key, legacy);
+        unawaited(homeSync.uploadImage(key, legacy));
+        return legacy;
+      }
+    }
+    return null;
+  }
+
+  /// デコード済み画像のLRUキャッシュ。ページ切り替えを速くする。
+  Future<ui.Image> uiImage(String key) async {
+    final cached = _imageCache.remove(key);
+    if (cached != null) {
+      _imageCache[key] = cached;
+      return cached.clone();
+    }
+    final bytes = await ensureImageBytes(key);
+    if (bytes == null) {
+      throw StateError('image not found: $key');
+    }
+    final img = await decodeUiImage(bytes);
+    _imageCache[key] = img;
+    while (_imageCache.length > _imageCacheCapacity) {
+      final oldest = _imageCache.keys.first;
+      _imageCache.remove(oldest)?.dispose();
+    }
+    // キャッシュと画面で同じImageハンドルを共有しない。画面側が保持中でも
+    // LRU削除やページ削除でキャッシュを安全にdisposeできる。
+    return img.clone();
+  }
+}

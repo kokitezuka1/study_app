@@ -1,0 +1,497 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+
+import '../ink/ink_geometry.dart';
+import '../models/models.dart';
+
+/// プリント画像+手書きストロークを描画する。
+/// キャンバスサイズ=画面上の表示サイズ、ストローク座標=画像ピクセル座標。
+/// [lassoPoints]/[selected]/[selectionRect]は投げ縄選択の編集時のみ使う
+/// (暗記モード・PDF書き出しでは渡さない)。
+class PagePainter extends CustomPainter {
+  PagePainter({
+    this.image,
+    this.imageSize,
+    required this.strokes,
+    this.drawImage = true,
+    this.revision = 0,
+    this.activeStroke,
+    this.lassoPoints,
+    this.selected,
+    this.selectionRect,
+    this.selectionOffset = Offset.zero,
+    this.workspaceInsets = EdgeInsets.zero,
+    this.boardColor,
+    this.pageImageVisible = true,
+    this.multiplyHighlights = true,
+    super.repaint,
+  }) : assert(
+          image != null || (!drawImage && imageSize != null),
+          '画像を描画しない場合は論理画像サイズが必要です',
+        );
+
+  /// 背景に描画するデコード済み画像。[drawImage]がfalseなら省略できる。
+  final ui.Image? image;
+
+  /// 座標系に使う元画像の論理サイズ。
+  /// 縮小サムネイルや画像なしの手書きプレビューで使う。
+  final Size? imageSize;
+  final List<Stroke> strokes;
+  final bool drawImage;
+
+  /// [strokes]の要素が同じインスタンスのまま変更された場合にも再描画する世代番号。
+  final int revision;
+  final Stroke? activeStroke;
+
+  /// 投げ縄ドラッグ中の軌跡(画像ピクセル座標)。
+  final List<Offset>? lassoPoints;
+
+  /// 投げ縄で選択中のストローク(ハイライト表示する)。
+  final Set<Stroke>? selected;
+
+  /// 選択範囲のバウンディングボックス(画像ピクセル座標)。
+  final Rect? selectionRect;
+
+  /// 選択ストロークのドラッグ移動中のオフセット。データは動かさず
+  /// 描画だけずらし、指を離した時点でまとめて座標を確定する。
+  final Offset selectionOffset;
+
+  /// ページ画像の周囲に追加する編集領域(画像ピクセル単位)。
+  /// ストローク座標の原点は従来どおりページ画像の左上に保つ。
+  final EdgeInsets workspaceInsets;
+
+  /// 拡張領域の背景色。nullの場合は背景を塗らない。
+  final Color? boardColor;
+  final bool pageImageVisible;
+
+  /// 蛍光ペンを乗算で重ねて下の文字を透かす(ハイライトブレンド「自動」)。
+  /// falseなら普通に重ねる(「通常」)。
+  final bool multiplyHighlights;
+
+  BlendMode get _highlightBlend =>
+      multiplyHighlights ? BlendMode.multiply : BlendMode.srcOver;
+
+  /// 画像座標のストロークを、拡大縮小せずにそのまま描く(付箋のヒントなど)。
+  /// 呼び出し側でcanvasを画像座標に合わせておく。
+  static void paintStrokesInImageSpace(
+    Canvas canvas,
+    List<Stroke> strokes, {
+    required Size imageSize,
+  }) {
+    final painter = PagePainter(
+      strokes: strokes,
+      drawImage: false,
+      imageSize: imageSize,
+    );
+    for (final s in strokes) {
+      if (s.isMarker) painter._drawStroke(canvas, s);
+    }
+    for (final s in strokes) {
+      if (!s.isMarker) painter._drawStroke(canvas, s);
+    }
+  }
+
+  double get _imageWidth => imageSize?.width ?? image!.width.toDouble();
+  double get _imageHeight => imageSize?.height ?? image!.height.toDouble();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final hasWorkspace = workspaceInsets != EdgeInsets.zero;
+    final workspaceWidth =
+        _imageWidth + workspaceInsets.left + workspaceInsets.right;
+    final scale = size.width / workspaceWidth;
+
+    if (drawImage) {
+      final renderedImage = image!;
+      final background = boardColor;
+      if (background != null) {
+        canvas.drawRect(Offset.zero & size, Paint()..color = background);
+      }
+      final src = Rect.fromLTWH(
+        0,
+        0,
+        renderedImage.width.toDouble(),
+        renderedImage.height.toDouble(),
+      );
+      final destination = hasWorkspace
+          ? Rect.fromLTWH(
+              workspaceInsets.left * scale,
+              workspaceInsets.top * scale,
+              _imageWidth * scale,
+              _imageHeight * scale,
+            )
+          : Offset.zero & size;
+      if (hasWorkspace) {
+        final shadowPath = Path()
+          ..addRRect(
+              RRect.fromRectAndRadius(destination, const Radius.circular(2)));
+        canvas.drawShadow(
+          shadowPath,
+          Colors.black.withValues(alpha: 0.28),
+          10,
+          false,
+        );
+      }
+      if (pageImageVisible) {
+        canvas.drawImageRect(
+          renderedImage,
+          src,
+          destination,
+          Paint()..filterQuality = FilterQuality.medium,
+        );
+      } else {
+        canvas.drawRect(destination, Paint()..color = Colors.white);
+      }
+    }
+
+    canvas.save();
+    canvas.scale(scale);
+    canvas.translate(workspaceInsets.left, workspaceInsets.top);
+    // マーカーを先に、ペンを上に描く
+    for (final s in strokes) {
+      if (s.isMarker) _drawStroke(canvas, s);
+    }
+    for (final s in strokes) {
+      if (!s.isMarker) _drawStroke(canvas, s);
+    }
+    final active = activeStroke;
+    if (active != null) _drawActiveStroke(canvas, active);
+
+    final lasso = lassoPoints;
+    if (lasso != null && lasso.length > 1) _drawLasso(canvas, lasso);
+    final selRect = selectionRect;
+    if (selRect != null) _drawSelectionRect(canvas, selRect);
+    canvas.restore();
+  }
+
+  void _drawStroke(Canvas canvas, Stroke s) {
+    if (s.points.isEmpty) return;
+    final isSelected = selected?.contains(s) ?? false;
+    if (isSelected && selectionOffset != Offset.zero) {
+      canvas.save();
+      canvas.translate(selectionOffset.dx, selectionOffset.dy);
+      _drawStrokeBody(canvas, s, isSelected);
+      canvas.restore();
+    } else {
+      _drawStrokeBody(canvas, s, isSelected);
+    }
+  }
+
+  /// 描画中の線。インク描画のペンは確定後と同じ輪郭で描く。
+  void _drawActiveStroke(Canvas canvas, Stroke stroke) {
+    if (stroke.points.isEmpty) return;
+    if (stroke.usesInkOutline) {
+      _drawInk(canvas, stroke, finished: false);
+      return;
+    }
+    final width = stroke.width;
+    final color = stroke.isMarker
+        ? Color(stroke.color).withValues(alpha: 0.40)
+        : stroke.isPencil
+            ? Color(stroke.color).withValues(alpha: 0.72)
+            : Color(stroke.color);
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeCap = stroke.isMarker ? StrokeCap.square : StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = width;
+    if (stroke.isMarker) paint.blendMode = _highlightBlend;
+    if (stroke.points.length == 1) {
+      canvas.drawCircle(stroke.points.first, width / 2, Paint()..color = color);
+    } else {
+      canvas.drawPath(_smoothPath(stroke.points), paint);
+    }
+  }
+
+  void _drawStrokeBody(Canvas canvas, Stroke s, bool isSelected) {
+    // 鉛筆は黒鉛のように少し薄く(重ね書きで濃くなる)、
+    // マーカーは従来どおり半透明。
+    final color = s.isMarker
+        ? Color(s.color).withValues(alpha: 0.40)
+        : s.isPencil
+            ? Color(s.color).withValues(alpha: 0.72)
+            : Color(s.color);
+
+    if (s.shape != null && s.points.length >= 2) {
+      if (isSelected) {
+        _drawShape(
+          canvas,
+          s,
+          const Color(0xFF54A9F8).withValues(alpha: 0.45),
+          s.width * 1.6 + _imageWidth * 0.004,
+        );
+      }
+      _drawShape(canvas, s, color, s.width);
+      return;
+    }
+
+    if (isSelected) {
+      _drawHighlight(canvas, s);
+    }
+
+    if (s.usesInkOutline) {
+      _drawInk(canvas, s, finished: true);
+      return;
+    }
+
+    if (s.points.length == 1) {
+      canvas.drawCircle(s.points.first, s.width / 2, Paint()..color = color);
+      return;
+    }
+
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeCap = s.isMarker ? StrokeCap.square : StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = s.width;
+    if (s.isMarker) {
+      paint.blendMode = _highlightBlend;
+    }
+    canvas.drawPath(_smoothPath(s.points), paint);
+  }
+
+  /// 中心線+筆圧から作った輪郭を塗る(ネイティブのライブ描画と同じ形)。
+  void _drawInk(Canvas canvas, Stroke s, {required bool finished}) {
+    final ink = s.ink!;
+    final paint = Paint()
+      ..color = Color(s.color).withValues(alpha: ink.opacity)
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = true;
+    if (s.isMarker) paint.blendMode = _highlightBlend;
+    canvas.drawPath(
+      finished ? _inkPathCache.pathFor(s) : _buildInkPath(s, finished: false),
+      paint,
+    );
+  }
+
+  void _drawShape(
+    Canvas canvas,
+    Stroke stroke,
+    Color color,
+    double width,
+  ) {
+    final first = stroke.points.first;
+    final last = stroke.points.last;
+    final rect = Rect.fromPoints(first, last);
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = width;
+    switch (stroke.shape!) {
+      case StrokeShape.line:
+        canvas.drawLine(first, last, paint);
+      case StrokeShape.rectangle:
+        canvas.drawRect(rect, paint);
+      case StrokeShape.ellipse:
+        canvas.drawOval(rect, paint);
+      case StrokeShape.arrow:
+        _drawArrow(canvas, first, last, paint);
+      case StrokeShape.triangle:
+        final path = Path()
+          ..moveTo(rect.left, rect.bottom)
+          ..lineTo(rect.right, rect.bottom)
+          ..lineTo(rect.left, rect.top)
+          ..close();
+        canvas.drawPath(path, paint);
+      case StrokeShape.axes:
+        final center = rect.center;
+        _drawArrow(canvas, Offset(rect.left, center.dy),
+            Offset(rect.right, center.dy), paint);
+        _drawArrow(canvas, Offset(center.dx, rect.bottom),
+            Offset(center.dx, rect.top), paint);
+    }
+  }
+
+  void _drawArrow(Canvas canvas, Offset from, Offset to, Paint paint) {
+    canvas.drawLine(from, to, paint);
+    final delta = to - from;
+    final length = delta.distance;
+    if (length <= 0) return;
+    final direction = delta / length;
+    final normal = Offset(-direction.dy, direction.dx);
+    final maxHead = _imageWidth * 0.045;
+    final minHead =
+        paint.strokeWidth * 3 < maxHead ? paint.strokeWidth * 3 : maxHead;
+    final head = (length * 0.14).clamp(minHead, maxHead).toDouble();
+    canvas.drawLine(to, to - direction * head + normal * head * 0.48, paint);
+    canvas.drawLine(to, to - direction * head - normal * head * 0.48, paint);
+  }
+
+  /// 中間点を通る2次ベジェの滑らかなパス(固定幅ストローク用)。
+  Path _smoothPath(List<Offset> points) {
+    final path = Path()..moveTo(points.first.dx, points.first.dy);
+    for (var i = 1; i < points.length; i++) {
+      final prev = points[i - 1];
+      final curr = points[i];
+      final mid = Offset((prev.dx + curr.dx) / 2, (prev.dy + curr.dy) / 2);
+      path.quadraticBezierTo(prev.dx, prev.dy, mid.dx, mid.dy);
+    }
+    path.lineTo(points.last.dx, points.last.dy);
+    return path;
+  }
+
+  /// 選択中ストロークの背後に描くハイライト(淡い青のglow)。
+  ///
+  /// 点の密な線を太いペンで「なぞる」描き方は、iPadの描画エンジン(Impeller)で
+  /// 頂点数が膨れて描画に失敗し、ページが黒くなることがある。通常のインクと同じく
+  /// 輪郭の多角形を作って塗る。
+  void _drawHighlight(Canvas canvas, Stroke s) {
+    final color = const Color(0xFF54A9F8).withValues(alpha: 0.45);
+    final width = s.width * 1.6 + _imageWidth * 0.004;
+    if (s.points.length == 1) {
+      canvas.drawCircle(s.points.first, width / 2, Paint()..color = color);
+      return;
+    }
+    var length = 0.0;
+    for (var i = 1; i < s.points.length; i++) {
+      length += (s.points[i] - s.points[i - 1]).distance;
+    }
+    final spacing = s.ink?.spacing ?? math.max(length / s.points.length, 0.5);
+    final polygons = inkOutline(
+      [for (final p in s.points) InkSample(p.dx, p.dy, 0.5)],
+      InkOutlineStyle(
+        width: width,
+        sensitivity: 0,
+        pressureGain: 1,
+        sharpness: 0,
+        pattern: InkPattern.solid,
+        spacing: spacing,
+      ),
+      finished: true,
+    );
+    canvas.drawPath(inkPolygonsToPath(polygons), Paint()..color = color);
+  }
+
+  /// 投げ縄ドラッグ中の破線プレビュー。
+  void _drawLasso(Canvas canvas, List<Offset> points) {
+    final dash = _imageWidth * 0.008;
+    final paint = Paint()
+      ..color = const Color(0xFF1A73E8)
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = _imageWidth * 0.0018;
+    _drawDashedPolyline(canvas, points, dash, paint, close: false);
+  }
+
+  void _drawSelectionRect(Canvas canvas, Rect rect) {
+    final dash = _imageWidth * 0.008;
+    final paint = Paint()
+      ..color = const Color(0xFF1A73E8)
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = _imageWidth * 0.0018;
+    final corners = [
+      rect.topLeft,
+      rect.topRight,
+      rect.bottomRight,
+      rect.bottomLeft,
+    ];
+    _drawDashedPolyline(canvas, corners, dash, paint, close: true);
+  }
+
+  /// 折れ線を破線で描く(dash長=gap長)。
+  void _drawDashedPolyline(
+      Canvas canvas, List<Offset> points, double dash, Paint paint,
+      {required bool close}) {
+    if (points.length < 2) return;
+    var drawn = 0.0;
+    var penDown = true;
+    final all = close ? [...points, points.first] : points;
+    for (var i = 1; i < all.length; i++) {
+      var from = all[i - 1];
+      final to = all[i];
+      var remaining = (to - from).distance;
+      if (remaining < 1e-6) continue;
+      final dir = (to - from) / remaining;
+      while (remaining > 0) {
+        final step = (dash - drawn).clamp(0.0, remaining);
+        final next = from + dir * step;
+        if (penDown) canvas.drawLine(from, next, paint);
+        from = next;
+        remaining -= step;
+        drawn += step;
+        if (drawn >= dash) {
+          drawn = 0;
+          penDown = !penDown;
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(PagePainter oldDelegate) {
+    if (drawImage != oldDelegate.drawImage ||
+        image != oldDelegate.image ||
+        imageSize != oldDelegate.imageSize ||
+        workspaceInsets != oldDelegate.workspaceInsets ||
+        boardColor != oldDelegate.boardColor ||
+        pageImageVisible != oldDelegate.pageImageVisible ||
+        multiplyHighlights != oldDelegate.multiplyHighlights) {
+      return true;
+    }
+    if (revision != oldDelegate.revision ||
+        strokes != oldDelegate.strokes ||
+        strokes.length != oldDelegate.strokes.length ||
+        activeStroke != null ||
+        oldDelegate.activeStroke != null ||
+        lassoPoints != null ||
+        oldDelegate.lassoPoints != null) {
+      return true;
+    }
+    return lassoPoints != oldDelegate.lassoPoints ||
+        selected != oldDelegate.selected ||
+        selectionRect != oldDelegate.selectionRect ||
+        selectionOffset != oldDelegate.selectionOffset;
+  }
+}
+
+Path _buildInkPath(Stroke s, {required bool finished}) {
+  final pressures = s.pressures!;
+  final samples = [
+    for (var i = 0; i < s.points.length; i++)
+      InkSample(s.points[i].dx, s.points[i].dy, pressures[i]),
+  ];
+  return inkPolygonsToPath(
+    inkOutline(samples, s.ink!.outline(s.width), finished: finished),
+  );
+}
+
+/// 確定済みストロークの輪郭キャッシュ。
+///
+/// 投げ縄の移動・変形は点をその場で書き換えるため、形が変わったことを
+/// 点数・端点・太さの組で検出して作り直す。
+class _InkPathCache {
+  final Expando<_CachedInkPath> _cache = Expando('inkPath');
+
+  Path pathFor(Stroke s) {
+    final key = _CachedInkPath.keyOf(s);
+    final cached = _cache[s];
+    if (cached != null && cached.key == key) return cached.path;
+    final path = _buildInkPath(s, finished: true);
+    _cache[s] = _CachedInkPath(key, path);
+    return path;
+  }
+}
+
+class _CachedInkPath {
+  _CachedInkPath(this.key, this.path);
+
+  final (int, Offset, Offset, Offset, double) key;
+  final Path path;
+
+  static (int, Offset, Offset, Offset, double) keyOf(Stroke s) => (
+        s.points.length,
+        s.points.first,
+        s.points[s.points.length ~/ 2],
+        s.points.last,
+        s.width,
+      );
+}
+
+final _inkPathCache = _InkPathCache();

@@ -1,0 +1,592 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+
+import 'home_server.dart';
+import 'home_server_secrets.dart';
+import 'home_sync_api.dart';
+
+/// 同期エンジンが端末内のデータを読み書きするための窓口(StudyRepositoryが実装)。
+abstract class HomeSyncLocal {
+  Iterable<String> localDocumentIds();
+  Map<String, dynamic>? localDocumentJson(String id);
+  Future<void> putLocalDocumentJson(String id, Map<String, dynamic> json);
+  Future<void> removeLocalDocument(String id);
+  Set<String> imageKeysOfJson(Map<String, dynamic> json);
+  Uint8List? imageBytes(String key);
+  Future<void> putLocalGroupQuiz(String id, Map<String, dynamic>? json);
+}
+
+/// 他の端末から届いた kv の1行([value] は削除ならnull)。
+typedef KvHandler = Future<void> Function(
+    String id, Map<String, dynamic>? value, Map<String, dynamic> record);
+
+/// 自宅サーバーとのデバイス間同期。
+///
+/// - 送信: ノートを保存するたびに(少しまとめて)、変更のあったページ・ノート
+///   情報・画像だけを送る。ノート全体を1件にしないので、大きいノートも送れる。
+/// - 受信: 数秒ごとに、前回より後に更新された行だけを取り込む。
+/// - 同じページを両方の端末で直した場合は、後から直した方を採用する。
+class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
+  HomeSyncEngine(this.local);
+
+  final HomeSyncLocal local;
+
+  static const _stateBoxName = 'home_sync_v1';
+  static const _pullInterval = Duration(seconds: 4);
+  static const _pushDelay = Duration(milliseconds: 1200);
+
+  Box<dynamic>? _state;
+  HomeSyncApi? _api;
+  String _device = '';
+
+  final Set<String> _pushQueue = {};
+  Timer? _pushTimer;
+  Timer? _pullTimer;
+  bool _pushing = false;
+  bool _pulling = false;
+  bool _active = true;
+
+  final StreamController<String> _remoteChanges =
+      StreamController<String>.broadcast();
+
+  /// 他の端末の変更を取り込んだノートのID。
+  Stream<String> get remoteChanges => _remoteChanges.stream;
+
+  /// 最後にサーバーと同期できた時刻と、直近のエラー。
+  DateTime? lastSyncAt;
+  String? lastError;
+  bool get busy => _pushing || _pulling;
+  bool get enabled => _api != null;
+
+  /// 同期以外の機能(学習支援の問題など)が、同じ接続を使うため。
+  HomeSyncApi? get api => _api;
+
+  /// この端末の名前(書き込んだ端末を残すため)。
+  String get device => _device;
+
+  /// kv のキーの頭(例 `recording:`)ごとの受け取り口。
+  final Map<String, KvHandler> _kvHandlers = {};
+
+  /// 受信が終わるたびに呼ぶ(送れていないファイルの送り直しなど)。
+  final List<Future<void> Function()> _afterPull = [];
+
+  /// [prefix] で始まる kv の行を、他の端末から受け取ったときに [handler] を呼ぶ。
+  void onKv(String prefix, KvHandler handler) => _kvHandlers[prefix] = handler;
+
+  void afterPull(Future<void> Function() callback) => _afterPull.add(callback);
+
+  /// 起動時の最初の送受信が終わったら完了する。
+  Future<void> ready = Future.value();
+
+  /// 同期を始める(合言葉が組み込まれていなければ何もしない)。
+  Future<void> start() async {
+    if (homeServerSyncKey.isEmpty || kIsWeb) return;
+    final config = HomeServerConfig.load();
+    if (config.baseUrl.isEmpty) return;
+    _state = await Hive.openBox<dynamic>(_stateBoxName);
+    _device = _state!.get('device') as String? ??
+        'd${Random.secure().nextInt(1 << 32).toRadixString(36)}';
+    await _state!.put('device', _device);
+    _api = HomeSyncApi(HomeServerClient(config), homeServerSyncKey);
+    WidgetsBinding.instance.addObserver(this);
+    ready = _initialSync();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _active = state == AppLifecycleState.resumed;
+    if (_active) {
+      unawaited(syncNow());
+    } else {
+      // 裏に回る前に、たまっている変更を送り切る。
+      unawaited(_flushPushes());
+    }
+  }
+
+  Future<void> _initialSync() async {
+    await pullNow();
+    await _flushPendingKv();
+    // この端末のノートで、サーバーより新しいもの・まだ無いものを送る。
+    for (final id in local.localDocumentIds()) {
+      final json = local.localDocumentJson(id);
+      if (json != null && json['sync'] != false) _pushQueue.add(id);
+    }
+    await _flushPushes();
+    _pullTimer?.cancel();
+    _pullTimer = Timer.periodic(_pullInterval, (_) {
+      if (_active) unawaited(pullNow());
+    });
+  }
+
+  /// 今すぐ送受信する(設定画面の「今すぐ同期」・前面復帰時)。
+  Future<void> syncNow() async {
+    await _flushPushes();
+    await _flushPendingKv();
+    await pullNow();
+  }
+
+  /// ノートを保存したときに呼ぶ。少し待ってまとめて送る。
+  void schedulePush(String documentId) {
+    if (_api == null) return;
+    _pushQueue.add(documentId);
+    _pushTimer?.cancel();
+    _pushTimer = Timer(_pushDelay, () => unawaited(_flushPushes()));
+  }
+
+  Future<void> _flushPushes() async {
+    final api = _api;
+    if (api == null || _pushing) return;
+    _pushing = true;
+    notifyListeners();
+    try {
+      while (_pushQueue.isNotEmpty) {
+        final id = _pushQueue.first;
+        _pushQueue.remove(id);
+        try {
+          await _push(api, id);
+          lastError = null;
+        } catch (error) {
+          // 送れなかったノートは次の機会にもう一度送る。
+          _pushQueue.add(id);
+          lastError = '送信できませんでした: $error';
+          debugPrint('Home sync push failed: $error');
+          break;
+        }
+      }
+      if (_pushQueue.isEmpty) lastSyncAt = DateTime.now();
+    } finally {
+      _pushing = false;
+      notifyListeners();
+    }
+    if (_pushQueue.isNotEmpty) {
+      _pushTimer?.cancel();
+      _pushTimer =
+          Timer(const Duration(seconds: 15), () => unawaited(_flushPushes()));
+    }
+  }
+
+  // ---- 送信 ----
+
+  static Map<String, dynamic> metaOf(Map<String, dynamic> doc) {
+    final meta = Map<String, dynamic>.of(doc)
+      ..remove('pages')
+      ..remove('updated');
+    meta['pageIds'] = [
+      for (final page in doc['pages'] as List? ?? const [])
+        if (page is Map) page['id'],
+    ];
+    return meta;
+  }
+
+  static int _ms(Object? iso) =>
+      iso is String ? (DateTime.tryParse(iso)?.millisecondsSinceEpoch ?? 0) : 0;
+
+  Future<void> _push(HomeSyncApi api, String noteId) async {
+    final state = _state!;
+    final json = local.localDocumentJson(noteId);
+    if (json == null || json['sync'] == false) return;
+
+    // ページが参照する画像を先に置く(受け取った側で画像が欠けないように)。
+    for (final key in local.imageKeysOfJson(json)) {
+      if (state.get('blob:$key') == true) continue;
+      final bytes = local.imageBytes(key);
+      if (bytes == null) continue;
+      await api.uploadBlob(key, bytes);
+      await state.put('blob:$key', true);
+    }
+
+    final edited = _ms(json['updated']);
+    final pageIds = <String>[];
+    for (final page in json['pages'] as List? ?? const []) {
+      if (page is! Map) continue;
+      final pageId = page['id'] as String;
+      pageIds.add(pageId);
+      final hash = jsonFingerprint(page);
+      if (state.get('page:$pageId') == hash) continue;
+      await api.upsert('pages', HomeSyncApi.recordId('p:$pageId'), {
+        'note_id': noteId,
+        'page_id': pageId,
+        'data': page,
+        'edited': edited,
+        'deleted': false,
+        'device': _device,
+      });
+      await state.put('page:$pageId', hash);
+    }
+    final previous =
+        (state.get('pages:$noteId') as List?)?.cast<String>() ?? const [];
+    for (final removed in previous.where((id) => !pageIds.contains(id))) {
+      await api.upsert('pages', HomeSyncApi.recordId('p:$removed'), {
+        'note_id': noteId,
+        'page_id': removed,
+        'data': <String, dynamic>{},
+        'edited': edited,
+        'deleted': true,
+        'device': _device,
+      });
+      await state.delete('page:$removed');
+    }
+    await state.put('pages:$noteId', pageIds);
+
+    final meta = metaOf(json);
+    final metaHash = jsonFingerprint(meta);
+    if (state.get('meta:$noteId') != metaHash) {
+      await api.upsert('notes', HomeSyncApi.recordId('n:$noteId'), {
+        'note_id': noteId,
+        'meta': meta,
+        'edited': edited,
+        'deleted': false,
+        'device': _device,
+      });
+      await state.put('meta:$noteId', metaHash);
+    }
+  }
+
+  /// ノートを消したとき、または同期をオフにしたとき。他の端末からも消える。
+  Future<void> removeRemote(String noteId, Iterable<String> imageKeys) async {
+    final api = _api;
+    if (api == null) return;
+    _pushQueue.remove(noteId);
+    final state = _state!;
+    try {
+      await api.upsert('notes', HomeSyncApi.recordId('n:$noteId'), {
+        'note_id': noteId,
+        'meta': <String, dynamic>{},
+        'edited': DateTime.now().millisecondsSinceEpoch,
+        'deleted': true,
+        'device': _device,
+      });
+      final pages =
+          (state.get('pages:$noteId') as List?)?.cast<String>() ?? const [];
+      for (final pageId in pages) {
+        await api.delete('pages', HomeSyncApi.recordId('p:$pageId'));
+        await state.delete('page:$pageId');
+      }
+      for (final key in imageKeys) {
+        await api.deleteBlob(key);
+        await state.delete('blob:$key');
+      }
+      await state.delete('pages:$noteId');
+      await state.delete('meta:$noteId');
+    } catch (error) {
+      lastError = '削除を送れませんでした: $error';
+      notifyListeners();
+    }
+  }
+
+  // ---- 受信 ----
+
+  Future<void> pullNow() async {
+    final api = _api;
+    if (api == null || _pulling) return;
+    _pulling = true;
+    notifyListeners();
+    final state = _state!;
+    try {
+      final notes = await api.listSince(
+          'notes', state.get('cursor:notes') as String? ?? '');
+      final pages = await api.listSince(
+          'pages', state.get('cursor:pages') as String? ?? '');
+      final kvs =
+          await api.listSince('kv', state.get('cursor:kv') as String? ?? '');
+
+      final metaByNote = {
+        for (final record in notes) record['note_id'] as String: record,
+      };
+      final pagesByNote = <String, List<Map<String, dynamic>>>{};
+      for (final record in pages) {
+        (pagesByNote[record['note_id'] as String] ??= []).add(record);
+      }
+      for (final noteId in {...metaByNote.keys, ...pagesByNote.keys}) {
+        await _applyRemote(
+            api, noteId, metaByNote[noteId], pagesByNote[noteId] ?? const []);
+      }
+      for (final record in kvs) {
+        final key = record['key'] as String? ?? '';
+        final data = record['data'];
+        final value = record['deleted'] == true || data is! Map
+            ? null
+            : data.cast<String, dynamic>();
+        if (key.startsWith('groupQuiz:')) {
+          await local.putLocalGroupQuiz(
+              key.substring('groupQuiz:'.length), value);
+          continue;
+        }
+        for (final entry in _kvHandlers.entries) {
+          if (!key.startsWith(entry.key)) continue;
+          // この端末が送ったものは、もう手元にある。
+          if (record['device'] == _device) break;
+          try {
+            await entry.value(key.substring(entry.key.length), value, record);
+          } catch (error) {
+            debugPrint('Home sync kv handler failed for $key: $error');
+          }
+          break;
+        }
+      }
+
+      Future<void> advance(
+          String name, List<Map<String, dynamic>> items) async {
+        if (items.isEmpty) return;
+        await state.put('cursor:$name', items.last['updated'] as String);
+      }
+
+      await advance('notes', notes);
+      await advance('pages', pages);
+      await advance('kv', kvs);
+      lastSyncAt = DateTime.now();
+      lastError = null;
+      if (state.keys.any((k) => '$k'.startsWith('pendingKv:'))) {
+        unawaited(_flushPendingKv());
+      }
+      for (final callback in _afterPull) {
+        unawaited(callback().catchError((Object error) {
+          debugPrint('Home sync after-pull task failed: $error');
+        }));
+      }
+    } catch (error) {
+      lastError = '受信できませんでした: $error';
+      debugPrint('Home sync pull failed: $error');
+    } finally {
+      _pulling = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _applyRemote(
+    HomeSyncApi api,
+    String noteId,
+    Map<String, dynamic>? metaRecord,
+    List<Map<String, dynamic>> pageRecords,
+  ) async {
+    final state = _state!;
+    final localJson = local.localDocumentJson(noteId);
+    if (metaRecord?['deleted'] == true) {
+      if (localJson != null && localJson['sync'] != false) {
+        await local.removeLocalDocument(noteId);
+        _remoteChanges.add(noteId);
+      }
+      await state.delete('meta:$noteId');
+      await state.delete('pages:$noteId');
+      return;
+    }
+    if (localJson != null && localJson['sync'] == false) return;
+
+    if (metaRecord == null && localJson == null) {
+      // ページだけ届いた知らないノートは、ノート情報も取ってくる。
+      metaRecord = await api.get('notes', HomeSyncApi.recordId('n:$noteId'));
+      if (metaRecord == null || metaRecord['deleted'] == true) return;
+    }
+
+    final localUpdated = _ms(localJson?['updated']);
+    final pages = <String, Map<String, dynamic>>{
+      for (final page in localJson?['pages'] as List? ?? const [])
+        if (page is Map) page['id'] as String: page.cast<String, dynamic>(),
+    };
+    final localOrder = pages.keys.toList();
+    var changed = false;
+    var remoteEdited = 0;
+
+    for (final record in pageRecords) {
+      final pageId = record['page_id'] as String;
+      final edited = (record['edited'] as num?)?.toInt() ?? 0;
+      remoteEdited = max(remoteEdited, edited);
+      if (record['deleted'] == true) {
+        if (pages.remove(pageId) != null) changed = true;
+        await state.delete('page:$pageId');
+        continue;
+      }
+      final data = record['data'];
+      if (data is! Map) continue;
+      final remoteHash = jsonFingerprint(data);
+      final localPage = pages[pageId];
+      final localHash = localPage == null ? null : jsonFingerprint(localPage);
+      if (localHash == remoteHash) {
+        await state.put('page:$pageId', remoteHash);
+        continue;
+      }
+      // この端末で直していて、そちらの方が新しければ残す(あとで送る)。
+      final locallyEdited =
+          localPage != null && localHash != state.get('page:$pageId');
+      if (locallyEdited && edited < localUpdated) continue;
+      pages[pageId] = data.cast<String, dynamic>();
+      await state.put('page:$pageId', remoteHash);
+      changed = true;
+    }
+
+    Map<String, dynamic> base;
+    List<String> order;
+    if (metaRecord != null) {
+      final meta =
+          (metaRecord['meta'] as Map? ?? const {}).cast<String, dynamic>();
+      final edited = (metaRecord['edited'] as num?)?.toInt() ?? 0;
+      remoteEdited = max(remoteEdited, edited);
+      final metaHash = jsonFingerprint(meta);
+      final localMeta = localJson == null ? null : metaOf(localJson);
+      final localMetaHash =
+          localMeta == null ? null : jsonFingerprint(localMeta);
+      final useRemote = localMeta == null ||
+          localMetaHash == state.get('meta:$noteId') ||
+          edited >= localUpdated;
+      if (useRemote) {
+        if (localMetaHash != metaHash) changed = true;
+        await state.put('meta:$noteId', metaHash);
+        base = Map<String, dynamic>.of(meta);
+      } else {
+        base = Map<String, dynamic>.of(localMeta);
+      }
+      order = (base.remove('pageIds') as List? ?? const []).cast<String>();
+      // サーバーにまだ無い、この端末で足したページは残す。
+      for (final id in localOrder) {
+        if (!order.contains(id) && state.get('page:$id') == null) {
+          order.add(id);
+        }
+      }
+      for (final id in order) {
+        if (pages.containsKey(id)) continue;
+        final record = await api.get('pages', HomeSyncApi.recordId('p:$id'));
+        final data = record?['data'];
+        if (record == null || record['deleted'] == true || data is! Map) {
+          continue;
+        }
+        pages[id] = data.cast<String, dynamic>();
+        await state.put('page:$id', jsonFingerprint(data));
+        changed = true;
+      }
+    } else {
+      base = Map<String, dynamic>.of(localJson!)..remove('pages');
+      order = localOrder;
+    }
+    if (!changed) return;
+
+    final merged = base
+      ..['pages'] = [
+        for (final id in order)
+          if (pages[id] != null) pages[id],
+      ]
+      ..['updated'] =
+          DateTime.fromMillisecondsSinceEpoch(max(localUpdated, remoteEdited))
+              .toIso8601String();
+    if (merged['id'] == null || merged['title'] == null) return;
+    await state.put('pages:$noteId', order.where(pages.containsKey).toList());
+    await local.putLocalDocumentJson(noteId, merged);
+    _remoteChanges.add(noteId);
+  }
+
+  // ---- グループ問題などの小さなデータ ----
+
+  /// 小さなデータを1件送る(nullなら削除)。送れなければ、つながったときに送り直す。
+  Future<void> putKv(String key, Map<String, dynamic>? data) async {
+    final state = _state;
+    if (_api == null || state == null) return;
+    await state.put('pendingKv:$key', {
+      'data': data,
+      'edited': DateTime.now().millisecondsSinceEpoch,
+    });
+    await _flushPendingKv();
+  }
+
+  bool _flushingKv = false;
+
+  Future<void> _flushPendingKv() async {
+    final api = _api;
+    final state = _state;
+    if (api == null || state == null || _flushingKv) return;
+    _flushingKv = true;
+    try {
+      final keys = [
+        for (final k in state.keys)
+          if ('$k'.startsWith('pendingKv:')) '$k',
+      ];
+      for (final stateKey in keys) {
+        final pending = state.get(stateKey);
+        final key = stateKey.substring('pendingKv:'.length);
+        if (pending is! Map) {
+          await state.delete(stateKey);
+          continue;
+        }
+        final data = pending['data'];
+        await api.upsert('kv', HomeSyncApi.recordId('k:$key'), {
+          'key': key,
+          'data': data is Map ? data : <String, dynamic>{},
+          'edited': pending['edited'] ?? DateTime.now().millisecondsSinceEpoch,
+          'deleted': data == null,
+          'device': _device,
+        });
+        // 送っている間に新しい値が入っていなければ、送り終わり。
+        if (identical(state.get(stateKey), pending) ||
+            jsonFingerprint(state.get(stateKey)) == jsonFingerprint(pending)) {
+          await state.delete(stateKey);
+        }
+      }
+    } catch (error) {
+      lastError = '送信できませんでした: $error';
+      notifyListeners();
+    } finally {
+      _flushingKv = false;
+    }
+  }
+
+  // ---- 大きなファイル(録音など) ----
+
+  /// ファイルを置く。置けたらtrue(すでにあってもtrue)。
+  Future<bool> putBlob(String key, Uint8List bytes) async {
+    final api = _api;
+    if (api == null) return false;
+    try {
+      await api.uploadBlob(key, bytes);
+      return true;
+    } catch (error) {
+      debugPrint('Home sync blob upload failed: $error');
+      return false;
+    }
+  }
+
+  Future<void> removeBlob(String key) async {
+    try {
+      await _api?.deleteBlob(key);
+    } catch (error) {
+      debugPrint('Home sync blob delete failed: $error');
+    }
+  }
+
+  // ---- 画像 ----
+
+  Future<Uint8List?> downloadImage(String key) async {
+    final api = _api;
+    if (api == null) return null;
+    try {
+      final bytes = await api.downloadBlob(key);
+      if (bytes != null) await _state?.put('blob:$key', true);
+      return bytes;
+    } catch (error) {
+      debugPrint('Home sync image download failed: $error');
+      return null;
+    }
+  }
+
+  /// Firebaseから移してきた画像などを、自宅サーバーにも置く。
+  Future<void> uploadImage(String key, Uint8List bytes) async {
+    final api = _api;
+    if (api == null || _state?.get('blob:$key') == true) return;
+    try {
+      await api.uploadBlob(key, bytes);
+      await _state?.put('blob:$key', true);
+    } catch (error) {
+      debugPrint('Home sync image upload failed: $error');
+    }
+  }
+
+  @override
+  void dispose() {
+    _pushTimer?.cancel();
+    _pullTimer?.cancel();
+    _remoteChanges.close();
+    if (_api != null) WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+}

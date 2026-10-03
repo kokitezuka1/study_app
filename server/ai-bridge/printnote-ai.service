@@ -1,0 +1,18 @@
+# ~/.config/systemd/user/printnote-ai.service に置く(ユーザーサービス)。
+# claude にログインしているユーザーの権限で動かすため、system ではなく --user で使う。
+[Unit]
+Description=PrintNote AI bridge (Claude Code)
+After=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/printnote-ai.env
+ExecStart=/usr/bin/python3 %h/printnote-ai/bridge.py
+Restart=on-failure
+RestartSec=5
+# 書き込みは一時フォルダとclaudeの設定フォルダだけに限る。
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

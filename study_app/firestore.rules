@@ -1,0 +1,27 @@
+rules_version = '2';
+
+// 認証は使わず、端末連携コード(20文字のランダムID)をパスに使うことで
+// アクセスを事実上そのコードを知っている端末だけに限定する。
+// users コレクション自体は列挙不可(ルール無し=拒否)なので、
+// コードを知らない第三者はドキュメントに到達できない。
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{syncId}/documents/{docId} {
+      allow read, write: if true;
+    }
+    // 画像manifest。旧版の1ドキュメントBlob形式もここで読み続ける。
+    match /users/{syncId}/images/{imageId} {
+      allow read, write: if true;
+
+      // Cloud Storageが利用できないプロジェクト向けの分割画像データ。
+      // 各chunkはFirestoreの約1MiB上限を下回る700KiB以下で保存する。
+      match /chunks/{chunkId} {
+        allow read, write: if true;
+      }
+    }
+    // グループ横断(複数プリントをまたぐ)のAI問題セット。
+    match /users/{syncId}/groupQuizzes/{batchId} {
+      allow read, write: if true;
+    }
+  }
+}

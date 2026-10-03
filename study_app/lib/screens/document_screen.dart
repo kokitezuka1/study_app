@@ -1,0 +1,3986 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
+
+import '../data/recording_insights.dart';
+import '../data/assignment_service.dart';
+import '../data/export_service.dart';
+import '../data/freeboard_layout.dart';
+import '../data/function_graph_service.dart';
+import '../data/claude_service.dart';
+import '../data/handwriting_recognition_service.dart';
+import '../data/image_rotation.dart';
+import '../data/home_server.dart';
+import '../data/import_service.dart';
+import '../data/live_text_service.dart';
+import '../data/marker_suggestion_service.dart';
+import '../data/notebook_template.dart';
+import '../data/podcast_service.dart';
+import '../data/note_recorder.dart';
+import '../data/note_lock.dart';
+import '../data/version_history.dart';
+import '../data/page_text_layout.dart';
+import '../data/pdf_export_service.dart';
+import '../data/pencil_input_service.dart';
+import '../data/raw_export_service.dart';
+import '../data/repository.dart';
+import '../ink/native_ink_bridge.dart';
+import '../ink/pen_case.dart';
+import '../models/models.dart';
+import '../state/document_controller.dart';
+import '../state/library_provider.dart';
+import '../widgets/page_turn_settings.dart';
+import '../widgets/apple_design.dart';
+import '../widgets/liquid_glass.dart';
+import '../widgets/pen_case_rail.dart';
+import '../widgets/ai_sidebar.dart';
+import '../widgets/ai_study_sheet.dart';
+import '../widgets/apple_tool_palette.dart';
+import '../widgets/editor_canvas.dart';
+import '../widgets/note_settings_popover.dart';
+import '../widgets/note_popovers.dart';
+import '../widgets/note_search_panel.dart';
+import '../widgets/note_tab_bar.dart';
+import '../widgets/pomodoro_panel.dart';
+import '../widgets/podcast_sheet.dart';
+import '../widgets/pencil_arc_palette.dart';
+import '../widgets/pen_slot_panel.dart';
+import '../widgets/recordings_popover.dart';
+import '../widgets/translation_sheet.dart';
+import '../widgets/toolbar_customize.dart';
+import '../widgets/glass_controls.dart';
+import '../widgets/home_server_sheet.dart';
+import '../widgets/image_note_thumb.dart';
+import '../widgets/import_sheet.dart';
+import '../widgets/loading_dialog.dart';
+import '../widgets/weak_point_export_sheet.dart';
+import 'ai_written_screen.dart';
+import 'document_chat_screen.dart';
+import 'image_crop_screen.dart';
+import 'page_overview_screen.dart';
+import 'quiz_screen.dart';
+import 'study_guide_screen.dart';
+import 'vocabulary_screen.dart';
+
+class DocumentScreen extends StatefulWidget {
+  const DocumentScreen(
+      {super.key, required this.doc, this.initialPageIndex = 0});
+
+  final StudyDocument doc;
+
+  /// 開いたときに表示するページ(検索結果から特定ページに飛ぶ用)。
+  final int initialPageIndex;
+
+  @override
+  State<DocumentScreen> createState() => _DocumentScreenState();
+}
+
+class _MenuRow extends StatelessWidget {
+  const _MenuRow({required this.icon, required this.label, this.color});
+
+  final IconData icon;
+  final String label;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 20, color: color),
+        const SizedBox(width: 12),
+        Expanded(child: Text(label, style: TextStyle(color: color))),
+      ],
+    );
+  }
+}
+
+/// 付箋のラベル・色編集シート。
+class _StickerEditSheet extends StatefulWidget {
+  const _StickerEditSheet({
+    required this.ctrl,
+    required this.page,
+    required this.sticker,
+  });
+
+  final DocumentController ctrl;
+  final StudyPage page;
+  final Sticker sticker;
+
+  @override
+  State<_StickerEditSheet> createState() => _StickerEditSheetState();
+}
+
+class _StickerEditSheetState extends State<_StickerEditSheet> {
+  late final TextEditingController _label;
+  late int _color;
+
+  @override
+  void initState() {
+    super.initState();
+    _label = TextEditingController(text: widget.sticker.label);
+    _color = widget.sticker.color;
+  }
+
+  @override
+  void dispose() {
+    _label.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sticker = widget.sticker;
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    return SafeArea(
+      top: false,
+      child: AnimatedPadding(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+        padding: EdgeInsets.only(bottom: keyboardInset),
+        child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('付箋の編集', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _label,
+                decoration: const InputDecoration(
+                  labelText: 'ラベル(任意)',
+                  hintText: '例: 意味 / 問3の答え',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  for (final c in stickerColors)
+                    GestureDetector(
+                      onTap: () => setState(() => _color = c),
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        margin: const EdgeInsets.only(right: 10),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Color(c),
+                          border: Border.all(
+                            color: _color == c
+                                ? Theme.of(context).colorScheme.onSurface
+                                : Colors.black26,
+                            width: _color == c ? 3 : 1,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'これまでの成績: ○ ${sticker.correctCount} 回 / × ${sticker.wrongCount} 回',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  TextButton.icon(
+                    onPressed: () {
+                      widget.ctrl.deleteSticker(widget.page, sticker);
+                      Navigator.pop(context);
+                    },
+                    icon: const Icon(Icons.delete_outline),
+                    label: const Text('削除'),
+                    style: TextButton.styleFrom(
+                        foregroundColor: Colors.red.shade700),
+                  ),
+                  const Spacer(),
+                  FilledButton(
+                    onPressed: () {
+                      widget.ctrl.updateSticker(sticker,
+                          label: _label.text.trim(), color: _color);
+                      Navigator.pop(context);
+                    },
+                    child: const Text('保存'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// テキストノートの文字・色編集シート。
+class _ImageNoteEditSheet extends StatelessWidget {
+  const _ImageNoteEditSheet({
+    required this.ctrl,
+    required this.page,
+    required this.note,
+  });
+
+  final DocumentController ctrl;
+  final StudyPage page;
+  final ImageNote note;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('画像メモ', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: SizedBox(
+                height: 200,
+                width: double.infinity,
+                child: ImageNoteThumb(imageKey: note.imageKey),
+              ),
+            ),
+            const SizedBox(height: 10),
+            const Text('キャンバス上では四隅の丸いハンドルで拡大・縮小できます。'),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                TextButton.icon(
+                  onPressed: () {
+                    ctrl.deleteImageNote(page, note);
+                    Navigator.pop(context);
+                  },
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('削除'),
+                  style: TextButton.styleFrom(
+                      foregroundColor: Colors.red.shade700),
+                ),
+                const Spacer(),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.pop(context, 'crop'),
+                  icon: const Icon(Icons.crop),
+                  label: const Text('切り取り'),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('閉じる'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DocumentScreenState extends State<DocumentScreen>
+    with WidgetsBindingObserver {
+  late final DocumentController _ctrl;
+  late final PageController _pageController;
+  final ImportService _import = ImportService();
+  bool _aiGenerating = false;
+  bool _sidebarVisible = false;
+  bool _writtenGenerating = false;
+  bool _studyGuideGenerating = false;
+  bool _liveTextOpening = false;
+  bool _backgroundChanging = false;
+  bool _aiStickerSuggesting = false;
+
+  /// ノート内検索のサイドバーを開いているか。
+  bool _searchVisible = false;
+  bool _functionGraphDetecting = false;
+  final Set<String> _locatingVocabularyIds = {};
+  final Set<String> _suggestedFunctionGraphs = {};
+  final FunctionGraphService _functionGraphService =
+      const FunctionGraphService();
+  Timer? _functionGraphTimer;
+  late final StreamSubscription<PencilInteractionEvent> _pencilInteractionSub;
+  OverlayEntry? _pencilPaletteEntry;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _ctrl = DocumentController(
+      context.read<StudyRepository>(),
+      widget.doc,
+      pencilInput: context.read<PencilInputService>(),
+    );
+    final maxIndex = widget.doc.pages.isEmpty ? 0 : widget.doc.pages.length - 1;
+    final initial = widget.initialPageIndex.clamp(0, maxIndex);
+    _ctrl.pageIndex = initial;
+    _pageController = PageController(initialPage: initial);
+    _pencilInteractionSub = context
+        .read<PencilInputService>()
+        .interactions
+        .listen(_handlePencilInteraction);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_backfillVocabularyLocations());
+    });
+    NoteTabs.open(widget.doc.id);
+    _podcastSub = PodcastService.instance.completed.listen((job) {
+      if (!mounted || job.docId != widget.doc.id) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Podcast「${job.title}」ができました。録音の一覧から再生できます'),
+      ));
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        await VersionHistory.autoSaveIfStale(widget.doc);
+      } catch (error) {
+        debugPrint('Auto version failed: $error');
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _podcastSub?.cancel();
+    _unlockInput.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    _pencilInteractionSub.cancel();
+    _functionGraphTimer?.cancel();
+    _hidePencilPalette();
+    unawaited(_ctrl.flush());
+    _pageController.dispose();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _handlePencilInteraction(PencilInteractionEvent event) {
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    switch (event.preferredAction) {
+      case 'ignore':
+      case 'runSystemShortcut':
+        return;
+      case 'switchEraser':
+        _ctrl.toggleEraserTool();
+      case 'switchPrevious':
+        _ctrl.switchToPreviousTool();
+      case 'showColorPalette':
+      case 'showInkAttributes':
+      case 'showContextualPalette':
+        _togglePencilPalette(event.hoverLocation);
+      default:
+        if (event.gesture == PencilGesture.squeeze) {
+          _togglePencilPalette(event.hoverLocation);
+        } else {
+          _ctrl.switchToPreviousTool();
+        }
+    }
+  }
+
+  void _togglePencilPalette(Offset? hoverLocation) {
+    if (_pencilPaletteEntry != null) {
+      _hidePencilPalette();
+      return;
+    }
+    final overlay = Overlay.of(context);
+    final screen = MediaQuery.sizeOf(context);
+    final padding = MediaQuery.paddingOf(context);
+    const size = PencilArcPalette.size;
+    // ペン先のまわりを弧が囲むように置く(画面からはみ出さないよう寄せる)。
+    final anchor =
+        hoverLocation ?? Offset(screen.width / 2, screen.height * 0.62);
+    final left = (anchor.dx - PencilArcPalette.center.dx)
+        .clamp(8.0, math.max(8.0, screen.width - size.width - 8))
+        .toDouble();
+    final top = (anchor.dy - PencilArcPalette.center.dy + 40)
+        .clamp(padding.top + 8,
+            math.max(padding.top + 8, screen.height - size.height - 8))
+        .toDouble();
+    // ペンの詳細設定を開いている間は、外側で閉じる層を外す(設定を操作できるように)。
+    final settingsOpen = ValueNotifier(false);
+    final entry = OverlayEntry(
+      builder: (overlayContext) => Stack(
+        children: [
+          // 外側をタップしたら閉じる(その操作では書き込まない)。
+          ValueListenableBuilder<bool>(
+            valueListenable: settingsOpen,
+            builder: (context, open, _) => open
+                ? const SizedBox.shrink()
+                : Positioned.fill(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _hidePencilPalette,
+                      onPanStart: (_) => _hidePencilPalette(),
+                    ),
+                  ),
+          ),
+          Positioned(
+            left: left,
+            top: top,
+            child: PencilArcPalette(
+              ctrl: _ctrl,
+              onClose: _hidePencilPalette,
+              onPenSettings: (slotId, rect) async {
+                // メニューは出したまま、その横(空いている側)に詳細設定を開く。
+                settingsOpen.value = true;
+                await PenSlotPanel.show(
+                  context,
+                  ctrl: _ctrl,
+                  slotId: slotId,
+                  anchor: rect,
+                  side: rect.center.dx < MediaQuery.sizeOf(context).width / 2
+                      ? AxisDirection.right
+                      : AxisDirection.left,
+                );
+                settingsOpen.value = false;
+              },
+              onMore: (rect) {
+                _hidePencilPalette();
+                showGlassPopover<void>(
+                  context: context,
+                  anchor: rect,
+                  side: AxisDirection.up,
+                  width: 260,
+                  builder: (_) => PencilMoreMenu(
+                    ctrl: _ctrl,
+                    onPenSettings: _ctrl.activeSlot == null
+                        ? null
+                        : () => PenSlotPanel.show(
+                              context,
+                              ctrl: _ctrl,
+                              slotId: _ctrl.activeSlot!.id,
+                              anchor: rect,
+                            ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+    _pencilPaletteEntry = entry;
+    overlay.insert(entry);
+    unawaited(NativeInkBridge.instance.setSuspended(true));
+  }
+
+  void _hidePencilPalette() {
+    if (_pencilPaletteEntry == null) return;
+    _pencilPaletteEntry?.remove();
+    _pencilPaletteEntry = null;
+    unawaited(NativeInkBridge.instance.setSuspended(false));
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      unawaited(_ctrl.flush());
+    }
+  }
+
+  Future<void> _addPages() async {
+    final images = await pickImages(context, _import);
+    if (images.isEmpty || !mounted) return;
+    await withLoadingDialog<void>(
+      context,
+      images.length > 1 ? '${images.length}ページを追加しています…' : 'ページを追加しています…',
+      () => _ctrl.addPages(images),
+    );
+    if (mounted && _pageController.hasClients) {
+      _pageController.jumpToPage(_ctrl.pageIndex);
+    }
+  }
+
+  /// 手書きが一段落するまで待ってからVision OCRを1回だけ実行する。
+  /// 連続して書いている間はタイマーを延長し、入力ラグを増やさない。
+  void _scheduleFunctionGraphSuggestion(StudyPage page) {
+    if (!HandwritingRecognitionService.isAvailablePlatform) return;
+    _functionGraphTimer?.cancel();
+    _functionGraphTimer = Timer(const Duration(milliseconds: 1200), () {
+      unawaited(_detectFunctionAndSuggestGraph(page));
+    });
+  }
+
+  Future<void> _detectFunctionAndSuggestGraph(StudyPage page) async {
+    if (!mounted ||
+        _functionGraphDetecting ||
+        _ctrl.currentPage.id != page.id ||
+        page.strokes.where((stroke) => !stroke.isMarker).isEmpty) {
+      return;
+    }
+    _functionGraphDetecting = true;
+    try {
+      final repository = context.read<StudyRepository>();
+      final sizingImage = await repository.uiImage(page.imageKey);
+      String? text;
+      try {
+        text = await HandwritingRecognitionService().recognizePage(
+          page,
+          sizingImage,
+        );
+      } finally {
+        sizingImage.dispose();
+      }
+      if (!mounted || text == null || text.trim().isEmpty) return;
+      final suggestion = _functionGraphService.detect(text);
+      if (suggestion == null) return;
+      final suggestionKey = '${page.id}:${suggestion.expression}';
+      if (!_suggestedFunctionGraphs.add(suggestionKey)) return;
+
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 9),
+          content: Text('${suggestion.equation} を検出しました。グラフを表示しますか？'),
+          action: SnackBarAction(
+            label: 'グラフを追加',
+            onPressed: () => unawaited(
+              _insertFunctionGraph(page, suggestion),
+            ),
+          ),
+        ),
+      );
+    } catch (error, stackTrace) {
+      // 提案機能の失敗で手書き編集を止めない。
+      debugPrint('Function graph detection failed: $error\n$stackTrace');
+    } finally {
+      _functionGraphDetecting = false;
+    }
+  }
+
+  Future<void> _insertFunctionGraph(
+    StudyPage page,
+    FunctionGraphSuggestion suggestion,
+  ) async {
+    if (!mounted) return;
+    final layers = page.layerSettings;
+    if (!layers.isVisible(PageLayer.images) ||
+        layers.isLocked(PageLayer.images)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('配置画像レイヤーの表示・ロックを確認してください')),
+      );
+      return;
+    }
+    try {
+      final bytes = await _functionGraphService.render(suggestion);
+      if (!mounted) return;
+      final bounds = freeboardBounds(page);
+      final width = math.min(page.imageWidth * 0.52, bounds.width * 0.72);
+      final height = width * 820 / 1200;
+      final inset = page.imageWidth * 0.035;
+      final maxLeft = math.max(bounds.left, bounds.right - width);
+      final maxTop = math.max(bounds.top, bounds.bottom - height);
+      final rect = Rect.fromLTWH(
+        (bounds.right - width - inset).clamp(bounds.left, maxLeft).toDouble(),
+        (bounds.top + inset).clamp(bounds.top, maxTop).toDouble(),
+        width,
+        height,
+      );
+      await _ctrl.addImageNote(page, rect, bytes);
+      _ctrl.setTool(EditorTool.image);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${suggestion.equation} のグラフを追加しました')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('グラフを追加できませんでした: $error')),
+        );
+      }
+    }
+  }
+
+  Future<void> _showFreeboardSettings() async {
+    final page = _ctrl.currentPage;
+    var enabled = page.freeboardExpansion > 0;
+    var expansion = enabled ? page.freeboardExpansion : 0.18;
+    final selected = await showModalBottomSheet<double>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) => SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'ページ周囲の拡張',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 4),
+                const Text('このページだけに適用されます。'),
+                const SizedBox(height: 10),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('フリーボード領域を追加'),
+                  subtitle: const Text('OFFにしても領域外の書き込みは削除されません'),
+                  value: enabled,
+                  onChanged: (value) => setSheetState(() => enabled = value),
+                ),
+                AnimatedOpacity(
+                  opacity: enabled ? 1 : 0.45,
+                  duration: const Duration(milliseconds: 160),
+                  child: IgnorePointer(
+                    ignoring: !enabled,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Text('拡張の割合'),
+                            const Spacer(),
+                            Text(
+                              '${(expansion * 100).round()}%',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                          ],
+                        ),
+                        Slider(
+                          value: expansion.clamp(0.05, 1.0).toDouble(),
+                          min: 0.05,
+                          max: 1,
+                          divisions: 95,
+                          label: '${(expansion * 100).round()}%',
+                          onChanged: (value) =>
+                              setSheetState(() => expansion = value),
+                        ),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final percentage in const [10, 20, 30, 50])
+                              ChoiceChip(
+                                label: Text('$percentage%'),
+                                selected:
+                                    (expansion * 100).round() == percentage,
+                                onSelected: (_) => setSheetState(
+                                  () => expansion = percentage / 100,
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '上下左右それぞれに、ページ幅の ${(expansion * 100).round()}% を追加します。',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(sheetContext),
+                      child: const Text('キャンセル'),
+                    ),
+                    const Spacer(),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(
+                        sheetContext,
+                        enabled ? expansion : 0.0,
+                      ),
+                      child: const Text('適用'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (selected != null && mounted) {
+      _ctrl.setFreeboardExpansion(page, selected);
+    }
+  }
+
+  Future<void> _showLayers() {
+    final page = _ctrl.currentPage;
+    const definitions = [
+      (PageLayer.background, Icons.wallpaper_outlined, '元ページ'),
+      (PageLayer.handwriting, Icons.draw_outlined, '手書き・図形'),
+      (PageLayer.images, Icons.image_outlined, '配置画像'),
+      (PageLayer.text, Icons.text_fields, 'テキスト'),
+      (PageLayer.studyMarks, Icons.school_outlined, '付箋・質問'),
+    ];
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) => SafeArea(
+          top: false,
+          child: DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.68,
+            minChildSize: 0.42,
+            maxChildSize: 0.9,
+            builder: (context, scrollController) => ListView(
+              controller: scrollController,
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
+                  child: Text(
+                    'ページのレイヤー',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+                for (final (layer, icon, label) in definitions)
+                  ListTile(
+                    leading: Icon(icon),
+                    title: Text(label),
+                    subtitle: Text(
+                      page.layerSettings.isLocked(layer) ? 'ロック中' : '編集可能',
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: page.layerSettings.isVisible(layer)
+                              ? '非表示にする'
+                              : '表示する',
+                          icon: Icon(
+                            page.layerSettings.isVisible(layer)
+                                ? Icons.visibility
+                                : Icons.visibility_off,
+                          ),
+                          onPressed: () {
+                            _ctrl.setLayerVisibility(
+                              page,
+                              layer,
+                              !page.layerSettings.isVisible(layer),
+                            );
+                            setSheetState(() {});
+                          },
+                        ),
+                        IconButton(
+                          tooltip: page.layerSettings.isLocked(layer)
+                              ? 'ロック解除'
+                              : 'ロック',
+                          icon: Icon(
+                            page.layerSettings.isLocked(layer)
+                                ? Icons.lock
+                                : Icons.lock_open,
+                          ),
+                          onPressed: layer == PageLayer.background
+                              ? null
+                              : () {
+                                  _ctrl.setLayerLocked(
+                                    page,
+                                    layer,
+                                    !page.layerSettings.isLocked(layer),
+                                  );
+                                  setSheetState(() {});
+                                },
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _changeBackgroundTemplate() async {
+    if (_backgroundChanging) return;
+    final page = _ctrl.currentPage;
+    final currentStyle =
+        notebookPageStyleFromName(page.backgroundTemplateStyle) ??
+            NotebookPageStyle.blank;
+    final template = await showNotebookTemplateSheet(
+      context,
+      initial: NotebookPageTemplate(
+        style: currentStyle,
+        spacingMm: page.backgroundSpacingMm,
+      ),
+    );
+    if (template == null || !mounted) return;
+    setState(() => _backgroundChanging = true);
+    try {
+      final bytes = await _import.notebookPageBytes(
+        template,
+        width: page.imageWidth,
+        height: page.imageHeight,
+      );
+      await _ctrl.replacePageBackground(page, bytes, template);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('背景を変更できませんでした: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _backgroundChanging = false);
+    }
+  }
+
+  /// 新規ページの追加とは分けて、現在のページ／フリーボードへ画像を置く。
+  Future<void> _addImageToCurrentPage() async {
+    final images = await _import.pickSingleImage();
+    if (images.isEmpty || !mounted) return;
+    final page = _ctrl.currentPage;
+    ui.Image? decoded;
+    try {
+      decoded = await decodeUiImage(images.first);
+      final aspect = decoded.width / decoded.height;
+      var width = page.imageWidth * 0.42;
+      var height = width / aspect;
+      final maxHeight = page.imageHeight * 0.34;
+      if (height > maxHeight) {
+        height = maxHeight;
+        width = height * aspect;
+      }
+      final bounds = freeboardBounds(page);
+      final rect = Rect.fromLTWH(
+        (page.imageWidth - width) / 2,
+        (page.imageHeight - height) / 2,
+        width.clamp(page.imageWidth * 0.12, bounds.width).toDouble(),
+        height.clamp(page.imageWidth * 0.12, bounds.height).toDouble(),
+      );
+      await _ctrl.addImageNote(page, rect, images.first);
+      _ctrl.setTool(EditorTool.image);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('画像を追加しました。四隅をドラッグして大きさを調整できます。')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('画像を追加できませんでした: $error')),
+      );
+    } finally {
+      decoded?.dispose();
+    }
+  }
+
+  Future<void> _deletePage() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('ページを削除'),
+        content: Text('ページ ${_ctrl.pageIndex + 1} を削除しますか?\n書き込みと付箋も削除されます。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('キャンセル')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('削除')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _ctrl.deleteCurrentPage();
+    if (mounted && _pageController.hasClients) {
+      _pageController.jumpToPage(_ctrl.pageIndex);
+    }
+  }
+
+  Future<void> _openLiveText() async {
+    if (_liveTextOpening) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final repo = context.read<StudyRepository>();
+    setState(() => _liveTextOpening = true);
+    try {
+      final bytes = await repo.ensureImageBytes(_ctrl.currentPage.imageKey);
+      if (bytes == null) {
+        throw StateError('プリント画像が見つかりません');
+      }
+      final selected =
+          await LiveTextService.open(bytes, title: _ctrl.doc.title);
+      if (selected != null && selected.trim().isNotEmpty && mounted) {
+        await _editVocabulary(word: selected.trim());
+      }
+    } on PlatformException catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(
+        content: Text(e.message ?? 'テキスト認識画面を開けませんでした'),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(content: Text('テキスト認識画面を開けませんでした: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _liveTextOpening = false);
+    }
+  }
+
+  Future<void> _editVocabulary({String? word, VocabularyEntry? entry}) async {
+    final wordController =
+        TextEditingController(text: entry?.word ?? word ?? '');
+    final readingController = TextEditingController(text: entry?.reading ?? '');
+    final meaningController = TextEditingController(text: entry?.meaning ?? '');
+    final exampleController = TextEditingController(text: entry?.example ?? '');
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(entry == null ? '単語帳に追加' : '単語を編集'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: wordController,
+                autofocus: true,
+                decoration: const InputDecoration(labelText: '単語・語句'),
+              ),
+              TextField(
+                controller: readingController,
+                decoration: const InputDecoration(labelText: '読み方'),
+              ),
+              TextField(
+                controller: meaningController,
+                decoration: const InputDecoration(labelText: '意味'),
+                maxLines: 2,
+              ),
+              TextField(
+                controller: exampleController,
+                decoration: const InputDecoration(labelText: '例文・メモ'),
+                maxLines: 2,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    if (saved == true && wordController.text.trim().isNotEmpty) {
+      late final VocabularyEntry savedEntry;
+      if (entry == null) {
+        savedEntry = VocabularyEntry(
+          id: newId(),
+          word: wordController.text.trim(),
+          reading: readingController.text.trim(),
+          meaning: meaningController.text.trim(),
+          example: exampleController.text.trim(),
+          pageId: _ctrl.currentPage.id,
+          createdAt: DateTime.now(),
+        );
+        _ctrl.addVocabulary(savedEntry);
+      } else {
+        final wordChanged = entry.word != wordController.text.trim();
+        if (wordChanged) entry.sourceRect = null;
+        _ctrl.updateVocabulary(
+          entry,
+          word: wordController.text.trim(),
+          reading: readingController.text.trim(),
+          meaning: meaningController.text.trim(),
+          example: exampleController.text.trim(),
+        );
+        savedEntry = entry;
+      }
+      unawaited(_locateVocabularyEntry(savedEntry, announce: true));
+    }
+    _disposeAfterDialogCloses([
+      wordController,
+      readingController,
+      meaningController,
+      exampleController,
+    ]);
+  }
+
+  /// ダイアログの入力欄は、閉じるアニメーションの間も描画され続ける。
+  /// 閉じた直後に破棄すると「破棄済みのコントローラを使用」で画面が壊れるため、
+  /// アニメーションが終わってから破棄する。
+  void _disposeAfterDialogCloses(List<ChangeNotifier> controllers) {
+    Future<void>.delayed(const Duration(milliseconds: 500), () {
+      for (final controller in controllers) {
+        controller.dispose();
+      }
+    });
+  }
+
+  Future<void> _backfillVocabularyLocations() async {
+    // 既存データには位置情報がないため、iPad/iPhone上で一度だけローカルOCRする。
+    // 保存後は同期され、他端末でも同じマーカー位置を使える。
+    if (!LiveTextService.isAvailablePlatform) return;
+    for (final entry in _ctrl.doc.vocabulary) {
+      if (!mounted) return;
+      if (entry.pageId != null && entry.sourceRect == null) {
+        await _locateVocabularyEntry(entry);
+      }
+    }
+  }
+
+  Future<void> _locateVocabularyEntry(
+    VocabularyEntry entry, {
+    bool announce = false,
+  }) async {
+    if (entry.sourceRect != null ||
+        entry.pageId == null ||
+        !_locatingVocabularyIds.add(entry.id)) {
+      return;
+    }
+    final pageIndex =
+        _ctrl.doc.pages.indexWhere((candidate) => candidate.id == entry.pageId);
+    if (pageIndex < 0) {
+      _locatingVocabularyIds.remove(entry.id);
+      return;
+    }
+    final page = _ctrl.doc.pages[pageIndex];
+    final messenger = ScaffoldMessenger.of(context);
+    if (announce) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('「${entry.word}」の位置を認識しています…'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
+    try {
+      final bytes =
+          await context.read<StudyRepository>().ensureImageBytes(page.imageKey);
+      if (bytes == null) return;
+      Rect? normalized;
+      if (LiveTextService.isAvailablePlatform) {
+        try {
+          normalized = await LiveTextService.locate(bytes, entry.word);
+        } on PlatformException {
+          // Visionが認識できない手書きや特殊書体はAIへフォールバックする。
+        }
+      }
+      normalized ??= await ClaudeService().locateTerm(bytes, entry.word);
+      if (normalized == null || !mounted) {
+        if (announce && mounted) {
+          messenger.showSnackBar(
+            SnackBar(content: Text('「${entry.word}」の位置を特定できませんでした')),
+          );
+        }
+        return;
+      }
+      final imageBounds = Rect.fromLTWH(
+        0,
+        0,
+        page.imageWidth,
+        page.imageHeight,
+      );
+      var rect = Rect.fromLTWH(
+        normalized.left * page.imageWidth,
+        normalized.top * page.imageHeight,
+        normalized.width * page.imageWidth,
+        normalized.height * page.imageHeight,
+      );
+      final padding = (rect.height * 0.16)
+          .clamp(page.imageWidth * 0.002, page.imageWidth * 0.012)
+          .toDouble();
+      rect = rect.inflate(padding).intersect(imageBounds);
+      _ctrl.updateVocabulary(entry, sourceRect: rect);
+      if (announce && mounted) {
+        messenger.showSnackBar(
+          SnackBar(content: Text('「${entry.word}」をページ上でマークしました')),
+        );
+      }
+    } catch (error) {
+      if (announce && mounted) {
+        messenger.showSnackBar(
+          SnackBar(content: Text('単語の位置を認識できませんでした: $error')),
+        );
+      }
+    } finally {
+      _locatingVocabularyIds.remove(entry.id);
+    }
+  }
+
+  Future<void> _showVocabularyEntry(VocabularyEntry entry) async {
+    final edit = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.menu_book_rounded, color: Color(0xFFEFAF00)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(entry.word,
+                        style: Theme.of(context).textTheme.headlineSmall),
+                  ),
+                ],
+              ),
+              if (entry.reading.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(entry.reading,
+                    style: Theme.of(context).textTheme.titleMedium),
+              ],
+              if (entry.meaning.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Text(entry.meaning,
+                    style: Theme.of(context).textTheme.bodyLarge),
+              ],
+              if (entry.example.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(entry.example,
+                    style: Theme.of(context).textTheme.bodyMedium),
+              ],
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.tonalIcon(
+                  onPressed: () => Navigator.pop(sheetContext, true),
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text('単語カードを編集'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (edit == true && mounted) await _editVocabulary(entry: entry);
+  }
+
+  Future<void> _openVocabulary() {
+    return Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ChangeNotifierProvider.value(
+          value: _ctrl,
+          child: VocabularyScreen(
+            onEdit: (entry) => _editVocabulary(entry: entry),
+            onAdd: () => _editVocabulary(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 自宅サーバーのClaudeに、このページで暗記マーカーを引く箇所を選んでもらう。
+  /// 候補はページ上に枠で表示し、その場で採用/不採用を選ぶ。
+  Future<void> _suggestStickerLocations() async {
+    if (_aiStickerSuggesting) return;
+    final page = _ctrl.currentPage;
+    final studyMarks = page.layerSettings;
+    if (!studyMarks.isVisible(PageLayer.studyMarks) ||
+        studyMarks.isLocked(PageLayer.studyMarks)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('学習マークレイヤーの表示・ロックを確認してください')),
+      );
+      return;
+    }
+    var config = HomeServerConfig.load();
+    if (!config.hasAi) {
+      final saved = await HomeServerSheet.show(context);
+      if (saved != true || !mounted) return;
+      config = HomeServerConfig.load();
+      if (!config.hasAi) return;
+    }
+    final repo = context.read<StudyRepository>();
+    setState(() => _aiStickerSuggesting = true);
+    ui.Image? image;
+    try {
+      image = await repo.uiImage(page.imageKey);
+      PageTextLayout? layout;
+      if (PageTextLayoutService.isAvailablePlatform) {
+        layout = await PageTextLayoutService.instance.layoutFor(page, image);
+      }
+      final suggestions = await MarkerSuggestionService(config).suggest(
+        page: page,
+        image: image,
+        title: _ctrl.doc.title,
+        layout: layout,
+      );
+      if (!mounted) return;
+      if (suggestions.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('このページでは新しい暗記箇所を見つけられませんでした')),
+        );
+        return;
+      }
+      _ctrl.setMarkerSuggestions(page, suggestions);
+      _ctrl.setTool(EditorTool.sticker);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('暗記箇所を提案できませんでした: $error')),
+        );
+      }
+    } finally {
+      image?.dispose();
+      if (mounted) setState(() => _aiStickerSuggesting = false);
+    }
+  }
+
+  /// AIの候補があるとき(または解析中)にページ上部へ出す帯。
+  Widget? _suggestionBar(DocumentController ctrl) {
+    final page = ctrl.currentPage;
+    final suggestions = ctrl.markerSuggestionsFor(page);
+    if (!_aiStickerSuggesting && suggestions.isEmpty) return null;
+    final label = TextStyle(
+      fontSize: 14,
+      letterSpacing: AppleDesign.tracking(14),
+      color: AppleDesign.label(context),
+    );
+    return LiquidGlass(
+      borderRadius: AppleDesign.radius2xl,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: _aiStickerSuggesting
+              ? [
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 10),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Text('Claudeが暗記する箇所を選んでいます…', style: label),
+                  ),
+                ]
+              : [
+                  const Icon(Icons.auto_awesome,
+                      size: 18, color: Color(0xFFAF52DE)),
+                  const SizedBox(width: 8),
+                  Text('候補 ${suggestions.length}件 ・ ✓で採用 ✕で不採用', style: label),
+                  const SizedBox(width: 8),
+                  TextButton(
+                    onPressed: () {
+                      final count = ctrl.acceptAllMarkerSuggestions(page);
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                        content: Text('$count か所を暗記マーカーで隠しました'),
+                      ));
+                    },
+                    child: const Text('すべて採用'),
+                  ),
+                  TextButton(
+                    onPressed: () => ctrl.setMarkerSuggestions(page, const []),
+                    child: const Text('すべて不採用'),
+                  ),
+                ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editQuestion(StudyPage page, QuestionMarker marker) async {
+    final controller = TextEditingController(text: marker.question);
+    var resolved = marker.resolved;
+    final action = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('あとで質問'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: controller,
+                autofocus: true,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'わからないこと',
+                  hintText: '例: この公式を使う理由を先生に聞く',
+                ),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('解決済みにする'),
+                value: resolved,
+                onChanged: (value) =>
+                    setDialogState(() => resolved = value ?? false),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, 1),
+              style: TextButton.styleFrom(foregroundColor: Colors.red),
+              child: const Text('削除'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('キャンセル'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, 0),
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (action == 0) {
+      _ctrl.updateQuestionMarker(marker,
+          question: controller.text.trim(), resolved: resolved);
+    } else if (action == 1) {
+      _ctrl.deleteQuestionMarker(page, marker);
+    }
+    _disposeAfterDialogCloses([controller]);
+  }
+
+  Future<void> _openQuestions() async {
+    final entries = [
+      for (final (pageIndex, page) in _ctrl.doc.pages.indexed)
+        for (final marker in page.questionMarkers)
+          (pageIndex: pageIndex, page: page, marker: marker),
+    ]..sort((a, b) {
+        if (a.marker.resolved != b.marker.resolved) {
+          return a.marker.resolved ? 1 : -1;
+        }
+        return b.marker.createdAt.compareTo(a.marker.createdAt);
+      });
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: SizedBox(
+          height: MediaQuery.sizeOf(sheetContext).height * 0.72,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  children: [
+                    Text('あとで質問',
+                        style: Theme.of(sheetContext).textTheme.titleLarge),
+                    const Spacer(),
+                    Text('未解決 ${_ctrl.doc.unresolvedQuestionCount}件'),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: entries.isEmpty
+                    ? const Center(child: Text('「あとで質問」ツールで範囲を囲んでください'))
+                    : ListView.builder(
+                        itemCount: entries.length,
+                        itemBuilder: (context, index) {
+                          final item = entries[index];
+                          return ListTile(
+                            leading: Icon(
+                              item.marker.resolved
+                                  ? Icons.check_circle
+                                  : Icons.help,
+                              color: item.marker.resolved
+                                  ? Colors.green
+                                  : Colors.orange,
+                            ),
+                            title: Text(item.marker.question.isEmpty
+                                ? '質問内容未入力'
+                                : item.marker.question),
+                            subtitle: Text('${item.pageIndex + 1}ページ目'),
+                            onTap: () async {
+                              Navigator.pop(sheetContext);
+                              _ctrl.setPageIndex(item.pageIndex);
+                              if (_pageController.hasClients) {
+                                _pageController.jumpToPage(item.pageIndex);
+                              }
+                              await _editQuestion(item.page, item.marker);
+                            },
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  bool get _hasWeakPoints =>
+      _ctrl.doc.pages.any((p) => p.stickers.any((s) => s.wrongCount > 0));
+
+  Future<void> _exportWeakPoints() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final repo = context.read<StudyRepository>();
+    final export = await ExportService().exportWeakPoints(_ctrl.doc, repo);
+    if (!mounted) return;
+    if (export == null) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('書き出せる苦手ポイントがありません')),
+      );
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => SafeArea(
+        top: false,
+        child: FractionallySizedBox(
+          heightFactor: 0.9,
+          child: SingleChildScrollView(
+            child: WeakPointExportSheet(export: export),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _exportPdf() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final repo = context.read<StudyRepository>();
+    final doc = _ctrl.doc;
+    if (doc.pages.isEmpty) return;
+    messenger.showSnackBar(const SnackBar(content: Text('PDFを作成しています...')));
+    try {
+      final bytes = await PdfExportService().buildPdf(doc, repo);
+      final dir = await getTemporaryDirectory();
+      final safeTitle = doc.title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+      final file = File('${dir.path}/$safeTitle.pdf');
+      await file.writeAsBytes(bytes);
+      if (!mounted) return;
+      await SharePlus.instance.share(ShareParams(
+        files: [XFile(file.path, mimeType: 'application/pdf')],
+        subject: doc.title,
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text('PDFの作成に失敗しました: $e')));
+    }
+  }
+
+  Future<void> _exportRawData() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final repo = context.read<StudyRepository>();
+    final doc = _ctrl.doc;
+    messenger.showSnackBar(const SnackBar(content: Text('生データを書き出しています...')));
+    try {
+      final bytes = await RawExportService().buildZip(doc, repo);
+      final dir = await getTemporaryDirectory();
+      final safeTitle = doc.title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+      final file = File('${dir.path}/$safeTitle.zip');
+      await file.writeAsBytes(bytes);
+      if (!mounted) return;
+      await SharePlus.instance.share(ShareParams(
+        files: [XFile(file.path, mimeType: 'application/zip')],
+        subject: doc.title,
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text('生データの書き出しに失敗しました: $e')));
+    }
+  }
+
+  Future<void> _generateAiQuiz() async {
+    if (_aiGenerating) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final repo = context.read<StudyRepository>();
+    final doc = _ctrl.doc;
+    setState(() => _aiGenerating = true);
+
+    AiQuizBatch? batch;
+    Object? error;
+    try {
+      batch = await ClaudeService().generateQuizFromWeakPoints(doc, repo);
+    } catch (e) {
+      error = e;
+    }
+    if (!mounted) return;
+    setState(() => _aiGenerating = false);
+
+    if (error != null) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('AI生成に失敗しました: $error')),
+      );
+      return;
+    }
+    if (batch == null || batch.items.isEmpty) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('生成できる苦手ポイントがありません')),
+      );
+      return;
+    }
+
+    _ctrl.addAiQuizBatch(batch);
+    final saved = batch;
+    messenger.showSnackBar(
+      SnackBar(
+        content: const Text('AIが類似問題を作成し、保存しました'),
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          label: '見る',
+          onPressed: () {
+            if (!mounted) return;
+            _openAiBatch(saved);
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openAiBatch(AiQuizBatch batch) {
+    return openAiStudy(
+      context,
+      items: batch.items,
+      onAnswer: (item, correct) => _ctrl.recordAiAnswer(item, correct),
+      wrap: (child) => ChangeNotifierProvider.value(value: _ctrl, child: child),
+    );
+  }
+
+  Future<void> _deleteAiBatch(AiQuizBatch batch) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('AIの問題セットを削除'),
+        content: Text('${batch.items.length}問のセットを削除しますか?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('キャンセル')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('削除')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    _ctrl.deleteAiQuizBatch(batch);
+  }
+
+  /// 記述問題の生成対象を「現在のページだけ」か「ドキュメント全体」から選ばせる。
+  Future<int?> _pickWrittenScope() {
+    final doc = _ctrl.doc;
+    return showModalBottomSheet<int>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text('記述問題を作る',
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.description_outlined),
+              title: const Text('現在のページだけ'),
+              subtitle: Text('${_ctrl.pageIndex + 1}ページ目'),
+              onTap: () => Navigator.pop(sheetContext, 0),
+            ),
+            ListTile(
+              leading: const Icon(Icons.library_books_outlined),
+              title: const Text('ドキュメント全体'),
+              subtitle: Text('全${doc.pages.length}ページ'),
+              onTap: () => Navigator.pop(sheetContext, 1),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _generateAiWritten() async {
+    if (_writtenGenerating) return;
+    final scope = await _pickWrittenScope();
+    if (scope == null || !mounted) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    final repo = context.read<StudyRepository>();
+    final doc = _ctrl.doc;
+    final pages = scope == 0 ? [_ctrl.currentPage] : doc.pages;
+    setState(() => _writtenGenerating = true);
+
+    AiWrittenBatch? batch;
+    Object? error;
+    try {
+      batch = await ClaudeService()
+          .generateWrittenQuestions(doc, repo, pages: pages);
+    } catch (e) {
+      error = e;
+    }
+    if (!mounted) return;
+    setState(() => _writtenGenerating = false);
+
+    if (error != null) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('AI生成に失敗しました: $error')),
+      );
+      return;
+    }
+    if (batch == null || batch.items.isEmpty) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('記述問題を生成できませんでした')),
+      );
+      return;
+    }
+
+    _ctrl.addAiWrittenBatch(batch);
+    final saved = batch;
+    messenger.showSnackBar(
+      SnackBar(
+        content: const Text('AIが記述問題を作成し、保存しました'),
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          label: '見る',
+          onPressed: () {
+            if (!mounted) return;
+            _openAiWrittenBatch(saved);
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openAiWrittenBatch(AiWrittenBatch batch) {
+    final claude = ClaudeService();
+    return Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ChangeNotifierProvider.value(
+          value: _ctrl,
+          child: AiWrittenScreen(
+            items: batch.items,
+            onGrade: (item, answer) => claude.gradeWrittenAnswer(
+              question: item.question,
+              modelAnswer: item.modelAnswer,
+              rubric: item.rubric,
+              userAnswer: answer,
+            ),
+            onAnswer: (item, answer, score, feedback) =>
+                _ctrl.recordWrittenAnswer(
+              item,
+              userAnswer: answer,
+              score: score,
+              feedback: feedback,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _deleteAiWrittenBatch(AiWrittenBatch batch) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('記述問題セットを削除'),
+        content: Text('${batch.items.length}問のセットを削除しますか?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('キャンセル')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('削除')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    _ctrl.deleteAiWrittenBatch(batch);
+  }
+
+  Future<void> _generateStudyGuide() async {
+    if (_studyGuideGenerating) return;
+    final scope = await showModalBottomSheet<StudyGuideScope>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 18, 20, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '学習ガイドの対象',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.insert_drive_file_outlined),
+              title: Text('現在の${_ctrl.pageIndex + 1}ページ目だけ'),
+              subtitle: const Text('表示中のページに集中した要点・用語・FAQ'),
+              onTap: () => Navigator.pop(sheetContext, StudyGuideScope.page),
+            ),
+            ListTile(
+              leading: const Icon(Icons.auto_stories_outlined),
+              title: Text('ノートの全${_ctrl.doc.pages.length}ページ'),
+              subtitle: const Text('ページをまたいで内容を整理した総合ガイド'),
+              onTap: () =>
+                  Navigator.pop(sheetContext, StudyGuideScope.document),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (scope == null || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final repo = context.read<StudyRepository>();
+    final doc = _ctrl.doc;
+    final pageIndex = _ctrl.pageIndex;
+    setState(() => _studyGuideGenerating = true);
+
+    StudyGuide? guide;
+    Object? error;
+    try {
+      guide = await ClaudeService().generateStudyGuide(
+        doc,
+        repo,
+        scope: scope,
+        pageIndex: scope == StudyGuideScope.page ? pageIndex : null,
+      );
+    } catch (e) {
+      error = e;
+    }
+    if (!mounted) return;
+    setState(() => _studyGuideGenerating = false);
+
+    if (error != null) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('AI生成に失敗しました: $error')),
+      );
+      return;
+    }
+    if (guide == null) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('学習ガイドを生成できませんでした')),
+      );
+      return;
+    }
+
+    _ctrl.addStudyGuide(guide);
+    final saved = guide;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('AIが${guide.scopeLabel}の学習ガイドを作成し、保存しました'),
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          label: '見る',
+          onPressed: () {
+            if (!mounted) return;
+            _openStudyGuide(saved);
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openStudyGuide(StudyGuide guide) {
+    return Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => StudyGuideScreen(guide: guide)),
+    );
+  }
+
+  Future<void> _deleteStudyGuide(StudyGuide guide) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('学習ガイドを削除'),
+        content: const Text('この学習ガイドを削除しますか?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('キャンセル')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('削除')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    _ctrl.deleteStudyGuide(guide);
+  }
+
+  Future<void> _openChat() {
+    final repo = context.read<StudyRepository>();
+    final claude = ClaudeService();
+    final doc = _ctrl.doc;
+    return Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ChangeNotifierProvider.value(
+          value: _ctrl,
+          child: DocumentChatScreen(
+            initialHistory: doc.chatHistory,
+            onAsk: (history, question) => claude.askAboutDocument(
+              doc: doc,
+              repo: repo,
+              history: history,
+              question: question,
+            ),
+            onMessage: _ctrl.addChatMessage,
+            onClear: _ctrl.clearChat,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editSticker(StudyPage page, Sticker sticker) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) =>
+          _StickerEditSheet(ctrl: _ctrl, page: page, sticker: sticker),
+    );
+  }
+
+  Future<void> _onImageRectPicked(StudyPage page, Rect rect) async {
+    final images = await _import.pickSingleImage();
+    if (images.isEmpty) return;
+    await _ctrl.addImageNote(page, rect, images.first);
+  }
+
+  Future<void> _editImageNote(StudyPage page, ImageNote note) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _ImageNoteEditSheet(ctrl: _ctrl, page: page, note: note),
+    );
+    if (action == 'crop' && mounted) await _cropImageNote(page, note);
+  }
+
+  Future<void> _cropImageNote(StudyPage page, ImageNote note) async {
+    final repo = context.read<StudyRepository>();
+    final bytes = await repo.ensureImageBytes(note.imageKey);
+    if (bytes == null || !mounted) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('画像データを読み込めませんでした')),
+        );
+      }
+      return;
+    }
+    final cropped = await Navigator.push<Uint8List>(
+      context,
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => ImageCropScreen(
+          bytes: bytes,
+          aspectRatio: note.rect.width / note.rect.height,
+        ),
+      ),
+    );
+    if (cropped == null || !mounted) return;
+    await _ctrl.replaceImageNoteImage(note, cropped);
+  }
+
+  Future<void> _startQuiz() async {
+    final doc = _ctrl.doc;
+    final all = <QuizTarget>[
+      for (final page in doc.pages)
+        for (final s in page.stickers) QuizTarget(doc, page, s),
+    ];
+    final weak = [
+      for (final t in all)
+        if (t.sticker.lastWrong) t
+    ];
+    if (all.isEmpty) return;
+
+    final mode = await showModalBottomSheet<int>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text('暗記モードを開始',
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.style),
+              title: const Text('すべての付箋'),
+              subtitle: Text('${all.length}枚'),
+              onTap: () => Navigator.pop(sheetContext, 0),
+            ),
+            ListTile(
+              leading: Icon(Icons.replay,
+                  color: weak.isEmpty ? null : Colors.red.shade700),
+              title: const Text('前回×だった付箋だけ'),
+              subtitle: Text('${weak.length}枚'),
+              enabled: weak.isNotEmpty,
+              onTap: () => Navigator.pop(sheetContext, 1),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (mode == null || !mounted) return;
+
+    final targets = mode == 1 ? weak : all;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ChangeNotifierProvider.value(
+          value: _ctrl,
+          child: QuizScreen(
+            targets: targets,
+            onAnswer: (t, grade) =>
+                _ctrl.recordAnswer(t.page, t.sticker, grade),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _aiSidebar({VoidCallback? onClose}) {
+    final doc = _ctrl.doc;
+    return AiSidebar(
+      batches: doc.aiQuizBatches,
+      generating: _aiGenerating,
+      canGenerate: _hasWeakPoints,
+      onGenerate: _generateAiQuiz,
+      onOpenBatch: _openAiBatch,
+      onDeleteBatch: _deleteAiBatch,
+      writtenBatches: doc.aiWrittenBatches,
+      writtenGenerating: _writtenGenerating,
+      onGenerateWritten: _generateAiWritten,
+      onOpenWrittenBatch: _openAiWrittenBatch,
+      onDeleteWrittenBatch: _deleteAiWrittenBatch,
+      studyGuides: doc.studyGuides,
+      studyGuideGenerating: _studyGuideGenerating,
+      onGenerateStudyGuide: _generateStudyGuide,
+      onOpenStudyGuide: _openStudyGuide,
+      onDeleteStudyGuide: _deleteStudyGuide,
+      chatHistory: doc.chatHistory,
+      onOpenChat: _openChat,
+      onClose: onClose,
+    );
+  }
+
+  Future<void> _toggleAiPanel() async {
+    if (MediaQuery.sizeOf(context).width >= 1050) {
+      setState(() => _sidebarVisible = !_sidebarVisible);
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: FractionallySizedBox(
+          heightFactor: 0.84,
+          child: _aiSidebar(
+            onClose: () => Navigator.pop(sheetContext),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openDisplaySettings() async {
+    final ctrl = _ctrl;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
+              child: Text(
+                '表示と編集',
+                style: Theme.of(sheetContext).textTheme.titleLarge,
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.visibility_off_outlined),
+              title: const Text('解き直しモード'),
+              subtitle: const Text('自分の書き込みとメモを隠す'),
+              trailing: ctrl.redoMode ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(sheetContext, 'redoMode'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.local_fire_department_outlined),
+              title: const Text('苦手ヒートマップ'),
+              subtitle: const Text('間違えが多い場所を色で表示'),
+              enabled: ctrl.doc.weakCount > 0,
+              trailing: ctrl.showWeakHeatmap ? const Icon(Icons.check) : null,
+              onTap: ctrl.doc.weakCount > 0
+                  ? () => Navigator.pop(sheetContext, 'heatmap')
+                  : null,
+            ),
+            ListTile(
+              leading: const Icon(Icons.auto_fix_high_outlined),
+              title: const Text('長押しで図形を自動補正'),
+              trailing:
+                  ctrl.shapeCorrectionEnabled ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(sheetContext, 'shapeCorrection'),
+            ),
+            const Divider(),
+            ListTile(
+              leading: const Icon(Icons.open_in_full),
+              title: const Text('ページ周囲の拡張'),
+              subtitle: Text(
+                ctrl.currentPage.freeboardExpansion > 0
+                    ? '${(ctrl.currentPage.freeboardExpansion * 100).round()}% 拡張中'
+                    : '拡張なし',
+              ),
+              trailing: const Icon(CupertinoIcons.chevron_forward, size: 18),
+              onTap: () => Navigator.pop(sheetContext, 'freeboard'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.grid_on_outlined),
+              title: const Text('背景テンプレートを変更'),
+              trailing: const Icon(CupertinoIcons.chevron_forward, size: 18),
+              enabled: !_backgroundChanging,
+              onTap: !_backgroundChanging
+                  ? () => Navigator.pop(sheetContext, 'background')
+                  : null,
+            ),
+            ListTile(
+              leading: const Icon(Icons.restore),
+              title: const Text('元のページ背景に戻す'),
+              enabled: ctrl.currentPage.originalImageKey != null,
+              onTap: ctrl.currentPage.originalImageKey != null
+                  ? () => Navigator.pop(sheetContext, 'restoreBackground')
+                  : null,
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'redoMode':
+        ctrl.toggleRedoMode();
+      case 'heatmap':
+        ctrl.toggleWeakHeatmap();
+      case 'shapeCorrection':
+        ctrl.toggleShapeCorrection();
+      case 'freeboard':
+        await _showFreeboardSettings();
+      case 'background':
+        await _changeBackgroundTemplate();
+      case 'restoreBackground':
+        ctrl.restoreOriginalBackground(ctrl.currentPage);
+    }
+  }
+
+  Future<void> _openExportOptions() async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '書き出し・共有',
+                    style: Theme.of(sheetContext).textTheme.titleLarge,
+                  ),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.psychology_outlined),
+                title: const Text('苦手を書き出す'),
+                subtitle: const Text('Claudeに渡せる学習データ'),
+                enabled: _hasWeakPoints,
+                onTap: _hasWeakPoints
+                    ? () => Navigator.pop(sheetContext, 'exportWeak')
+                    : null,
+              ),
+              ListTile(
+                leading: const Icon(Icons.picture_as_pdf_outlined),
+                title: const Text('PDFで書き出す・送る'),
+                onTap: () => Navigator.pop(sheetContext, 'exportPdf'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.archive_outlined),
+                title: const Text('他の端末にノートを送る'),
+                subtitle: const Text('書き込みも含むzip形式'),
+                onTap: () => Navigator.pop(sheetContext, 'exportRaw'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'exportWeak':
+        await _exportWeakPoints();
+      case 'exportPdf':
+        await _exportPdf();
+      case 'exportRaw':
+        await _exportRawData();
+    }
+  }
+
+  // ---- 上部のフローティングツールバー(自由ノートの配置、Liquid Glassの見た目) ----
+
+  Widget _topToolbar(DocumentController ctrl) => AnimatedBuilder(
+        animation: Listenable.merge([
+          NoteRecorder.instance,
+          PodcastService.instance,
+          AssignmentService.instance,
+        ]),
+        builder: (context, _) => _topToolbarContent(ctrl),
+      );
+
+  Widget _topToolbarContent(DocumentController ctrl) {
+    final doc = ctrl.doc;
+    final recorder = NoteRecorder.instance;
+    final recordingHere =
+        recorder.recording && recorder.recordingDocId == doc.id;
+    return LiquidGlass(
+      borderRadius: 30,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              GlassToolbarButton(
+                icon: LucideIcons.chevronLeft300,
+                tooltip: '戻る',
+                onTap: (_) => Navigator.maybePop(context),
+              ),
+              for (final item in ToolbarLayout.load())
+                ..._toolbarButton(ctrl, item, recordingHere),
+              if (_assignmentButton(ctrl) case final button?) button,
+              GlassToolbarButton(
+                icon: LucideIcons.circlePlus300,
+                tooltip: '設定',
+                onTap: (anchor) => NoteSettingsPopover.show(
+                  context,
+                  anchor: anchor,
+                  ctrl: ctrl,
+                  actions: _settingsActions(ctrl),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Text(
+                  '${ctrl.pageIndex + 1} / ${doc.pages.length}',
+                  style: AppleDesign.caption(context).copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 学習支援の問題のノートなら、「提出」(採点待ち・点数)を出す。
+  Widget? _assignmentButton(DocumentController ctrl) {
+    final assignment = AssignmentService.instance.forNote(ctrl.doc.id);
+    if (assignment == null) return null;
+    final tint = AppleDesign.tint(context);
+    final (label, filled) = switch (assignment.status) {
+      'graded' => (
+          assignment.score != null && assignment.total != null
+              ? '${assignment.score}/${assignment.total}'
+              : '採点済み',
+          false
+        ),
+      'submitted' => ('採点待ち', false),
+      _ => ('提出', true),
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Tooltip(
+        message: filled ? '解いたページを提出して採点してもらう' : assignment.statusLabel,
+        child: Pressable(
+          onTap: assignment.status == 'graded'
+              ? null
+              : () => _submitAssignment(ctrl, assignment),
+          child: Container(
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: filled ? tint : tint.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(17),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                color: filled ? Colors.white : tint,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _submitAssignment(
+      DocumentController ctrl, Assignment assignment) async {
+    final again = assignment.status == 'submitted';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(again ? '提出し直す' : '提出する'),
+        content: Text(again
+            ? '今のページで提出し直します。前の提出の代わりに、こちらが採点されます。'
+            : '${ctrl.doc.pages.length}ページを家のサーバーに送り、採点してもらいます。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(again ? '提出し直す' : '提出'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final repo = context.read<StudyRepository>();
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ctrl.flush();
+      if (!mounted) return;
+      await withLoadingDialog(
+        context,
+        '提出しています…',
+        () =>
+            AssignmentService.instance.submit(assignment, ctrl.doc, repo: repo),
+      );
+      messenger.showSnackBar(
+          const SnackBar(content: Text('提出しました。採点が終わると「問題」に点数が出ます')));
+    } catch (error) {
+      messenger.showSnackBar(SnackBar(content: Text('提出できませんでした: $error')));
+    }
+  }
+
+  /// 「ツールバーのカスタマイズ」で選んだボタン。
+  List<Widget> _toolbarButton(
+    DocumentController ctrl,
+    ToolbarItem item,
+    bool recordingHere,
+  ) {
+    final doc = ctrl.doc;
+    final page = ctrl.currentPage;
+    final recorder = NoteRecorder.instance;
+    GlassToolbarButton button({
+      void Function(Rect anchor)? onTap,
+      IconData? icon,
+      String? tooltip,
+      bool selected = false,
+      bool badge = false,
+    }) =>
+        GlassToolbarButton(
+          icon: icon ?? item.icon,
+          tooltip: tooltip ?? item.label,
+          selected: selected,
+          badge: badge,
+          onTap: onTap,
+        );
+    return switch (item) {
+      ToolbarItem.overview => [
+          button(onTap: doc.pages.length > 1 ? (_) => _openOverview() : null),
+        ],
+      ToolbarItem.undo => [
+          button(onTap: ctrl.canUndo ? (_) => ctrl.undo() : null),
+        ],
+      ToolbarItem.redo => [
+          button(onTap: ctrl.canRedo ? (_) => ctrl.redo() : null),
+        ],
+      ToolbarItem.addPage => [button(onTap: _showAddPagePopover)],
+      ToolbarItem.layers => [
+          button(
+            onTap: (anchor) =>
+                LayersPopover.show(context, anchor: anchor, ctrl: ctrl),
+          ),
+        ],
+      ToolbarItem.search => [
+          button(selected: _searchVisible, onTap: (_) => _toggleSearch()),
+        ],
+      ToolbarItem.record => [
+          button(
+            icon: recorder.recording ? LucideIcons.square300 : null,
+            tooltip: recorder.recording ? '録音を止める' : null,
+            selected: recorder.recording,
+            badge: recorder.recording,
+            onTap: (_) => _toggleRecording(),
+          ),
+          if (recordingHere)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: Text(
+                NoteRecorder.format(recorder.elapsed),
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFFFF3B30),
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+        ],
+      ToolbarItem.recordings => [
+          button(
+            onTap: (anchor) => RecordingsPopover.show(
+              context,
+              anchor: anchor,
+              docId: doc.id,
+              onOpenPage: _goToPage,
+              noteTitle: doc.title,
+              onAddToNote: _addTextPages,
+            ),
+          ),
+        ],
+      ToolbarItem.present => [button(onTap: (_) => _togglePresentation())],
+      ToolbarItem.translate => [button(onTap: (_) => _translatePage())],
+      ToolbarItem.podcast => [
+          button(
+            badge: PodcastService.instance
+                .jobsFor(doc.id)
+                .any((job) => !job.finished),
+            onTap: (_) => _openPodcast(),
+          ),
+        ],
+      ToolbarItem.outline => [button(onTap: _showOutline)],
+      ToolbarItem.duplicate => [
+          button(
+            selected: _duplicateIndex != null,
+            onTap: (_) => _toggleDuplicateReading(),
+          ),
+        ],
+      ToolbarItem.study => [
+          button(onTap: doc.stickerCount > 0 ? (_) => _startQuiz() : null),
+        ],
+      ToolbarItem.stickers => [
+          if (page.stickers.isNotEmpty)
+            button(
+              icon: ctrl.stickersHidden(page)
+                  ? LucideIcons.eyeOff300
+                  : LucideIcons.eye300,
+              tooltip:
+                  ctrl.stickersHidden(page) ? '暗記マーカーをすべて表示' : '暗記マーカーをすべて隠す',
+              selected: ctrl.stickersHidden(page),
+              onTap: (_) =>
+                  ctrl.setStickersHidden(page, !ctrl.stickersHidden(page)),
+            ),
+        ],
+      ToolbarItem.ai => [
+          button(selected: _sidebarVisible, onTap: (_) => _toggleAiPanel()),
+        ],
+    };
+  }
+
+  // ---- プレゼンテーション・複製して読む・翻訳・アウトライン ----
+
+  /// プレゼンテーション中か(ツールを隠し、ペンはレーザーポインターになる)。
+  bool _presenting = false;
+  EditorTool? _toolBeforePresenting;
+
+  /// 「複製して読む」で右側に開いているページ(nullなら閉じている)。
+  int? _duplicateIndex;
+
+  void _togglePresentation() {
+    setState(() {
+      _presenting = !_presenting;
+      if (_presenting) {
+        _toolBeforePresenting = _ctrl.tool;
+        _searchVisible = false;
+        _sidebarVisible = false;
+        final laser = _ctrl.penCase.indexWhere((s) => s.type == PenType.laser);
+        if (laser >= 0) {
+          _ctrl.selectPenSlot(laser);
+        } else {
+          _ctrl.setTool(EditorTool.laser);
+        }
+      } else {
+        _ctrl.setTool(_toolBeforePresenting ?? EditorTool.pen);
+      }
+    });
+  }
+
+  Widget _presentationControls(DocumentController ctrl) => LiquidGlass(
+        borderRadius: 28,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              GlassToolbarButton(
+                icon: LucideIcons.chevronLeft300,
+                tooltip: '前のページ',
+                onTap: ctrl.pageIndex > 0
+                    ? (_) => _goToPage(ctrl.pageIndex - 1)
+                    : null,
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Text('${ctrl.pageIndex + 1} / ${ctrl.doc.pages.length}',
+                    style: AppleDesign.caption(context)),
+              ),
+              GlassToolbarButton(
+                icon: LucideIcons.chevronRight300,
+                tooltip: '次のページ',
+                onTap: ctrl.pageIndex < ctrl.doc.pages.length - 1
+                    ? (_) => _goToPage(ctrl.pageIndex + 1)
+                    : null,
+              ),
+              const SizedBox(width: 6),
+              TextButton(
+                onPressed: _togglePresentation,
+                child: const Text('終了'),
+              ),
+            ],
+          ),
+        ),
+      );
+
+  void _toggleDuplicateReading() {
+    setState(() {
+      _duplicateIndex = _duplicateIndex == null ? _ctrl.pageIndex : null;
+    });
+  }
+
+  /// 同じノートの別のページを、右側に並べて読む(書き込みもできる)。
+  Widget _duplicatePane(DocumentController ctrl) {
+    final pages = ctrl.doc.pages;
+    final index = _duplicateIndex!.clamp(0, pages.length - 1);
+    void go(int next) {
+      if (next < 0 || next >= pages.length) return;
+      setState(() => _duplicateIndex = next);
+    }
+
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: _canvasFor(
+            ctrl,
+            pages[index],
+            onPageSwipe: (direction) => go(index + direction),
+          ),
+        ),
+        Positioned(
+          top: MediaQuery.paddingOf(context).top + 10,
+          left: 0,
+          right: 0,
+          child: Center(
+            child: LiquidGlass(
+              borderRadius: 26,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    GlassToolbarButton(
+                      icon: LucideIcons.chevronLeft300,
+                      tooltip: '前のページ',
+                      onTap: index > 0 ? (_) => go(index - 1) : null,
+                    ),
+                    Text('${index + 1} / ${pages.length}',
+                        style: AppleDesign.caption(context)),
+                    GlassToolbarButton(
+                      icon: LucideIcons.chevronRight300,
+                      tooltip: '次のページ',
+                      onTap: index < pages.length - 1
+                          ? (_) => go(index + 1)
+                          : null,
+                    ),
+                    GlassToolbarButton(
+                      icon: LucideIcons.x300,
+                      tooltip: '複製して読むを閉じる',
+                      onTap: (_) => setState(() => _duplicateIndex = null),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showGestureSettings() => showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        builder: (sheetContext) => AnimatedBuilder(
+          animation: _ctrl,
+          builder: (context, _) => SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+                    child: Text('ジェスチャの設定',
+                        style: AppleDesign.heading(context)
+                            .copyWith(fontSize: 20)),
+                  ),
+                  GlassGroup(children: [
+                    GlassRow(
+                      icon: LucideIcons.undo2300,
+                      label: '2本指でタップして元に戻す',
+                      toggle: _ctrl.writingFlag('gesture2Undo', fallback: true),
+                      onToggle: (v) => _ctrl.setWritingFlag('gesture2Undo', v),
+                    ),
+                    GlassRow(
+                      icon: LucideIcons.redo2300,
+                      label: '3本指でタップしてやり直す',
+                      toggle: _ctrl.writingFlag('gesture3Redo', fallback: true),
+                      onToggle: (v) => _ctrl.setWritingFlag('gesture3Redo', v),
+                    ),
+                    GlassRow(
+                      icon: LucideIcons.galleryHorizontal300,
+                      label: '指でスワイプしてページをめくる',
+                      subtitle: 'Apple Pencilで書いているときの1本指スワイプ',
+                      toggle:
+                          _ctrl.writingFlag('gestureSwipePage', fallback: true),
+                      onToggle: (v) =>
+                          _ctrl.setWritingFlag('gestureSwipePage', v),
+                    ),
+                  ]),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+  Future<void> _openPodcast() {
+    final repo = context.read<StudyRepository>();
+    final doc = _ctrl.doc;
+    return PodcastSheet.show(
+      context,
+      docId: doc.id,
+      title: doc.title,
+      pageCount: doc.pages.length,
+      currentPage: _ctrl.pageIndex,
+      loadPages: (all) async {
+        final pages = all ? doc.pages.take(30).toList() : [_ctrl.currentPage];
+        return [
+          for (final page in pages)
+            if (await repo.ensureImageBytes(page.imageKey) case final bytes?)
+              bytes,
+        ];
+      },
+    );
+  }
+
+  Future<void> _translatePage() async {
+    final page = _ctrl.currentPage;
+    final repo = context.read<StudyRepository>();
+    final ocr = PageTextLayoutService.instance.cached(page)?.fullText ??
+        page.extractedText ??
+        '';
+    await TranslationSheet.show(
+      context,
+      title: '${_ctrl.pageIndex + 1}ページを翻訳',
+      initialTarget: TranslationSheet.targetFor(ocr),
+      translate: (to) async {
+        final bytes = await repo.ensureImageBytes(page.imageKey);
+        if (bytes == null) throw StateError('ページ画像を読み込めませんでした');
+        return ClaudeService().translatePage(bytes, to: to, ocrText: ocr);
+      },
+    );
+  }
+
+  Future<void> _showOutline(Rect anchor) => OutlinePopover.show(
+        context,
+        anchor: anchor,
+        ctrl: _ctrl,
+        onOpenPage: _goToPage,
+        onAddCurrent: _addOutlineForCurrentPage,
+      );
+
+  Future<void> _addOutlineForCurrentPage() async {
+    final controller = TextEditingController(text: '${_ctrl.pageIndex + 1}ページ');
+    final title = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('アウトラインにページを追加'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: '見出し'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, controller.text),
+            child: const Text('追加'),
+          ),
+        ],
+      ),
+    );
+    _disposeAfterDialogCloses([controller]);
+    if (title == null || title.trim().isEmpty || !mounted) return;
+    _ctrl.addOutline(_ctrl.currentPage, title.trim());
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('「${title.trim()}」をアウトラインに追加しました')),
+    );
+  }
+
+  /// 要約などの文章を、ノートの最後にページとして加える。
+  Future<void> _addTextPages(String title, String markdown) async {
+    final images = await ImportService()
+        .textPages(plainFromMarkdown(markdown), title: title);
+    await _ctrl.addPages(images);
+  }
+
+  Future<void> _toggleRecording() async {
+    final recorder = NoteRecorder.instance;
+    if (recorder.recording) {
+      final saved = await recorder.stop();
+      if (!mounted || saved == null) return;
+      final insights = RecordingInsights.instance;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('録音を保存しました(${NoteRecorder.format(saved.duration)})'
+            '${insights.auto ? '。文字起こしと要約を始めます' : ''}'),
+      ));
+      unawaited(insights.onRecordingSaved(saved, noteTitle: _ctrl.doc.title));
+      return;
+    }
+    try {
+      final started = await recorder.start(
+        docId: _ctrl.doc.id,
+        pageIndex: _ctrl.pageIndex,
+      );
+      if (!started && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('マイクを使えません。設定アプリでマイクの使用を許可してください'),
+        ));
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('録音を始められませんでした: $error')),
+        );
+      }
+    }
+  }
+
+  Future<void> _toggleSearch() async {
+    if (MediaQuery.sizeOf(context).width >= 900) {
+      setState(() {
+        _searchVisible = !_searchVisible;
+        if (_searchVisible) _sidebarVisible = false;
+      });
+      if (!_searchVisible) _ctrl.setSearchQuery('');
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) => FractionallySizedBox(
+        heightFactor: 0.8,
+        child: NoteSearchPanel(
+          ctrl: _ctrl,
+          onClose: () => Navigator.pop(sheetContext),
+          onOpenPage: (index) {
+            Navigator.pop(sheetContext);
+            _goToPage(index);
+          },
+        ),
+      ),
+    );
+  }
+
+  void _goToPage(int index) {
+    _ctrl.setPageIndex(index);
+    _syncPageView();
+  }
+
+  // ---- ロック ----
+
+  final TextEditingController _unlockInput = TextEditingController();
+  StreamSubscription<PodcastJob>? _podcastSub;
+  String? _unlockError;
+
+  Widget _lockScreen() {
+    void tryUnlock() {
+      if (NoteLock.unlock(widget.doc.id, _unlockInput.text)) {
+        _unlockInput.clear();
+        setState(() => _unlockError = null);
+      } else {
+        setState(() => _unlockError = 'パスコードが違います');
+      }
+    }
+
+    return Scaffold(
+      backgroundColor: AppleDesign.background(context),
+      body: SafeArea(
+        child: Stack(
+          children: [
+            Positioned(
+              top: 8,
+              left: 8,
+              child: GlassToolbarButton(
+                icon: LucideIcons.chevronLeft300,
+                tooltip: '戻る',
+                onTap: (_) => Navigator.maybePop(context),
+              ),
+            ),
+            Center(
+              child: SizedBox(
+                width: 340,
+                child: LiquidGlass(
+                  padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(LucideIcons.lock300,
+                          size: 40, color: AppleDesign.label(context)),
+                      const SizedBox(height: 12),
+                      Text(widget.doc.title,
+                          textAlign: TextAlign.center,
+                          style: AppleDesign.heading(context)
+                              .copyWith(fontSize: 20)),
+                      const SizedBox(height: 4),
+                      Text('このノートはロックされています',
+                          style: AppleDesign.caption(context)),
+                      const SizedBox(height: 20),
+                      TextField(
+                        controller: _unlockInput,
+                        autofocus: true,
+                        obscureText: true,
+                        keyboardType: TextInputType.number,
+                        textAlign: TextAlign.center,
+                        onSubmitted: (_) => tryUnlock(),
+                        decoration: InputDecoration(
+                          hintText: 'パスコード',
+                          errorText: _unlockError,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(
+                          onPressed: tryUnlock,
+                          child: const Text('ロックを解除'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _toggleLock() async {
+    final id = _ctrl.doc.id;
+    if (NoteLock.isLocked(id)) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('ロックを解除'),
+          content: const Text('このノートのパスコードロックを外しますか?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('キャンセル'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('解除'),
+            ),
+          ],
+        ),
+      );
+      if (ok == true) {
+        NoteLock.removeLock(id);
+        setState(() {});
+      }
+      return;
+    }
+    final first = TextEditingController();
+    final second = TextEditingController();
+    String? error;
+    final passcode = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('ロックを追加'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('ノートを開くときにパスコードを求めます。この端末だけの設定です。'),
+              const SizedBox(height: 12),
+              TextField(
+                controller: first,
+                autofocus: true,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'パスコード(4桁以上)'),
+              ),
+              TextField(
+                controller: second,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  labelText: 'もう一度入力',
+                  errorText: error,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('キャンセル'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (first.text.length < 4) {
+                  setDialogState(() => error = '4桁以上にしてください');
+                } else if (first.text != second.text) {
+                  setDialogState(() => error = '入力が一致しません');
+                } else {
+                  Navigator.pop(dialogContext, first.text);
+                }
+              },
+              child: const Text('ロック'),
+            ),
+          ],
+        ),
+      ),
+    );
+    _disposeAfterDialogCloses([first, second]);
+    if (passcode == null || !mounted) return;
+    NoteLock.setPasscode(id, passcode);
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('ロックしました。次に開くときからパスコードが必要です')),
+    );
+  }
+
+  // ---- 履歴バージョン ----
+
+  Future<void> _saveVersion() async {
+    await VersionHistory.save(_ctrl.doc, '手動で保存');
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('現在のノートを履歴バージョンに保存しました')),
+    );
+  }
+
+  Future<void> _showVersions() async {
+    final versions = await VersionHistory.list(_ctrl.doc.id);
+    if (!mounted) return;
+    String date(DateTime d) => '${d.year}/${d.month}/${d.day} '
+        '${d.hour}:${d.minute.toString().padLeft(2, '0')}';
+    final chosen = await showModalBottomSheet<NoteVersion>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.7,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('履歴バージョンを復元',
+                    style: AppleDesign.heading(sheetContext)
+                        .copyWith(fontSize: 20)),
+                const SizedBox(height: 4),
+                Text('1日1回の自動保存と、手動で保存したものが残ります(最大20件)。',
+                    style: AppleDesign.caption(sheetContext)),
+                const SizedBox(height: 12),
+                if (versions.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text('まだ保存されたバージョンはありません',
+                        textAlign: TextAlign.center,
+                        style: AppleDesign.caption(sheetContext)),
+                  )
+                else
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: GlassGroup(children: [
+                        for (final v in versions)
+                          GlassRow(
+                            icon: LucideIcons.history300,
+                            label: date(v.savedAt),
+                            subtitle: '${v.label} ・ ${v.pageCount}ページ',
+                            chevron: true,
+                            onTap: () => Navigator.pop(sheetContext, v),
+                          ),
+                      ]),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('このバージョンに戻しますか?'),
+        content: Text('${date(chosen.savedAt)} の状態に戻します。'
+            '今の状態は「復元前」として履歴に残すので、あとから戻せます。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('復元'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await VersionHistory.save(_ctrl.doc, '復元前');
+    _ctrl.restoreVersion(chosen);
+    _syncPageView();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('${date(chosen.savedAt)} の状態に戻しました')),
+    );
+  }
+
+  // ---- ノートのタブ ----
+
+  bool get _tabsEnabled => _ctrl.writingFlag('tabsVisible', fallback: true);
+
+  /// 広い画面では、画面上端に開いているノートのタブを並べる。
+  Widget _withTabs(DocumentController ctrl, bool phoneLayout, Widget body) {
+    if (phoneLayout || !_tabsEnabled || _presenting) return body;
+    final library = context.watch<LibraryProvider>();
+    final tabs = [
+      for (final id in NoteTabs.load())
+        if (id == ctrl.doc.id)
+          ctrl.doc
+        else
+          ...library.documents.where((d) => d.id == id),
+    ];
+    return Column(
+      children: [
+        SafeArea(
+          bottom: false,
+          child: NoteTabBar(
+            tabs: tabs,
+            activeId: ctrl.doc.id,
+            onSelect: _switchToNote,
+            onClose: _closeTab,
+          ),
+        ),
+        Expanded(
+          child: MediaQuery.removePadding(
+            context: context,
+            removeTop: true,
+            child: body,
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _switchToNote(StudyDocument doc) {
+    Navigator.of(context).pushReplacement(PageRouteBuilder<void>(
+      pageBuilder: (_, __, ___) => DocumentScreen(doc: doc),
+      transitionDuration: const Duration(milliseconds: 120),
+      transitionsBuilder: (_, animation, __, child) =>
+          FadeTransition(opacity: animation, child: child),
+    ));
+  }
+
+  void _closeTab(StudyDocument doc) {
+    final remaining = NoteTabs.close(doc.id);
+    if (doc.id != _ctrl.doc.id) {
+      setState(() {});
+      return;
+    }
+    final library = context.read<LibraryProvider>();
+    for (final id in remaining.reversed) {
+      final next = library.documents.where((d) => d.id == id);
+      if (next.isNotEmpty) {
+        _switchToNote(next.first);
+        return;
+      }
+    }
+    Navigator.of(context).maybePop();
+  }
+
+  NoteSettingsActions _settingsActions(DocumentController ctrl) =>
+      NoteSettingsActions(
+        export: _openExportOptions,
+        changeTemplate: _changeBackgroundTemplate,
+        addPage: () {
+          final box = context.findRenderObject() as RenderBox?;
+          final origin = box?.localToGlobal(Offset.zero) ?? Offset.zero;
+          _showAddPagePopover(
+              Rect.fromLTWH(origin.dx + 300, origin.dy + 40, 44, 44));
+        },
+        copyPage: _copyPage,
+        rotatePage: _rotatePage,
+        freeboard: _showFreeboardSettings,
+        deletePage: _deletePage,
+        pageTurn: () {
+          final box = context.findRenderObject() as RenderBox?;
+          final origin = box?.localToGlobal(Offset.zero) ?? Offset.zero;
+          PageTurnSettings.show(
+            context,
+            ctrl: ctrl,
+            anchor: Rect.fromLTWH(origin.dx + 300, origin.dy + 40, 44, 44),
+          ).then((_) => _syncPageView());
+        },
+        basicInfo: _showBasicInfo,
+        aiAssistantVisible: _sidebarVisible,
+        setAiAssistantVisible: (value) =>
+            setState(() => _sidebarVisible = value),
+        restoreBackground: ctrl.currentPage.originalImageKey != null
+            ? () => ctrl.restoreOriginalBackground(ctrl.currentPage)
+            : null,
+        takePhoto: _import.cameraAvailable ? _addPhotoToCurrentPage : null,
+        vocabulary: _openVocabulary,
+        questions: _openQuestions,
+        aiMarkers: _suggestStickerLocations,
+        addImage: _addImageToCurrentPage,
+        timer: () {
+          final size = MediaQuery.sizeOf(context);
+          PomodoroPanel.show(
+            context,
+            anchor: Rect.fromLTWH(size.width - 160, size.height - 90, 44, 44),
+          );
+        },
+        pomoflightVisible: ctrl.writingFlag('pomoflight', fallback: true),
+        setPomoflightVisible: (value) =>
+            ctrl.setWritingFlag('pomoflight', value),
+        lock: _toggleLock,
+        lockLabel: NoteLock.isLocked(ctrl.doc.id) ? 'ロックを解除' : 'ロックを追加',
+        saveVersion: _saveVersion,
+        restoreVersion: _showVersions,
+        addOutline: _addOutlineForCurrentPage,
+        customizeToolbar: () async {
+          await ToolbarCustomizeSheet.show(context);
+          if (mounted) setState(() {});
+        },
+        duplicateReading: _toggleDuplicateReading,
+        duplicateReadingOn: _duplicateIndex != null,
+        gestures: _showGestureSettings,
+        podcast: _openPodcast,
+        tabsVisible: _tabsEnabled,
+        setTabsVisible: (value) => _ctrl.setWritingFlag('tabsVisible', value),
+      );
+
+  void _syncPageView() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _pageController.hasClients) {
+        _pageController.jumpToPage(_ctrl.pageIndex);
+      }
+    });
+  }
+
+  Future<void> _showAddPagePopover(Rect anchor) async {
+    final page = _ctrl.currentPage;
+    final style = notebookPageStyleFromName(page.backgroundTemplateStyle);
+    final choice = await AddPagePopover.show(
+      context,
+      anchor: anchor,
+      current: style == null
+          ? null
+          : NotebookPageTemplate(
+              style: style, spacingMm: page.backgroundSpacingMm),
+      scannerAvailable: _import.scannerAvailable,
+    );
+    if (choice == null || !mounted) return;
+    List<Uint8List> images = const [];
+    NotebookPageTemplate? template;
+    try {
+      switch (choice) {
+        case AddTemplatePage(:final template):
+          await _addTemplatePage(template);
+          return;
+        case AddPageMoreTemplates():
+          template = await showNotebookTemplateSheet(context);
+          if (template == null) return;
+          await _addTemplatePage(template);
+          return;
+        case AddPageImport():
+          images = await pickImages(context, _import, sheetTitle: 'インポート');
+        case AddPageImage():
+          images = await _import.fromGallery();
+        case AddPageScan():
+          images = await _import.fromScanner();
+        case AddPageCamera():
+          images = await _import.fromCamera();
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ページを追加できませんでした: $error')),
+        );
+      }
+      return;
+    }
+    if (images.isEmpty || !mounted) return;
+    await withLoadingDialog<void>(
+      context,
+      images.length > 1 ? '${images.length}ページを追加しています…' : 'ページを追加しています…',
+      () => _ctrl.addPages(images, afterCurrent: true),
+    );
+    _syncPageView();
+  }
+
+  Future<void> _addTemplatePage(NotebookPageTemplate template) async {
+    final page = _ctrl.currentPage;
+    // 白紙や罫線のページが続くときは、同じ大きさでそろえる。
+    final sameSize = page.backgroundTemplateStyle != null;
+    final bytes = await _import.notebookPageBytes(
+      template,
+      width: sameSize ? page.imageWidth : 1600,
+      height: sameSize ? page.imageHeight : 2100,
+    );
+    if (!mounted) return;
+    await _ctrl.addPages([bytes], afterCurrent: true, template: template);
+    _syncPageView();
+  }
+
+  Future<void> _copyPage() async {
+    final copy = await _ctrl.duplicateCurrentPage();
+    if (!mounted) return;
+    if (copy == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ページをコピーできませんでした')),
+      );
+      return;
+    }
+    _syncPageView();
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('ページをコピーして、次のページに入れました')),
+    );
+  }
+
+  Future<void> _rotatePage() async {
+    final page = _ctrl.currentPage;
+    final bytes =
+        await context.read<StudyRepository>().ensureImageBytes(page.imageKey);
+    if (bytes == null || !mounted) return;
+    await withLoadingDialog<void>(context, 'ページを回転しています…', () async {
+      final rotated = await compute(rotateImageClockwise, bytes);
+      await _ctrl.rotateCurrentPage(rotatedImage: rotated);
+    });
+  }
+
+  Future<void> _addPhotoToCurrentPage() async {
+    final images = await _import.fromCamera();
+    if (images.isEmpty || !mounted) return;
+    await _ctrl.addPages(images, afterCurrent: true);
+    _syncPageView();
+  }
+
+  Future<void> _showBasicInfo() async {
+    final doc = _ctrl.doc;
+    final title = TextEditingController(text: doc.title);
+    final subject = TextEditingController(text: doc.subject);
+    String date(DateTime d) =>
+        '${d.year}/${d.month}/${d.day} ${d.hour}:${d.minute.toString().padLeft(2, '0')}';
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('基本情報'),
+        content: SizedBox(
+          width: 360,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: title,
+                decoration: const InputDecoration(labelText: 'ノート名'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: subject,
+                decoration: const InputDecoration(labelText: '教科'),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                [
+                  'ページ数: ${doc.pages.length}',
+                  '暗記マーカー・付箋: ${doc.stickerCount}',
+                  '作成: ${date(doc.createdAt)}',
+                  '更新: ${date(doc.updatedAt)}',
+                ].join('\n'),
+                style: AppleDesign.caption(dialogContext),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    if (saved == true) {
+      _ctrl.setDocumentInfo(title: title.text, subject: subject.text);
+    }
+    _disposeAfterDialogCloses([title, subject]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (NoteLock.needsUnlock(widget.doc.id)) return _lockScreen();
+    return ChangeNotifierProvider.value(
+      value: _ctrl,
+      child: Consumer<DocumentController>(
+        builder: (context, ctrl, _) {
+          final doc = ctrl.doc;
+          final screenWidth = MediaQuery.sizeOf(context).width;
+          final phoneLayout = screenWidth < 600;
+          final compactTopBar = screenWidth < 760;
+          return Scaffold(
+            resizeToAvoidBottomInset: !phoneLayout,
+            // iPadなどの広い画面では、上部バーの代わりにページの上へ浮かぶ
+            // ツールバーを出す(自由ノートと同じ配置)。
+            appBar: !phoneLayout
+                ? null
+                : AppBar(
+                    toolbarHeight: phoneLayout ? 54 : null,
+                    title: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          doc.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: phoneLayout
+                              ? Theme.of(context).textTheme.titleSmall
+                              : Theme.of(context).textTheme.titleMedium,
+                        ),
+                        Text(
+                          [
+                            if (doc.subject.isNotEmpty) doc.subject,
+                            '${ctrl.pageIndex + 1} / ${doc.pages.length}ページ',
+                          ].join('  ·  '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style:
+                              Theme.of(context).textTheme.labelSmall?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                    fontWeight: FontWeight.w400,
+                                  ),
+                        ),
+                      ],
+                    ),
+                    actions: [
+                      // 自由ノート方式: ページの付箋をまとめて隠す/表示する。
+                      // 隠している間は、指でタップした付箋だけめくれる。
+                      if (ctrl.currentPage.stickers.isNotEmpty)
+                        IconButton(
+                          tooltip: ctrl.stickersHidden(ctrl.currentPage)
+                              ? '付箋をすべて表示'
+                              : '付箋をすべて隠す',
+                          isSelected: ctrl.stickersHidden(ctrl.currentPage),
+                          icon: const Icon(Icons.visibility_off_outlined),
+                          selectedIcon: const Icon(Icons.visibility_off),
+                          onPressed: () => ctrl.setStickersHidden(
+                            ctrl.currentPage,
+                            !ctrl.stickersHidden(ctrl.currentPage),
+                          ),
+                        ),
+                      if (!compactTopBar)
+                        IconButton(
+                          tooltip: '暗記モード',
+                          icon: const Icon(Icons.style_outlined),
+                          onPressed: doc.stickerCount > 0 ? _startQuiz : null,
+                        ),
+                      if (!phoneLayout)
+                        Builder(
+                          builder: (buttonContext) => IconButton(
+                            tooltip: 'ページめくりの方法: ${ctrl.pageTurnMode.label}',
+                            icon: Icon(switch (ctrl.pageTurnMode) {
+                              PageTurnMode.horizontal =>
+                                LucideIcons.galleryHorizontal300,
+                              PageTurnMode.vertical =>
+                                LucideIcons.galleryVertical300,
+                              PageTurnMode.twoPage => LucideIcons.bookOpen300,
+                            }),
+                            onPressed: () async {
+                              await PageTurnSettings.show(
+                                buttonContext,
+                                ctrl: ctrl,
+                                anchor: globalRectOf(buttonContext),
+                              );
+                              // めくり方が変わったら、今のページへ表示を合わせる。
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (_pageController.hasClients) {
+                                  _pageController.jumpToPage(ctrl.pageIndex);
+                                }
+                              });
+                            },
+                          ),
+                        ),
+                      if (!compactTopBar)
+                        IconButton(
+                          tooltip: 'ページ一覧',
+                          icon: const Icon(CupertinoIcons.square_grid_2x2),
+                          onPressed:
+                              doc.pages.length > 1 ? _openOverview : null,
+                        ),
+                      if (!phoneLayout)
+                        IconButton(
+                          tooltip: '学習アシスタント',
+                          isSelected: !compactTopBar && _sidebarVisible,
+                          selectedIcon: const Icon(CupertinoIcons.sparkles),
+                          icon: const Icon(CupertinoIcons.sparkles),
+                          onPressed: _toggleAiPanel,
+                        ),
+                      if (!phoneLayout)
+                        IconButton(
+                          tooltip: 'ページを追加',
+                          icon: const Icon(
+                              CupertinoIcons.rectangle_stack_badge_plus),
+                          onPressed: _addPages,
+                        ),
+                      PopupMenuButton<String>(
+                        onSelected: (v) {
+                          if (v == 'study') _startQuiz();
+                          if (v == 'overview') _openOverview();
+                          if (v == 'liveText') _openLiveText();
+                          if (v == 'vocabulary') _openVocabulary();
+                          if (v == 'aiStickers') _suggestStickerLocations();
+                          if (v == 'questions') _openQuestions();
+                          if (v == 'layers') _showLayers();
+                          if (v == 'addImage') _addImageToCurrentPage();
+                          if (v == 'displaySettings') _openDisplaySettings();
+                          if (v == 'export') _openExportOptions();
+                          if (v == 'deletePage') _deletePage();
+                        },
+                        itemBuilder: (context) => [
+                          if (compactTopBar)
+                            PopupMenuItem(
+                              value: 'study',
+                              enabled: doc.stickerCount > 0,
+                              child: const _MenuRow(
+                                icon: Icons.style_outlined,
+                                label: '暗記モード',
+                              ),
+                            ),
+                          if (compactTopBar)
+                            PopupMenuItem(
+                              value: 'overview',
+                              enabled: doc.pages.length > 1,
+                              child: const _MenuRow(
+                                icon: CupertinoIcons.square_grid_2x2,
+                                label: 'ページ一覧',
+                              ),
+                            ),
+                          if (LiveTextService.isAvailablePlatform)
+                            PopupMenuItem(
+                              value: 'liveText',
+                              enabled: !_liveTextOpening,
+                              child: const _MenuRow(
+                                icon: Icons.text_snippet_outlined,
+                                label: '文字を選択して調べる',
+                              ),
+                            ),
+                          PopupMenuItem(
+                            value: 'vocabulary',
+                            child: _MenuRow(
+                              icon: Icons.menu_book_outlined,
+                              label: '単語帳 (${doc.vocabulary.length})',
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'aiStickers',
+                            enabled: !_aiStickerSuggesting,
+                            child: _MenuRow(
+                              icon: Icons.auto_awesome,
+                              label: _aiStickerSuggesting
+                                  ? 'Claudeが暗記箇所を解析中…'
+                                  : 'AIで暗記マーカーを提案',
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'questions',
+                            child: _MenuRow(
+                              icon: Icons.help_outline,
+                              label: 'あとで質問 (${doc.unresolvedQuestionCount})',
+                            ),
+                          ),
+                          const PopupMenuItem(
+                            value: 'layers',
+                            child: _MenuRow(
+                              icon: Icons.layers_outlined,
+                              label: 'レイヤー',
+                            ),
+                          ),
+                          const PopupMenuItem(
+                            value: 'addImage',
+                            child: _MenuRow(
+                              icon: Icons.add_photo_alternate_outlined,
+                              label: '現在のページに画像を追加',
+                            ),
+                          ),
+                          const PopupMenuDivider(),
+                          const PopupMenuItem(
+                            value: 'displaySettings',
+                            child: _MenuRow(
+                              icon: Icons.tune,
+                              label: '表示と編集',
+                            ),
+                          ),
+                          const PopupMenuItem(
+                            value: 'export',
+                            child: _MenuRow(
+                              icon: CupertinoIcons.share,
+                              label: '書き出し・共有',
+                            ),
+                          ),
+                          const PopupMenuDivider(),
+                          PopupMenuItem(
+                            value: 'deletePage',
+                            enabled: doc.pages.length > 1,
+                            child: _MenuRow(
+                              icon: CupertinoIcons.trash,
+                              label: 'このページを削除',
+                              color: doc.pages.length > 1
+                                  ? Theme.of(context).colorScheme.error
+                                  : null,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+            body: _withTabs(ctrl, phoneLayout, LayoutBuilder(
+              builder: (context, constraints) {
+                final inlineAi =
+                    _sidebarVisible && constraints.maxWidth >= 1050;
+                return Focus(
+                  autofocus: true,
+                  onKeyEvent: _handleKeyEvent,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          children: [
+                            AnimatedSize(
+                              duration: const Duration(milliseconds: 200),
+                              child: !_aiGenerating
+                                  ? const SizedBox(width: double.infinity)
+                                  : Container(
+                                      width: double.infinity,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .primaryContainer,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 16, vertical: 8),
+                                      child: Row(
+                                        children: [
+                                          const SizedBox(
+                                            width: 16,
+                                            height: 16,
+                                            child: CircularProgressIndicator(
+                                                strokeWidth: 2),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Text(
+                                            'AIが問題を作成中(バックグラウンド実行中)...',
+                                            style: TextStyle(
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .onPrimaryContainer,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                            ),
+                            if (ctrl.redoMode)
+                              MaterialBanner(
+                                content:
+                                    const Text('解き直しモード: 自分の書き込みとメモを隠しています'),
+                                leading:
+                                    const Icon(Icons.visibility_off_outlined),
+                                actions: [
+                                  TextButton(
+                                    onPressed: ctrl.toggleRedoMode,
+                                    child: const Text('終了'),
+                                  ),
+                                ],
+                              ),
+                            Expanded(
+                              child: Builder(
+                                builder: (context) {
+                                  final vertical = ctrl.pageTurnMode ==
+                                      PageTurnMode.vertical;
+                                  final pageView = PageView.builder(
+                                    key: ValueKey(vertical),
+                                    controller: _pageController,
+                                    scrollDirection: vertical
+                                        ? Axis.vertical
+                                        : Axis.horizontal,
+                                    physics:
+                                        const NeverScrollableScrollPhysics(),
+                                    itemCount: doc.pages.length,
+                                    onPageChanged: ctrl.setPageIndex,
+                                    itemBuilder: (context, i) => _canvasFor(
+                                      ctrl,
+                                      doc.pages[i],
+                                      swipeAxis: vertical
+                                          ? Axis.vertical
+                                          : Axis.horizontal,
+                                      onPageSwipe: (direction) {
+                                        final target =
+                                            (ctrl.pageIndex + direction)
+                                                .clamp(0, doc.pages.length - 1)
+                                                .toInt();
+                                        if (target != ctrl.pageIndex) {
+                                          _pageController.animateToPage(
+                                            target,
+                                            duration: const Duration(
+                                                milliseconds: 260),
+                                            curve: Curves.easeOutCubic,
+                                          );
+                                        }
+                                      },
+                                    ),
+                                  );
+                                  final suggestionBar = _suggestionBar(ctrl);
+                                  if (phoneLayout) {
+                                    return Column(
+                                      children: [
+                                        Expanded(
+                                          child: Stack(
+                                            children: [
+                                              Positioned.fill(child: pageView),
+                                              if (suggestionBar != null)
+                                                Positioned(
+                                                  top: 8,
+                                                  left: 8,
+                                                  right: 8,
+                                                  child: Center(
+                                                    child: FittedBox(
+                                                      fit: BoxFit.scaleDown,
+                                                      child: suggestionBar,
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                        _toolbar(ctrl),
+                                      ],
+                                    );
+                                  }
+                                  final mainView = ctrl.spreadView
+                                      ? _spreadView(ctrl)
+                                      : pageView;
+                                  if (_presenting) {
+                                    return Stack(
+                                      children: [
+                                        Positioned.fill(child: mainView),
+                                        Positioned(
+                                          bottom: 16,
+                                          left: 0,
+                                          right: 0,
+                                          child: Center(
+                                            child: _presentationControls(ctrl),
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                  }
+                                  return Stack(
+                                    children: [
+                                      Positioned.fill(
+                                        child: _duplicateIndex == null
+                                            ? mainView
+                                            : Row(
+                                                children: [
+                                                  Expanded(child: mainView),
+                                                  VerticalDivider(
+                                                    width: 1,
+                                                    color: AppleDesign.hairline(
+                                                        context),
+                                                  ),
+                                                  Expanded(
+                                                    child: _duplicatePane(ctrl),
+                                                  ),
+                                                ],
+                                              ),
+                                      ),
+                                      if (suggestionBar != null)
+                                        Positioned(
+                                          top: MediaQuery.paddingOf(context)
+                                                  .top +
+                                              70,
+                                          left: 12,
+                                          right: PenCaseRail.width + 24,
+                                          child: Center(child: suggestionBar),
+                                        ),
+                                      Positioned(
+                                        left: ctrl.railOnLeft
+                                            ? PenCaseRail.width + 20
+                                            : 0,
+                                        right: ctrl.railOnLeft
+                                            ? 0
+                                            : PenCaseRail.width + 20,
+                                        bottom: 4,
+                                        child:
+                                            _toolbar(ctrl, penCaseRail: true),
+                                      ),
+                                      // 自由ノートと同じく、ペンケースは端の縦レール
+                                      // (設定の「サイドバーの位置」で左右を選べる)。
+                                      Positioned(
+                                        right: ctrl.railOnLeft ? null : 12,
+                                        left: ctrl.railOnLeft ? 12 : null,
+                                        top: MediaQuery.paddingOf(context).top +
+                                            72,
+                                        bottom: 12,
+                                        child: Center(
+                                          child: PenCaseRail(
+                                            ctrl: ctrl,
+                                            onOpenVocabulary: _openVocabulary,
+                                          ),
+                                        ),
+                                      ),
+                                      if (ctrl.writingFlag('pomoflight',
+                                          fallback: true))
+                                        Positioned(
+                                          bottom: 20,
+                                          right: ctrl.railOnLeft
+                                              ? 16
+                                              : PenCaseRail.width + 28,
+                                          child: const PomoflightButton(),
+                                        ),
+                                      Positioned(
+                                        top: MediaQuery.paddingOf(context).top +
+                                            10,
+                                        left: ctrl.railOnLeft
+                                            ? PenCaseRail.width + 24
+                                            : 12,
+                                        right: ctrl.railOnLeft
+                                            ? 12
+                                            : PenCaseRail.width + 24,
+                                        child: Align(
+                                          alignment: Alignment.topLeft,
+                                          child: _topToolbar(ctrl),
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (_searchVisible && constraints.maxWidth >= 900) ...[
+                        VerticalDivider(
+                            width: 1, color: AppleDesign.hairline(context)),
+                        SizedBox(
+                          width: 330,
+                          child: NoteSearchPanel(
+                            ctrl: ctrl,
+                            onClose: () =>
+                                setState(() => _searchVisible = false),
+                            onOpenPage: _goToPage,
+                          ),
+                        ),
+                      ],
+                      if (inlineAi && !_searchVisible) ...[
+                        const VerticalDivider(width: 1),
+                        SizedBox(
+                          width:
+                              (constraints.maxWidth * 0.29).clamp(330.0, 390.0),
+                          child: _aiSidebar(
+                            onClose: () =>
+                                setState(() => _sidebarVisible = false),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              },
+            )),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openOverview() async {
+    final selected = await Navigator.push<int>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PageOverviewScreen(
+          doc: _ctrl.doc,
+          currentIndex: _ctrl.pageIndex,
+          onReorder: _ctrl.movePage,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    // 並べ替えだけして選択せずに戻った場合も、表示中ページの位置を
+    // PageViewに合わせ直す(movePageでpageIndexが変わっていることがある)。
+    final target = selected ?? _ctrl.pageIndex;
+    _ctrl.setPageIndex(target);
+    if (_pageController.hasClients) {
+      _pageController.jumpToPage(target);
+    }
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+      if (_ctrl.pageIndex > 0) {
+        _pageController.animateToPage(
+          _ctrl.pageIndex - 1,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+      if (_ctrl.pageIndex < _ctrl.doc.pages.length - 1) {
+        _pageController.animateToPage(
+          _ctrl.pageIndex + 1,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  Widget _toolbar(DocumentController ctrl, {bool penCaseRail = false}) {
+    if (penCaseRail && ctrl.spreadView) {
+      final last = ctrl.doc.pages.length - 1;
+      return AppleToolPalette(
+        ctrl: ctrl,
+        penCaseRail: true,
+        onShowAi: _toggleAiPanel,
+        onAddPage: _addPages,
+        onSuggestStickers: _suggestStickerLocations,
+        aiStickerSuggesting: _aiStickerSuggesting,
+        onPrevPage: ctrl.spreadStart > 0
+            ? () => ctrl.setPageIndex(ctrl.spreadStart - 2)
+            : null,
+        onNextPage: ctrl.spreadStart + 2 <= last
+            ? () => ctrl.setPageIndex(ctrl.spreadStart + 2)
+            : null,
+      );
+    }
+    return AppleToolPalette(
+      ctrl: ctrl,
+      penCaseRail: penCaseRail,
+      onShowAi: _toggleAiPanel,
+      onAddPage: _addPages,
+      onSuggestStickers: _suggestStickerLocations,
+      aiStickerSuggesting: _aiStickerSuggesting,
+      onPrevPage: ctrl.pageIndex > 0
+          ? () => _pageController.animateToPage(
+                ctrl.pageIndex - 1,
+                duration: const Duration(milliseconds: 250),
+                curve: Curves.easeOut,
+              )
+          : null,
+      onNextPage: ctrl.pageIndex < ctrl.doc.pages.length - 1
+          ? () => _pageController.animateToPage(
+                ctrl.pageIndex + 1,
+                duration: const Duration(milliseconds: 250),
+                curve: Curves.easeOut,
+              )
+          : null,
+    );
+  }
+
+  /// 1ページ分の編集キャンバス(通常表示と見開き表示で共通)。
+  Widget _canvasFor(
+    DocumentController ctrl,
+    StudyPage page, {
+    required void Function(int direction) onPageSwipe,
+    Axis swipeAxis = Axis.horizontal,
+  }) {
+    final doc = ctrl.doc;
+    return EditorCanvas(
+      key: ValueKey('${page.id}:${page.imageKey}'),
+      page: page,
+      onStickerTap: (s) => _editSticker(page, s),
+      onImageNoteTap: (i) => _editImageNote(page, i),
+      onImageNoteCrop: (i) => _cropImageNote(page, i),
+      onImageRectPicked: (r) => _onImageRectPicked(page, r),
+      onQuestionTap: (q) => _editQuestion(page, q),
+      vocabulary: doc.vocabulary,
+      onVocabularyTap: _showVocabularyEntry,
+      onHandwritingChanged: () => _scheduleFunctionGraphSuggestion(page),
+      onPageSwipe: onPageSwipe,
+      pageSwipeAxis: swipeAxis,
+    );
+  }
+
+  /// 見開き表示: ノートを開いたときのように、左右に2ページを並べる。
+  /// 触れた方のページが「今のページ」になり、ツールバーの操作もそちらに効く。
+  Widget _spreadView(DocumentController ctrl) {
+    final pages = ctrl.doc.pages;
+    final left = ctrl.spreadStart;
+    final right = left + 1;
+    void flip(int direction) {
+      final target = (left + direction * 2).clamp(0, pages.length - 1).toInt();
+      if (target != left) ctrl.setPageIndex(target);
+    }
+
+    Widget pane(int index) {
+      final active = ctrl.pageIndex == index;
+      return Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) {
+          if (ctrl.pageIndex != index) ctrl.setPageIndex(index);
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppleDesign.radius2xl),
+            border: Border.all(
+              color: active
+                  ? AppleDesign.tint(context).withValues(alpha: 0.35)
+                  : Colors.transparent,
+              width: 1.5,
+            ),
+          ),
+          child: _canvasFor(ctrl, pages[index], onPageSwipe: flip),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(right: PenCaseRail.width + 20),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: pane(left)),
+          // ノートの綴じ目。
+          Container(
+            width: 10,
+            margin: const EdgeInsets.symmetric(vertical: 24),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(colors: [
+                Colors.black.withValues(alpha: 0),
+                Colors.black.withValues(alpha: 0.18),
+                Colors.black.withValues(alpha: 0),
+              ]),
+            ),
+          ),
+          Expanded(
+            child: right < pages.length
+                ? pane(right)
+                : Center(
+                    child: Pressable(
+                      onTap: _addPages,
+                      child: LiquidGlass(
+                        borderRadius: AppleDesign.radius3xl,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 24, vertical: 18),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(LucideIcons.filePlus300,
+                                size: 28, color: AppleDesign.tint(context)),
+                            const SizedBox(height: 8),
+                            Text('ページを追加',
+                                style: Theme.of(context).textTheme.titleSmall),
+                            Text('右のページはまだありません',
+                                style: AppleDesign.caption(context)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Apple Pencil Proのスクイーズ位置に表示するコンテキストパレット。

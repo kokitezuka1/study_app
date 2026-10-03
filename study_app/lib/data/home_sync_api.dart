@@ -1,0 +1,196 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+
+import 'home_server.dart';
+
+/// 自宅サーバーのPocketBase(同期用)への読み書き。
+///
+/// アカウントは使わず、合言葉のヘッダー(X-Printnote-Key)で保護している。
+/// 行のIDはノートIDやページIDから決めるので、同じものは常に同じ行になる。
+class HomeSyncApi {
+  HomeSyncApi(this.client, this.key);
+
+  final HomeServerClient client;
+  final String key;
+
+  Map<String, String> get _headers => {'X-Printnote-Key': key};
+
+  /// PocketBaseの行ID(英小文字と数字15文字)。
+  static String recordId(String name) =>
+      sha1.convert(utf8.encode(name)).toString().substring(0, 15);
+
+  Future<HomeResponse> _call(
+    String method,
+    String path, {
+    Map<String, Object?>? json,
+    List<int>? body,
+    ContentType? contentType,
+    Duration timeout = const Duration(seconds: 60),
+  }) =>
+      client.request(
+        method,
+        path,
+        headers: _headers,
+        body: json != null ? utf8.encode(jsonEncode(json)) : body,
+        contentType: json != null ? ContentType.json : contentType,
+        timeout: timeout,
+        bearer: false,
+      );
+
+  static HomeServerException _error(String what, HomeResponse r) =>
+      HomeServerException(
+          '$what に失敗しました(${r.statusCode}): '
+          '${r.json['message'] ?? r.json['error'] ?? ''}',
+          statusCode: r.statusCode);
+
+  Future<Map<String, dynamic>?> get(String collection, String id) async {
+    final r = await _call('GET', '/api/collections/$collection/records/$id');
+    if (r.statusCode == 404) return null;
+    if (!r.ok) throw _error('読み込み', r);
+    return r.json;
+  }
+
+  /// 行を書き込む(なければ作る)。
+  Future<void> upsert(
+      String collection, String id, Map<String, Object?> data) async {
+    final path = '/api/collections/$collection/records';
+    final patched = await _call('PATCH', '$path/$id', json: data);
+    if (patched.ok) return;
+    if (patched.statusCode != 404) throw _error('書き込み', patched);
+    final created = await _call('POST', path, json: {'id': id, ...data});
+    if (created.ok) return;
+    // 同時に作られていたら、もう一度更新する。
+    final retry = await _call('PATCH', '$path/$id', json: data);
+    if (!retry.ok) throw _error('書き込み', created);
+  }
+
+  Future<void> delete(String collection, String id) async {
+    final r = await _call('DELETE', '/api/collections/$collection/records/$id');
+    if (!r.ok && r.statusCode != 404) throw _error('削除', r);
+  }
+
+  /// [since] より後に更新された行(古い順)。
+  Future<List<Map<String, dynamic>>> listSince(
+      String collection, String since) async {
+    final items = <Map<String, dynamic>>[];
+    const perPage = 200;
+    for (var page = 1;; page++) {
+      final filter = since.isEmpty ? '' : 'updated > "$since"';
+      final query = [
+        'page=$page',
+        'perPage=$perPage',
+        'sort=updated,id',
+        'skipTotal=1',
+        if (filter.isNotEmpty) 'filter=${Uri.encodeQueryComponent(filter)}',
+      ].join('&');
+      final r = await _call(
+          'GET', '/api/collections/$collection/records?$query',
+          timeout: const Duration(minutes: 3));
+      if (!r.ok) throw _error('一覧の取得', r);
+      final batch = (r.json['items'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => e.cast<String, dynamic>())
+          .toList();
+      items.addAll(batch);
+      if (batch.length < perPage) return items;
+    }
+  }
+
+  /// 条件に合う行(最大[limit]件)。
+  Future<List<Map<String, dynamic>>> list(
+    String collection, {
+    String filter = '',
+    String sort = '-updated',
+    int limit = 200,
+  }) async {
+    final query = [
+      'perPage=$limit',
+      'sort=${Uri.encodeQueryComponent(sort)}',
+      'skipTotal=1',
+      if (filter.isNotEmpty) 'filter=${Uri.encodeQueryComponent(filter)}',
+    ].join('&');
+    final r = await _call('GET', '/api/collections/$collection/records?$query');
+    if (!r.ok) throw _error('一覧の取得', r);
+    return (r.json['items'] as List? ?? const [])
+        .whereType<Map>()
+        .map((e) => e.cast<String, dynamic>())
+        .toList();
+  }
+
+  /// 既にある行の一部の列だけを書き換える。
+  Future<Map<String, dynamic>> patch(
+      String collection, String id, Map<String, Object?> data) async {
+    final r = await _call('PATCH', '/api/collections/$collection/records/$id',
+        json: data);
+    if (!r.ok) throw _error('書き込み', r);
+    return r.json;
+  }
+
+  /// 画像などのファイルを置く。すでにあれば何もしない。
+  Future<void> uploadBlob(String blobKey, Uint8List bytes) async {
+    final id = recordId('b:$blobKey');
+    if (await get('blobs', id) != null) return;
+    final boundary = 'printnote${Random().nextInt(1 << 32)}';
+    final body = BytesBuilder(copy: false);
+    void field(String name, String value) {
+      body.add(utf8.encode('--$boundary\r\n'
+          'Content-Disposition: form-data; name="$name"\r\n\r\n$value\r\n'));
+    }
+
+    field('id', id);
+    field('key', blobKey);
+    body.add(utf8.encode('--$boundary\r\n'
+        'Content-Disposition: form-data; name="file"; filename="$id.bin"\r\n'
+        'Content-Type: application/octet-stream\r\n\r\n'));
+    body.add(bytes);
+    body.add(utf8.encode('\r\n--$boundary--\r\n'));
+    final r = await _call(
+      'POST',
+      '/api/collections/blobs/records',
+      body: body.takeBytes(),
+      contentType: ContentType('multipart', 'form-data',
+          parameters: {'boundary': boundary}),
+      // 録音など大きなファイルは、遅い回線(VPN)でも送り切れるよう長く待つ。
+      timeout: Duration(seconds: 180 + bytes.length ~/ (64 * 1024)),
+    );
+    if (r.ok) return;
+    if (await get('blobs', id) != null) return;
+    throw _error('ファイルの送信', r);
+  }
+
+  Future<Uint8List?> downloadBlob(String blobKey) async {
+    final id = recordId('b:$blobKey');
+    final record = await get('blobs', id);
+    final file = record?['file'];
+    if (file is! String || file.isEmpty) return null;
+    final r = await _call('GET', '/api/files/blobs/$id/$file',
+        timeout: const Duration(minutes: 15));
+    if (!r.ok) throw _error('ファイルの取得', r);
+    return r.bytes;
+  }
+
+  Future<void> deleteBlob(String blobKey) =>
+      delete('blobs', recordId('b:$blobKey'));
+}
+
+/// キーの順番や数値の書き方の違いに左右されない、JSONの指紋。
+String jsonFingerprint(Object? value) =>
+    sha1.convert(utf8.encode(_canonical(value))).toString();
+
+String _canonical(Object? value) {
+  if (value is Map) {
+    final keys = value.keys.map((k) => k.toString()).toList()..sort();
+    return '{${keys.map((k) => '${jsonEncode(k)}:${_canonical(value[k])}').join(',')}}';
+  }
+  if (value is List) return '[${value.map(_canonical).join(',')}]';
+  if (value is double &&
+      value == value.truncateToDouble() &&
+      value.abs() < 1e15) {
+    return value.toInt().toString();
+  }
+  return jsonEncode(value);
+}

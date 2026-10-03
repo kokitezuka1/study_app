@@ -1,0 +1,22 @@
+# 既存の /home/kokitezukak/practice-app/Caddyfile の末尾に追記する。
+# LANとWireGuardのアドレスだけで待ち受け、自己署名(内部CA)の証明書で暗号化する。
+https://192.168.11.22:3212, https://10.10.0.4:3212 {
+	tls internal
+	encode zstd gzip
+
+	# 暗記マーカー提案などのAI中継(ai-bridge/bridge.py、Claude Code)。
+	handle /ai/* {
+		request_body {
+			max_size 60MB
+		}
+		reverse_proxy 127.0.0.1:8091
+	}
+
+	# 同期(PocketBase)。
+	handle {
+		reverse_proxy 127.0.0.1:8090 {
+			# リアルタイム通知(SSE)を途中で溜めずにすぐ流す。
+			flush_interval -1
+		}
+	}
+}

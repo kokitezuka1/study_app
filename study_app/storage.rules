@@ -1,0 +1,13 @@
+rules_version = '2';
+
+// 認証は使わず、端末連携コード(20文字のランダムID)をパスに使うことで
+// アクセスを事実上そのコードを知っている端末だけに限定する(firestore.rulesと同じ方式)。
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /users/{syncId}/images/{imageId} {
+      allow read, write: if request.resource == null
+                          || (request.resource.size < 15 * 1024 * 1024
+                              && request.resource.contentType.matches('image/.*'));
+    }
+  }
+}

@@ -1,0 +1,207 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../data/folder_store.dart';
+import '../data/repository.dart';
+import '../models/models.dart';
+
+class LibraryProvider extends ChangeNotifier {
+  LibraryProvider(this._repo) {
+    _start();
+  }
+
+  final StudyRepository _repo;
+
+  StreamSubscription<List<StudyDocument>>? _docsSub;
+  StreamSubscription<List<GroupQuizBatch>>? _groupQuizzesSub;
+
+  /// ゴミ箱に入っていないノート(ほとんどの画面はこちらを使う)。
+  List<StudyDocument> documents = [];
+
+  /// ゴミ箱のノート(入れたのが新しい順)。
+  List<StudyDocument> trash = [];
+
+  /// ゴミ箱に入れてから、完全に消すまでの日数。
+  static const trashDays = 30;
+  List<GroupQuizBatch> groupQuizBatches = [];
+  bool loading = true;
+
+  void _start() {
+    _docsSub?.cancel();
+    _groupQuizzesSub?.cancel();
+    loading = true;
+    notifyListeners();
+    _docsSub = _repo.watchAll().listen((docs) {
+      documents = [for (final d in docs) if (!d.trashed) d];
+      trash = [for (final d in docs) if (d.trashed) d]
+        ..sort((a, b) => b.trashedAt!.compareTo(a.trashedAt!));
+      loading = false;
+      notifyListeners();
+      unawaited(_purgeOldTrash());
+    });
+    _groupQuizzesSub = _repo.watchGroupQuizzes().listen((batches) {
+      groupQuizBatches = batches;
+      notifyListeners();
+    });
+  }
+
+  /// 連携コードを変更した後に呼ぶ。新しいIDのクラウドデータを購読し直す。
+  void reload() => _start();
+
+  Future<StudyDocument?> createDocument({
+    required String title,
+    required String subject,
+    required List<Uint8List> images,
+    String group = '',
+    bool syncEnabled = true,
+  }) async {
+    if (images.isEmpty) return null;
+    // 複数ページ(スキャン等)でも並列に保存し、体感速度を上げる。
+    // ローカルには取り込み時点のバイト列をそのまま残し、その寸法で
+    // 注釈座標を一貫させる。クラウドへのアップロードもrepository側で
+    // 同じバイト列を使う(元画質のまま同期する)。
+    final pages = await Future.wait(images.map((bytes) async {
+      final img = await decodeUiImage(bytes);
+      final key = await _repo.saveImage(bytes, sync: syncEnabled);
+      final page = StudyPage(
+        id: newId(),
+        imageKey: key,
+        imageWidth: img.width.toDouble(),
+        imageHeight: img.height.toDouble(),
+      );
+      img.dispose();
+      return page;
+    }));
+    final now = DateTime.now();
+    final doc = StudyDocument(
+      id: newId(),
+      title: title,
+      subject: subject,
+      group: group,
+      syncEnabled: syncEnabled,
+      createdAt: now,
+      updatedAt: now,
+      pages: pages,
+    );
+    await _repo.save(doc);
+    return doc;
+  }
+
+  Future<void> rename(StudyDocument doc,
+      {required String title, required String subject, String? group}) async {
+    doc.title = title;
+    doc.subject = subject;
+    if (group != null) doc.group = group;
+    await _repo.save(doc);
+  }
+
+  /// ゴミ箱へ入れる(他の端末でもゴミ箱に入る)。
+  Future<void> moveToTrash(StudyDocument doc) async {
+    doc.trashedAt = DateTime.now();
+    documents.remove(doc);
+    trash.insert(0, doc);
+    notifyListeners();
+    await _repo.save(doc);
+  }
+
+  /// ゴミ箱から元に戻す。
+  Future<void> restore(StudyDocument doc) async {
+    doc.trashedAt = null;
+    trash.remove(doc);
+    if (!documents.contains(doc)) documents.insert(0, doc);
+    notifyListeners();
+    await _repo.save(doc);
+  }
+
+  /// ゴミ箱を空にする(元に戻せない)。
+  Future<void> emptyTrash() async {
+    for (final doc in [...trash]) {
+      await delete(doc);
+    }
+  }
+
+  bool _purging = false;
+
+  Future<void> _purgeOldTrash() async {
+    if (_purging) return;
+    _purging = true;
+    try {
+      final limit = DateTime.now().subtract(const Duration(days: trashDays));
+      for (final doc in [...trash]) {
+        if (doc.trashedAt!.isBefore(limit)) await delete(doc);
+      }
+    } finally {
+      _purging = false;
+    }
+  }
+
+  /// ノートをフォルダへ移す(''ならどのフォルダにも入れない)。
+  Future<void> moveToFolder(StudyDocument doc, String folder) async {
+    if (doc.group == folder) return;
+    doc.group = folder;
+    await _repo.save(doc);
+    notifyListeners();
+  }
+
+  /// フォルダの名前を変える・別のフォルダの中へ移す(中のノートも一緒に)。
+  Future<void> moveFolder(String from, String to) async {
+    if (from == to || FolderStore.isWithin(to, from)) return;
+    FolderStore.instance.rename(from, to);
+    for (final doc in [...documents]) {
+      if (FolderStore.isWithin(doc.group, from)) {
+        doc.group = FolderStore.moved(doc.group, from, to);
+        await _repo.save(doc);
+      }
+    }
+    notifyListeners();
+  }
+
+  /// フォルダを消す。中のノートは、消したフォルダの親へ出す。
+  Future<void> removeFolder(String path) async {
+    final parent = FolderStore.parentOf(path);
+    FolderStore.instance.remove(path);
+    for (final doc in [...documents]) {
+      if (FolderStore.isWithin(doc.group, path)) {
+        doc.group = parent;
+        await _repo.save(doc);
+      }
+    }
+    notifyListeners();
+  }
+
+  /// 既存のグループ名一覧(最近更新されたドキュメント順、重複なし)。
+  List<String> get groupNames {
+    final seen = <String>{};
+    final result = <String>[];
+    for (final d in documents) {
+      if (d.group.isNotEmpty && seen.add(d.group)) result.add(d.group);
+    }
+    return result;
+  }
+
+  Future<void> delete(StudyDocument doc) async {
+    await _repo.deleteDocument(doc);
+  }
+
+  /// プリント単位でクラウド同期のON/OFFを切り替える。
+  Future<void> setSyncEnabled(StudyDocument doc, bool enabled) async {
+    await _repo.setDocumentSync(doc, enabled);
+    notifyListeners();
+  }
+
+  Future<void> addGroupQuizBatch(GroupQuizBatch batch) async {
+    await _repo.saveGroupQuizBatch(batch);
+  }
+
+  Future<void> deleteGroupQuizBatch(GroupQuizBatch batch) async {
+    await _repo.deleteGroupQuizBatch(batch);
+  }
+
+  @override
+  void dispose() {
+    _docsSub?.cancel();
+    _groupQuizzesSub?.cancel();
+    super.dispose();
+  }
+}

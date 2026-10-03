@@ -1,0 +1,130 @@
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+
+import '../models/models.dart';
+import '../widgets/page_painter.dart';
+import 'freeboard_layout.dart';
+import 'repository.dart';
+
+/// 各ページを画像+手書き+付箋+テキスト/画像メモ込みでラスタライズし、
+/// 1ページ1画像のPDFとして書き出す(印刷・共有用)。
+class PdfExportService {
+  Future<Uint8List> buildPdf(StudyDocument doc, StudyRepository repo) async {
+    final pdf = pw.Document();
+    for (final page in doc.pages) {
+      final png = await _renderPagePng(page, repo);
+      final image = pw.MemoryImage(png);
+      pdf.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat.a4,
+          margin: pw.EdgeInsets.zero,
+          build: (context) =>
+              pw.Center(child: pw.Image(image, fit: pw.BoxFit.contain)),
+        ),
+      );
+    }
+    return pdf.save();
+  }
+
+  Future<Uint8List> _renderPagePng(StudyPage page, StudyRepository repo) async {
+    final baseImage = await repo.uiImage(page.imageKey);
+    final margin = freeboardMargin(page);
+    final width = page.imageWidth + margin * 2;
+    final height = page.imageHeight + margin * 2;
+
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+
+    PagePainter(
+      image: baseImage,
+      strokes: page.layerSettings.isVisible(PageLayer.handwriting)
+          ? page.strokes
+          : const [],
+      workspaceInsets: freeboardInsets(page),
+      boardColor: Colors.white,
+      pageImageVisible: page.layerSettings.isVisible(PageLayer.background),
+    ).paint(canvas, Size(width, height));
+    baseImage.dispose();
+
+    // メモ類もストロークと同じく、ページ原点から余白分だけ平行移動する。
+    canvas.save();
+    canvas.translate(margin, margin);
+
+    if (page.layerSettings.isVisible(PageLayer.text)) {
+      for (final t in page.textNotes) {
+        if (t.text.isNotEmpty) _drawTextNote(canvas, t);
+      }
+    }
+
+    if (page.layerSettings.isVisible(PageLayer.images)) {
+      for (final n in page.imageNotes) {
+        final bytes = await repo.ensureImageBytes(n.imageKey);
+        if (bytes == null) continue;
+        final img = await decodeUiImage(bytes);
+        final src =
+            Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble());
+        canvas.drawImageRect(
+            img, src, n.rect, Paint()..filterQuality = FilterQuality.medium);
+        img.dispose();
+      }
+    }
+
+    if (page.layerSettings.isVisible(PageLayer.studyMarks)) {
+      for (var i = 0; i < page.stickers.length; i++) {
+        _drawSticker(canvas, page.stickers[i], i + 1);
+      }
+    }
+    canvas.restore();
+
+    final picture = recorder.endRecording();
+    final rendered = await picture.toImage(width.round(), height.round());
+    final byteData = await rendered.toByteData(format: ui.ImageByteFormat.png);
+    picture.dispose();
+    rendered.dispose();
+    return byteData!.buffer.asUint8List();
+  }
+
+  void _drawTextNote(Canvas canvas, TextNote t) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: t.text,
+        style: TextStyle(color: Color(t.color), fontSize: t.fontSize),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: t.rect.width);
+    painter.paint(canvas, t.rect.topLeft);
+  }
+
+  void _drawSticker(Canvas canvas, Sticker s, int number) {
+    final color = Color(s.color);
+    final rrect = RRect.fromRectAndRadius(s.rect, const Radius.circular(4));
+    canvas.drawRRect(rrect, Paint()..color = color.withValues(alpha: 0.28));
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = color.withValues(alpha: 0.9)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+    final painter = TextPainter(
+      text: TextSpan(
+        text: '$number',
+        style: TextStyle(
+          color: const Color(0xCC000000),
+          fontSize: (s.rect.height * 0.5).clamp(10, 28),
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: s.rect.width - 8);
+    painter.paint(
+      canvas,
+      Offset(
+          s.rect.left + 4, s.rect.top + (s.rect.height - painter.height) / 2),
+    );
+  }
+}

@@ -1,0 +1,17 @@
+.firebase/
+*.log
+firebase-debug.log*
+node_modules/
+.DS_Store
+.env
+
+# 解析ツールのキャッシュ・ローカル設定・ビルド成果物(コミットしない)
+**/graphify-out/
+.claude/settings.local.json
+study_app/dist/
+
+# Firebaseの接続設定(APIキーを含むので手元にだけ置く)
+study_app/android/app/google-services.json
+study_app/ios/Runner/GoogleService-Info.plist
+study_app/macos/Runner/GoogleService-Info.plist
+study_app/lib/firebase_options.dart

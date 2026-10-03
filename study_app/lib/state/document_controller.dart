@@ -1,0 +1,1715 @@
+import 'dart:convert';
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui';
+
+import 'package:flutter/foundation.dart';
+
+import '../data/freeboard_layout.dart';
+import '../data/marker_suggestion_service.dart';
+import '../data/pen_style_store.dart';
+import '../data/pencil_input_service.dart';
+import '../data/notebook_template.dart';
+import '../data/repository.dart';
+import '../data/fsrs.dart';
+import '../data/srs.dart';
+import '../data/version_history.dart';
+import '../ink/pen_case.dart';
+import '../ink/pen_style.dart';
+import '../models/models.dart';
+
+enum EditorTool {
+  view,
+  pen,
+  pencil,
+  fountainPen,
+  marker,
+  eraser,
+  lasso,
+  shape,
+  ruler,
+  text,
+  sticker,
+  image,
+  question,
+
+  /// 書いた跡が少し経つと消える、発表用のレーザーペン。
+  laser,
+
+  /// プリントや手書きの文字を、Webの文章のようになぞって選択する。
+  textSelect,
+}
+
+/// 手書き系(ストロークを描く)ツールか。
+bool isDrawingTool(EditorTool tool) =>
+    tool == EditorTool.pen ||
+    tool == EditorTool.pencil ||
+    tool == EditorTool.fountainPen ||
+    tool == EditorTool.marker;
+
+/// ペン系ツールの、初期状態のペンの種類。
+const _defaultPenKinds = {
+  EditorTool.pen: PenKind.ball,
+  EditorTool.fountainPen: PenKind.fountain,
+  EditorTool.pencil: PenKind.pencil,
+  EditorTool.marker: PenKind.highlighter,
+};
+
+/// ストロークに保存するペン種別の文字列(既存データとの互換表記)。
+String? strokeKindFor(PenKind kind) => switch (kind) {
+      PenKind.ball || PenKind.highlighter => null,
+      PenKind.fountain => 'fountain',
+      PenKind.pencil => 'pencil',
+      PenKind.brush => 'brush',
+    };
+
+/// ペンの色パレット
+const penColors = [0xFF202124, 0xFFD93025, 0xFF1A73E8, 0xFF188038];
+
+/// マーカーの色パレット(描画時に半透明で塗られる)
+const markerColors = [0xFFFFEB3B, 0xFFFF80AB, 0xFF80D8FF, 0xFFB2FF59];
+
+/// 付箋の色パレット
+const stickerColors = [
+  0xFFFFC107,
+  0xFFFF8A65,
+  0xFF4FC3F7,
+  0xFF9CCC65,
+  0xFFF48FB1
+];
+
+class DocumentController extends ChangeNotifier {
+  DocumentController(
+    this._repo,
+    this.doc, {
+    PencilInputService? pencilInput,
+  }) : _pencilInput = pencilInput ?? PencilInputService.inMemory() {
+    _remoteSub = _repo.remoteDocumentChanges.listen(_onRemoteChange);
+  }
+
+  final StudyRepository _repo;
+  final PencilInputService _pencilInput;
+  final StudyDocument doc;
+
+  EditorTool tool = EditorTool.pen;
+  EditorTool _previousTool = EditorTool.eraser;
+  int penColor = penColors.first;
+  int markerColor = markerColors.first;
+
+  /// ツールごとの太さ係数(スライダーで無段階調整)。
+  /// ペン系・マーカー・消しゴムがそれぞれ自分の太さを記憶する。
+  final Map<EditorTool, double> _widthFactors = {};
+
+  /// ペン系ツールごとの設定(種類・筆圧感度・鋭さ・安定化など)。
+  final Map<EditorTool, PenStyle> _penStyles = {
+    for (final entry in PenStyleStore.load({
+      for (final e in _defaultPenKinds.entries) e.key.name: e.value,
+    }).entries)
+      EditorTool.values.byName(entry.key): entry.value,
+  };
+  int pageIndex = 0;
+  bool redoMode = false;
+  bool showWeakHeatmap = false;
+  bool shapeCorrectionEnabled = true;
+  StrokeShape shapeTool = StrokeShape.rectangle;
+  double rulerAngleDegrees = 0;
+  int contentRevision = 0;
+
+  final List<VoidCallback> _undoStack = [];
+  Timer? _saveTimer;
+  Future<void> _saveTail = Future.value();
+  bool _savePending = false;
+  ({String imageKey, Rect rect})? _copiedImageNote;
+  int _imagePasteCount = 0;
+
+  bool get canUndo => _undoStack.isNotEmpty;
+  bool get hasCopiedImageNote => _copiedImageNote != null;
+
+  bool get palmRejectionEnabled => _pencilInput.palmRejectionEnabled;
+  bool get palmRejectionActive => _pencilInput.palmRejectionActive;
+
+  StudyPage get currentPage => doc.pages[pageIndex];
+
+  int get currentColor =>
+      activeSlot?.color ??
+      switch (tool) {
+        EditorTool.marker => markerColor,
+        EditorTool.sticker => markerStickerColor,
+        _ => penColor,
+      };
+
+  // ---- ペンケース(自由ノート方式。ペンを並べて1本ずつ設定を持つ) ----
+
+  final List<PenSlot> penCase = PenStyleStore.loadPenCase();
+
+  /// 起動時は、今のツール(ペン)に合うペンケースの最初の1本を選んでおく。
+  late int? _activeSlotIndex = () {
+    final index =
+        penCase.indexWhere((slot) => toolForPenType(slot.type) == tool);
+    return index < 0 ? null : index;
+  }();
+  final List<int> customColors = PenStyleStore.loadCustomColors();
+
+  /// ペンケースから選んだペン。別のツールに切り替えると無効になる。
+  PenSlot? get activeSlot {
+    final index = _activeSlotIndex;
+    if (index == null || index < 0 || index >= penCase.length) return null;
+    final slot = penCase[index];
+    return toolForPenType(slot.type) == tool ? slot : null;
+  }
+
+  int? get activeSlotIndex => activeSlot == null ? null : _activeSlotIndex;
+
+  static EditorTool toolForPenType(PenType type) => switch (type) {
+        PenType.highlighter => EditorTool.marker,
+        PenType.eraser => EditorTool.eraser,
+        PenType.lasso => EditorTool.lasso,
+        PenType.laser => EditorTool.laser,
+        _ => EditorTool.pen,
+      };
+
+  void selectPenSlot(int index) {
+    if (index < 0 || index >= penCase.length) return;
+    _activeSlotIndex = index;
+    final next = toolForPenType(penCase[index].type);
+    if (tool != next) _previousTool = tool;
+    tool = next;
+    notifyListeners();
+  }
+
+  void updatePenSlot(int index, PenSlot slot) {
+    if (index < 0 || index >= penCase.length) return;
+    penCase[index] = slot;
+    _savePenCase();
+    notifyListeners();
+  }
+
+  /// ペンケースの末尾に[type]のペンを足して選ぶ。
+  void addPenSlot(PenType type) {
+    penCase.add(PenSlot.defaults(type, id: newId()));
+    _savePenCase();
+    selectPenSlot(penCase.length - 1);
+  }
+
+  void removePenSlot(int index) {
+    if (penCase.length <= 1 || index < 0 || index >= penCase.length) return;
+    penCase.removeAt(index);
+    final active = _activeSlotIndex;
+    if (active != null) {
+      if (active == index) {
+        _activeSlotIndex = null;
+        tool = EditorTool.view;
+      } else if (active > index) {
+        _activeSlotIndex = active - 1;
+      }
+    }
+    _savePenCase();
+    notifyListeners();
+  }
+
+  void movePenSlot(int from, int to) {
+    if (from == to || from < 0 || from >= penCase.length) return;
+    final activeId = activeSlot?.id;
+    final slot = penCase.removeAt(from);
+    penCase.insert(to.clamp(0, penCase.length), slot);
+    if (activeId != null) {
+      _activeSlotIndex = penCase.indexWhere((s) => s.id == activeId);
+    }
+    _savePenCase();
+    notifyListeners();
+  }
+
+  void addCustomColor(int color) {
+    customColors
+      ..remove(color)
+      ..add(color);
+    PenStyleStore.saveCustomColors(customColors);
+    notifyListeners();
+  }
+
+  void removeCustomColor(int color) {
+    if (!customColors.remove(color)) return;
+    PenStyleStore.saveCustomColors(customColors);
+    notifyListeners();
+  }
+
+  void _savePenCase() => PenStyleStore.savePenCase(penCase);
+
+  // ---- 書き込み設定 ----
+
+  late final Map<String, bool> _writing = PenStyleStore.loadWritingSettings();
+
+  /// ぐしゃぐしゃと塗りつぶすように書くと、その下の線を消す。
+  bool get scribbleToErase => _writing['scribbleToErase'] ?? false;
+
+  // ---- ページのめくり方(水平・垂直・2ページ) ----
+
+  PageTurnMode defaultPageTurn =
+      PageTurnMode.fromName(PenStyleStore.loadDefaultPageTurn()) ??
+          PageTurnMode.horizontal;
+
+  /// このノートのめくり方。ノートで指定がなければデフォルト。
+  PageTurnMode get pageTurnMode => doc.pageTurn ?? defaultPageTurn;
+
+  void setNotePageTurn(PageTurnMode mode) {
+    doc.pageTurn = mode;
+    _save();
+    notifyListeners();
+  }
+
+  void setDefaultPageTurn(PageTurnMode mode) {
+    defaultPageTurn = mode;
+    PenStyleStore.saveDefaultPageTurn(mode.name);
+    notifyListeners();
+  }
+
+  /// 見開き表示(左に奇数ページ、右に偶数ページを並べる)。
+  bool get spreadView => pageTurnMode == PageTurnMode.twoPage;
+
+  /// 見開きの左ページ(0始まりの偶数)。
+  int get spreadStart => (pageIndex ~/ 2) * 2;
+
+  /// 自由ノートの設定画面にある、端末ごとのオン/オフ設定。
+  ///
+  /// - highlightNormal: 蛍光ペンを重ねても濃くしない(ハイライトブレンド「通常」)
+  /// - nightContent: ダークモードでページも暗く表示する(コンテンツのナイト表示)
+  /// - freeCanvas: ページの外まで自由に動かせる(キャンバス自由移動)
+  /// - railLeft: ペンケースを左側に置く(サイドバーの位置)
+  /// - aiAssistant: ノート内にAIアシスタントを表示
+  bool writingFlag(String key, {bool fallback = false}) =>
+      _writing[key] ?? fallback;
+
+  void setWritingFlag(String key, bool value) {
+    if (_writing[key] == value) return;
+    _writing[key] = value;
+    PenStyleStore.saveWritingSettings(_writing);
+    notifyListeners();
+  }
+
+  /// 文字認識に使う言語(ja / en / zh / ko)。
+  String get documentLanguage =>
+      PenStyleStore.loadString('documentLanguage') ?? 'ja';
+
+  void setDocumentLanguage(String code) {
+    PenStyleStore.saveString('documentLanguage', code);
+    notifyListeners();
+  }
+
+  /// 定規の単位(metric / inch)。
+  bool get rulerInches => PenStyleStore.loadString('rulerUnit') == 'inch';
+
+  void setRulerInches(bool inches) {
+    PenStyleStore.saveString('rulerUnit', inches ? 'inch' : 'metric');
+    notifyListeners();
+  }
+
+  bool get multiplyHighlights => !writingFlag('highlightNormal');
+  bool get nightContent => writingFlag('nightContent');
+  bool get freeCanvas => writingFlag('freeCanvas');
+  bool get railOnLeft => writingFlag('railLeft');
+
+  /// ノート内検索の語句。ページ上の一致した文字を光らせる。
+  String searchQuery = '';
+
+  void setSearchQuery(String query) {
+    if (searchQuery == query) return;
+    searchQuery = query;
+    notifyListeners();
+  }
+
+  void setDocumentInfo({String? title, String? subject}) {
+    if (title != null && title.trim().isNotEmpty) doc.title = title.trim();
+    if (subject != null) doc.subject = subject.trim();
+    _save();
+    notifyListeners();
+  }
+
+  void setScribbleToErase(bool value) {
+    _writing['scribbleToErase'] = value;
+    PenStyleStore.saveWritingSettings(_writing);
+    notifyListeners();
+  }
+
+  /// 太さスライダーが操作する対象ツール。図形・定規はペンの太さを使う。
+  EditorTool get _widthToolKey => switch (tool) {
+        EditorTool.shape || EditorTool.ruler => EditorTool.pen,
+        _ => tool,
+      };
+
+  double get widthFactor => _widthFactors[_widthToolKey] ?? 1.0;
+
+  /// ストローク幅(画像ピクセル)。画像の解像度に対する比率で決める。
+  double strokeWidth(StudyPage page) {
+    final slot = activeSlot;
+    if (slot != null && slot.type.isInk) return slot.widthOn(page.imageWidth);
+    final base = switch (tool) {
+      EditorTool.marker => page.imageWidth * 0.016,
+      // 鉛筆は傾けたとき太くなる余地を持たせるためベースをやや太めに取る
+      // (通常の筆圧では細めに描かれる)。
+      EditorTool.pencil => page.imageWidth * 0.0050,
+      _ => page.imageWidth * 0.0035,
+    };
+    return base * widthFactor;
+  }
+
+  double eraserRadius(StudyPage page) {
+    final slot = activeSlot;
+    if (slot != null && slot.type == PenType.eraser) {
+      return slot.widthOn(page.imageWidth);
+    }
+    return page.imageWidth * 0.014 * (_widthFactors[EditorTool.eraser] ?? 1.0);
+  }
+
+  /// レーザーペンの色と太さ(画像座標)。
+  int get laserColor => activeSlot?.color ?? 0xFFFF3B30;
+
+  double laserWidth(StudyPage page) =>
+      (activeSlot?.widthOn(page.imageWidth)) ?? page.imageWidth * 0.006;
+
+  double textFontSize(StudyPage page) => page.imageWidth * 0.028;
+
+  void setTool(EditorTool t) {
+    if (tool == t) return;
+    _previousTool = tool;
+    tool = t;
+    notifyListeners();
+  }
+
+  /// Pencilのダブルタップ設定「前のツールに切り替え」に対応する。
+  void switchToPreviousTool() {
+    final next = _previousTool;
+    _previousTool = tool;
+    tool = next;
+    notifyListeners();
+  }
+
+  /// Pencilの設定「現在のツールと消しゴムを切り替え」に対応する。
+  void toggleEraserTool() {
+    if (tool == EditorTool.eraser) {
+      switchToPreviousTool();
+    } else {
+      setTool(EditorTool.eraser);
+    }
+  }
+
+  void setColor(int c) {
+    if (tool == EditorTool.marker) {
+      markerColor = c;
+    } else if (tool == EditorTool.sticker) {
+      markerStickerColor = c;
+    } else {
+      penColor = c;
+    }
+    notifyListeners();
+  }
+
+  void setWidthFactor(double f) {
+    _widthFactors[_widthToolKey] = f;
+    notifyListeners();
+  }
+
+  /// ペン系ツールの設定。ペン系以外では既定のボールペン設定を返す。
+  PenStyle penStyleFor(EditorTool t) =>
+      _penStyles[t] ?? PenStyle.defaults(_defaultPenKinds[t] ?? PenKind.ball);
+
+  PenStyle get currentPenStyle => activeSlot?.penStyle ?? penStyleFor(tool);
+
+  void setPenStyle(EditorTool t, PenStyle style) {
+    if (!_defaultPenKinds.containsKey(t)) return;
+    _penStyles[t] = style;
+    PenStyleStore.save({
+      for (final entry in _penStyles.entries) entry.key.name: entry.value,
+    });
+    notifyListeners();
+  }
+
+  void setShapeTool(StrokeShape shape) {
+    shapeTool = shape;
+    if (tool != EditorTool.shape) setTool(EditorTool.shape);
+    notifyListeners();
+  }
+
+  void setRulerAngle(double degrees) {
+    rulerAngleDegrees = degrees;
+    if (tool != EditorTool.ruler) setTool(EditorTool.ruler);
+    notifyListeners();
+  }
+
+  void toggleShapeCorrection() {
+    shapeCorrectionEnabled = !shapeCorrectionEnabled;
+    notifyListeners();
+  }
+
+  void togglePalmRejection() {
+    if (_pencilInput.setPalmRejectionEnabled(!palmRejectionEnabled)) {
+      notifyListeners();
+    }
+  }
+
+  void recordPencilInput() {
+    if (_pencilInput.recordPencilInput()) notifyListeners();
+  }
+
+  bool shouldRejectPointer(PointerDeviceKind kind) {
+    final isFreehandTool = isDrawingTool(tool) ||
+        tool == EditorTool.eraser ||
+        tool == EditorTool.lasso ||
+        tool == EditorTool.shape ||
+        tool == EditorTool.ruler;
+    return _pencilInput.shouldRejectPointer(
+      kind,
+      isFreehandTool: isFreehandTool,
+    );
+  }
+
+  void setPageIndex(int i) {
+    pageIndex = i.clamp(0, doc.pages.length - 1);
+    notifyListeners();
+  }
+
+  void toggleRedoMode() {
+    redoMode = !redoMode;
+    if (redoMode) tool = EditorTool.view;
+    notifyListeners();
+  }
+
+  void toggleWeakHeatmap() {
+    showWeakHeatmap = !showWeakHeatmap;
+    notifyListeners();
+  }
+
+  // ---- 編集操作(すべてundo対応・即保存) ----
+
+  void addStroke(StudyPage page, Stroke stroke) {
+    page.handwrittenText = null;
+    page.strokes.add(stroke);
+    _pushUndo(() => page.strokes.remove(stroke));
+    _save();
+    notifyListeners();
+  }
+
+  /// 投げ縄で選択したストロークをまとめて平行移動する(移動確定時に呼ぶ)。
+  void translateStrokes(StudyPage page, List<Stroke> strokes, Offset delta) {
+    if (strokes.isEmpty || delta == Offset.zero) return;
+    page.handwrittenText = null;
+    _shiftPoints(strokes, delta);
+    _pushUndo(() => _shiftPoints(strokes, -delta));
+    _save();
+    notifyListeners();
+  }
+
+  void _shiftPoints(List<Stroke> strokes, Offset delta) {
+    for (final s in strokes) {
+      for (var i = 0; i < s.points.length; i++) {
+        s.points[i] += delta;
+      }
+    }
+  }
+
+  void transformStrokes(
+    StudyPage page,
+    List<Stroke> strokes, {
+    double scale = 1,
+    double rotationDegrees = 0,
+  }) {
+    if (strokes.isEmpty || (scale == 1 && rotationDegrees == 0)) return;
+    page.handwrittenText = null;
+    final oldPoints = {
+      for (final stroke in strokes) stroke: List.of(stroke.points)
+    };
+    final oldWidths = {for (final stroke in strokes) stroke: stroke.width};
+    final allPoints = [for (final stroke in strokes) ...stroke.points];
+    if (allPoints.isEmpty) return;
+    final left = allPoints.map((p) => p.dx).reduce(math.min);
+    final right = allPoints.map((p) => p.dx).reduce(math.max);
+    final top = allPoints.map((p) => p.dy).reduce(math.min);
+    final bottom = allPoints.map((p) => p.dy).reduce(math.max);
+    final center = Offset((left + right) / 2, (top + bottom) / 2);
+    final radians = rotationDegrees * math.pi / 180;
+    final cosine = math.cos(radians);
+    final sine = math.sin(radians);
+    for (final stroke in strokes) {
+      for (var i = 0; i < stroke.points.length; i++) {
+        final relative = (stroke.points[i] - center) * scale;
+        stroke.points[i] = center +
+            Offset(
+              relative.dx * cosine - relative.dy * sine,
+              relative.dx * sine + relative.dy * cosine,
+            );
+      }
+      stroke.width *= scale.abs();
+    }
+    _pushUndo(() {
+      for (final stroke in strokes) {
+        stroke.points
+          ..clear()
+          ..addAll(oldPoints[stroke]!);
+        stroke.width = oldWidths[stroke]!;
+      }
+    });
+    _save();
+    notifyListeners();
+  }
+
+  void recolorStrokes(StudyPage page, List<Stroke> strokes, int color) {
+    if (strokes.isEmpty || strokes.every((stroke) => stroke.color == color)) {
+      return;
+    }
+    page.handwrittenText = null;
+    final oldColors = {for (final stroke in strokes) stroke: stroke.color};
+    for (final stroke in strokes) {
+      stroke.color = color;
+    }
+    _pushUndo(() {
+      for (final stroke in strokes) {
+        stroke.color = oldColors[stroke]!;
+      }
+    });
+    _save();
+    notifyListeners();
+  }
+
+  /// 投げ縄で選択したストロークをまとめて削除する。
+  void deleteStrokes(StudyPage page, List<Stroke> strokes) {
+    if (strokes.isEmpty) return;
+    page.handwrittenText = null;
+    page.strokes.removeWhere(strokes.contains);
+    _pushUndo(() => page.strokes.addAll(strokes));
+    _save();
+    notifyListeners();
+  }
+
+  /// 投げ縄で選択したストロークを少しずらして複製する。
+  /// 戻り値のコピーを新しい選択にできるよう返す。
+  List<Stroke> duplicateStrokes(StudyPage page, List<Stroke> strokes) {
+    if (strokes.isEmpty) return const [];
+    page.handwrittenText = null;
+    final delta = Offset(page.imageWidth * 0.02, page.imageWidth * 0.02);
+    final copies = [
+      for (final s in strokes)
+        Stroke(
+          id: newId(),
+          color: s.color,
+          width: s.width,
+          isMarker: s.isMarker,
+          points: [for (final p in s.points) p + delta],
+          pressures: s.pressures == null ? null : List.of(s.pressures!),
+          shape: s.shape,
+          kind: s.kind,
+          ink: s.ink,
+        ),
+    ];
+    page.strokes.addAll(copies);
+    _pushUndo(() => page.strokes.removeWhere(copies.contains));
+    _save();
+    notifyListeners();
+    return copies;
+  }
+
+  /// 指定座標付近のストロークを消す(ストローク単位の消しゴム)
+  /// 消しゴムの種類。true=触れた部分だけ削る(ピクセル消しゴム)、
+  /// false=触れたストローク全体を消す(オブジェクト消しゴム)。
+  bool partialEraser = false;
+
+  void setPartialEraser(bool v) {
+    partialEraser = v;
+    notifyListeners();
+  }
+
+  void eraseAt(StudyPage page, Offset imagePoint, double radius) {
+    if (partialEraser) {
+      _erasePartialAt(page, imagePoint, radius);
+      return;
+    }
+    final removed = <Stroke>[];
+    page.strokes.removeWhere((s) {
+      final hit = _strokeHit(s, imagePoint, radius);
+      if (hit) removed.add(s);
+      return hit;
+    });
+    if (removed.isEmpty) return;
+    page.handwrittenText = null;
+    _pushUndo(() => page.strokes.addAll(removed));
+    _save();
+    notifyListeners();
+  }
+
+  /// 触れた部分の点だけを取り除き、ストロークを分割する部分消しゴム。
+  /// 図形(直線・円など)は部分削除の意味が薄いため、従来どおり全体を消す。
+  void _erasePartialAt(StudyPage page, Offset p, double radius) {
+    var changed = false;
+    final result = <Stroke>[];
+    for (final s in page.strokes) {
+      if (s.shape != null) {
+        if (_strokeHit(s, p, radius)) {
+          changed = true;
+        } else {
+          result.add(s);
+        }
+        continue;
+      }
+      final threshold = radius + s.width / 2;
+      final t2 = threshold * threshold;
+      final keep = [for (final pt in s.points) (pt - p).distanceSquared > t2];
+      if (!keep.contains(false)) {
+        result.add(s);
+        continue;
+      }
+      changed = true;
+      // 残った点の連続区間ごとに新しいストロークへ分割する。
+      var start = -1;
+      void flush(int end) {
+        // 1点だけの切れ端は点として残ってしまうため捨てる。
+        if (start < 0 || end - start < 2) return;
+        result.add(Stroke(
+          id: newId(),
+          color: s.color,
+          width: s.width,
+          isMarker: s.isMarker,
+          kind: s.kind,
+          points: s.points.sublist(start, end),
+          // pressuresがpointsと長さ違いの不正データでも落とさない。
+          pressures: s.pressures != null && s.pressures!.length >= end
+              ? s.pressures!.sublist(start, end)
+              : null,
+          ink: s.ink,
+        ));
+      }
+
+      for (var i = 0; i < keep.length; i++) {
+        if (keep[i]) {
+          if (start < 0) start = i;
+        } else {
+          flush(i);
+          start = -1;
+        }
+      }
+      flush(keep.length);
+    }
+    if (!changed) return;
+    final before = List.of(page.strokes);
+    page.strokes
+      ..clear()
+      ..addAll(result);
+    page.handwrittenText = null;
+    _pushUndo(() {
+      page.strokes
+        ..clear()
+        ..addAll(before);
+    });
+    _save();
+    notifyListeners();
+  }
+
+  bool _strokeHit(Stroke s, Offset p, double radius) {
+    final threshold = radius + s.width / 2;
+    final t2 = threshold * threshold;
+    if (s.shape != null && s.points.length >= 2) {
+      for (final (from, to) in _shapeSegments(s)) {
+        if (_segmentDistanceSquared(p, from, to) <= t2) return true;
+      }
+      return false;
+    }
+    for (var i = 0; i < s.points.length; i++) {
+      if ((s.points[i] - p).distanceSquared <= t2) return true;
+      if (i + 1 < s.points.length) {
+        if (_segmentDistanceSquared(p, s.points[i], s.points[i + 1]) <= t2) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  List<(Offset, Offset)> _shapeSegments(Stroke stroke) {
+    final first = stroke.points.first;
+    final last = stroke.points.last;
+    final rect = Rect.fromPoints(first, last);
+    switch (stroke.shape!) {
+      case StrokeShape.line:
+      case StrokeShape.arrow:
+        return [(first, last)];
+      case StrokeShape.rectangle:
+        return [
+          (rect.topLeft, rect.topRight),
+          (rect.topRight, rect.bottomRight),
+          (rect.bottomRight, rect.bottomLeft),
+          (rect.bottomLeft, rect.topLeft),
+        ];
+      case StrokeShape.triangle:
+        return [
+          (rect.bottomLeft, rect.bottomRight),
+          (rect.bottomRight, rect.topLeft),
+          (rect.topLeft, rect.bottomLeft),
+        ];
+      case StrokeShape.axes:
+        return [
+          (
+            Offset(rect.left, rect.center.dy),
+            Offset(rect.right, rect.center.dy)
+          ),
+          (
+            Offset(rect.center.dx, rect.bottom),
+            Offset(rect.center.dx, rect.top)
+          ),
+        ];
+      case StrokeShape.ellipse:
+        final points = <Offset>[];
+        for (var i = 0; i <= 36; i++) {
+          final angle = math.pi * 2 * i / 36;
+          points.add(Offset(
+            rect.center.dx + math.cos(angle) * rect.width / 2,
+            rect.center.dy + math.sin(angle) * rect.height / 2,
+          ));
+        }
+        return [
+          for (var i = 1; i < points.length; i++) (points[i - 1], points[i]),
+        ];
+    }
+  }
+
+  double _segmentDistanceSquared(Offset p, Offset a, Offset b) {
+    final ab = b - a;
+    final len2 = ab.distanceSquared;
+    if (len2 == 0) return (p - a).distanceSquared;
+    var t = ((p - a).dx * ab.dx + (p - a).dy * ab.dy) / len2;
+    t = t.clamp(0.0, 1.0);
+    final proj = a + ab * t;
+    return (p - proj).distanceSquared;
+  }
+
+  Sticker addSticker(StudyPage page, Rect rect, {String label = ''}) {
+    final sticker = Sticker(
+      id: newId(),
+      rect: rect,
+      color: stickerColors[page.stickers.length % stickerColors.length],
+      label: label,
+    );
+    page.stickers.add(sticker);
+    _pushUndo(() => page.stickers.remove(sticker));
+    _save();
+    notifyListeners();
+    return sticker;
+  }
+
+  /// 暗記マーカーでなぞった形の付箋を作る。[points]は画像座標の中心線。
+  Sticker addMarkerSticker(
+    StudyPage page,
+    List<Offset> points,
+    double width, {
+    int? color,
+  }) {
+    final bounds = _pointsBounds(points).inflate(width / 2);
+    final sticker = Sticker(
+      id: newId(),
+      rect: bounds,
+      color: color ?? markerStickerColor,
+      maskPoints: [for (final p in points) p - bounds.topLeft],
+      maskWidth: width,
+    );
+    page.stickers.add(sticker);
+    _pushUndo(() => page.stickers.remove(sticker));
+    _save();
+    notifyListeners();
+    return sticker;
+  }
+
+  /// 矩形(文字の範囲)を覆う、横一本の暗記マーカーを作る。
+  Sticker addMarkerStickerForRect(StudyPage page, Rect rect) {
+    final h = rect.height;
+    final cy = rect.center.dy;
+    var left = rect.left + h * 0.3;
+    var right = rect.right - h * 0.3;
+    if (right <= left) {
+      left = rect.center.dx - 0.5;
+      right = rect.center.dx + 0.5;
+    }
+    return addMarkerSticker(page, [Offset(left, cy), Offset(right, cy)], h);
+  }
+
+  // ---- AIの暗記マーカー候補(ページ上で採用/不採用を選ぶ) ----
+
+  final Map<String, List<MarkerSuggestion>> _markerSuggestions = {};
+
+  List<MarkerSuggestion> markerSuggestionsFor(StudyPage page) =>
+      _markerSuggestions[page.id] ?? const [];
+
+  void setMarkerSuggestions(StudyPage page, List<MarkerSuggestion> list) {
+    if (list.isEmpty) {
+      _markerSuggestions.remove(page.id);
+    } else {
+      _markerSuggestions[page.id] = [...list];
+    }
+    notifyListeners();
+  }
+
+  void rejectMarkerSuggestion(StudyPage page, MarkerSuggestion suggestion) {
+    final list = _markerSuggestions[page.id];
+    if (list == null) return;
+    list.remove(suggestion);
+    if (list.isEmpty) _markerSuggestions.remove(page.id);
+    notifyListeners();
+  }
+
+  Sticker acceptMarkerSuggestion(StudyPage page, MarkerSuggestion suggestion) {
+    final list = _markerSuggestions[page.id];
+    list?.remove(suggestion);
+    if (list != null && list.isEmpty) _markerSuggestions.remove(page.id);
+    return addMarkerStickerForRect(page, suggestion.rect);
+  }
+
+  int acceptAllMarkerSuggestions(StudyPage page) {
+    final list = _markerSuggestions.remove(page.id) ?? const [];
+    for (final suggestion in list) {
+      addMarkerStickerForRect(page, suggestion.rect);
+    }
+    notifyListeners();
+    return list.length;
+  }
+
+  Rect _pointsBounds(List<Offset> points) {
+    var left = points.first.dx, right = left;
+    var top = points.first.dy, bottom = top;
+    for (final p in points) {
+      if (p.dx < left) left = p.dx;
+      if (p.dx > right) right = p.dx;
+      if (p.dy < top) top = p.dy;
+      if (p.dy > bottom) bottom = p.dy;
+    }
+    return Rect.fromLTRB(left, top, right, bottom);
+  }
+
+  /// 暗記マーカーの色(付箋ツールのパレットで選ぶ)。
+  int markerStickerColor = stickerColors.first;
+
+  void setMarkerStickerColor(int color) {
+    markerStickerColor = color;
+    notifyListeners();
+  }
+
+  /// 暗記マーカーの線幅(画像座標)。付箋ツールの太さスライダーで調整する。
+  double markerStickerWidth(StudyPage page) =>
+      page.imageWidth * 0.022 * (_widthFactors[EditorTool.sticker] ?? 1.0);
+
+  /// 隠した付箋の上に書いた線を、その付箋のヒントとして保存する。
+  void addStickerHint(StudyPage page, Sticker sticker, Stroke stroke) {
+    final origin = sticker.rect.topLeft;
+    final hint = Stroke(
+      id: stroke.id,
+      color: stroke.color,
+      width: stroke.width,
+      isMarker: stroke.isMarker,
+      kind: stroke.kind,
+      points: [for (final p in stroke.points) p - origin],
+      pressures: stroke.pressures,
+      shape: stroke.shape,
+      ink: stroke.ink,
+    );
+    sticker.hints.add(hint);
+    _pushUndo(() => sticker.hints.remove(hint));
+    _save();
+    notifyListeners();
+  }
+
+  /// 付箋のヒントをすべて消す。
+  void clearStickerHints(Sticker sticker) {
+    if (sticker.hints.isEmpty) return;
+    final before = List.of(sticker.hints);
+    sticker.hints.clear();
+    _pushUndo(() => sticker.hints.addAll(before));
+    _save();
+    notifyListeners();
+  }
+
+  // ---- 付箋の表示/非表示(自由ノート方式) ----
+  //
+  // 付箋は作った瞬間から隠れている。タップで1枚ずつめくり、
+  // ページのボタンで「すべて隠す/すべて表示」を切り替える。
+  // めくった状態はノートを開き直すと隠れた状態に戻る。
+
+  /// めくって中身を見せている付箋。
+  final Set<String> _revealedStickers = {};
+
+  /// ページに隠れている付箋が1枚でもあるか(ページのボタンの表示に使う)。
+  bool stickersHidden(StudyPage page) =>
+      page.stickers.any((s) => !_revealedStickers.contains(s.id));
+
+  /// 付箋が今、中身を隠しているか。
+  bool isStickerHidden(StudyPage page, Sticker sticker) =>
+      !_revealedStickers.contains(sticker.id);
+
+  /// ページの付箋をすべて隠す/すべて表示する。
+  void setStickersHidden(StudyPage page, bool hidden) {
+    for (final sticker in page.stickers) {
+      if (hidden) {
+        _revealedStickers.remove(sticker.id);
+      } else {
+        _revealedStickers.add(sticker.id);
+      }
+    }
+    notifyListeners();
+  }
+
+  /// 1枚だけめくる/隠し直す。
+  void toggleStickerRevealed(StudyPage page, Sticker sticker) {
+    if (!_revealedStickers.remove(sticker.id)) _revealedStickers.add(sticker.id);
+    notifyListeners();
+  }
+
+  void updateSticker(Sticker sticker, {String? label, int? color}) {
+    if (label != null) sticker.label = label;
+    if (color != null) sticker.color = color;
+    _save();
+    notifyListeners();
+  }
+
+  /// 付箋のドラッグ移動を確定し、undoと同期保存へ反映する。
+  void commitStickerRect(Sticker sticker, Rect oldRect) {
+    if (sticker.rect == oldRect) return;
+    _pushUndo(() => sticker.rect = oldRect);
+    _save();
+    notifyListeners();
+  }
+
+  void deleteSticker(StudyPage page, Sticker sticker) {
+    final index = page.stickers.indexOf(sticker);
+    if (index < 0) return;
+    page.stickers.removeAt(index);
+    _pushUndo(() =>
+        page.stickers.insert(index.clamp(0, page.stickers.length), sticker));
+    _save();
+    notifyListeners();
+  }
+
+  QuestionMarker addQuestionMarker(StudyPage page, Rect rect) {
+    final marker = QuestionMarker(id: newId(), rect: rect);
+    page.questionMarkers.add(marker);
+    _pushUndo(() => page.questionMarkers.remove(marker));
+    _save();
+    notifyListeners();
+    return marker;
+  }
+
+  void updateQuestionMarker(
+    QuestionMarker marker, {
+    String? question,
+    bool? resolved,
+  }) {
+    if (question != null) marker.question = question;
+    if (resolved != null) marker.resolved = resolved;
+    _save();
+    notifyListeners();
+  }
+
+  void deleteQuestionMarker(StudyPage page, QuestionMarker marker) {
+    final index = page.questionMarkers.indexOf(marker);
+    if (index < 0) return;
+    page.questionMarkers.removeAt(index);
+    _pushUndo(() => page.questionMarkers
+        .insert(index.clamp(0, page.questionMarkers.length), marker));
+    _save();
+    notifyListeners();
+  }
+
+  TextNote addTextNote(StudyPage page, Rect rect) {
+    final note = TextNote(
+      id: newId(),
+      rect: rect,
+      text: '',
+      color: penColors.first,
+      fontSize: textFontSize(page),
+    );
+    page.textNotes.add(note);
+    _pushUndo(() => page.textNotes.remove(note));
+    _save();
+    notifyListeners();
+    return note;
+  }
+
+  void updateTextNote(TextNote note, {String? text, int? color}) {
+    if (text != null) note.text = text;
+    if (color != null) note.color = color;
+    _save();
+    notifyListeners();
+  }
+
+  void deleteTextNote(StudyPage page, TextNote note) {
+    final index = page.textNotes.indexOf(note);
+    if (index < 0) return;
+    page.textNotes.removeAt(index);
+    _pushUndo(() =>
+        page.textNotes.insert(index.clamp(0, page.textNotes.length), note));
+    _save();
+    notifyListeners();
+  }
+
+  Future<ImageNote> addImageNote(
+      StudyPage page, Rect rect, Uint8List bytes) async {
+    // ローカルには元の画質のまま保存する。クラウド同期の要否はこのプリントの設定に従う。
+    final key = await _repo.saveImage(bytes, sync: doc.syncEnabled);
+    final note = ImageNote(id: newId(), rect: rect, imageKey: key);
+    page.imageNotes.add(note);
+    _pushUndo(() => page.imageNotes.remove(note));
+    _save();
+    notifyListeners();
+    return note;
+  }
+
+  Future<void> replaceImageNoteImage(ImageNote note, Uint8List bytes) async {
+    final oldKey = note.imageKey;
+    final newKey = await _repo.saveImage(bytes, sync: doc.syncEnabled);
+    note.imageKey = newKey;
+    _pushUndo(() => note.imageKey = oldKey);
+    _save();
+    notifyListeners();
+  }
+
+  /// アプリ内クリップボードへ画像メモをコピーする。画像本体は同じ保存キーを
+  /// 参照するため、画質劣化や不要な再保存なしで別ページにも貼り付けられる。
+  void copyImageNote(ImageNote note) {
+    _copiedImageNote = (imageKey: note.imageKey, rect: note.rect);
+    _imagePasteCount = 0;
+    notifyListeners();
+  }
+
+  ImageNote? pasteImageNote(StudyPage page) {
+    final copied = _copiedImageNote;
+    if (copied == null ||
+        !page.layerSettings.isVisible(PageLayer.images) ||
+        page.layerSettings.isLocked(PageLayer.images)) {
+      return null;
+    }
+    final bounds = freeboardBounds(page);
+    var width = copied.rect.width;
+    var height = copied.rect.height;
+    if (width <= 0 || height <= 0) {
+      width = page.imageWidth * 0.3;
+      height = page.imageHeight * 0.2;
+    }
+    final fitScale = math.min(
+      1.0,
+      math.min(
+        bounds.width * 0.9 / width,
+        bounds.height * 0.9 / height,
+      ),
+    );
+    width *= fitScale;
+    height *= fitScale;
+    _imagePasteCount++;
+    final shift = page.imageWidth * 0.025 * _imagePasteCount;
+    final maxLeft = bounds.right - width;
+    final maxTop = bounds.bottom - height;
+    final rect = Rect.fromLTWH(
+      (copied.rect.left + shift).clamp(bounds.left, maxLeft).toDouble(),
+      (copied.rect.top + shift).clamp(bounds.top, maxTop).toDouble(),
+      width,
+      height,
+    );
+    final note = ImageNote(
+      id: newId(),
+      rect: rect,
+      imageKey: copied.imageKey,
+    );
+    page.imageNotes.add(note);
+    _pushUndo(() => page.imageNotes.remove(note));
+    _save();
+    notifyListeners();
+    return note;
+  }
+
+  void deleteImageNote(StudyPage page, ImageNote note) {
+    final index = page.imageNotes.indexOf(note);
+    if (index < 0) return;
+    page.imageNotes.removeAt(index);
+    _pushUndo(() =>
+        page.imageNotes.insert(index.clamp(0, page.imageNotes.length), note));
+    _save();
+    notifyListeners();
+  }
+
+  /// 画像メモの位置・サイズを確定する(ドラッグ/リサイズ操作の完了時に呼ぶ)。
+  /// note.rectは呼び出し側(EditorCanvas)が既にドラッグ中に更新済みという前提で、
+  /// ドラッグ開始時点の矩形[oldRect]をundo用に受け取る。
+  void commitImageNoteRect(ImageNote note, Rect oldRect) {
+    if (note.rect == oldRect) return;
+    _pushUndo(() => note.rect = oldRect);
+    _save();
+    notifyListeners();
+  }
+
+  /// 取り消せる操作を記録する。新しい操作をしたら、やり直しの履歴は消える。
+  void _pushUndo(VoidCallback revert) {
+    _undoStack.add(revert);
+    _redoStack.clear();
+  }
+
+  /// やり直し用: 取り消す直前の、編集中ページ(見開きなら2ページ)の内容。
+  final List<Map<String, Map<String, dynamic>>> _redoStack = [];
+
+  bool get canRedo => _redoStack.isNotEmpty;
+
+  List<StudyPage> get _editingPages {
+    if (!spreadView) return [currentPage];
+    final start = spreadStart;
+    return [
+      doc.pages[start],
+      if (start + 1 < doc.pages.length) doc.pages[start + 1],
+    ];
+  }
+
+  Map<String, Map<String, dynamic>> _snapshotPages() => {
+        for (final page in _editingPages)
+          page.id: (jsonDecode(jsonEncode(page.toJson())) as Map)
+              .cast<String, dynamic>(),
+      };
+
+  void _restorePages(Map<String, Map<String, dynamic>> snapshot) {
+    for (final entry in snapshot.entries) {
+      final index = doc.pages.indexWhere((p) => p.id == entry.key);
+      if (index < 0) continue;
+      final page = doc.pages[index];
+      final saved = StudyPage.fromJson(entry.value);
+      page.strokes
+        ..clear()
+        ..addAll(saved.strokes);
+      page.stickers
+        ..clear()
+        ..addAll(saved.stickers);
+      page.textNotes
+        ..clear()
+        ..addAll(saved.textNotes);
+      page.imageNotes
+        ..clear()
+        ..addAll(saved.imageNotes);
+      page.questionMarkers
+        ..clear()
+        ..addAll(saved.questionMarkers);
+      page.layerSettings.visible.addAll(saved.layerSettings.visible);
+      page.layerSettings.locked.addAll(saved.layerSettings.locked);
+      page.freeboardExpansion = saved.freeboardExpansion;
+      page.imageKey = saved.imageKey;
+      page.originalImageKey = saved.originalImageKey;
+      page.backgroundTemplateStyle = saved.backgroundTemplateStyle;
+      page.backgroundSpacingMm = saved.backgroundSpacingMm;
+      page.handwrittenText = null;
+      contentRevision++;
+    }
+  }
+
+  void undo() {
+    if (_undoStack.isEmpty) return;
+    final before = _snapshotPages();
+    _undoStack.removeLast()();
+    _redoStack.add(before);
+    currentPage.handwrittenText = null;
+    contentRevision++;
+    _save();
+    notifyListeners();
+  }
+
+  /// 取り消した操作をやり直す。
+  void redo() {
+    if (_redoStack.isEmpty) return;
+    final after = _snapshotPages();
+    _restorePages(_redoStack.removeLast());
+    _undoStack.add(() => _restorePages(after));
+    _save();
+    notifyListeners();
+  }
+
+  // ---- ページ操作 ----
+
+  void setFreeboardExpansion(StudyPage page, double expansion) {
+    final next = expansion.clamp(0.0, 1.0).toDouble();
+    if (page.freeboardExpansion == next) return;
+    final previous = page.freeboardExpansion;
+    page.freeboardExpansion = next;
+    _pushUndo(() => page.freeboardExpansion = previous);
+    _save();
+    notifyListeners();
+  }
+
+  void setLayerVisibility(StudyPage page, PageLayer layer, bool visible) {
+    if (page.layerSettings.isVisible(layer) == visible) return;
+    final previous = page.layerSettings.isVisible(layer);
+    page.layerSettings.visible[layer] = visible;
+    _pushUndo(() => page.layerSettings.visible[layer] = previous);
+    _save();
+    notifyListeners();
+  }
+
+  void setLayerLocked(StudyPage page, PageLayer layer, bool locked) {
+    if (page.layerSettings.isLocked(layer) == locked) return;
+    final previous = page.layerSettings.isLocked(layer);
+    page.layerSettings.locked[layer] = locked;
+    _pushUndo(() => page.layerSettings.locked[layer] = previous);
+    _save();
+    notifyListeners();
+  }
+
+  Future<void> replacePageBackground(
+    StudyPage page,
+    Uint8List bytes,
+    NotebookPageTemplate template,
+  ) async {
+    final oldKey = page.imageKey;
+    final oldOriginal = page.originalImageKey;
+    final oldStyle = page.backgroundTemplateStyle;
+    final oldSpacing = page.backgroundSpacingMm;
+    final newKey = await _repo.saveImage(bytes, sync: doc.syncEnabled);
+    page.originalImageKey ??= oldKey;
+    page.imageKey = newKey;
+    page.backgroundTemplateStyle = template.style.name;
+    page.backgroundSpacingMm = template.spacingMm;
+    _pushUndo(() {
+      page.imageKey = oldKey;
+      page.originalImageKey = oldOriginal;
+      page.backgroundTemplateStyle = oldStyle;
+      page.backgroundSpacingMm = oldSpacing;
+    });
+    _save();
+    notifyListeners();
+  }
+
+  void restoreOriginalBackground(StudyPage page) {
+    final original = page.originalImageKey;
+    if (original == null) return;
+    final oldKey = page.imageKey;
+    final oldStyle = page.backgroundTemplateStyle;
+    final oldSpacing = page.backgroundSpacingMm;
+    page.imageKey = original;
+    page.originalImageKey = null;
+    page.backgroundTemplateStyle = null;
+    _pushUndo(() {
+      page.imageKey = oldKey;
+      page.originalImageKey = original;
+      page.backgroundTemplateStyle = oldStyle;
+      page.backgroundSpacingMm = oldSpacing;
+    });
+    _save();
+    notifyListeners();
+  }
+
+  /// 画像をページとして追加する。[afterCurrent]なら表示中のページの直後に入れる。
+  Future<void> addPages(
+    List<Uint8List> images, {
+    bool afterCurrent = false,
+    NotebookPageTemplate? template,
+  }) async {
+    var insertAt = afterCurrent ? pageIndex + 1 : doc.pages.length;
+    for (final bytes in images) {
+      final img = await decodeUiImage(bytes);
+      final key = await _repo.saveImage(bytes, sync: doc.syncEnabled);
+      final page = StudyPage(
+        id: newId(),
+        imageKey: key,
+        imageWidth: img.width.toDouble(),
+        imageHeight: img.height.toDouble(),
+      );
+      if (template != null) {
+        page.backgroundTemplateStyle = template.style.name;
+        page.backgroundSpacingMm = template.spacingMm;
+      }
+      doc.pages.insert(insertAt++, page);
+      img.dispose();
+    }
+    pageIndex = insertAt - 1;
+    _save();
+    notifyListeners();
+  }
+
+  /// 表示中のページを、書き込みや付箋ごと複製して直後に入れる。
+  Future<StudyPage?> duplicateCurrentPage() async {
+    final source = currentPage;
+    final bytes = await _repo.ensureImageBytes(source.imageKey);
+    if (bytes == null) return null;
+    final key = await _repo.saveImage(bytes, sync: doc.syncEnabled);
+    final json = _withNewIds(
+        jsonDecode(jsonEncode(source.toJson())) as Map<String, dynamic>);
+    json['img'] = key;
+    final copy = StudyPage.fromJson(json);
+    copy.originalImageKey = null;
+    final index = pageIndex + 1;
+    doc.pages.insert(index, copy);
+    pageIndex = index;
+    _pushUndo(() {
+      doc.pages.remove(copy);
+      pageIndex = (index - 1).clamp(0, doc.pages.length - 1);
+    });
+    _save();
+    notifyListeners();
+    return copy;
+  }
+
+  static Map<String, dynamic> _withNewIds(Map<String, dynamic> json) {
+    Object? walk(Object? value) {
+      if (value is Map) {
+        return {
+          for (final entry in value.entries)
+            entry.key as String:
+                entry.key == 'id' ? newId() : walk(entry.value),
+        };
+      }
+      if (value is List) return [for (final v in value) walk(v)];
+      return value;
+    }
+
+    return (walk(json) as Map).cast<String, dynamic>();
+  }
+
+  /// 表示中のページを時計回りに90°回転する。書き込み・付箋なども一緒に回す。
+  Future<void> rotateCurrentPage({required Uint8List rotatedImage}) async {
+    final index = pageIndex;
+    final source = doc.pages[index];
+    final key = await _repo.saveImage(rotatedImage, sync: doc.syncEnabled);
+    final json =
+        jsonDecode(jsonEncode(source.toJson())) as Map<String, dynamic>;
+    json['img'] = key;
+    json['w'] = source.imageHeight;
+    json['h'] = source.imageWidth;
+    final rotated = StudyPage.fromJson(json);
+    rotated.originalImageKey = null;
+    rotated.backgroundTemplateStyle = null;
+    final h = source.imageHeight;
+    Offset turn(Offset p) => Offset(h - p.dy, p.dx);
+    Rect turnRect(Rect r) => Rect.fromLTWH(h - r.top - r.height, r.left,
+        r.height, r.width);
+    void turnPoints(List<Offset> points, [Offset origin = Offset.zero,
+        Offset newOrigin = Offset.zero]) {
+      for (var i = 0; i < points.length; i++) {
+        points[i] = turn(points[i] + origin) - newOrigin;
+      }
+    }
+
+    for (final stroke in rotated.strokes) {
+      turnPoints(stroke.points);
+    }
+    for (final sticker in rotated.stickers) {
+      final oldOrigin = sticker.rect.topLeft;
+      sticker.rect = turnRect(sticker.rect);
+      final newOrigin = sticker.rect.topLeft;
+      final mask = sticker.maskPoints;
+      if (mask != null) turnPoints(mask, oldOrigin, newOrigin);
+      for (final hint in sticker.hints) {
+        turnPoints(hint.points, oldOrigin, newOrigin);
+      }
+    }
+    for (final note in rotated.textNotes) {
+      note.rect = turnRect(note.rect);
+    }
+    for (final note in rotated.imageNotes) {
+      note.rect = turnRect(note.rect);
+    }
+    for (final marker in rotated.questionMarkers) {
+      marker.rect = turnRect(marker.rect);
+    }
+    final vocabulary = [
+      for (final entry in doc.vocabulary)
+        if (entry.pageId == source.id && entry.sourceRect != null)
+          (entry, entry.sourceRect!),
+    ];
+    for (final (entry, rect) in vocabulary) {
+      entry.sourceRect = turnRect(rect);
+    }
+    doc.pages[index] = rotated;
+    _pushUndo(() {
+      final at = doc.pages.indexOf(rotated);
+      if (at >= 0) doc.pages[at] = source;
+      for (final (entry, rect) in vocabulary) {
+        entry.sourceRect = rect;
+      }
+    });
+    _save();
+    notifyListeners();
+  }
+
+  /// ページを[from]から[to]の位置へ移動する(ページ一覧での並べ替え用)。
+  /// 表示中のページは移動後も同じページを指し続ける。
+  void movePage(int from, int to) {
+    if (from == to ||
+        from < 0 ||
+        to < 0 ||
+        from >= doc.pages.length ||
+        to >= doc.pages.length) {
+      return;
+    }
+    final currentId = currentPage.id;
+    final page = doc.pages.removeAt(from);
+    doc.pages.insert(to, page);
+    pageIndex = doc.pages.indexWhere((p) => p.id == currentId);
+    _save();
+    notifyListeners();
+  }
+
+  Future<void> deleteCurrentPage() async {
+    if (doc.pages.length <= 1) return;
+    final page = doc.pages.removeAt(pageIndex);
+    // 履歴バージョンから復元できるよう、そちらで使っている画像は残す。
+    if (!await VersionHistory.usesImage(doc.id, page.imageKey)) {
+      await _repo.deleteImage(page.imageKey);
+    }
+    pageIndex = pageIndex.clamp(0, doc.pages.length - 1);
+    _undoStack.clear();
+    _save();
+    notifyListeners();
+  }
+
+  /// 履歴バージョンの内容で、ノート全体を置き換える。
+  void restoreVersion(NoteVersion version) {
+    _replaceContent(StudyDocument.fromJson(
+        (jsonDecode(version.json) as Map).cast<String, dynamic>()));
+    _save();
+    notifyListeners();
+  }
+
+  /// ノートの中身を[saved]の内容に入れ替える(編集の履歴は消す)。
+  void _replaceContent(StudyDocument saved) {
+    doc.title = saved.title;
+    doc.subject = saved.subject;
+    doc.pageTurn = saved.pageTurn;
+    void replace<T>(List<T> target, List<T> source) => target
+      ..clear()
+      ..addAll(source);
+    replace(doc.pages, saved.pages);
+    replace(doc.reviews, saved.reviews);
+    replace(doc.aiQuizBatches, saved.aiQuizBatches);
+    replace(doc.aiWrittenBatches, saved.aiWrittenBatches);
+    replace(doc.studyGuides, saved.studyGuides);
+    replace(doc.chatHistory, saved.chatHistory);
+    replace(doc.vocabulary, saved.vocabulary);
+    replace(doc.outline, saved.outline);
+    pageIndex = pageIndex.clamp(0, math.max(0, doc.pages.length - 1));
+    _undoStack.clear();
+    _redoStack.clear();
+    _markerSuggestions.clear();
+    contentRevision++;
+  }
+
+  // ---- 他の端末での変更 ----
+
+  StreamSubscription<String>? _remoteSub;
+  DateTime _lastLocalEdit = DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? _remoteRetry;
+
+  /// 開いているノートを他の端末で直したら、その内容に入れ替える。
+  /// 書いている最中(直前2秒以内に編集した)なら、手が止まってから入れ替える。
+  void _onRemoteChange(String id) {
+    if (id != doc.id) return;
+    final quietFor = DateTime.now().difference(_lastLocalEdit);
+    if (quietFor < const Duration(seconds: 2) || _savePending) {
+      _remoteRetry?.cancel();
+      _remoteRetry = Timer(const Duration(seconds: 2), () => _onRemoteChange(id));
+      return;
+    }
+    final fresh = _repo.documentById(doc.id);
+    if (fresh == null) return;
+    final currentPageId = currentPage.id;
+    _replaceContent(fresh);
+    doc.updatedAt = fresh.updatedAt;
+    final index = doc.pages.indexWhere((p) => p.id == currentPageId);
+    if (index >= 0) pageIndex = index;
+    notifyListeners();
+  }
+
+  // ---- アウトライン(目次) ----
+
+  OutlineEntry addOutline(StudyPage page, String title) {
+    final entry = OutlineEntry(id: newId(), pageId: page.id, title: title);
+    final pageOrder = {
+      for (var i = 0; i < doc.pages.length; i++) doc.pages[i].id: i,
+    };
+    // ページ順に並ぶ位置へ入れる。
+    final at = doc.outline.indexWhere(
+        (o) => (pageOrder[o.pageId] ?? 1 << 30) > (pageOrder[page.id] ?? 0));
+    doc.outline.insert(at < 0 ? doc.outline.length : at, entry);
+    _save();
+    notifyListeners();
+    return entry;
+  }
+
+  void renameOutline(OutlineEntry entry, String title) {
+    if (title.trim().isEmpty) return;
+    entry.title = title.trim();
+    _save();
+    notifyListeners();
+  }
+
+  void removeOutline(OutlineEntry entry) {
+    doc.outline.remove(entry);
+    _save();
+    notifyListeners();
+  }
+
+  // ---- 暗記結果の記録 ----
+
+  void recordAnswer(StudyPage page, Sticker sticker, ReviewGrade grade) {
+    final now = DateTime.now();
+    applySrs(sticker, grade, now);
+    doc.reviews.add(ReviewRecord(
+      stickerId: sticker.id,
+      pageId: page.id,
+      label: sticker.label,
+      at: now,
+      correct: grade.recalled,
+      grade: grade,
+    ));
+    _save();
+    notifyListeners();
+  }
+
+  // ---- AI生成問題の保存・正誤記録 ----
+
+  void addAiQuizBatch(AiQuizBatch batch) {
+    doc.aiQuizBatches.insert(0, batch);
+    _save();
+    notifyListeners();
+  }
+
+  void deleteAiQuizBatch(AiQuizBatch batch) {
+    doc.aiQuizBatches.remove(batch);
+    _save();
+    notifyListeners();
+  }
+
+  /// AIの類似問題を解いた結果を記録する。今後の問題生成でも
+  /// 苦手分野として扱われる(付箋のwrongCountと同じ考え方)。
+  void recordAiAnswer(AiQuizItem item, bool correct) {
+    if (correct) {
+      item.correctCount++;
+    } else {
+      item.wrongCount++;
+    }
+    item.lastWrong = !correct;
+    item.lastReviewedAt = DateTime.now();
+    _save();
+    notifyListeners();
+  }
+
+  // ---- AI記述問題の保存・採点記録 ----
+
+  void addAiWrittenBatch(AiWrittenBatch batch) {
+    doc.aiWrittenBatches.insert(0, batch);
+    _save();
+    notifyListeners();
+  }
+
+  void deleteAiWrittenBatch(AiWrittenBatch batch) {
+    doc.aiWrittenBatches.remove(batch);
+    _save();
+    notifyListeners();
+  }
+
+  /// AIの記述問題を添削してもらった結果を記録する。
+  /// 点数がaiWrittenCorrectThreshold以上を正解として扱う(付箋のwrongCountと同じ考え方)。
+  void recordWrittenAnswer(
+    AiWrittenItem item, {
+    required String userAnswer,
+    required int score,
+    required String feedback,
+  }) {
+    item.userAnswer = userAnswer;
+    item.score = score;
+    item.feedback = feedback;
+    final correct = score >= aiWrittenCorrectThreshold;
+    if (correct) {
+      item.correctCount++;
+    } else {
+      item.wrongCount++;
+    }
+    item.lastWrong = !correct;
+    item.lastReviewedAt = DateTime.now();
+    _save();
+    notifyListeners();
+  }
+
+  // ---- 学習ガイド・チャット ----
+
+  void addStudyGuide(StudyGuide guide) {
+    doc.studyGuides.insert(0, guide);
+    _save();
+    notifyListeners();
+  }
+
+  void deleteStudyGuide(StudyGuide guide) {
+    doc.studyGuides.remove(guide);
+    _save();
+    notifyListeners();
+  }
+
+  void addChatMessage(ChatMessage message) {
+    doc.chatHistory.add(message);
+    _save();
+    notifyListeners();
+  }
+
+  void clearChat() {
+    doc.chatHistory.clear();
+    _save();
+    notifyListeners();
+  }
+
+  void addVocabulary(VocabularyEntry entry) {
+    doc.vocabulary.insert(0, entry);
+    _save();
+    notifyListeners();
+  }
+
+  void updateVocabulary(
+    VocabularyEntry entry, {
+    String? word,
+    String? meaning,
+    String? reading,
+    String? example,
+    Rect? sourceRect,
+  }) {
+    if (word != null) entry.word = word;
+    if (meaning != null) entry.meaning = meaning;
+    if (reading != null) entry.reading = reading;
+    if (example != null) entry.example = example;
+    if (sourceRect != null) entry.sourceRect = sourceRect;
+    _save();
+    notifyListeners();
+  }
+
+  void deleteVocabulary(VocabularyEntry entry) {
+    doc.vocabulary.remove(entry);
+    _save();
+    notifyListeners();
+  }
+
+  void _save() {
+    _lastLocalEdit = DateTime.now();
+    contentRevision++;
+    _savePending = true;
+    _saveTimer?.cancel();
+    // 消しゴムの連続ヒットなどを1回にまとめ、保存同士の競合を避ける。
+    _saveTimer = Timer(const Duration(milliseconds: 80), _enqueueSave);
+  }
+
+  void _enqueueSave() {
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    if (!_savePending) return;
+    _savePending = false;
+    _saveTail = _saveTail.then((_) => _repo.save(doc)).catchError(
+      (Object error, StackTrace stackTrace) {
+        // UI操作は継続させる。次の保存は切れたチェーンの後ろで再試行できる。
+        debugPrint('Document save failed: $error\n$stackTrace');
+      },
+    );
+  }
+
+  /// 画面離脱・バックグラウンド移行前に保留中の編集を永続化する。
+  Future<void> flush() {
+    _enqueueSave();
+    return _saveTail;
+  }
+
+  @override
+  void dispose() {
+    _remoteSub?.cancel();
+    _remoteRetry?.cancel();
+    _enqueueSave();
+    super.dispose();
+  }
+}
