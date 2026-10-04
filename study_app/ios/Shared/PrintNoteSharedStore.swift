@@ -86,6 +86,52 @@ struct PrintNoteAgendaSnapshot: Codable, Equatable {
   let total: Int
 }
 
+/// 目標の日(日数はウィジェットが日付から数える)。
+struct PrintNoteGoalSnapshot: Codable, Equatable {
+  let title: String
+  /// yyyy-MM-dd
+  let date: String
+
+  /// 今日から数えて、あと何日か(当日は 0、過ぎていれば負、日付が読めなければ nil)。
+  func daysLeft(from now: Date = Date()) -> Int? {
+    let parts = date.split(separator: "-").compactMap { Int($0) }
+    guard parts.count == 3 else { return nil }
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .current
+    guard let day = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+    else { return nil }
+    return calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: day).day
+  }
+}
+
+struct PrintNoteSubjectMinutes: Codable, Equatable {
+  let name: String
+  let minutes: Int
+}
+
+/// 今日の勉強時間(すべての端末の合計)。
+struct PrintNoteStudySnapshot: Codable, Equatable {
+  /// yyyy-MM-dd(この日の値。日付が変わっていたら 0 として出す)
+  let date: String
+  let minutes: Int
+  /// 直近7日の分(古い順、最後が date の日)
+  let week: [Int]
+  let subjects: [PrintNoteSubjectMinutes]
+  /// 進んでいるタイマーが 0 から始まったとみなせる時刻
+  var timerBase: Date? = nil
+  /// 止めているタイマーの分
+  var timerMinutes: Int? = nil
+  var timerSubject: String? = nil
+
+  static func dayKey(_ date: Date) -> String {
+    let c = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
+    return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+  }
+
+  /// [now] の日の分(日付が変わっていれば 0)。
+  func minutes(on now: Date) -> Int { date == Self.dayKey(now) ? minutes : 0 }
+}
+
 struct PrintNoteWidgetSnapshot: Codable, Equatable {
   static let currentVersion = 1
 
@@ -99,6 +145,8 @@ struct PrintNoteWidgetSnapshot: Codable, Equatable {
   let updatedAt: String
   let recentNotes: [PrintNoteRecentNoteSnapshot]
   var agenda: PrintNoteAgendaSnapshot? = nil
+  var goal: PrintNoteGoalSnapshot? = nil
+  var study: PrintNoteStudySnapshot? = nil
 
   static var generic: PrintNoteWidgetSnapshot {
     PrintNoteWidgetSnapshot(
@@ -457,6 +505,34 @@ final class PrintNoteSharedStore {
             time: normalizedOptional(value["time"] as? String) ?? "",
             done: nonnegativeInteger(value["done"]),
             total: total
+          )
+        },
+        goal: (arguments["goal"] as? [String: Any]).flatMap { value in
+          guard
+            let title = normalizedOptional(value["title"] as? String),
+            let date = normalizedOptional(value["date"] as? String)
+          else { return nil }
+          return PrintNoteGoalSnapshot(title: title, date: date)
+        },
+        study: (arguments["study"] as? [String: Any]).flatMap { value in
+          guard let date = normalizedOptional(value["date"] as? String) else { return nil }
+          let subjects = (value["subjects"] as? [[String: Any]] ?? []).prefix(3).compactMap {
+            item -> PrintNoteSubjectMinutes? in
+            guard let name = normalizedOptional(item["name"] as? String) else { return nil }
+            return PrintNoteSubjectMinutes(name: name, minutes: nonnegativeInteger(item["minutes"]))
+          }
+          return PrintNoteStudySnapshot(
+            date: date,
+            minutes: nonnegativeInteger(value["minutes"]),
+            week: (value["week"] as? [Any] ?? []).prefix(7).map { nonnegativeInteger($0) },
+            subjects: subjects,
+            timerBase: (value["timerBase"] as? String).flatMap {
+              let f = ISO8601DateFormatter()
+              f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+              return f.date(from: $0) ?? ISO8601DateFormatter().date(from: $0)
+            },
+            timerMinutes: value["timerMinutes"] as? Int,
+            timerSubject: normalizedOptional(value["timerSubject"] as? String)
           )
         }
       )

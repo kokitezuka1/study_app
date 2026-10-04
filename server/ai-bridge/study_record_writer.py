@@ -60,7 +60,9 @@ def render(pb: PocketBase, day: dt.date) -> str | None:
     reviews: dict[str, dict] = {}
     recordings: list[str] = []
     cards: dict[str, dict] = {}
+    manual: list[dict] = []
     for log in logs:
+        manual += [m for m in log.get("manual") or [] if isinstance(m, dict)]
         for deck, c in (log.get("cards") or {}).items():
             cur = cards.setdefault(deck, {"subject": c.get("subject", ""), "recalled": 0, "again": 0,
                                           "seconds": 0})
@@ -76,6 +78,20 @@ def render(pb: PocketBase, day: dt.date) -> str | None:
             cur["wrong"] += int(r.get("wrong") or 0)
         recordings += [str(t) for t in log.get("recordings") or []]
 
+    day_total = (sum(n["seconds"] for n in notes.values()) + sum(c["seconds"] for c in cards.values())
+                 + sum(float(m.get("seconds") or 0) for m in manual))
+    if day_total >= 60:
+        lines += [f"今日の勉強時間: {minutes(day_total)}(ノート・カード・記録した分の合計)", ""]
+    if manual:
+        total = sum(float(m.get("seconds") or 0) for m in manual)
+        lines += [f"## 記録した勉強時間（合計 {minutes(total)}）", ""]
+        for m in sorted(manual, key=lambda x: str(x.get("at", ""))):
+            how = "タイマー" if m.get("source") == "timer" else "手入力"
+            what = m.get("title") or ""
+            memo = f" — {m['memo']}" if m.get("memo") else ""
+            lines.append(f"- {m.get('subject') or '教科なし'}{'「' + what + '」' if what else ''}: "
+                         f"{minutes(float(m.get('seconds') or 0))}（{how}）{memo}")
+        lines.append("")
     if notes:
         total = sum(n["seconds"] for n in notes.values())
         lines += [f"## ノートごとの勉強時間（合計 {minutes(total)}）", ""]

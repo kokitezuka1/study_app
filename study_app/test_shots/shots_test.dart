@@ -25,6 +25,8 @@ import 'package:study_app/data/streak_service.dart';
 import 'package:study_app/models/models.dart';
 import 'package:study_app/screens/agenda_screen.dart';
 import 'package:study_app/screens/flashcards_screen.dart';
+import 'package:study_app/screens/goals_screen.dart';
+import 'package:study_app/screens/study_time_screen.dart';
 import 'package:study_app/screens/library_screen.dart';
 import 'package:study_app/state/library_provider.dart';
 
@@ -281,6 +283,52 @@ void main() {
       });
       final key = await pump(tester, const AgendaScreen());
       await _shoot(tester, key, 'agenda$suffix');
+      await tester.pump(const Duration(seconds: 61));
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('study$suffix', (tester) async {
+      await tester.runAsync(() async {
+        final now = DateTime.now();
+        const minutes = [42, 18, 65, 30, 0, 55, 24];
+        final box = Hive.box<dynamic>('settings');
+        for (var i = 0; i < 7; i++) {
+          final d = DateTime(now.year, now.month, now.day - (6 - i));
+          await box.put('studyLog:${AgendaService.dateKey(d)}', {
+            'notes': {
+              'n1': {'title': 'Vintage 第12回 小テスト', 'subject': '英語', 'seconds': minutes[i] * 60},
+            },
+            if (i == 6)
+              'manual': [
+                {'id': 'm1', 'subject': '数学', 'title': '青チャート 数II p.120–128', 'seconds': 3000,
+                 'at': now.subtract(const Duration(hours: 2)).toIso8601String(), 'source': 'timer'},
+                {'id': 'm2', 'subject': '化学', 'title': 'セミナー化学 p.40', 'seconds': 1800,
+                 'at': now.subtract(const Duration(hours: 1)).toIso8601String(), 'source': 'manual'},
+              ],
+          });
+        }
+        await box.put('studyGoals', {
+          'goals': [
+            {'id': 'g1', 'title': '共通テスト', 'date': '2027-01-16', 'pinned': true},
+            {'id': 'g2', 'title': '2学期中間テスト', 'date': AgendaService.dateKey(now.add(const Duration(days: 12)))},
+          ],
+          'updated': '2026-10-05T00:00:00Z',
+        });
+        await box.put('studyTimer', {
+          'subject': '物理', 'title': 'リードα 力学',
+          'startedAt': now.subtract(const Duration(minutes: 23, seconds: 14)).millisecondsSinceEpoch,
+          'accumulated': 0,
+        });
+      });
+      final key = await pump(tester, const StudyTimeScreen());
+      await _shoot(tester, key, 'study$suffix');
+      final phone = await pump(tester, const StudyTimeScreen(), size: const Size(390, 844));
+      await _shoot(tester, phone, 'study-phone$suffix');
+      final goals = await pump(tester, const GoalsScreen(), size: const Size(390, 844));
+      await _shoot(tester, goals, 'goals-phone$suffix');
+      await tester.runAsync(() => Hive.box<dynamic>('settings').delete('studyTimer'));
+      final lib = await pump(tester, const LibraryScreen());
+      await _shoot(tester, lib, 'study-library$suffix');
       await tester.pump(const Duration(seconds: 61));
       debugDefaultTargetPlatformOverride = null;
     });

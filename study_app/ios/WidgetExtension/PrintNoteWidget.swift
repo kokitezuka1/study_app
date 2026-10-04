@@ -826,6 +826,363 @@ private struct WidgetActionLabel: View {
   }
 }
 
+
+// MARK: - 目標の日・今日の勉強時間(1マスのウィジェット)
+
+/// 日付が変わると中身が変わるウィジェットの時刻表(今と、次の2回の0時)。
+struct PrintNoteDailyProvider: TimelineProvider {
+  func placeholder(in context: Context) -> PrintNoteWidgetEntry {
+    PrintNoteWidgetEntry(date: Date(), snapshot: .generic)
+  }
+
+  func getSnapshot(in context: Context, completion: @escaping (PrintNoteWidgetEntry) -> Void) {
+    completion(PrintNoteWidgetEntry(date: Date(), snapshot: snapshot()))
+  }
+
+  func getTimeline(
+    in context: Context, completion: @escaping (Timeline<PrintNoteWidgetEntry>) -> Void
+  ) {
+    let now = Date()
+    let snap = snapshot()
+    let calendar = Calendar.current
+    var entries = [PrintNoteWidgetEntry(date: now, snapshot: snap)]
+    var day = calendar.startOfDay(for: now)
+    for _ in 0..<2 {
+      day = calendar.date(byAdding: .day, value: 1, to: day) ?? day
+      entries.append(PrintNoteWidgetEntry(date: day, snapshot: snap))
+    }
+    completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(60 * 60))))
+  }
+
+  private func snapshot() -> PrintNoteWidgetSnapshot {
+    (try? PrintNoteSharedStore())?.widgetSnapshot() ?? .generic
+  }
+}
+
+private let pnWeekdays = ["日", "月", "火", "水", "木", "金", "土"]
+
+private func pnDateLabel(_ iso: String) -> String {
+  let p = iso.split(separator: "-").compactMap { Int($0) }
+  guard p.count == 3,
+    let d = Calendar(identifier: .gregorian).date(
+      from: DateComponents(year: p[0], month: p[1], day: p[2]))
+  else { return iso }
+  let w = Calendar(identifier: .gregorian).component(.weekday, from: d)
+  return "\(p[1])月\(p[2])日(\(pnWeekdays[w - 1]))"
+}
+
+private func pnHM(_ minutes: Int) -> String {
+  minutes >= 60
+    ? "\(minutes / 60)時間" + (minutes % 60 == 0 ? "" : "\(minutes % 60)分")
+    : "\(minutes)分"
+}
+
+/// 目標の日まで、あと何日。
+struct PrintNoteCountdownContent: View {
+  let snapshot: PrintNoteWidgetSnapshot
+  let family: WidgetFamily
+  let fullColor: Bool
+  let date: Date
+
+  private var days: Int? { snapshot.goal?.daysLeft(from: date) }
+
+  var body: some View {
+    Group {
+      #if os(iOS)
+      switch family {
+      case .accessoryInline:
+        if let goal = snapshot.goal, let days, days >= 0 {
+          Label(days == 0 ? "\(goal.title) 当日" : "\(goal.title)まで あと\(days)日", systemImage: "flag")
+        } else {
+          Label("目標の日を設定", systemImage: "flag")
+        }
+      case .accessoryCircular:
+        ZStack {
+          AccessoryWidgetBackground()
+          VStack(spacing: -1) {
+            Text(days == 0 ? "当日" : "あと").font(.system(size: 10, weight: .semibold))
+            if let days, days > 0 {
+              Text("\(days)")
+                .font(.system(size: 20, weight: .semibold).monospacedDigit())
+                .minimumScaleFactor(0.5)
+            }
+            Text("日").font(.system(size: 9, weight: .medium)).opacity(days == 0 ? 0 : 1)
+          }
+          .padding(.horizontal, 4)
+        }
+      case .accessoryRectangular:
+        VStack(alignment: .leading, spacing: 1) {
+          Label(snapshot.goal?.title ?? "目標の日", systemImage: "flag")
+            .font(.caption.weight(.semibold))
+            .lineLimit(1)
+          if let goal = snapshot.goal, let days, days >= 0 {
+            Text(days == 0 ? "今日" : "あと \(days) 日")
+              .font(.headline.monospacedDigit())
+            Text(pnDateLabel(goal.date)).font(.caption2).foregroundStyle(.secondary)
+          } else {
+            Text("アプリで設定").font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      default:
+        stage
+      }
+      #else
+      stage
+      #endif
+    }
+    .widgetURL(URL(string: "printnote://quick-action/goals"))
+  }
+
+  private var stage: some View {
+    PNStage(fullColor: fullColor) {
+      VStack(spacing: 8) {
+        PNHeader(title: "目標まで", icon: "flag")
+        VStack(alignment: .leading, spacing: 2) {
+          if let goal = snapshot.goal, let days, days >= 0 {
+            Text(goal.title)
+              .font(.subheadline.weight(.semibold))
+              .tracking(-0.2)
+              .lineLimit(2)
+            Spacer(minLength: 0)
+            if days == 0 {
+              Text("今日")
+                .font(.system(size: 40, weight: .semibold))
+                .tracking(-1.2)
+                .foregroundStyle(Color.pnSage)
+                .widgetAccentable()
+            } else {
+              HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text("あと")
+                  .font(.caption.weight(.semibold))
+                  .foregroundStyle(.secondary)
+                Text("\(days)")
+                  .font(.system(size: 44, weight: .semibold).monospacedDigit())
+                  .tracking(-1.4)
+                  .lineLimit(1)
+                  .minimumScaleFactor(0.6)
+                Text("日")
+                  .font(.callout.weight(.semibold))
+                  .foregroundStyle(.secondary)
+              }
+            }
+            Text(pnDateLabel(goal.date))
+              .font(.caption2.weight(.medium))
+              .foregroundStyle(.secondary)
+          } else {
+            Spacer(minLength: 0)
+            Image(systemName: "flag")
+              .font(.title3.weight(.semibold))
+              .foregroundStyle(Color.pnSage)
+              .widgetAccentable()
+            Text("目標の日を決める")
+              .font(.subheadline.weight(.semibold))
+            Text("試験日などを入れると、ここに日数が出ます")
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+              .lineLimit(2)
+            Spacer(minLength: 0)
+          }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(PNGlass())
+      }
+    }
+  }
+}
+
+/// 今日の勉強時間(すべての端末の合計)。タイマーが進んでいれば、その秒数も出す。
+struct PrintNoteStudyTimeContent: View {
+  let snapshot: PrintNoteWidgetSnapshot
+  let family: WidgetFamily
+  let fullColor: Bool
+  let date: Date
+
+  private var minutes: Int { snapshot.study?.minutes(on: date) ?? 0 }
+  private var today: Bool { snapshot.study.map { $0.date == PrintNoteStudySnapshot.dayKey(date) } ?? false }
+  private var timerBase: Date? { snapshot.study?.timerBase }
+
+  var body: some View {
+    Group {
+      #if os(iOS)
+      switch family {
+      case .accessoryInline:
+        Label("今日 \(pnHM(minutes))", systemImage: "timer")
+      case .accessoryCircular:
+        ZStack {
+          AccessoryWidgetBackground()
+          VStack(spacing: -1) {
+            Image(systemName: "timer").font(.system(size: 10, weight: .semibold))
+            Text(String(format: "%d:%02d", minutes / 60, minutes % 60))
+              .font(.system(size: 17, weight: .semibold).monospacedDigit())
+              .minimumScaleFactor(0.5)
+          }
+          .padding(.horizontal, 4)
+        }
+      case .accessoryRectangular:
+        VStack(alignment: .leading, spacing: 1) {
+          Label("今日の勉強", systemImage: "timer").font(.caption.weight(.semibold))
+          Text(pnHM(minutes)).font(.headline.monospacedDigit())
+          if let base = timerBase {
+            Text(base, style: .timer).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+          } else if today, let top = snapshot.study?.subjects.first {
+            Text("\(top.name) \(pnHM(top.minutes))").font(.caption2).foregroundStyle(.secondary)
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      default:
+        stage
+      }
+      #else
+      stage
+      #endif
+    }
+    .widgetURL(URL(string: "printnote://quick-action/studyTime"))
+  }
+
+  private var stage: some View {
+    PNStage(fullColor: fullColor) {
+      VStack(spacing: 8) {
+        HStack(spacing: 5) {
+          PNHeader(title: "今日の勉強", icon: "timer")
+          Button(intent: AddStudyTimeIntent()) {
+            Image(systemName: "plus")
+              .font(.caption.weight(.bold))
+              .foregroundStyle(.white)
+              .frame(width: 26, height: 26)
+              .background(PNGlass(radius: 13, tint: Color.pnSage))
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel("勉強時間を記録")
+        }
+        VStack(alignment: .leading, spacing: 3) {
+          HStack(alignment: .firstTextBaseline, spacing: 1) {
+            if minutes >= 60 {
+              Text("\(minutes / 60)")
+                .font(.system(size: 34, weight: .semibold).monospacedDigit())
+                .tracking(-1)
+              Text("時間")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.trailing, 3)
+            }
+            Text("\(minutes % 60)")
+              .font(.system(size: 34, weight: .semibold).monospacedDigit())
+              .tracking(-1)
+            Text("分")
+              .font(.caption.weight(.semibold))
+              .foregroundStyle(.secondary)
+          }
+          .lineLimit(1)
+          .minimumScaleFactor(0.7)
+          if let base = timerBase {
+            HStack(spacing: 4) {
+              Circle().fill(Color.pnSage).frame(width: 6, height: 6).widgetAccentable()
+              Text(base, style: .timer)
+                .font(.caption2.weight(.semibold).monospacedDigit())
+                .foregroundStyle(Color.pnSage)
+              Text(snapshot.study?.timerSubject ?? "")
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
+          } else {
+            Text(subjectLine)
+              .font(.caption2.weight(.medium))
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+          }
+          Spacer(minLength: 0)
+          weekBars
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(PNGlass())
+      }
+    }
+  }
+
+  private var subjectLine: String {
+    guard today, let subjects = snapshot.study?.subjects, !subjects.isEmpty else {
+      return "まだ記録がありません"
+    }
+    return subjects.prefix(2).map { "\($0.name) \(pnHM($0.minutes))" }.joined(separator: " · ")
+  }
+
+  /// 直近7日の棒(今日だけセージ)。日付が変わっていたら、ずらして今日を 0 にする。
+  private var weekBars: some View {
+    var week = snapshot.study?.week ?? []
+    if !today { week = Array((week + [0]).suffix(7)) }
+    while week.count < 7 { week.insert(0, at: 0) }
+    week[6] = minutes
+    let top = max(week.max() ?? 0, 30)
+    return HStack(alignment: .bottom, spacing: 4) {
+      ForEach(0..<7, id: \.self) { i in
+        RoundedRectangle(cornerRadius: 2, style: .continuous)
+          .fill(i == 6 ? Color.pnSage : Color.pnSage.opacity(0.3))
+          .frame(height: max(3, 20 * CGFloat(week[i]) / CGFloat(top)))
+          .frame(maxWidth: .infinity)
+      }
+    }
+    .frame(height: 20, alignment: .bottom)
+    .widgetAccentable()
+  }
+}
+
+#if !PRINTNOTE_WIDGET_PREVIEW
+private struct DailyWidgetView<Content: View>: View {
+  @Environment(\.widgetFamily) private var family
+  @Environment(\.widgetRenderingMode) private var renderingMode
+  @Environment(\.showsWidgetContainerBackground) private var showsBackground
+  let content: (WidgetFamily, Bool) -> Content
+
+  var body: some View {
+    content(family, renderingMode == .fullColor && showsBackground)
+      .containerBackground(for: .widget) {
+        LinearGradient(
+          colors: [Color(hex: 0xCAD8DC), Color(hex: 0xDCE5E3)],
+          startPoint: .top, endPoint: .bottom
+        )
+      }
+  }
+}
+
+struct PrintNoteCountdownWidget: Widget {
+  let kind = "PrintNoteCountdown"
+
+  var body: some WidgetConfiguration {
+    StaticConfiguration(kind: kind, provider: PrintNoteDailyProvider()) { entry in
+      DailyWidgetView { family, fullColor in
+        PrintNoteCountdownContent(
+          snapshot: entry.snapshot, family: family, fullColor: fullColor, date: entry.date)
+      }
+    }
+    .configurationDisplayName("目標まであと何日")
+    .description("試験日など、目標の日までの日数を出します。")
+    .supportedFamilies([.systemSmall, .accessoryCircular, .accessoryRectangular, .accessoryInline])
+    .contentMarginsDisabled()
+  }
+}
+
+struct PrintNoteStudyTimeWidget: Widget {
+  let kind = "PrintNoteStudyTime"
+
+  var body: some WidgetConfiguration {
+    StaticConfiguration(kind: kind, provider: PrintNoteDailyProvider()) { entry in
+      DailyWidgetView { family, fullColor in
+        PrintNoteStudyTimeContent(
+          snapshot: entry.snapshot, family: family, fullColor: fullColor, date: entry.date)
+      }
+    }
+    .configurationDisplayName("今日の勉強時間")
+    .description("今日の勉強時間(すべての端末の合計)と、記録ボタン。")
+    .supportedFamilies([.systemSmall, .accessoryCircular, .accessoryRectangular, .accessoryInline])
+    .contentMarginsDisabled()
+  }
+}
+#endif
+
 #if !PRINTNOTE_WIDGET_PREVIEW
 @available(iOS 18.0, *)
 struct PrintNoteScanControl: ControlWidget {
@@ -844,6 +1201,8 @@ struct PrintNoteScanControl: ControlWidget {
 struct PrintNoteWidgetBundle: WidgetBundle {
   var body: some Widget {
     PrintNoteWidget()
+    PrintNoteCountdownWidget()
+    PrintNoteStudyTimeWidget()
     if #available(iOS 18.0, *) {
       PrintNoteScanControl()
     }
