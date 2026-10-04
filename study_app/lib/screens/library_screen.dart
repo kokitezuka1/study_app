@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
 
 import '../data/agenda_service.dart';
+import '../data/flashcards.dart';
 import '../data/assignment_service.dart';
 import '../data/claude_service.dart';
 import '../data/folder_store.dart';
@@ -20,24 +21,29 @@ import '../data/repository.dart';
 import '../data/shared_content_import_service.dart';
 import '../data/srs.dart';
 import '../data/streak_service.dart';
+import '../data/study_goals.dart';
+import '../data/study_log.dart';
 import '../data/sync_identity.dart';
 import '../data/theme_service.dart';
 import '../models/models.dart';
 import '../state/library_provider.dart';
+import '../widgets/apple_design.dart';
 import '../widgets/ai_study_sheet.dart';
 import '../widgets/import_sheet.dart';
 import '../widgets/loading_dialog.dart';
 import '../widgets/notification_settings_sheet.dart';
 import '../widgets/page_content_thumbnail.dart';
-import '../widgets/streak_banner.dart';
 import '../widgets/theme_settings_sheet.dart';
 import '../widgets/sync_sheet.dart';
 import '../widgets/home_server_sheet.dart';
 import 'agenda_screen.dart';
+import 'flashcards_screen.dart';
 import 'assignments_screen.dart';
 import 'document_screen.dart';
 import 'quiz_screen.dart';
 import 'search_screen.dart';
+import 'goals_screen.dart';
+import 'study_time_screen.dart';
 import 'weak_point_dashboard_screen.dart';
 
 class LibraryScreen extends StatefulWidget {
@@ -212,6 +218,8 @@ class _LibraryScreenState extends State<LibraryScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     AgendaService.instance.addListener(_onAgendaChanged);
+    StudyLog.instance.addListener(_onStudyChanged);
+    StudyGoals.instance.addListener(_onStudyChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _bindIosIntegration();
       _bindNotificationTaps();
@@ -273,49 +281,25 @@ class _LibraryScreenState extends State<LibraryScreen>
     ];
   }
 
-  /// トップの「今日の予定」カード(次にやること・進み具合)。
-  Widget _agendaCard(BuildContext context, {required bool compact}) {
-    return AnimatedBuilder(
-      animation: AgendaService.instance,
-      builder: (context, _) {
-        final agenda = AgendaService.instance.agendaFor(AgendaService.today);
-        if (agenda == null) return const SizedBox.shrink();
-        final theme = Theme.of(context);
-        final left = _agendaLeft();
-        final total = agenda.items.length;
-        final next = left.isEmpty ? null : left.first;
-        String slotOf(AgendaItem item) {
-          for (final b in agenda.blocks) {
-            if (b.items.contains(item)) return b.slot;
-          }
-          return '';
-        }
+  Future<void> _openStudyTime({bool openEntry = false}) => Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (_) => StudyTimeScreen(openEntry: openEntry)),
+      );
 
-        return Card(
-          margin: compact
-              ? const EdgeInsets.fromLTRB(12, 2, 12, 2)
-              : const EdgeInsets.fromLTRB(16, 4, 16, 4),
-          color: theme.colorScheme.tertiaryContainer,
-          child: ListTile(
-            dense: compact,
-            contentPadding:
-                compact ? const EdgeInsets.symmetric(horizontal: 12) : null,
-            leading: Icon(CupertinoIcons.calendar_today,
-                color: theme.colorScheme.tertiary),
-            title: Text(
-                next == null
-                    ? '今日の予定はすべて完了'
-                    : '次: ${next.subject.isEmpty ? '' : '${next.subject} '}${next.task}',
-                maxLines: compact ? 1 : 2,
-                overflow: TextOverflow.ellipsis),
-            subtitle: Text('${total - left.length}/$total 完了'
-                '${next == null ? '' : ' ・ ${slotOf(next)}'}'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: _openAgenda,
-          ),
-        );
-      },
-    );
+  Future<void> _openGoals() => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const GoalsScreen()),
+      );
+
+  Future<void> _openFlashcards() => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const FlashcardsScreen()),
+      );
+
+  int _cardsDue() {
+    final store = FlashcardStore.instance;
+    return store.decks.fold(0, (sum, d) => sum + store.statsOf(d.id).due);
   }
 
   Future<void> _openAssignments() => Navigator.push(
@@ -505,6 +489,12 @@ class _LibraryScreenState extends State<LibraryScreen>
         if (created != null && mounted) await _openDocument(created);
       case IosQuickAction.agenda:
         await _openAgenda();
+      case IosQuickAction.studyTime:
+        await _openStudyTime();
+      case IosQuickAction.addStudy:
+        await _openStudyTime(openEntry: true);
+      case IosQuickAction.goals:
+        await _openGoals();
       case IosQuickAction.scan:
         if (!_import.scannerAvailable) {
           _showMessage('この端末では書類スキャンを使えません');
@@ -563,9 +553,22 @@ class _LibraryScreenState extends State<LibraryScreen>
     if (mounted) setState(() {});
   }
 
+  /// 勉強時間・目標が変わったら、ウィジェットだけ書き直す(ライブラリ全体は作り直さない。
+  /// ノートを開いている間も30秒ごとに変わるため)。ダッシュボードは自分で聞いている。
+  void _onStudyChanged() {
+    final docs = _snapshotDocs;
+    if (!mounted || docs == null) return;
+    _scheduleWidgetSnapshot(docs, _snapshotStreak);
+  }
+
+  List<StudyDocument>? _snapshotDocs;
+  int _snapshotStreak = 0;
+
   @override
   void dispose() {
     AgendaService.instance.removeListener(_onAgendaChanged);
+    StudyLog.instance.removeListener(_onStudyChanged);
+    StudyGoals.instance.removeListener(_onStudyChanged);
     unawaited(_notificationTaps?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_sharedItemsSubscription?.cancel());
@@ -922,6 +925,8 @@ class _LibraryScreenState extends State<LibraryScreen>
     List<StudyDocument> documents,
     int streakDays,
   ) {
+    _snapshotDocs = documents;
+    _snapshotStreak = streakDays;
     final integration = context.read<IosIntegrationService>();
     if (!integration.isAvailable) return;
     var totalPages = 0;
@@ -933,8 +938,24 @@ class _LibraryScreenState extends State<LibraryScreen>
       }
     }
     final lastNote = documents.isEmpty ? null : documents.first;
+    final log = StudyLog.instance;
+    final goal = StudyGoals.instance.main;
+    final now = DateTime.now();
     final snapshot = IosWidgetSnapshot(
       agenda: _agendaSnapshot(),
+      goal: goal == null
+          ? null
+          : IosGoalSnapshot(title: goal.title, date: goal.date),
+      study: IosStudySnapshot(
+        date: now,
+        minutes: (log.secondsOn(now) / 60).round(),
+        week: [for (final d in log.weekMinutes(now: now)) d.$2],
+        subjects: log.minutesBySubject(now).entries.take(3).toList(),
+        timerBase: log.timerBase,
+        timerElapsedMinutes:
+            log.timerActive ? log.timerElapsed.inMinutes : null,
+        timerSubject: log.timerActive ? log.timerSubject : null,
+      ),
       totalNotes: documents.length,
       totalPages: totalPages,
       dueReviews: _dueReviewCount(documents),
@@ -1136,51 +1157,48 @@ class _LibraryScreenState extends State<LibraryScreen>
                 const SizedBox(width: 8),
               ]
             : [
-                _sortButton(),
-                IconButton(
-                  tooltip: '選択',
-                  icon: const Icon(CupertinoIcons.checkmark_circle),
-                  onPressed: () => setState(() {
-                    _selecting = true;
-                    _selected.clear();
-                  }),
-                ),
-                AnimatedBuilder(
-                  animation: AssignmentService.instance,
-                  builder: (context, _) {
-                    final count = AssignmentService.instance.todoCount;
-                    return IconButton(
-                      tooltip: '問題',
-                      icon: Badge(
-                        isLabelVisible: count > 0,
-                        label: Text('$count'),
-                        child: const Icon(CupertinoIcons.doc_checkmark),
-                      ),
-                      onPressed: _openAssignments,
-                    );
-                  },
-                ),
-                if (_page != _LibraryPage.trash) ...[
-                  IconButton(
-                    tooltip: '新しいフォルダ',
-                    icon: const Icon(CupertinoIcons.folder_badge_plus),
-                    onPressed: () => _createFolder(
-                        _page == _LibraryPage.folder ? _folder : ''),
-                  ),
-                  if (!compact)
-                    IconButton(
-                      tooltip: '新しいノート',
-                      icon: const Icon(CupertinoIcons.square_pencil),
-                      onPressed: _addDocument,
+                // iOS 26 のツールバーのように、近くのボタンは1つのガラスにまとめる。
+                GlassCapsule(
+                  children: [
+                    _sortButton(),
+                    GlassIconButton(
+                      icon: CupertinoIcons.checkmark_circle,
+                      tooltip: '選択',
+                      onPressed: () => setState(() {
+                        _selecting = true;
+                        _selected.clear();
+                      }),
                     ),
+                    if (!compact)
+                      AnimatedBuilder(
+                        animation: AssignmentService.instance,
+                        builder: (context, _) => GlassIconButton(
+                          icon: CupertinoIcons.doc_checkmark,
+                          tooltip: '問題',
+                          badge: AssignmentService.instance.todoCount,
+                          onPressed: _openAssignments,
+                        ),
+                      ),
+                    if (_page != _LibraryPage.trash && !compact)
+                      GlassIconButton(
+                        icon: CupertinoIcons.folder_badge_plus,
+                        tooltip: '新しいフォルダ',
+                        onPressed: () => _createFolder(
+                            _page == _LibraryPage.folder ? _folder : ''),
+                      ),
+                    if (!showSidebar)
+                      GlassIconButton(
+                        icon: CupertinoIcons.ellipsis,
+                        tooltip: 'その他',
+                        onPressed: _openMoreMenu,
+                      ),
+                  ],
+                ),
+                if (_page != _LibraryPage.trash && !compact) ...[
+                  const SizedBox(width: 8),
+                  _NewNoteButton(onPressed: _addDocument),
                 ],
-                if (!showSidebar)
-                  IconButton(
-                    tooltip: 'その他',
-                    icon: const Icon(CupertinoIcons.ellipsis_circle),
-                    onPressed: _openMoreMenu,
-                  ),
-                const SizedBox(width: 4),
+                const SizedBox(width: 14),
               ],
       ),
       bottomNavigationBar: _selecting ? _selectionBar(context, lib) : null,
@@ -1188,21 +1206,11 @@ class _LibraryScreenState extends State<LibraryScreen>
               compact &&
               lib.documents.isNotEmpty &&
               _page != _LibraryPage.trash
-          ? FloatingActionButton(
-              tooltip: '新しいノート',
-              onPressed: _addDocument,
-              child: const Icon(CupertinoIcons.square_pencil),
-            )
+          ? _NewNoteButton(onPressed: _addDocument, large: true)
           : null,
       body: Column(
         children: [
           _librarySearchBar(context, compact: compact),
-          if (query.isEmpty && atHome) ...[
-            StreakBanner(compact: compact),
-            _agendaCard(context, compact: compact),
-            _assignmentsCard(context, compact: compact),
-            _todayReviewCard(context, todayTargets, compact: compact),
-          ],
           Expanded(
             child: AnimatedBuilder(
               animation: FolderStore.instance,
@@ -1227,7 +1235,12 @@ class _LibraryScreenState extends State<LibraryScreen>
                         FolderStore.instance.allFolders(const []).isEmpty) {
                       return _emptyState(context);
                     }
-                    return _folderView(context, repo, lib, compact: compact);
+                    return _folderView(context, repo, lib,
+                        compact: compact,
+                        header: atHome
+                            ? _todayDashboard(context, todayTargets,
+                                compact: compact)
+                            : null);
                 }
               },
             ),
@@ -1236,22 +1249,26 @@ class _LibraryScreenState extends State<LibraryScreen>
       ),
     );
     if (!showSidebar) return scaffold;
+    // サイドメニューは、風景の上に浮かぶガラスのパネルにする。
     return Row(
       children: [
-        SizedBox(
-          width: 292,
-          child: Material(
-            color: Theme.of(context).colorScheme.surfaceContainerLow,
-            child: SafeArea(
-              right: false,
-              child: _sidebar(context, lib, inDrawer: false),
+        SafeArea(
+          right: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 0, 12),
+            child: SizedBox(
+              width: 252,
+              child: GlassSurface(
+                radius: AppleDesign.radiusXl,
+                liquid: true,
+                shadows: AppleDesign.shadowCard(context),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: _sidebar(context, lib, inDrawer: false),
+                ),
+              ),
             ),
           ),
-        ),
-        VerticalDivider(
-          width: 1,
-          thickness: 0.5,
-          color: Theme.of(context).colorScheme.outlineVariant,
         ),
         Expanded(child: scaffold),
       ],
@@ -1286,11 +1303,11 @@ class _LibraryScreenState extends State<LibraryScreen>
       builder: (context, _) {
         final roots = FolderStore.instance.childrenOf('', lib.documents);
         return ListView(
-          padding: const EdgeInsets.fromLTRB(10, 6, 10, 24),
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 24),
           children: [
             Row(
               children: [
-                const SizedBox(width: 8),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Text('プリントノート',
                       style: theme.textTheme.titleMedium
@@ -1355,6 +1372,32 @@ class _LibraryScreenState extends State<LibraryScreen>
                 _openAssignments();
               },
             ),
+            AnimatedBuilder(
+              animation: FlashcardStore.instance,
+              builder: (context, _) => _sidebarRow(
+                context,
+                icon: CupertinoIcons.rectangle_stack,
+                label: 'カード',
+                count: _cardsDue(),
+                highlightCount: true,
+                selected: false,
+                onTap: () {
+                  if (inDrawer) Navigator.maybePop(context);
+                  _openFlashcards();
+                },
+              ),
+            ),
+            _sidebarRow(
+              context,
+              icon: CupertinoIcons.timer,
+              label: '勉強時間',
+              count: 0,
+              selected: false,
+              onTap: () {
+                if (inDrawer) Navigator.maybePop(context);
+                _openStudyTime();
+              },
+            ),
             _sidebarRow(
               context,
               icon: CupertinoIcons.trash,
@@ -1364,25 +1407,20 @@ class _LibraryScreenState extends State<LibraryScreen>
               onTap: () => _select(_LibraryPage.trash, inDrawer: inDrawer),
               onDrop: (doc) => _trashDocument(doc),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child:
-                  Divider(height: 1, color: theme.colorScheme.outlineVariant),
-            ),
+            const SizedBox(height: 14),
             Row(
               children: [
                 const SizedBox(width: 12),
-                Icon(CupertinoIcons.folder,
-                    size: 20, color: theme.colorScheme.onSurfaceVariant),
-                const SizedBox(width: 12),
                 Expanded(
                   child: Text('フォルダ',
-                      style: theme.textTheme.titleSmall
-                          ?.copyWith(fontWeight: FontWeight.w600)),
+                      style: theme.textTheme.labelMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w600)),
                 ),
                 IconButton(
                   tooltip: '新しいフォルダ',
-                  icon: const Icon(CupertinoIcons.folder_badge_plus, size: 20),
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(CupertinoIcons.plus, size: 18),
                   onPressed: () async {
                     final created = await _createFolder('');
                     if (created != null) {
@@ -1392,27 +1430,37 @@ class _LibraryScreenState extends State<LibraryScreen>
                 ),
                 IconButton(
                   tooltip: _foldersExpanded ? 'たたむ' : 'ひろげる',
-                  icon: Icon(
-                    _foldersExpanded
-                        ? CupertinoIcons.chevron_down
-                        : CupertinoIcons.chevron_right,
-                    size: 18,
+                  visualDensity: VisualDensity.compact,
+                  icon: AnimatedRotation(
+                    turns: _foldersExpanded ? 0.25 : 0,
+                    duration: Motion.medium,
+                    curve: Motion.standard,
+                    child: const Icon(CupertinoIcons.chevron_right, size: 15),
                   ),
                   onPressed: () =>
                       setState(() => _foldersExpanded = !_foldersExpanded),
                 ),
               ],
             ),
-            if (_foldersExpanded)
-              for (final path in roots)
-                ..._sidebarFolder(context, lib, path, 0, inDrawer: inDrawer),
-            if (_foldersExpanded && roots.isEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                child: Text('＋でフォルダを作れます',
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+            AnimatedSize(
+              duration: Motion.medium,
+              curve: Motion.standard,
+              alignment: Alignment.topCenter,
+              child: Column(
+                children: [
+                  if (_foldersExpanded)
+                    for (final path in roots)
+                      ..._sidebarFolder(context, lib, path, 0,
+                          inDrawer: inDrawer),
+                  if (_foldersExpanded && roots.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                      child:
+                          Text('＋でフォルダを作れます', style: theme.textTheme.bodySmall),
+                    ),
+                ],
               ),
+            ),
           ],
         );
       },
@@ -1483,56 +1531,46 @@ class _LibraryScreenState extends State<LibraryScreen>
   }) {
     final theme = Theme.of(context);
     final tint = theme.colorScheme.primary;
-    Widget row(bool hovering) => AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          margin: const EdgeInsets.symmetric(vertical: 1),
-          decoration: BoxDecoration(
-            color: hovering
-                ? tint.withValues(alpha: 0.22)
-                : selected
-                    ? tint.withValues(alpha: 0.14)
-                    : null,
-            borderRadius: BorderRadius.circular(12),
-            border: selected
-                ? Border.all(color: tint.withValues(alpha: 0.35))
-                : null,
-          ),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(12),
+    Widget row(bool dropping) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 0.5),
+          child: _SidebarRowSurface(
+            selected: selected,
+            dropping: dropping,
             onTap: onTap,
             onLongPress: onLongPress,
             child: SizedBox(
-              height: 46,
+              height: 34,
               child: Row(
                 children: [
-                  SizedBox(width: 12 + indent),
+                  SizedBox(width: 10 + indent),
                   Icon(icon,
-                      size: 21,
+                      size: 17,
                       color: selected
                           ? tint
-                          : iconColor ?? theme.colorScheme.onSurfaceVariant),
-                  const SizedBox(width: 12),
+                          : iconColor ?? AppleDesign.secondaryLabel(context)),
+                  const SizedBox(width: 10),
                   Expanded(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyLarge?.copyWith(
-                        color: selected ? tint : null,
-                        fontWeight: selected ? FontWeight.w600 : null,
-                      ),
-                    ),
+                    child: Text(label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: AppleDesign.label(context),
+                          fontWeight:
+                              selected ? FontWeight.w600 : FontWeight.w400,
+                        )),
                   ),
                   if (count > 0)
-                    highlightCount
-                        ? Badge(label: Text('$count'))
-                        : Text('$count',
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: selected
-                                  ? tint
-                                  : theme.colorScheme.onSurfaceVariant,
-                            )),
-                  if (trailing != null) trailing else const SizedBox(width: 14),
+                    Text('$count',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: highlightCount
+                              ? tint
+                              : AppleDesign.tertiaryLabel(context),
+                          fontWeight: highlightCount
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        )),
+                  if (trailing != null) trailing else const SizedBox(width: 12),
                 ],
               ),
             ),
@@ -1551,7 +1589,6 @@ class _LibraryScreenState extends State<LibraryScreen>
   /// 選択中: 押すと選ぶ/外す。右上に丸いチェックを出す。
   Widget _selectableCard(StudyDocument doc, Widget body) {
     final selected = _selected.contains(doc.id);
-    final tint = Theme.of(context).colorScheme.primary;
     return GestureDetector(
       key: ValueKey('select-${doc.id}'),
       behavior: HitTestBehavior.opaque,
@@ -1561,38 +1598,24 @@ class _LibraryScreenState extends State<LibraryScreen>
         children: [
           AbsorbPointer(
             child: AnimatedScale(
-              scale: selected ? 0.95 : 1,
-              duration: const Duration(milliseconds: 140),
+              scale: selected ? 0.94 : 1,
+              duration: Motion.medium,
+              curve: Motion.settle,
               child: body,
             ),
           ),
-          if (selected)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: Container(
-                  margin: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: tint, width: 2.5),
-                  ),
-                ),
-              ),
-            ),
           Positioned(
-            top: 10,
-            right: 10,
-            child: Container(
-              width: 26,
-              height: 26,
+            top: 8,
+            right: 8,
+            child: DecoratedBox(
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: selected ? tint : Colors.white.withValues(alpha: 0.85),
-                border: Border.all(
-                    color: selected ? tint : Colors.black26, width: 1.5),
+                color: selected ? null : Colors.white.withValues(alpha: 0.9),
+                boxShadow: const [
+                  BoxShadow(color: Color(0x26000000), blurRadius: 6),
+                ],
               ),
-              child: selected
-                  ? const Icon(Icons.check, size: 18, color: Colors.white)
-                  : null,
+              child: CheckCircle(checked: selected, size: 24),
             ),
           ),
         ],
@@ -1761,7 +1784,11 @@ class _LibraryScreenState extends State<LibraryScreen>
 
   Widget _sortButton() => PopupMenuButton<_LibrarySort>(
         tooltip: '並び替え',
-        icon: const Icon(CupertinoIcons.arrow_up_arrow_down),
+        padding: EdgeInsets.zero,
+        style: IconButton.styleFrom(
+            minimumSize: const Size(38, 38), fixedSize: const Size(38, 38)),
+        icon: Icon(CupertinoIcons.arrow_up_arrow_down,
+            size: 18, color: AppleDesign.label(context)),
         onSelected: _setSort,
         itemBuilder: (context) => [
           for (final sort in _LibrarySort.values)
@@ -2008,7 +2035,6 @@ class _LibraryScreenState extends State<LibraryScreen>
   }
 
   Widget _librarySearchBar(BuildContext context, {required bool compact}) {
-    final theme = Theme.of(context);
     return Padding(
       padding: compact
           ? const EdgeInsets.fromLTRB(12, 0, 8, 4)
@@ -2017,16 +2043,22 @@ class _LibraryScreenState extends State<LibraryScreen>
         children: [
           Expanded(
             child: CupertinoSearchTextField(
+              decoration: BoxDecoration(
+                color: AppleDesign.isDark(context)
+                    ? Colors.white.withValues(alpha: 0.07)
+                    : Colors.white.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppleDesign.glassEdge(context)),
+              ),
               placeholder: compact ? 'ノートを検索' : 'タイトル・教科・フォルダを検索',
-              backgroundColor: theme.colorScheme.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(11),
               onChanged: (value) => setState(() => _libraryQuery = value),
             ),
           ),
           const SizedBox(width: 4),
           IconButton(
             tooltip: '本文・手書きも検索',
-            icon: const Icon(CupertinoIcons.doc_text_search),
+            icon: Icon(CupertinoIcons.doc_text_search,
+                size: 20, color: AppleDesign.secondaryLabel(context)),
             onPressed: _openSearch,
           ),
         ],
@@ -2034,96 +2066,191 @@ class _LibraryScreenState extends State<LibraryScreen>
     );
   }
 
-  /// 今日までにやる「問題」があるときだけ出すカード。
-  Widget _assignmentsCard(BuildContext context, {required bool compact}) {
+  // ---- 今日のまとめ ----
+
+  /// ライブラリのいちばん上の「今日」。数字の帯(予定・連続日数・復習・カード・問題)と、
+  /// 次にやる予定の数行を、1枚の面にまとめる。
+  Widget _todayDashboard(BuildContext context, List<QuizTarget> targets,
+      {required bool compact}) {
     return AnimatedBuilder(
-      animation: AssignmentService.instance,
+      animation: Listenable.merge([
+        AgendaService.instance,
+        AssignmentService.instance,
+        FlashcardStore.instance,
+        StudyLog.instance,
+        StudyGoals.instance,
+      ]),
       builder: (context, _) {
-        final count = AssignmentService.instance.todoCount;
-        if (count == 0) return const SizedBox.shrink();
         final theme = Theme.of(context);
-        return Card(
-          margin: compact
-              ? const EdgeInsets.fromLTRB(12, 2, 12, 2)
-              : const EdgeInsets.fromLTRB(16, 4, 16, 4),
-          color: theme.colorScheme.primaryContainer,
-          child: ListTile(
-            dense: compact,
-            minTileHeight: compact ? 46 : null,
-            contentPadding:
-                compact ? const EdgeInsets.symmetric(horizontal: 12) : null,
-            leading: Icon(CupertinoIcons.doc_checkmark,
-                size: compact ? 22 : null, color: theme.colorScheme.primary),
-            title: Text(compact ? '今日の問題 · $count件' : '今日の問題 ($count件)'),
-            subtitle: compact ? null : const Text('家のサーバーが作った問題を、手書きで解いて提出します'),
-            trailing: const Icon(Icons.chevron_right),
+        final streak = context.watch<StreakService>();
+        final today = AgendaService.today;
+        final agenda = AgendaService.instance.agendaFor(today);
+        final items = agenda?.items ?? const <AgendaItem>[];
+        final left = _agendaLeft();
+        final leftMinutes = left.fold(0, (s, i) => s + i.minutes);
+        final nextReview = targets.isEmpty
+            ? _nextReviewInfo(context.read<LibraryProvider>().documents)
+            : null;
+        final problems = AssignmentService.instance.todoCount;
+        final reviewCount = streak.todayReviewDone ? 0 : targets.length;
+        String startOf(AgendaItem item) {
+          for (final b in agenda?.blocks ?? const <AgendaBlock>[]) {
+            if (b.items.contains(item)) return b.start;
+          }
+          return '';
+        }
+
+        final now = DateTime.now();
+        const weekdays = ['月', '火', '水', '木', '金', '土', '日'];
+        final metrics = <Widget>[
+          _DashMetric(
+            key: const ValueKey('dash-agenda'),
+            label: '今日の予定',
+            value: items.isEmpty ? '–' : '${items.length - left.length}',
+            unit: items.isEmpty ? '' : '/${items.length}',
+            detail: items.isEmpty
+                ? 'まだありません'
+                : left.isEmpty
+                    ? 'すべて完了'
+                    : '残り $leftMinutes分',
+            progress: items.isEmpty
+                ? null
+                : (items.length - left.length) / items.length,
+            onTap: _openAgenda,
+          ),
+          _DashMetric(
+            key: const ValueKey('dash-review'),
+            label: '暗記マーカー',
+            value: '$reviewCount',
+            unit: '問',
+            detail: streak.todayReviewDone && targets.isNotEmpty
+                ? '今日は完了'
+                : nextReview != null
+                    ? '次は ${nextReview.$1.month}/${nextReview.$1.day}'
+                    : targets.isEmpty
+                        ? '復習なし'
+                        : '今日の復習',
+            onTap: reviewCount == 0 ? null : () => _startTodayReview(targets),
+          ),
+          _DashMetric(
+            key: const ValueKey('dash-cards'),
+            label: 'カード',
+            value: '${_cardsDue()}',
+            unit: '枚',
+            detail: '今日の復習',
+            onTap: _openFlashcards,
+          ),
+          _DashMetric(
+            key: const ValueKey('dash-problems'),
+            label: '問題',
+            value: '$problems',
+            unit: '件',
+            detail: problems == 0 ? '未提出なし' : '解いて提出',
             onTap: _openAssignments,
           ),
+        ];
+        final perRow = compact ? 2 : metrics.length;
+        final rows = <List<Widget>>[
+          for (var i = 0; i < metrics.length; i += perRow)
+            metrics.sublist(i, (i + perRow).clamp(0, metrics.length)),
+        ];
+        final hair = AppleDesign.hairline(context);
+        final upcoming = left.take(compact ? 2 : 3).toList();
+
+        final week = StudyLog.instance.weekMinutes();
+        final progressCard = _WeekProgressCard(
+          streak: streak.current,
+          longest: streak.longest,
+          week: week,
+          goalMet: streak.todayGoalMet,
+          goalProgress: streak.todayGoalMet ? 1 : streak.todayProgress,
+          goal: StudyGoals.instance.main,
+          timerRunning: StudyLog.instance.timerRunning,
+          onOpen: _openStudyTime,
+          onRecord: () => _openStudyTime(openEntry: true),
+          onGoal: _openGoals,
+        );
+        final todayPanel = AppSurface(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Text('今日', style: theme.textTheme.titleMedium),
+                    const SizedBox(width: 8),
+                    Text(
+                        '${now.month}月${now.day}日(${weekdays[now.weekday - 1]})',
+                        style: theme.textTheme.bodySmall),
+                    const Spacer(),
+                    _DashLink(label: '予定を開く', onTap: _openAgenda),
+                  ],
+                ),
+              ),
+              Divider(height: 1, thickness: 1, color: hair),
+              for (var r = 0; r < rows.length; r++) ...[
+                if (r > 0) Divider(height: 1, thickness: 1, color: hair),
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < rows[r].length; i++) ...[
+                        if (i > 0)
+                          VerticalDivider(width: 1, thickness: 1, color: hair),
+                        Expanded(child: rows[r][i]),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+              if (agenda != null && upcoming.isNotEmpty) ...[
+                Divider(height: 1, thickness: 1, color: hair),
+                for (var i = 0; i < upcoming.length; i++) ...[
+                  if (i > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 48),
+                      child: Divider(height: 1, thickness: 1, color: hair),
+                    ),
+                  _DashAgendaRow(
+                    key: ValueKey('dash-item-${upcoming[i].id}'),
+                    item: upcoming[i],
+                    time: startOf(upcoming[i]),
+                    compact: compact,
+                    onCheck: () =>
+                        AgendaService.instance.toggle(today, upcoming[i].id),
+                    onTap: _openAgenda,
+                  ),
+                ],
+              ],
+            ],
+          ),
+        );
+        return Entrance(
+          id: 'dash',
+          offset: 6,
+          child: compact
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    todayPanel,
+                    const SizedBox(height: 12),
+                    progressCard,
+                  ],
+                )
+              : IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: todayPanel),
+                      const SizedBox(width: 12),
+                      SizedBox(width: 280, child: progressCard),
+                    ],
+                  ),
+                ),
         );
       },
-    );
-  }
-
-  Widget _todayReviewCard(
-    BuildContext context,
-    List<QuizTarget> targets, {
-    required bool compact,
-  }) {
-    final theme = Theme.of(context);
-    if (targets.isEmpty) {
-      // 今日の分がなければ、次の復習予定だけ控えめに表示する。
-      final next = _nextReviewInfo(context.read<LibraryProvider>().documents);
-      if (next == null) return const SizedBox.shrink();
-      final (due, count) = next;
-      return Card(
-        margin: compact
-            ? const EdgeInsets.fromLTRB(12, 2, 12, 2)
-            : const EdgeInsets.fromLTRB(16, 4, 16, 4),
-        child: ListTile(
-          dense: compact,
-          minTileHeight: compact ? 46 : null,
-          contentPadding:
-              compact ? const EdgeInsets.symmetric(horizontal: 12) : null,
-          leading: Icon(Icons.event_repeat,
-              size: compact ? 21 : null,
-              color: theme.colorScheme.onSurfaceVariant),
-          title: Text(compact
-              ? '次の復習 ${due.month}/${due.day} · $count問'
-              : '今日の復習はありません'),
-          subtitle:
-              compact ? null : Text('次の復習: ${due.month}/${due.day} ($count問)'),
-        ),
-      );
-    }
-    final streak = context.watch<StreakService>();
-    final done = streak.todayReviewDone;
-    return Card(
-      margin: compact
-          ? const EdgeInsets.fromLTRB(12, 2, 12, 2)
-          : const EdgeInsets.fromLTRB(16, 4, 16, 4),
-      color: done ? null : theme.colorScheme.secondaryContainer,
-      child: ListTile(
-        dense: compact,
-        minTileHeight: compact ? 46 : null,
-        contentPadding:
-            compact ? const EdgeInsets.symmetric(horizontal: 12) : null,
-        leading: Icon(
-          done ? Icons.check_circle : Icons.replay_circle_filled,
-          size: compact ? 22 : null,
-          color: done ? Colors.green.shade600 : theme.colorScheme.primary,
-        ),
-        title: Text(done
-            ? '今日の復習は完了'
-            : compact
-                ? '今日の復習 · ${targets.length}問'
-                : '今日の復習 (${targets.length}問)'),
-        subtitle: compact
-            ? null
-            : Text(
-                done ? 'また明日、間違えた問題をまとめて復習しましょう' : '忘却曲線に合わせて、今日復習すべき付箋を出題します'),
-        trailing: done ? null : const Icon(Icons.chevron_right),
-        onTap: done ? null : () => _startTodayReview(targets),
-      ),
     );
   }
 
@@ -2204,6 +2331,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     StudyRepository repo,
     LibraryProvider lib, {
     required bool compact,
+    Widget? header,
   }) {
     final store = FolderStore.instance;
     // 消された・名前が変わったフォルダを開いたままにしない。
@@ -2222,16 +2350,15 @@ class _LibraryScreenState extends State<LibraryScreen>
     final pad = compact ? 12.0 : 16.0;
     final batches =
         lib.groupQuizBatches.where((b) => b.group == _folder).toList();
-    Widget label(String text) => Padding(
-          padding: EdgeInsets.fromLTRB(2, compact ? 8 : 12, 0, 6),
-          child: Text(text,
-              style: theme.textTheme.titleSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-              )),
-        );
+    Widget label(String text) => SectionLabel(text,
+        padding: EdgeInsets.fromLTRB(4, compact ? 14 : 20, 4, 10));
     return CustomScrollView(
       slivers: [
+        if (header != null)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(pad, compact ? 6 : 8, pad, 4),
+            sliver: SliverToBoxAdapter(child: header),
+          ),
         if (_folder.isNotEmpty)
           SliverPadding(
             padding: EdgeInsets.fromLTRB(pad - 4, compact ? 4 : 8, pad, 0),
@@ -2250,7 +2377,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: ActionChip(
-                          avatar: const Icon(Icons.auto_awesome, size: 14),
+                          avatar:
+                              const Icon(CupertinoIcons.list_bullet, size: 14),
                           label: Text('AI問題 ${batch.items.length}問'),
                           onPressed: () => _openGroupBatch(batch),
                         ),
@@ -2269,13 +2397,16 @@ class _LibraryScreenState extends State<LibraryScreen>
             padding: EdgeInsets.fromLTRB(pad, 0, pad, 4),
             sliver: SliverGrid(
               gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: compact ? 190 : 230,
+                maxCrossAxisExtent: compact ? 190 : 240,
                 mainAxisSpacing: compact ? 10 : 12,
-                crossAxisSpacing: compact ? 10 : 14,
-                mainAxisExtent: compact ? 64 : 72,
+                crossAxisSpacing: compact ? 10 : 12,
+                mainAxisExtent: compact ? 62 : 68,
               ),
               delegate: SliverChildBuilderDelegate(
-                (context, i) => _folderCard(context, lib, folders[i]),
+                (context, i) => Entrance(
+                    id: 'folder-${folders[i]}',
+                    index: i,
+                    child: _folderCard(context, lib, folders[i])),
                 childCount: folders.length,
               ),
             ),
@@ -2292,14 +2423,16 @@ class _LibraryScreenState extends State<LibraryScreen>
                 pad, folders.isEmpty ? (compact ? 8 : 12) : 0, pad, 8),
             sliver: SliverGrid(
               gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: compact ? 190 : 230,
-                mainAxisSpacing: compact ? 10 : 14,
-                crossAxisSpacing: compact ? 10 : 14,
-                childAspectRatio: compact ? 0.74 : 0.76,
+                maxCrossAxisExtent: compact ? 190 : 210,
+                mainAxisSpacing: compact ? 18 : 24,
+                crossAxisSpacing: compact ? 14 : 20,
+                childAspectRatio: compact ? 0.66 : 0.68,
               ),
               delegate: SliverChildBuilderDelegate(
-                (context, i) =>
-                    _docCard(context, repo, docs[i], compact: compact),
+                (context, i) => Entrance(
+                    id: 'doc-${docs[i].id}',
+                    index: i + folders.length,
+                    child: _docCard(context, repo, docs[i], compact: compact)),
                 childCount: docs.length,
               ),
             ),
@@ -2377,7 +2510,8 @@ class _LibraryScreenState extends State<LibraryScreen>
         else if (inside.isNotEmpty)
           IconButton(
             tooltip: 'このフォルダの苦手からAI問題を作る',
-            icon: const Icon(Icons.auto_awesome, size: 20),
+            icon: const Icon(CupertinoIcons.list_bullet_below_rectangle,
+                size: 20),
             onPressed: _generatingGroup != null
                 ? null
                 : () => _generateGroupQuiz(_folder, inside),
@@ -2393,7 +2527,7 @@ class _LibraryScreenState extends State<LibraryScreen>
 
   Color _folderColor(BuildContext context, String path) {
     final c = FolderStore.instance.colorOf(path);
-    return c == 0 ? Theme.of(context).colorScheme.primary : Color(c);
+    return c == 0 ? AppleDesign.secondaryLabel(context) : Color(c);
   }
 
   /// フォルダ1つ。押すと開き、ノートをドラッグして入れられる。長押しで操作。
@@ -2416,54 +2550,67 @@ class _LibraryScreenState extends State<LibraryScreen>
       builder: (context, candidates, _) {
         final hovering = candidates.isNotEmpty;
         return AnimatedScale(
-          scale: hovering ? 1.05 : 1,
-          duration: const Duration(milliseconds: 150),
-          child: Card(
+          scale: hovering ? 1.04 : 1,
+          duration: Motion.medium,
+          curve: Motion.settle,
+          child: AnimatedContainer(
             key: ValueKey('folder-card-$path'),
-            elevation: hovering ? 4 : 1,
-            shadowColor: Colors.black.withValues(alpha: 0.14),
-            color: hovering ? color.withValues(alpha: 0.16) : null,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: BorderSide(
-                color: hovering
-                    ? color
-                    : theme.colorScheme.outlineVariant.withValues(alpha: 0.55),
-                width: hovering ? 1.5 : 0.5,
-              ),
+            duration: Motion.medium,
+            curve: Motion.standard,
+            foregroundDecoration: ShapeDecoration(
+              shape: AppleDesign.shape(12,
+                  side: hovering
+                      ? BorderSide(color: AppleDesign.tint(context), width: 1.5)
+                      : BorderSide.none),
             ),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: () => _select(_LibraryPage.folder, folder: path),
-              onLongPress: () => _showFolderMenu(path),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(
-                  children: [
-                    Icon(CupertinoIcons.folder_fill, size: 30, color: color),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(FolderStore.nameOf(path),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleSmall
-                                  ?.copyWith(fontWeight: FontWeight.w600)),
-                          Text(
-                            [
-                              '$count冊',
-                              if (sub > 0) 'フォルダ$sub',
-                            ].join(' ・ '),
-                            style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant),
-                          ),
-                        ],
+            child: AppSurface(
+              radius: 12,
+              color: hovering ? AppleDesign.tintSoft(context) : null,
+              child: Pressable(
+                onTap: () => _select(_LibraryPage.folder, folder: path),
+                onLongPress: () => _showFolderMenu(path),
+                pressScale: 0.97,
+                hoverScale: 1.0,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: ShapeDecoration(
+                          color: color.withValues(
+                              alpha: AppleDesign.isDark(context) ? 0.24 : 0.12),
+                          shape: AppleDesign.shape(11),
+                        ),
+                        child: Icon(CupertinoIcons.folder_fill,
+                            size: 21, color: color),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(FolderStore.nameOf(path),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleSmall),
+                            const SizedBox(height: 1),
+                            Text(
+                              [
+                                '$count冊',
+                                if (sub > 0) 'フォルダ$sub',
+                              ].join(' ・ '),
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(CupertinoIcons.chevron_right,
+                          size: 14, color: AppleDesign.tertiaryLabel(context)),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -2771,7 +2918,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                     else
                       IconButton(
                         tooltip: 'このフォルダの苦手からAI問題を作る',
-                        icon: const Icon(Icons.auto_awesome, size: 18),
+                        icon: const Icon(
+                            CupertinoIcons.list_bullet_below_rectangle,
+                            size: 18),
                         visualDensity: VisualDensity.compact,
                         onPressed: _generatingGroup != null
                             ? null
@@ -2797,7 +2946,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                         Padding(
                           padding: const EdgeInsets.only(right: 8),
                           child: ActionChip(
-                            avatar: const Icon(Icons.auto_awesome, size: 14),
+                            avatar: const Icon(CupertinoIcons.list_bullet,
+                                size: 14),
                             label: Text('AI問題 ${batch.items.length}問'),
                             onPressed: () => _openGroupBatch(batch),
                           ),
@@ -2812,10 +2962,10 @@ class _LibraryScreenState extends State<LibraryScreen>
                 EdgeInsets.fromLTRB(compact ? 12 : 16, 0, compact ? 12 : 16, 8),
             sliver: SliverGrid(
               gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: compact ? 190 : 230,
-                mainAxisSpacing: compact ? 10 : 14,
-                crossAxisSpacing: compact ? 10 : 14,
-                childAspectRatio: compact ? 0.74 : 0.76,
+                maxCrossAxisExtent: compact ? 190 : 210,
+                mainAxisSpacing: compact ? 18 : 24,
+                crossAxisSpacing: compact ? 14 : 20,
+                childAspectRatio: compact ? 0.66 : 0.68,
               ),
               delegate: SliverChildBuilderDelegate(
                 (context, i) => _docCard(
@@ -2891,109 +3041,100 @@ class _LibraryScreenState extends State<LibraryScreen>
     required bool compact,
   }) {
     final theme = Theme.of(context);
-    return Card(
-      key: ValueKey('document-card-${doc.id}'),
-      elevation: 1,
-      shadowColor: Colors.black.withValues(alpha: 0.14),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(
-          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.55),
-          width: 0.5,
-        ),
+    final locked = NoteLock.isLocked(doc.id);
+    final placeholder = ColoredBox(
+      color: AppleDesign.isDark(context)
+          ? AppleDesign.surface2Dark
+          : const Color(0xFFF7F7F9),
+      child: Center(
+        child: Icon(locked ? LucideIcons.lock300 : CupertinoIcons.doc_text,
+            size: 34, color: AppleDesign.tertiaryLabel(context)),
       ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => _openDocument(doc),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  NoteLock.isLocked(doc.id)
-                      // ロックしたノートは、一覧でも中身を見せない。
-                      ? Container(
-                          color: theme.colorScheme.surfaceContainerHighest,
-                          child: Icon(LucideIcons.lock300,
-                              size: 36,
-                              color: theme.colorScheme.onSurfaceVariant),
-                        )
-                      : doc.pages.isEmpty
-                          ? Container(
-                              color: theme.colorScheme.surfaceContainerHighest,
-                              child: Icon(Icons.description,
-                                  size: 40,
-                                  color: theme.colorScheme.onSurfaceVariant),
-                            )
-                          : PageContentThumbnail(
-                              key: ValueKey(
-                                'document-thumbnail-${doc.id}:'
-                                '${doc.pages.first.id}',
-                              ),
-                              repository: repo,
-                              page: doc.pages.first,
-                              revision: doc.updatedAt.microsecondsSinceEpoch,
-                            ),
-                  if (!doc.syncEnabled)
-                    Positioned(
-                      top: 6,
-                      left: 6,
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.55),
-                          shape: BoxShape.circle,
+    );
+    final meta = [
+      if (doc.subject.isNotEmpty) doc.subject,
+      '${doc.pages.length}ページ',
+      if (doc.stickerCount > 0) '付箋${doc.stickerCount}',
+    ].join(' ・ ');
+    // 紙のような面(影つき)に表紙を出し、題名は下に置く(ファイル・メモの一覧のように)。
+    return Column(
+      key: ValueKey('document-card-${doc.id}'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: Pressable(
+            onTap: () => _openDocument(doc),
+            pressScale: 0.965,
+            child: DecoratedBox(
+              decoration: ShapeDecoration(
+                color: Colors.white,
+                shape: AppleDesign.shape(14,
+                    side: BorderSide(color: AppleDesign.hairline(context))),
+                shadows: AppleDesign.shadowCard(context),
+              ),
+              child: ClipRSuperellipse(
+                borderRadius: BorderRadius.circular(14),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (locked || doc.pages.isEmpty)
+                      placeholder
+                    else
+                      PageContentThumbnail(
+                        key: ValueKey(
+                          'document-thumbnail-${doc.id}:'
+                          '${doc.pages.first.id}',
                         ),
-                        child: const Icon(Icons.cloud_off,
-                            size: 14, color: Colors.white),
+                        repository: repo,
+                        page: doc.pages.first,
+                        revision: doc.updatedAt.microsecondsSinceEpoch,
                       ),
-                    ),
-                  if (compact &&
-                      (doc.weakCount > 0 || doc.unresolvedQuestionCount > 0))
-                    Positioned(
-                      left: 7,
-                      bottom: 7,
-                      child: Wrap(
-                        spacing: 5,
-                        children: [
-                          if (doc.weakCount > 0)
-                            _compactStatusBadge(
-                              context,
-                              Icons.error_outline,
-                              '${doc.weakCount}',
-                              Colors.red.shade700,
-                            ),
-                          if (doc.unresolvedQuestionCount > 0)
-                            _compactStatusBadge(
-                              context,
-                              CupertinoIcons.question_circle,
-                              '${doc.unresolvedQuestionCount}',
-                              Colors.orange.shade800,
-                            ),
-                        ],
+                    if (!doc.syncEnabled)
+                      Positioned(
+                        top: 8,
+                        left: 8,
+                        child: _glassDot(const Icon(Icons.cloud_off,
+                            size: 13, color: Colors.white)),
                       ),
-                    ),
-                  Positioned(
-                    top: 4,
-                    right: 4,
-                    child: IconButton(
-                      tooltip: 'ノートの操作',
-                      icon: const Icon(CupertinoIcons.ellipsis, size: 18),
-                      style: IconButton.styleFrom(
-                        minimumSize: const Size(44, 44),
-                        backgroundColor: Colors.black.withValues(alpha: 0.46),
-                        foregroundColor: Colors.white,
+                    if (doc.weakCount > 0 || doc.unresolvedQuestionCount > 0)
+                      Positioned(
+                        left: 8,
+                        bottom: 8,
+                        child: Wrap(
+                          spacing: 5,
+                          children: [
+                            if (doc.weakCount > 0)
+                              _compactStatusBadge(
+                                context,
+                                CupertinoIcons.exclamationmark_circle_fill,
+                                compact
+                                    ? '${doc.weakCount}'
+                                    : '苦手 ${doc.weakCount}',
+                                AppleDesign.red,
+                              ),
+                            if (doc.unresolvedQuestionCount > 0)
+                              _compactStatusBadge(
+                                context,
+                                CupertinoIcons.question_circle_fill,
+                                compact
+                                    ? '${doc.unresolvedQuestionCount}'
+                                    : '質問 ${doc.unresolvedQuestionCount}',
+                                AppleDesign.orange,
+                              ),
+                          ],
+                        ),
                       ),
-                      onPressed: () => _showDocMenu(doc),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-            Padding(
-              padding: EdgeInsets.all(compact ? 8 : 10),
+          ),
+        ),
+        const SizedBox(height: 9),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -3003,46 +3144,46 @@ class _LibraryScreenState extends State<LibraryScreen>
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleSmall,
                   ),
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 1),
                   Text(
-                    [
-                      if (doc.subject.isNotEmpty) doc.subject,
-                      '${doc.pages.length}ページ',
-                      '付箋${doc.stickerCount}',
-                    ].join(' · '),
+                    meta,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    style: theme.textTheme.bodySmall?.copyWith(fontSize: 12),
                   ),
-                  if (!compact && doc.weakCount > 0) ...[
-                    const SizedBox(height: 3),
-                    Text(
-                      '苦手 ${doc.weakCount}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: Colors.red.shade700,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                  if (!compact && doc.unresolvedQuestionCount > 0) ...[
-                    const SizedBox(height: 3),
-                    Text(
-                      '未解決の質問 ${doc.unresolvedQuestionCount}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: Colors.orange.shade800,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
                 ],
+              ),
+            ),
+            SizedBox(
+              width: 30,
+              height: 30,
+              child: IconButton(
+                tooltip: 'ノートの操作',
+                padding: EdgeInsets.zero,
+                iconSize: 18,
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(30, 30),
+                  backgroundColor: AppleDesign.fill(context),
+                  foregroundColor: theme.colorScheme.onSurfaceVariant,
+                ),
+                icon: const Icon(CupertinoIcons.ellipsis),
+                onPressed: () => _showDocMenu(doc),
               ),
             ),
           ],
         ),
-      ),
+      ],
     );
   }
+
+  Widget _glassDot(Widget child) => Container(
+        padding: const EdgeInsets.all(5),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.45),
+          shape: BoxShape.circle,
+        ),
+        child: child,
+      );
 
   Widget _compactStatusBadge(
     BuildContext context,
@@ -3051,16 +3192,17 @@ class _LibraryScreenState extends State<LibraryScreen>
     Color color,
   ) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.92),
-        borderRadius: BorderRadius.circular(999),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: ShapeDecoration(
+        color: Colors.white.withValues(alpha: 0.94),
+        shape: const StadiumBorder(),
+        shadows: const [BoxShadow(color: Color(0x1A000000), blurRadius: 4)],
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 13, color: color),
-          const SizedBox(width: 2),
+          Icon(icon, size: 12, color: color),
+          const SizedBox(width: 3),
           Text(
             count,
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
@@ -3117,5 +3259,495 @@ enum _LibrarySort {
         nameAsc => byName,
         nameDesc => (a, b) => byName(b, a),
       });
+  }
+}
+
+/// 「今日」の数字の帯の1枠(見出し・数字・補足)。押せる枠は、マウスを乗せると地が少し濃くなる。
+class _DashMetric extends StatefulWidget {
+  const _DashMetric({
+    super.key,
+    required this.label,
+    required this.value,
+    this.unit = '',
+    this.detail = '',
+    this.progress,
+    this.onTap,
+  });
+
+  final String label;
+  final String value;
+  final String unit;
+  final String detail;
+  final double? progress;
+  final VoidCallback? onTap;
+
+  @override
+  State<_DashMetric> createState() => _DashMetricState();
+}
+
+class _DashMetricState extends State<_DashMetric> {
+  bool _hover = false;
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final interactive = widget.onTap != null;
+    final content = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(widget.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelMedium
+                  ?.copyWith(color: AppleDesign.secondaryLabel(context))),
+          const SizedBox(height: 4),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              AnimatedSwitcher(
+                duration: Motion.of(context, Motion.medium),
+                transitionBuilder: (c, a) =>
+                    FadeTransition(opacity: a, child: c),
+                child: Text(
+                  widget.value,
+                  key: ValueKey(widget.value),
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                      fontSize: 24,
+                      height: 1.1,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()]),
+                ),
+              ),
+              if (widget.unit.isNotEmpty) ...[
+                const SizedBox(width: 2),
+                Text(widget.unit,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w500,
+                        fontFeatures: const [FontFeature.tabularFigures()])),
+              ],
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (widget.progress != null) ...[
+            ThinProgress(value: widget.progress!, height: 3),
+            const SizedBox(height: 6),
+          ],
+          Text(widget.detail,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall
+                  ?.copyWith(color: AppleDesign.tertiaryLabel(context))),
+        ],
+      ),
+    );
+    if (!interactive) return content;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onTapDown: (_) => setState(() => _down = true),
+        onTapUp: (_) => setState(() => _down = false),
+        onTapCancel: () => setState(() => _down = false),
+        child: AnimatedContainer(
+          duration: Motion.of(context, Motion.fast),
+          color:
+              _down || _hover ? AppleDesign.hover(context) : Colors.transparent,
+          child: AnimatedOpacity(
+            duration: Motion.of(context, Motion.fast),
+            opacity: _down ? 0.7 : 1,
+            child: content,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 「今日」の次にやる予定の1行(チェック・時刻・教科・内容・分数)。
+class _DashAgendaRow extends StatefulWidget {
+  const _DashAgendaRow({
+    super.key,
+    required this.item,
+    required this.time,
+    required this.compact,
+    required this.onCheck,
+    required this.onTap,
+  });
+
+  final AgendaItem item;
+  final String time;
+  final bool compact;
+  final VoidCallback onCheck;
+  final VoidCallback onTap;
+
+  @override
+  State<_DashAgendaRow> createState() => _DashAgendaRowState();
+}
+
+class _DashAgendaRowState extends State<_DashAgendaRow> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final item = widget.item;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: Motion.of(context, Motion.fast),
+          color: _hover ? AppleDesign.hover(context) : Colors.transparent,
+          padding: const EdgeInsets.fromLTRB(6, 2, 16, 2),
+          child: Row(
+            children: [
+              CheckCircle(
+                checked: false,
+                size: 18,
+                onChanged: (_) => widget.onCheck(),
+              ),
+              SizedBox(
+                width: 46,
+                child: Text(widget.time,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                        color: AppleDesign.secondaryLabel(context),
+                        fontFeatures: const [FontFeature.tabularFigures()])),
+              ),
+              if (item.subject.isNotEmpty && !widget.compact) ...[
+                TagPill(item.subject),
+                const SizedBox(width: 10),
+              ],
+              Expanded(
+                child: Text(item.task,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium),
+              ),
+              if (item.minutes > 0) ...[
+                const SizedBox(width: 10),
+                Text('${item.minutes}分',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                        color: AppleDesign.secondaryLabel(context),
+                        fontFeatures: const [FontFeature.tabularFigures()])),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 面の右上などに置く、控えめな文字のリンク(青い文字と小さな矢印)。
+class _DashLink extends StatelessWidget {
+  const _DashLink({super.key, required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = AppleDesign.tint(context);
+    return Pressable(
+      onTap: onTap,
+      pressScale: 1.0,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(label,
+                style: Theme.of(context)
+                    .textTheme
+                    .labelMedium
+                    ?.copyWith(color: tint, fontWeight: FontWeight.w600)),
+            const SizedBox(width: 2),
+            Icon(CupertinoIcons.chevron_right, size: 11, color: tint),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// サイドメニューの行の地。選んだ行は灰色の地、マウスを乗せると薄い灰色。
+class _SidebarRowSurface extends StatefulWidget {
+  const _SidebarRowSurface({
+    required this.selected,
+    required this.dropping,
+    required this.onTap,
+    required this.child,
+    this.onLongPress,
+  });
+
+  final bool selected;
+  final bool dropping;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final Widget child;
+
+  @override
+  State<_SidebarRowSurface> createState() => _SidebarRowSurfaceState();
+}
+
+class _SidebarRowSurfaceState extends State<_SidebarRowSurface> {
+  bool _hover = false;
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = AppleDesign.tint(context);
+    final color = widget.dropping
+        ? AppleDesign.tintSoft(context)
+        : widget.selected
+            ? AppleDesign.fill(context)
+            : _down || _hover
+                ? AppleDesign.hover(context).withValues(alpha: 0.7)
+                : Colors.transparent;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onLongPress: widget.onLongPress,
+        onTapDown: (_) => setState(() => _down = true),
+        onTapUp: (_) => setState(() => _down = false),
+        onTapCancel: () => setState(() => _down = false),
+        child: AnimatedContainer(
+          duration: Motion.of(context, Motion.fast),
+          curve: Motion.standard,
+          decoration: ShapeDecoration(
+            color: color,
+            shape: AppleDesign.shape(8,
+                side: widget.dropping
+                    ? BorderSide(color: tint, width: 1.5)
+                    : BorderSide.none),
+          ),
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+/// 新しいノートのボタン。強調の青を敷いたガラス(iOS 26 の目立たせたいボタン)。
+/// iPhone では右下に浮かぶ丸いボタン([large])。
+class _NewNoteButton extends StatelessWidget {
+  const _NewNoteButton({required this.onPressed, this.large = false});
+
+  final VoidCallback onPressed;
+  final bool large;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = large ? 56.0 : 38.0;
+    return Tooltip(
+      message: '新しいノート',
+      child: Pressable(
+        onTap: onPressed,
+        pressScale: 0.9,
+        child: SizedBox.square(
+          dimension: size,
+          child: DecoratedBox(
+            decoration: ShapeDecoration(
+              color: AppleDesign.tint(context),
+              shape: const CircleBorder(),
+              shadows: AppleDesign.shadowGlass(context),
+            ),
+            child: Icon(CupertinoIcons.square_pencil,
+                size: large ? 22 : 18, color: Colors.white),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 連続日数と、1週間の勉強時間の棒グラフ(今日の棒だけ強調の色)。
+class _WeekProgressCard extends StatelessWidget {
+  const _WeekProgressCard({
+    required this.streak,
+    required this.longest,
+    required this.week,
+    required this.goalMet,
+    required this.goalProgress,
+    required this.goal,
+    required this.timerRunning,
+    required this.onOpen,
+    required this.onRecord,
+    required this.onGoal,
+  });
+
+  final StudyGoal? goal;
+  final bool timerRunning;
+  final VoidCallback onOpen;
+  final VoidCallback onRecord;
+  final VoidCallback onGoal;
+  final int streak;
+  final int longest;
+  final List<(DateTime, int)> week;
+  final bool goalMet;
+  final double goalProgress;
+
+  static String _hm(int minutes) => minutes >= 60
+      ? '${minutes ~/ 60}時間${minutes % 60 == 0 ? '' : '${minutes % 60}分'}'
+      : '$minutes分';
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    const weekdays = ['月', '火', '水', '木', '金', '土', '日'];
+    final maxMinutes =
+        week.fold(0, (m, e) => e.$2 > m ? e.$2 : m).clamp(30, 1 << 30);
+    final total = week.fold(0, (s, e) => s + e.$2);
+    final today = week.isEmpty ? 0 : week.last.$2;
+    final g = goal;
+    return AppSurface(
+      onTap: onOpen,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text('進み具合', style: theme.textTheme.titleMedium),
+              const Spacer(),
+              Pressable(
+                key: const ValueKey('dash-goal'),
+                onTap: onGoal,
+                child: TagPill(
+                  g == null
+                      ? '目標の日'
+                      : g.daysLeft() == 0
+                          ? '${g.title} 当日'
+                          : '${g.title}まで ${g.daysLeft()}日',
+                  icon: CupertinoIcons.flag,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text('$streak',
+                  style: theme.textTheme.headlineLarge?.copyWith(
+                      fontSize: 34,
+                      height: 1.0,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()])),
+              const SizedBox(width: 6),
+              Text('日連続',
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(fontWeight: FontWeight.w500)),
+              const Spacer(),
+              Text(goalMet ? '今日は達成' : '今日 ${_hm(today)}',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                      color: goalMet
+                          ? AppleDesign.tint(context)
+                          : AppleDesign.secondaryLabel(context))),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 92,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                for (var i = 0; i < week.length; i++)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.bottomCenter,
+                              child: TweenAnimationBuilder<double>(
+                                tween: Tween(
+                                    end: (week[i].$2 / maxMinutes)
+                                        .clamp(0.04, 1.0)),
+                                duration: Motion.of(context, Motion.slow),
+                                curve: Motion.enter,
+                                builder: (context, v, _) =>
+                                    FractionallySizedBox(
+                                  heightFactor: v,
+                                  child: Tooltip(
+                                    message: _hm(week[i].$2),
+                                    child: Container(
+                                      decoration: ShapeDecoration(
+                                        color: i == week.length - 1
+                                            ? AppleDesign.tint(context)
+                                            : AppleDesign.tint(context)
+                                                .withValues(alpha: 0.28),
+                                        shape: AppleDesign.shape(4),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(weekdays[week[i].$1.weekday - 1],
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                  color: i == week.length - 1
+                                      ? AppleDesign.label(context)
+                                      : AppleDesign.tertiaryLabel(context),
+                                  fontWeight: i == week.length - 1
+                                      ? FontWeight.w700
+                                      : FontWeight.w500)),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Text('今日の目標',
+                  style: theme.textTheme.labelSmall
+                      ?.copyWith(color: AppleDesign.secondaryLabel(context))),
+              const SizedBox(width: 8),
+              Expanded(child: ThinProgress(value: goalProgress, height: 3)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                    '合計 ${_hm(total)}'
+                    '${longest > streak ? ' ・ 最長 $longest日' : ''}',
+                    style: theme.textTheme.labelSmall
+                        ?.copyWith(color: AppleDesign.tertiaryLabel(context))),
+              ),
+              _DashLink(
+                key: const ValueKey('dash-record'),
+                label: timerRunning ? 'タイマー計測中' : '記録する',
+                onTap: timerRunning ? onOpen : onRecord,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 }

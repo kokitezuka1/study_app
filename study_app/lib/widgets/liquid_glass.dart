@@ -1,4 +1,3 @@
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -27,29 +26,16 @@ class LiquidGlass extends StatelessWidget {
   final bool elevated;
 
   @override
-  Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(borderRadius);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: radius,
-        boxShadow: elevated ? AppleDesign.shadowXl(context) : null,
-      ),
-      child: ClipRRect(
-        borderRadius: radius,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: radius,
-              color: AppleDesign.glass(context),
-              border: Border.all(color: AppleDesign.hairline(context)),
-            ),
-            child: Padding(padding: padding, child: child),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => GlassSurface(
+        liquid: true,
+        radius: borderRadius,
+        padding: padding,
+        blur: blur,
+        opacity: AppleDesign.isDark(context) ? 0.5 : 0.5,
+        shadow: elevated,
+        shadows: AppleDesign.shadowXl(context),
+        child: child,
+      );
 }
 
 /// [anchor](画面座標)の横に、リキッドガラスのポップアップを出す。
@@ -67,7 +53,7 @@ Future<T?> showGlassPopover<T>({
     barrierDismissible: true,
     barrierLabel: '閉じる',
     barrierColor: Colors.transparent,
-    transitionDuration: const Duration(milliseconds: 200),
+    transitionDuration: Motion.medium,
     // アンカーは画面座標なので、SafeAreaで原点をずらさずに全画面で配置する。
     pageBuilder: (context, _, __) => CustomSingleChildLayout(
       delegate: _PopoverLayout(
@@ -85,8 +71,11 @@ Future<T?> showGlassPopover<T>({
       ),
     ),
     transitionBuilder: (context, animation, _, child) {
-      final curved =
-          CurvedAnimation(parent: animation, curve: Curves.easeOutBack);
+      // 出るときは、アンカーの側から少しだけ弾んで収まる。消えるときは素早く引く。
+      final scale = CurvedAnimation(
+          parent: animation, curve: Motion.settle, reverseCurve: Motion.exit);
+      final fade = CurvedAnimation(
+          parent: animation, curve: Motion.enter, reverseCurve: Motion.exit);
       final alignment = switch (side) {
         AxisDirection.left => Alignment.centerRight,
         AxisDirection.right => Alignment.centerLeft,
@@ -94,9 +83,9 @@ Future<T?> showGlassPopover<T>({
         AxisDirection.down => Alignment.topCenter,
       };
       return FadeTransition(
-        opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+        opacity: fade,
         child: ScaleTransition(
-          scale: Tween(begin: 0.88, end: 1.0).animate(curved),
+          scale: Tween(begin: 0.9, end: 1.0).animate(scale),
           alignment: alignment,
           child: child,
         ),

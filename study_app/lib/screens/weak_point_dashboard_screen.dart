@@ -41,10 +41,9 @@ class WeakPointDashboardScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final docs = context.watch<LibraryProvider>().documents;
-    final bySubject = _aggregate(
-        docs, (d) => d.subject.isEmpty ? '教科未設定' : d.subject);
-    final byGroup =
-        _aggregate(docs, (d) => d.group.isEmpty ? '未分類' : d.group);
+    final bySubject =
+        _aggregate(docs, (d) => d.subject.isEmpty ? '教科未設定' : d.subject);
+    final byGroup = _aggregate(docs, (d) => d.group.isEmpty ? '未分類' : d.group);
 
     final totalWeakStickers =
         bySubject.values.fold(0, (sum, b) => sum + b.weakStickers);
@@ -86,10 +85,11 @@ class WeakPointDashboardScreen extends StatelessWidget {
             Container(
                 width: 1,
                 height: 40,
-                color: theme.colorScheme.onPrimaryContainer.withValues(alpha: 0.2)),
+                color: theme.colorScheme.onPrimaryContainer
+                    .withValues(alpha: 0.2)),
             Expanded(
               child: _statColumn(
-                  theme, '苦手なAI問題', '$weakAi', Icons.auto_awesome),
+                  theme, '苦手なAI問題', '$weakAi', Icons.checklist_rounded),
             ),
           ],
         ),
@@ -97,7 +97,8 @@ class WeakPointDashboardScreen extends StatelessWidget {
     );
   }
 
-  Widget _statColumn(ThemeData theme, String label, String value, IconData icon) {
+  Widget _statColumn(
+      ThemeData theme, String label, String value, IconData icon) {
     return Column(
       children: [
         Icon(icon, color: theme.colorScheme.onPrimaryContainer),
@@ -131,9 +132,9 @@ class WeakPointDashboardScreen extends StatelessWidget {
             margin: const EdgeInsets.only(bottom: 8),
             child: ListTile(
               title: Text(e.key),
-              subtitle: Text(
-                  '付箋 ${e.value.weakStickers}/${e.value.totalStickers} ・ '
-                  'AI問題 ${e.value.weakAi}/${e.value.totalAi}'),
+              subtitle:
+                  Text('付箋 ${e.value.weakStickers}/${e.value.totalStickers} ・ '
+                      'AI問題 ${e.value.weakAi}/${e.value.totalAi}'),
               trailing: e.value.weakTotal > 0
                   ? Chip(
                       label: Text('${e.value.weakTotal}'),

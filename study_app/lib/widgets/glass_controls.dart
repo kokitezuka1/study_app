@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import 'apple_design.dart';
@@ -41,8 +42,8 @@ class GlassToolbarButton extends StatelessWidget {
             hoverScale: 1.06,
             pressScale: 0.92,
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeOut,
+              duration: Motion.medium,
+              curve: Motion.enter,
               width: 44,
               height: 44,
               decoration: BoxDecoration(
@@ -90,37 +91,40 @@ class GlassGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = AppleDesign.isDark(context);
     final rows = <Widget>[];
     for (var i = 0; i < children.length; i++) {
       if (i > 0) {
         rows.add(Padding(
-          padding: const EdgeInsets.only(left: 52),
-          child: Divider(height: 1, color: AppleDesign.hairline(context)),
+          padding: const EdgeInsets.only(left: 54),
+          child: Divider(height: 0.5, color: AppleDesign.hairline(context)),
         ));
       }
       rows.add(children[i]);
     }
     return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.only(bottom: 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (title != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(6, 0, 6, 6),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 7),
               child: Text(
                 title!,
-                style: AppleDesign.caption(context).copyWith(fontSize: 12),
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: AppleDesign.secondaryLabel(context),
+                    fontWeight: FontWeight.w500),
               ),
             ),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: AppleDesign.label(context).withValues(
-                  alpha: AppleDesign.isDark(context) ? 0.07 : 0.04),
-              borderRadius: BorderRadius.circular(AppleDesign.radius2xl),
-              border: Border.all(color: AppleDesign.hairline(context)),
+          GlassSurface(
+            radius: 14,
+            shadow: false,
+            opacity: dark ? 0.5 : 0.72,
+            child: Material(
+              type: MaterialType.transparency,
+              child: Column(children: rows),
             ),
-            child: Column(children: rows),
           ),
         ],
       ),
@@ -141,6 +145,7 @@ class GlassRow extends StatelessWidget {
     this.onToggle,
     this.destructive = false,
     this.chevron = false,
+    this.iconColor,
   });
 
   final IconData icon;
@@ -157,69 +162,69 @@ class GlassRow extends StatelessWidget {
   final bool destructive;
   final bool chevron;
 
+  /// アイコンの色(指定がなければ強調色)。
+  final Color? iconColor;
+
   @override
   Widget build(BuildContext context) {
-    final color = destructive
-        ? const Color(0xFFFF3B30)
-        : AppleDesign.label(context);
-    final enabled = onTap != null || onToggle != null;
-    final content = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-      child: Row(
-        children: [
-          Icon(icon, size: 22, color: color),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 16,
-                    letterSpacing: AppleDesign.tracking(16),
-                    color: color,
-                  ),
-                ),
-                if (subtitle != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      subtitle!,
-                      style:
-                          AppleDesign.caption(context).copyWith(fontSize: 12),
+    final theme = Theme.of(context);
+    final labelColor =
+        destructive ? AppleDesign.red : AppleDesign.label(context);
+    final glyph =
+        destructive ? AppleDesign.red : iconColor ?? AppleDesign.tint(context);
+    final interactive = onTap != null || onToggle != null;
+    final content = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(
+          children: [
+            SizedBox(width: 24, child: Icon(icon, size: 21, color: glyph)),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label,
+                      style: theme.textTheme.bodyLarge
+                          ?.copyWith(fontSize: 16, color: labelColor)),
+                  if (subtitle != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(subtitle!,
+                          style: theme.textTheme.bodySmall
+                              ?.copyWith(fontSize: 12.5)),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
-          ),
-          if (value != null)
-            Padding(
-              padding: const EdgeInsets.only(left: 8),
-              child: Text(value!, style: AppleDesign.caption(context)),
-            ),
-          if (toggle != null)
-            Switch.adaptive(
-              value: toggle!,
-              activeTrackColor: AppleDesign.tint(context),
-              onChanged: onToggle,
-            ),
-          if (chevron || (value != null && toggle == null))
-            Padding(
-              padding: const EdgeInsets.only(left: 4),
-              child: Icon(Icons.chevron_right_rounded,
-                  size: 20, color: AppleDesign.secondaryLabel(context)),
-            ),
-        ],
+            if (value != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Text(value!,
+                    style: theme.textTheme.bodyMedium
+                        ?.copyWith(color: AppleDesign.secondaryLabel(context))),
+              ),
+            if (toggle != null)
+              Switch.adaptive(
+                value: toggle!,
+                activeTrackColor: AppleDesign.tint(context),
+                onChanged: onToggle,
+              ),
+            if (chevron || (value != null && toggle == null))
+              Padding(
+                padding: const EdgeInsets.only(left: 6),
+                child: Icon(CupertinoIcons.chevron_right,
+                    size: 14, color: AppleDesign.tertiaryLabel(context)),
+              ),
+          ],
+        ),
       ),
     );
-    return Opacity(
-      opacity: enabled ? 1 : 0.4,
-      child: InkWell(
-        onTap: onTap ?? (onToggle == null ? null : () => onToggle!(!toggle!)),
-        borderRadius: BorderRadius.circular(AppleDesign.radius2xl),
-        child: content,
-      ),
+    if (!interactive) return content;
+    return InkWell(
+      onTap: onTap ?? () => onToggle!(!toggle!),
+      child: content,
     );
   }
 }

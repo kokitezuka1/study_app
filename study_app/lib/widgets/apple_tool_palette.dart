@@ -1,3 +1,5 @@
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -5,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../models/models.dart';
 import '../state/document_controller.dart';
 import 'pen_style_settings.dart';
+import 'apple_design.dart';
 
 /// Appleメモのマークアップパレットに寄せた、二段構成の描画ツール。
 ///
@@ -69,9 +72,9 @@ class AppleToolPalette extends StatelessWidget {
             children: [
               AnimatedSwitcher(
                 duration: const Duration(milliseconds: 240),
-                reverseDuration: const Duration(milliseconds: 160),
-                switchInCurve: Curves.easeOutBack,
-                switchOutCurve: Curves.easeInCubic,
+                reverseDuration: Motion.fast,
+                switchInCurve: Motion.settle,
+                switchOutCurve: Motion.exit,
                 transitionBuilder: (child, animation) => FadeTransition(
                   opacity: animation,
                   child: SizeTransition(
@@ -261,8 +264,8 @@ class AppleToolPalette extends StatelessWidget {
           );
     return AnimatedScale(
       scale: selected ? 1.08 : 1,
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOutBack,
+      duration: Motion.medium,
+      curve: Motion.settle,
       child: IconButton(
         tooltip: selected && hasSettings ? '$tooltipの色と太さ' : tooltip,
         isSelected: selected,
@@ -327,14 +330,14 @@ class AppleToolPalette extends StatelessWidget {
                     ),
                     _phoneActionChip(
                       sheetContext,
-                      icon: Icons.auto_awesome_outlined,
+                      icon: CupertinoIcons.text_bubble,
                       label: 'AI',
                       value: _PhonePaletteAction.ai,
                       enabled: onShowAi != null,
                     ),
                     _phoneActionChip(
                       sheetContext,
-                      icon: Icons.auto_awesome,
+                      icon: LucideIcons.highlighter300,
                       label: aiStickerSuggesting ? '付箋を解析中' : 'AI付箋提案',
                       value: _PhonePaletteAction.suggestStickers,
                       enabled:
@@ -661,8 +664,7 @@ class AppleToolPalette extends StatelessWidget {
                               dimension: 22,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Icon(Icons.auto_awesome,
-                              color: Color(0xFFAF52DE)),
+                          : const Icon(LucideIcons.highlighter300),
                       title: Text(aiStickerSuggesting
                           ? 'AIがページを解析中…'
                           : 'AIに暗記付箋の場所を提案してもらう'),
@@ -827,7 +829,7 @@ class AppleToolPalette extends StatelessWidget {
     return TweenAnimationBuilder<double>(
       tween: Tween(end: selected ? 1 : 0),
       duration: const Duration(milliseconds: 230),
-      curve: Curves.easeOutBack,
+      curve: Motion.settle,
       builder: (context, value, child) => Transform.translate(
         offset: Offset(0, -3.5 * value),
         child: Transform.scale(scale: 1 + 0.08 * value, child: child),
@@ -1027,7 +1029,7 @@ class AppleToolPalette extends StatelessWidget {
                     dimension: 16,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Icon(Icons.auto_awesome),
+                : const Icon(LucideIcons.highlighter300),
             label: Text(aiStickerSuggesting ? 'AIが解析中…' : 'AIで付箋位置を提案'),
             onPressed: aiStickerSuggesting ? null : onSuggestStickers,
           ),
@@ -1048,8 +1050,8 @@ class AppleToolPalette extends StatelessWidget {
           height: 44,
           child: Center(
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutBack,
+              duration: Motion.medium,
+              curve: Motion.settle,
               width: selected ? 28 : 24,
               height: selected ? 28 : 24,
               decoration: BoxDecoration(

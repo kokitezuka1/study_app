@@ -1,7 +1,7 @@
 name: study_app
 description: 学習プリントアプリ — プリント撮影・書き込み・付箋暗記
 publish_to: 'none'
-version: 0.2.0+2
+version: 0.4.4+9
 
 environment:
   sdk: ^3.5.0
@@ -41,3 +41,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  shaders:
+    - shaders/liquid_glass.frag

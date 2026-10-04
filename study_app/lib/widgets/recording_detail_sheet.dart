@@ -288,7 +288,7 @@ class _RecordingDetailSheetState extends State<RecordingDetailSheet> {
         busy
             ? null
             : () => _insights.process(_recording, noteTitle: widget.noteTitle),
-        LucideIcons.sparkles300,
+        LucideIcons.fileText300,
       );
     }
     return _empty(
@@ -298,7 +298,7 @@ class _RecordingDetailSheetState extends State<RecordingDetailSheet> {
       busy || _insight.segments.isEmpty
           ? null
           : () => _insights.summarize(_recording, noteTitle: widget.noteTitle),
-      LucideIcons.sparkles300,
+      LucideIcons.fileText300,
     );
   }
 

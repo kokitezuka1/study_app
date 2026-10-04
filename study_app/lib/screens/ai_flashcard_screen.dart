@@ -8,6 +8,7 @@ import '../data/streak_service.dart';
 import '../models/models.dart';
 import '../widgets/ai_quiz_result_view.dart';
 import '../widgets/dots_indicator.dart';
+import '../widgets/apple_design.dart';
 
 /// AIが生成した類似問題をフラッシュカード形式(タップで表裏フリップ)で学習する画面。
 /// 4択クイズ形式は ai_quiz_screen.dart の AiQuizScreen に分離している。
@@ -181,7 +182,7 @@ class _FlashcardViewState extends State<_FlashcardView>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 400),
+      duration: Motion.medium,
     );
   }
 

@@ -169,7 +169,7 @@ class _NoteSettingsPopoverState extends State<NoteSettingsPopover> {
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
                 child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 200),
+                  duration: Motion.medium,
                   child: KeyedSubtree(
                     key: ValueKey(_tab),
                     child: Column(
@@ -267,7 +267,7 @@ class _NoteSettingsPopoverState extends State<NoteSettingsPopover> {
               onTap: _close(actions.timer),
             ),
           GlassRow(
-            icon: LucideIcons.sparkles300,
+            icon: LucideIcons.messageSquareText300,
             label: 'ノート内にAIアシスタントを表示',
             toggle: _aiAssistant,
             onToggle: (value) {

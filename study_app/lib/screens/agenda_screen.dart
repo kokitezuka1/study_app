@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../data/agenda_service.dart';
 import '../data/assignment_service.dart';
+import '../data/flashcards.dart';
 import '../data/notification_service.dart';
 import '../data/repository.dart';
 import '../models/models.dart';
@@ -11,6 +12,7 @@ import '../state/library_provider.dart';
 import '../widgets/apple_design.dart';
 import '../widgets/loading_dialog.dart';
 import 'document_screen.dart';
+import 'flashcards_screen.dart';
 
 /// 学習マネージャーの「今日の予定」。時間帯ごとに、何を何分やるかを並べ、
 /// 終わったらチェックする。項目から、関係するノートや問題ノートを開ける。
@@ -83,7 +85,7 @@ class _AgendaScreenState extends State<AgendaScreen> {
             const SizedBox(height: 14),
             FilledButton.icon(
               onPressed: () => Navigator.pop(sheetContext, controller.text),
-              icon: const Icon(Icons.auto_awesome),
+              icon: const Icon(CupertinoIcons.arrow_clockwise),
               label: const Text('作る'),
             ),
           ],
@@ -114,6 +116,28 @@ class _AgendaScreenState extends State<AgendaScreen> {
         context,
         MaterialPageRoute(builder: (_) => DocumentScreen(doc: doc)),
       );
+
+  /// カードの項目: 指定の範囲のカードをめくり、全部終えたらチェックを付ける。
+  Future<void> _openCards(AgendaItem item) async {
+    final range = item.cards!;
+    final store = FlashcardStore.instance;
+    if (store.deck(range.deck) == null || store.missingParts(range.deck)) {
+      await withLoadingDialog(context, 'カードを読み込んでいます…', store.refresh);
+    }
+    if (!mounted) return;
+    final cards = store.select(range);
+    if (cards.isEmpty) {
+      _message(
+          store.deck(range.deck) == null ? 'カードがまだサーバーにありません' : '出すカードがありません');
+      return;
+    }
+    final done = await openFlashcardSession(context,
+        title: range.describe(store.deck(range.deck)),
+        cards: [for (final c in cards) (range.deck, c)]);
+    if (done && mounted && !_service.isChecked(_date, item.id)) {
+      _service.toggle(_date, item.id);
+    }
+  }
 
   /// 項目に関係するノート(問題ノートなら取り込んでから)を開く。
   Future<void> _openItem(AgendaItem item) async {
@@ -199,50 +223,98 @@ class _AgendaScreenState extends State<AgendaScreen> {
           return RefreshIndicator(
             onRefresh: _refresh,
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),
               children: [
                 Row(
                   children: [
                     Expanded(
-                      child: CupertinoSlidingSegmentedControl<String>(
-                        groupValue: _date,
-                        children: {
-                          AgendaService.today: const Text('今日'),
-                          _tomorrow: const Text('明日'),
-                        },
-                        onValueChanged: (v) {
-                          if (v == null) return;
+                      child: GlassSegmented<String>(
+                        selected: _date,
+                        segments: [
+                          (AgendaService.today, '今日'),
+                          (_tomorrow, '明日'),
+                        ],
+                        onChanged: (v) {
+                          if (v == _date) return;
                           setState(() => _date = v);
                           _refresh();
                         },
                       ),
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: 10),
                     FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 36),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        shape: const StadiumBorder(),
+                      ),
                       onPressed:
                           _service.generating != null ? null : _regenerate,
-                      icon: const Icon(Icons.auto_awesome, size: 18),
+                      icon:
+                          const Icon(CupertinoIcons.arrow_clockwise, size: 15),
                       label: Text(agenda == null ? '予定を作る' : '作り直す'),
                     ),
                   ],
                 ),
-                if (_service.generating != null) ...[
-                  const SizedBox(height: 12),
-                  const LinearProgressIndicator(),
-                  const SizedBox(height: 4),
-                  Text(_service.generating!,
-                      style: AppleDesign.caption(context)),
-                ],
+                AnimatedSize(
+                  duration: Motion.medium,
+                  curve: Motion.standard,
+                  child: _service.generating == null
+                      ? const SizedBox(width: double.infinity)
+                      : Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: AppSurface(
+                            padding: const EdgeInsets.all(14),
+                            child: Row(
+                              children: [
+                                const SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2.2),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: AnimatedSwitcher(
+                                    duration: Motion.medium,
+                                    child: Text(_service.generating!,
+                                        key: ValueKey(_service.generating),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodyMedium),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                ),
                 if (_service.lastError != null && agenda == null) ...[
                   const SizedBox(height: 12),
                   Text(_service.lastError!,
                       style: const TextStyle(color: Colors.red)),
                 ],
-                const SizedBox(height: 12),
-                if (agenda == null)
-                  _empty(context)
-                else
-                  ..._agendaView(context, agenda),
+                const SizedBox(height: 14),
+                AnimatedSwitcher(
+                  duration: Motion.of(context, Motion.medium),
+                  switchInCurve: Motion.enter,
+                  switchOutCurve: Motion.exit,
+                  transitionBuilder: (child, a) => FadeTransition(
+                    opacity: a,
+                    child: SlideTransition(
+                      position:
+                          Tween(begin: const Offset(0, 0.02), end: Offset.zero)
+                              .animate(a),
+                      child: child,
+                    ),
+                  ),
+                  child: Column(
+                    key: ValueKey('agenda-$_date-${agenda == null}'),
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: agenda == null
+                        ? [_empty(context)]
+                        : _agendaView(context, agenda),
+                  ),
+                ),
               ],
             ),
           );
@@ -252,13 +324,20 @@ class _AgendaScreenState extends State<AgendaScreen> {
   }
 
   Widget _empty(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 48),
-        child: Text(
-          _service.loading
-              ? '読み込んでいます…'
-              : 'まだ予定がありません。\n毎朝6:50ごろに自動で作られます。「予定を作る」で今すぐ作れます。',
-          textAlign: TextAlign.center,
-          style: AppleDesign.caption(context),
+        padding: const EdgeInsets.symmetric(vertical: 56, horizontal: 24),
+        child: Column(
+          children: [
+            const IconTile(CupertinoIcons.calendar, size: 48),
+            const SizedBox(height: 16),
+            Text(_service.loading ? '読み込んでいます…' : 'まだ予定がありません',
+                style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 6),
+            Text(
+              '毎朝6:50ごろに自動で作られます。「予定を作る」で今すぐ作れます。',
+              textAlign: TextAlign.center,
+              style: AppleDesign.caption(context),
+            ),
+          ],
         ),
       );
 
@@ -270,100 +349,195 @@ class _AgendaScreenState extends State<AgendaScreen> {
     final doneMinutes = items
         .where((i) => _service.isChecked(_date, i.id))
         .fold(0, (s, i) => s + i.minutes);
+    final allDone = items.isNotEmpty && done == items.length;
+    final ringColor = AppleDesign.tint(context);
+    final made = agenda.generatedAt?.toLocal();
     return [
-      Card(
-        margin: EdgeInsets.zero,
-        color: theme.colorScheme.primaryContainer.withValues(alpha: 0.6),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
+      Entrance(
+        id: 'agenda-summary-$_date',
+        child: AppSurface(
+          padding: const EdgeInsets.all(18),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  Text('$done / ${items.length} 完了',
-                      style: theme.textTheme.titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w700)),
-                  const Spacer(),
-                  Text('$doneMinutes / $totalMinutes 分',
-                      style: theme.textTheme.bodyMedium),
+                  ProgressRing(
+                    value: items.isEmpty ? 0 : done / items.length,
+                    size: 64,
+                    stroke: 7,
+                    color: ringColor,
+                    child: allDone
+                        ? Icon(CupertinoIcons.checkmark_alt,
+                            color: ringColor, size: 28)
+                        : Text(
+                            '${items.isEmpty ? 0 : (done * 100 / items.length).round()}%',
+                            style: theme.textTheme.labelMedium
+                                ?.copyWith(fontWeight: FontWeight.w700)),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            AnimatedCount(done,
+                                style: theme.textTheme.headlineMedium
+                                    ?.copyWith(height: 1.1)),
+                            Text(' / ${items.length} 完了',
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant)),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        ThinProgress(
+                            value: totalMinutes == 0
+                                ? 0
+                                : doneMinutes / totalMinutes,
+                            color: ringColor),
+                        const SizedBox(height: 5),
+                        Text('$doneMinutes / $totalMinutes 分',
+                            style: theme.textTheme.bodySmall),
+                      ],
+                    ),
+                  ),
                 ],
               ),
-              const SizedBox(height: 8),
-              LinearProgressIndicator(
-                value: items.isEmpty ? 0 : done / items.length,
-                borderRadius: BorderRadius.circular(4),
-              ),
               if (agenda.summary.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text(agenda.summary, style: theme.textTheme.bodyMedium),
+                const SizedBox(height: 14),
+                Text(agenda.summary,
+                    style: theme.textTheme.bodyMedium?.copyWith(height: 1.55)),
               ],
               if (agenda.notes.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text('注意: ${agenda.notes}',
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                const SizedBox(height: 10),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(top: 2),
+                      child: Icon(CupertinoIcons.exclamationmark_circle,
+                          size: 15, color: AppleDesign.orange),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                        child: Text(agenda.notes,
+                            style: theme.textTheme.bodySmall)),
+                  ],
+                ),
               ],
-              if (agenda.generatedAt != null) ...[
-                const SizedBox(height: 8),
+              if (made != null) ...[
+                const SizedBox(height: 10),
                 Text(
                   '${agenda.source == 'app' ? 'アプリから' : '毎朝の自動で'}作成 '
-                  '${agenda.generatedAt!.toLocal().hour}:${agenda.generatedAt!.toLocal().minute.toString().padLeft(2, '0')}'
+                  '${made.hour}:${made.minute.toString().padLeft(2, '0')}'
                   '${agenda.request.isNotEmpty ? ' ・ 要望: ${agenda.request}' : ''}',
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  style: theme.textTheme.labelSmall
+                      ?.copyWith(color: AppleDesign.tertiaryLabel(context)),
                 ),
               ],
             ],
           ),
         ),
       ),
-      const SizedBox(height: 16),
-      for (final block in agenda.blocks) _blockCard(context, block),
+      const SizedBox(height: 14),
+      for (var i = 0; i < agenda.blocks.length; i++)
+        Entrance(
+          id: 'agenda-block-$_date-${agenda.blocks[i].id}',
+          index: i + 1,
+          child: _blockCard(context, agenda.blocks[i]),
+        ),
       if (agenda.deadlines.isNotEmpty) ...[
-        const SizedBox(height: 8),
         _sectionTitle(context, '近い提出・テスト'),
-        Card(
-          margin: EdgeInsets.zero,
+        AppSurface(
           child: Column(
             children: [
-              for (final (date, title, subject) in agenda.deadlines)
-                ListTile(
-                  dense: true,
-                  leading: Text(_md(date),
-                      style: theme.textTheme.titleSmall
-                          ?.copyWith(color: theme.colorScheme.primary)),
-                  title: Text(title),
-                  subtitle: subject.isEmpty ? null : Text(subject),
-                ),
+              for (var i = 0; i < agenda.deadlines.length; i++) ...[
+                if (i > 0) const _InsetDivider(indent: 70),
+                _dateRow(context, agenda.deadlines[i].$1,
+                    agenda.deadlines[i].$2, agenda.deadlines[i].$3),
+              ],
             ],
           ),
         ),
       ],
       if (agenda.untilDays.isNotEmpty) ...[
-        const SizedBox(height: 16),
         _sectionTitle(
             context,
             '${agenda.untilTitle.isEmpty ? '次のテスト' : agenda.untilTitle}'
             '${agenda.untilDate.isEmpty ? '' : '(${_md(agenda.untilDate)})'}まで'),
-        Card(
-          margin: EdgeInsets.zero,
+        AppSurface(
           child: Column(
             children: [
-              for (final (date, focus) in agenda.untilDays)
-                ListTile(
-                  dense: true,
-                  leading: SizedBox(
-                      width: 44,
-                      child:
-                          Text(_md(date), style: theme.textTheme.titleSmall)),
-                  title: Text(focus),
-                ),
+              for (var i = 0; i < agenda.untilDays.length; i++) ...[
+                if (i > 0) const _InsetDivider(indent: 70),
+                _dateRow(context, agenda.untilDays[i].$1,
+                    agenda.untilDays[i].$2, ''),
+              ],
             ],
           ),
         ),
       ],
     ];
+  }
+
+  /// カレンダーの日めくりのような日付と、その日のこと。
+  Widget _dateRow(BuildContext context, String date, String title, String sub) {
+    final theme = Theme.of(context);
+    final p = date.split('-');
+    final month = p.length == 3 ? '${int.tryParse(p[1]) ?? p[1]}月' : '';
+    final day = p.length == 3 ? '${int.tryParse(p[2]) ?? p[2]}' : date;
+    final isToday = date == AgendaService.today;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 46,
+            decoration: ShapeDecoration(
+              color: AppleDesign.surface(context),
+              shape: AppleDesign.shape(10,
+                  side: BorderSide(color: AppleDesign.hairline(context))),
+            ),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 5),
+                  child: Text(month,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                          fontSize: 9.5,
+                          color: isToday
+                              ? AppleDesign.tint(context)
+                              : AppleDesign.secondaryLabel(context))),
+                ),
+                Expanded(
+                  child: Center(
+                    child: Text(day,
+                        style: theme.textTheme.titleMedium
+                            ?.copyWith(height: 1, fontWeight: FontWeight.w700)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: theme.textTheme.bodyLarge),
+                if (sub.isNotEmpty || isToday)
+                  Text([if (isToday) '今日', if (sub.isNotEmpty) sub].join(' ・ '),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                          color: isToday ? AppleDesign.tint(context) : null)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   static String _md(String ymd) {
@@ -372,23 +546,18 @@ class _AgendaScreenState extends State<AgendaScreen> {
     return '${int.tryParse(p[1]) ?? p[1]}/${int.tryParse(p[2]) ?? p[2]}';
   }
 
-  Widget _sectionTitle(BuildContext context, String text) => Padding(
-        padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
-        child: Text(text,
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w600,
-                color: Theme.of(context).colorScheme.onSurfaceVariant)),
-      );
+  Widget _sectionTitle(BuildContext context, String text) =>
+      SectionLabel(text, padding: const EdgeInsets.fromLTRB(4, 14, 4, 8));
 
   static IconData _blockIcon(String kind) => switch (kind) {
-        'morning' => CupertinoIcons.sunrise,
+        'morning' => CupertinoIcons.sunrise_fill,
         'commute' => CupertinoIcons.tram_fill,
-        'class' => CupertinoIcons.book,
-        'break' => CupertinoIcons.cart,
+        'class' => CupertinoIcons.book_fill,
+        'break' => CupertinoIcons.cart_fill,
         'after_school' => CupertinoIcons.music_note_2,
-        'home' => CupertinoIcons.house,
-        'night' => CupertinoIcons.moon,
-        _ => CupertinoIcons.clock,
+        'home' => CupertinoIcons.house_fill,
+        'night' => CupertinoIcons.moon_fill,
+        _ => CupertinoIcons.clock_fill,
       };
 
   Widget _blockCard(BuildContext context, AgendaBlock block) {
@@ -397,36 +566,48 @@ class _AgendaScreenState extends State<AgendaScreen> {
         block.items.every((i) => _service.isChecked(_date, i.id));
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: Card(
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 8, 8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+      child: AppSurface(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 14, 16, 6),
+              child: Row(
                 children: [
-                  Icon(_blockIcon(block.kind),
-                      size: 20,
-                      color:
-                          allDone ? Colors.green : theme.colorScheme.primary),
-                  const SizedBox(width: 8),
+                  AnimatedSwitcher(
+                    duration: Motion.medium,
+                    switchInCurve: Motion.settle,
+                    transitionBuilder: (c, a) =>
+                        ScaleTransition(scale: a, child: c),
+                    child: IconTile(
+                      allDone
+                          ? CupertinoIcons.checkmark_alt
+                          : _blockIcon(block.kind),
+                      key: ValueKey(allDone),
+                      color: allDone ? AppleDesign.tint(context) : null,
+                      size: 28,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
                   Expanded(
-                    child: Text(block.slot,
-                        style: theme.textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w700)),
+                    child: Text(block.slot, style: theme.textTheme.titleMedium),
                   ),
                   if (block.timeText.isNotEmpty)
                     Text(block.timeText,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant)),
-                  const SizedBox(width: 8),
+                        style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                            fontFeatures: const [
+                              FontFeature.tabularFigures()
+                            ])),
                 ],
               ),
-              const SizedBox(height: 4),
-              for (final item in block.items) _itemRow(context, item),
+            ),
+            for (var i = 0; i < block.items.length; i++) ...[
+              if (i > 0) const _InsetDivider(indent: 52),
+              _itemRow(context, block.items[i]),
             ],
-          ),
+            const SizedBox(height: 6),
+          ],
         ),
       ),
     );
@@ -438,81 +619,153 @@ class _AgendaScreenState extends State<AgendaScreen> {
     final repo = context.read<StudyRepository>();
     final hasNote = item.assignmentId.isNotEmpty ||
         (item.noteId.isNotEmpty && repo.documentById(item.noteId) != null);
-    return InkWell(
-      key: ValueKey('agenda-item-${item.id}'),
-      borderRadius: BorderRadius.circular(10),
-      onTap: () => _service.toggle(_date, item.id),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Checkbox(
-              value: checked,
-              onChanged: (_) => _service.toggle(_date, item.id),
-            ),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+    final muted = theme.colorScheme.onSurfaceVariant;
+    Widget? action;
+    if (item.cards != null) {
+      action = _actionPill(context, CupertinoIcons.rectangle_stack_fill, 'カード',
+          AppleDesign.indigo, () => _openCards(item));
+    } else if (hasNote) {
+      action = _actionPill(
+          context,
+          item.assignmentId.isNotEmpty
+              ? CupertinoIcons.pencil_outline
+              : CupertinoIcons.book_fill,
+          item.assignmentId.isNotEmpty ? '問題' : 'ノート',
+          AppleDesign.tint(context),
+          () => _openItem(item));
+    }
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        key: ValueKey('agenda-item-${item.id}'),
+        onTap: () => _service.toggle(_date, item.id),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(6, 4, 14, 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CheckCircle(
+                checked: checked,
+                onChanged: (_) => _service.toggle(_date, item.id),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (item.subject.isNotEmpty)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 7, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.secondaryContainer,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(item.subject,
-                              style: theme.textTheme.labelSmall),
+                      AnimatedDefaultTextStyle(
+                        duration: Motion.medium,
+                        curve: Motion.standard,
+                        style: theme.textTheme.bodyLarge!.copyWith(
+                          color: checked ? muted : null,
+                          decoration: checked
+                              ? TextDecoration.lineThrough
+                              : TextDecoration.none,
+                          decorationColor: muted,
                         ),
-                      if (item.minutes > 0)
-                        Text('${item.minutes}分',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant)),
-                      if (item.due.isNotEmpty)
-                        Text('締切 ${_md(item.due)}',
-                            style: theme.textTheme.labelSmall
-                                ?.copyWith(color: Colors.red.shade700)),
+                        child: Text(item.task),
+                      ),
+                      const SizedBox(height: 5),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (item.subject.isNotEmpty) TagPill(item.subject),
+                          if (item.minutes > 0)
+                            _meta(context, CupertinoIcons.timer,
+                                '${item.minutes}分', muted),
+                          if (item.due.isNotEmpty)
+                            _meta(context, CupertinoIcons.flag_fill,
+                                '締切 ${_md(item.due)}', AppleDesign.red),
+                          if (item.cards case final range?)
+                            _meta(
+                                context,
+                                CupertinoIcons.rectangle_stack,
+                                range.describe(
+                                    FlashcardStore.instance.deck(range.deck)),
+                                AppleDesign.indigo),
+                        ],
+                      ),
+                      if (item.reason.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(item.reason, style: theme.textTheme.bodySmall),
+                      ],
+                      if (item.problemError.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text('問題ノートを作れませんでした: ${item.problemError}',
+                            style: theme.textTheme.bodySmall
+                                ?.copyWith(color: AppleDesign.red)),
+                      ],
                     ],
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    item.task,
-                    style: theme.textTheme.bodyLarge?.copyWith(
-                      decoration: checked ? TextDecoration.lineThrough : null,
-                      color:
-                          checked ? theme.colorScheme.onSurfaceVariant : null,
-                    ),
-                  ),
-                  if (item.reason.isNotEmpty)
-                    Text(item.reason,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant)),
-                  if (item.problemError.isNotEmpty)
-                    Text('問題ノートを作れませんでした: ${item.problemError}',
-                        style: theme.textTheme.bodySmall
-                            ?.copyWith(color: Colors.red.shade700)),
-                ],
+                ),
               ),
-            ),
-            if (hasNote)
-              TextButton.icon(
-                onPressed: () => _openItem(item),
-                icon: Icon(
-                    item.assignmentId.isNotEmpty
-                        ? CupertinoIcons.pencil_outline
-                        : CupertinoIcons.book,
-                    size: 18),
-                label: Text(item.assignmentId.isNotEmpty ? '問題' : 'ノート'),
-              ),
+              if (action != null)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8, top: 8),
+                  child: action,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _meta(BuildContext context, IconData icon, String text, Color color) =>
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: color),
+          const SizedBox(width: 3),
+          Text(text,
+              style: Theme.of(context)
+                  .textTheme
+                  .labelMedium
+                  ?.copyWith(color: color, fontWeight: FontWeight.w500)),
+        ],
+      );
+
+  Widget _actionPill(BuildContext context, IconData icon, String label,
+      Color color, VoidCallback onTap) {
+    final theme = Theme.of(context);
+    return Pressable(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: ShapeDecoration(
+          color: AppleDesign.surface(context),
+          shape: AppleDesign.shape(8,
+              side: BorderSide(color: AppleDesign.hairline(context))),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: AppleDesign.secondaryLabel(context)),
+            const SizedBox(width: 5),
+            Text(label,
+                style: theme.textTheme.labelMedium?.copyWith(
+                    color: AppleDesign.label(context),
+                    fontWeight: FontWeight.w600)),
           ],
         ),
       ),
     );
   }
+}
+
+/// 面の中の区切り線(左を少し空ける)。
+class _InsetDivider extends StatelessWidget {
+  const _InsetDivider({this.indent = 16});
+
+  final double indent;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: EdgeInsets.only(left: indent),
+        child: Divider(height: 0.5, color: AppleDesign.hairline(context)),
+      );
 }

@@ -286,7 +286,7 @@ class _RailIcon extends StatelessWidget {
               clipBehavior: Clip.none,
               children: [
                 AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
+                  duration: Motion.fast,
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
@@ -343,8 +343,8 @@ class _PenSlotTile extends StatelessWidget {
         child: SizedBox(
           height: 44,
           child: AnimatedSlide(
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOutCubic,
+            duration: Motion.fast,
+            curve: Motion.enter,
             offset: Offset(selected ? -0.22 : 0.08, 0),
             child: CustomPaint(
               painter: PenGlyphPainter(slot),

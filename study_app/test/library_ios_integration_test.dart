@@ -202,7 +202,10 @@ void main() {
       ),
     );
 
-    final snapshot = snapshots.lastWhere((value) => value['totalNotes'] == 2);
+    final snapshot = Map<String, dynamic>.of(
+        snapshots.lastWhere((value) => value['totalNotes'] == 2));
+    // 今日の勉強時間(ウィジェット用)は別に確かめる。
+    expect(snapshot.remove('study'), isA<Map>());
     expect(snapshot, {
       'version': 1,
       'totalNotes': 2,

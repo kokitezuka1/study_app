@@ -10,6 +10,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
 
+import 'widgets/liquid_glass_backdrop.dart';
 import 'data/agenda_service.dart';
 import 'data/folder_store.dart';
 import 'data/app_theme.dart';
@@ -63,6 +64,8 @@ Future<void> main() async {
   // 前回の起動で作っていたPodcastの続きを待つ。
   PodcastService.instance.resume();
   FolderStore.instance.load();
+  // リキッドガラスの屈折シェーダーを先に読んでおく。
+  unawaited(LiquidGlassShader.load());
   // 学習マネージャーの予定が変わったら、時間帯の通知を予約し直す。
   AgendaService.instance.addListener(
       () => unawaited(notifications.syncAgenda(AgendaService.instance)));

@@ -262,7 +262,10 @@ enum IosQuickAction {
   scan,
   blank,
   lastNote,
-  agenda;
+  agenda,
+  studyTime,
+  addStudy,
+  goals;
 
   static IosQuickAction? tryParse(dynamic value) {
     final raw = switch (value) {
@@ -339,9 +342,13 @@ class IosWidgetSnapshot {
     this.lastNoteId,
     this.lastNoteTitle,
     this.agenda,
+    this.goal,
+    this.study,
   });
 
   final IosAgendaSnapshot? agenda;
+  final IosGoalSnapshot? goal;
+  final IosStudySnapshot? study;
   final int version;
   final int totalNotes;
   final int totalPages;
@@ -363,5 +370,63 @@ class IosWidgetSnapshot {
         'updatedAt': updatedAt.toUtc().toIso8601String(),
         'recentNotes': [for (final note in recentNotes) note.toMap()],
         if (agenda != null) 'agenda': agenda!.toMap(),
+        if (goal != null) 'goal': goal!.toMap(),
+        if (study != null) 'study': study!.toMap(),
+      };
+}
+
+String _isoDate(DateTime d) =>
+    '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+/// ウィジェットの「目標の日まであと何日」。日数はウィジェットが日付から数える。
+@immutable
+class IosGoalSnapshot {
+  const IosGoalSnapshot({required this.title, required this.date});
+
+  final String title;
+  final DateTime date;
+
+  Map<String, dynamic> toMap() => {'title': title, 'date': _isoDate(date)};
+}
+
+/// ウィジェットの「今日の勉強時間」。日付が変わったらウィジェットが 0 に戻す。
+@immutable
+class IosStudySnapshot {
+  const IosStudySnapshot({
+    required this.date,
+    required this.minutes,
+    required this.week,
+    required this.subjects,
+    this.timerBase,
+    this.timerElapsedMinutes,
+    this.timerSubject,
+  });
+
+  final DateTime date;
+  final int minutes;
+
+  /// 直近7日の分(古い順、最後が今日)。
+  final List<int> week;
+
+  /// 今日の教科ごとの分(多い順)。
+  final List<MapEntry<String, int>> subjects;
+
+  /// 進んでいるタイマーが 0 から始まったとみなせる時刻(ウィジェットで秒を数える)。
+  final DateTime? timerBase;
+
+  /// 止めているタイマーの分。
+  final int? timerElapsedMinutes;
+  final String? timerSubject;
+
+  Map<String, dynamic> toMap() => {
+        'date': _isoDate(date),
+        'minutes': minutes,
+        'week': week,
+        'subjects': [
+          for (final e in subjects) {'name': e.key, 'minutes': e.value},
+        ],
+        if (timerBase != null) 'timerBase': timerBase!.toUtc().toIso8601String(),
+        if (timerElapsedMinutes != null) 'timerMinutes': timerElapsedMinutes,
+        if (timerSubject != null) 'timerSubject': timerSubject,
       };
 }

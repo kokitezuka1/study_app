@@ -1,0 +1,672 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+
+import 'agenda_service.dart';
+import 'fsrs.dart';
+import 'home_sync_api.dart';
+import 'home_sync_engine.dart';
+
+/// フラッシュカード1枚(家のサーバーが教材から作る)。
+@immutable
+class Flashcard {
+  const Flashcard({
+    required this.id,
+    required this.front,
+    required this.answer,
+    this.no = '',
+    this.page = 0,
+    this.part = '',
+    this.section = '',
+    this.kind = '',
+    this.choices = const [],
+    this.point = '',
+    this.ja = '',
+    this.dueFrom = '',
+  });
+
+  final String id;
+  final String no;
+  final int page;
+
+  /// サーバーの束の中の、どの部分か(本は始まりのページ)。
+  final String part;
+  final String section;
+  final String kind;
+  final String front;
+  final List<String> choices;
+  final String answer;
+  final String point;
+  final String ja;
+
+  /// まだめくっていなくても、この日(YYYY-MM-DD)から今日の復習に入れる
+  /// (採点で×だった問題のカード)。
+  final String dueFrom;
+
+  /// 本の問題番号(数字のときだけ)。
+  int? get number => int.tryParse(no);
+
+  static Flashcard? fromJson(Map<String, dynamic> j, String part) {
+    String str(String k) => j[k] is String ? j[k] as String : '';
+    if (str('id').isEmpty || str('front').isEmpty) return null;
+    return Flashcard(
+      id: str('id'),
+      no: str('no'),
+      page: (j['page'] as num?)?.toInt() ?? 0,
+      part: part,
+      section: str('section'),
+      kind: str('kind'),
+      front: str('front'),
+      choices: [
+        for (final c in j['choices'] is List ? j['choices'] as List : const [])
+          '$c',
+      ],
+      answer: str('answer'),
+      point: str('point'),
+      ja: str('ja'),
+      dueFrom: str('dueFrom'),
+    );
+  }
+}
+
+/// 束(デッキ)の目次。
+@immutable
+class DeckInfo {
+  const DeckInfo({
+    required this.id,
+    required this.title,
+    this.subject = '',
+    this.style = '',
+    this.book = false,
+    this.mistakes = false,
+    this.count = 0,
+    this.parts = const [],
+  });
+
+  final String id;
+  final String title;
+  final String subject;
+  final String style;
+  final bool book;
+
+  /// 採点で×だった問題の束。
+  final bool mistakes;
+  final int count;
+  final List<DeckPart> parts;
+
+  String get styleLabel => mistakes ? '採点で×だった問題' : switch (style) {
+        'grammar' => '文法・語法',
+        'words' => '単語',
+        'term' => '一問一答',
+        'cloze' => '穴埋め',
+        'kanji' => '漢字',
+        'kobun' => '古文・漢文',
+        'pronunciation' => '発音',
+        _ => '問いと答え',
+      };
+
+  static DeckInfo fromJson(String id, Map<String, dynamic> j) {
+    final parts = <DeckPart>[];
+    final raw = j['parts'];
+    if (raw is Map) {
+      for (final e in raw.entries) {
+        if (e.value is Map) {
+          parts.add(DeckPart.fromJson(
+              '${e.key}', (e.value as Map).cast<String, dynamic>()));
+        }
+      }
+    }
+    parts.sort((a, b) => a.from.compareTo(b.from));
+    return DeckInfo(
+      id: id,
+      title: j['title'] as String? ?? id,
+      subject: j['subject'] as String? ?? '',
+      style: j['style'] as String? ?? '',
+      book: j['book'] == true,
+      mistakes: j['mistakes'] == true,
+      count: (j['count'] as num?)?.toInt() ?? 0,
+      parts: parts,
+    );
+  }
+}
+
+@immutable
+class DeckPart {
+  const DeckPart({
+    required this.part,
+    this.from = 0,
+    this.to = 0,
+    this.by = 'part',
+    this.count = 0,
+    this.noFrom,
+    this.noTo,
+    this.sections = const [],
+    this.title = '',
+  });
+
+  final String part;
+  final int from;
+  final int to;
+  final String by;
+  final int count;
+  final int? noFrom;
+  final int? noTo;
+  final List<String> sections;
+
+  /// サーバーが付けた名前(「2026年10月」など)。
+  final String title;
+
+  String get label {
+    if (title.isNotEmpty) return title;
+    if (by == 'page') {
+      final nos = noFrom != null ? '  No.$noFrom–$noTo' : '';
+      return 'p.$from–$to$nos';
+    }
+    return '${from + 1}';
+  }
+
+  static DeckPart fromJson(String part, Map<String, dynamic> j) => DeckPart(
+        part: part,
+        from: (j['from'] as num?)?.toInt() ?? 0,
+        to: (j['to'] as num?)?.toInt() ?? 0,
+        by: j['by'] as String? ?? 'part',
+        count: (j['count'] as num?)?.toInt() ?? 0,
+        noFrom: (j['noFrom'] as num?)?.toInt(),
+        noTo: (j['noTo'] as num?)?.toInt(),
+        sections: [
+          for (final s in j['sections'] is List ? j['sections'] as List : const [])
+            '$s',
+        ],
+        title: j['label'] as String? ?? '',
+      );
+}
+
+/// カード1枚の覚え具合(暗記マーカーと同じ FSRS で次に出す日を決める)。
+@immutable
+class CardProgress {
+  const CardProgress({
+    this.stability = 0,
+    this.difficulty = 0,
+    this.phase = CardState.newCard,
+    this.due = 0,
+    this.last = 0,
+    this.touched = 0,
+    this.reps = 0,
+    this.lapses = 0,
+  });
+
+  final double stability;
+  final double difficulty;
+  final CardState phase;
+
+  /// 次に出す時刻・最後に答えた時刻(ミリ秒)。
+  final int due;
+  final int last;
+
+  /// 端末どうしで新しいほうを使うための時刻(ミリ秒)。
+  final int touched;
+  final int reps;
+
+  /// 「もう一度」を押した回数。
+  final int lapses;
+
+  bool get isNew => reps == 0;
+
+  /// 1週間以上たっても思い出せる見込み。
+  bool get learned => stability >= 7;
+  bool get weak => lapses >= 2 && stability < 21;
+
+  /// その日の終わりまでに出す時期が来ているか。
+  bool isDue(DateTime now) {
+    if (isNew) return false;
+    final end = DateTime(now.year, now.month, now.day + 1);
+    return due < end.millisecondsSinceEpoch;
+  }
+
+  FsrsMemory? get memory => isNew
+      ? null
+      : FsrsMemory(stability: stability, difficulty: difficulty);
+
+  Map<String, dynamic> toJson() => {
+        'st': double.parse(stability.toStringAsFixed(3)),
+        'df': double.parse(difficulty.toStringAsFixed(3)),
+        'ph': phase.index,
+        'due': due,
+        // 家のサーバー(学習マネージャー)が読みやすいように、日付も入れる。
+        'd': due == 0
+            ? ''
+            : AgendaService.dateKey(DateTime.fromMillisecondsSinceEpoch(due)),
+        'last': last,
+        't': touched,
+        'n': reps,
+        'w': lapses,
+      };
+
+  static CardProgress fromJson(Map<dynamic, dynamic> j) {
+    final ph = (j['ph'] as num?)?.toInt() ?? 0;
+    return CardProgress(
+      stability: (j['st'] as num?)?.toDouble() ?? 0,
+      difficulty: (j['df'] as num?)?.toDouble() ?? 0,
+      phase: CardState.values[ph.clamp(0, CardState.values.length - 1)],
+      due: (j['due'] as num?)?.toInt() ?? 0,
+      last: (j['last'] as num?)?.toInt() ?? 0,
+      touched: (j['t'] as num?)?.toInt() ?? 0,
+      reps: (j['n'] as num?)?.toInt() ?? 0,
+      lapses: (j['w'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+const _fsrs = FsrsScheduler();
+
+CardProgress scheduleCard(CardProgress p, ReviewGrade grade, DateTime now) {
+  final result = _fsrs.review(
+    memory: p.memory,
+    state: p.phase,
+    elapsed: p.last == 0
+        ? Duration.zero
+        : now.difference(DateTime.fromMillisecondsSinceEpoch(p.last)),
+    grade: grade,
+  );
+  final t = now.millisecondsSinceEpoch;
+  return CardProgress(
+    stability: result.memory.stability,
+    difficulty: result.memory.difficulty,
+    phase: result.state,
+    due: now.add(result.interval).millisecondsSinceEpoch,
+    last: t,
+    touched: t,
+    reps: p.reps + 1,
+    lapses: p.lapses + (grade == ReviewGrade.again ? 1 : 0),
+  );
+}
+
+/// ボタンに出す、次に出すまでの間隔。
+Map<ReviewGrade, Duration> previewCard(CardProgress p, DateTime now) =>
+    _fsrs.preview(
+      memory: p.memory,
+      state: p.phase,
+      elapsed: p.last == 0
+          ? Duration.zero
+          : now.difference(DateTime.fromMillisecondsSinceEpoch(p.last)),
+    );
+
+/// カードをどこから出すか(学習マネージャーの予定の指定と同じ形)。
+@immutable
+class CardRange {
+  const CardRange({required this.deck, this.by = 'all', this.from = 0, this.to = 0});
+
+  final String deck;
+
+  /// no(本の問題番号) / page / part / due(今日の復習) / weak(苦手) / new(まだのもの) / all
+  final String by;
+  final int from;
+  final int to;
+
+  static CardRange? fromJson(Object? raw) {
+    if (raw is! Map || raw['deck'] is! String) return null;
+    return CardRange(
+      deck: raw['deck'] as String,
+      by: raw['by'] as String? ?? 'all',
+      from: (raw['from'] as num?)?.toInt() ?? 0,
+      to: (raw['to'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  String describe(DeckInfo? info) {
+    final name = info?.title ?? deck;
+    return switch (by) {
+      'no' => '$name No.$from–$to',
+      'page' => '$name p.$from–$to',
+      'part' => from == to ? '$name ${from + 1}' : '$name ${from + 1}–${to + 1}',
+      'due' => '$name 今日の復習',
+      'weak' => '$name 苦手',
+      'new' => '$name 新しいカード',
+      _ => name,
+    };
+  }
+}
+
+/// フラッシュカード: 家のサーバーが作った束を受け取り、覚え具合を端末どうしで合わせる。
+///
+/// - 束: kv `decks`(目次)と `deck:{デッキ}:{部分}`(カード)。サーバーが書く。
+/// - 覚え具合: kv `cardProgress:{デッキ}:{端末}`。端末ごとに書き、読むときに
+///   カードごとに新しいほうを使う(書き込みがぶつからないように)。
+class FlashcardStore extends ChangeNotifier {
+  FlashcardStore._();
+
+  static final instance = FlashcardStore._();
+
+  static const _boxName = 'flashcards';
+
+  Box<dynamic>? _box;
+  HomeSyncEngine? _engine;
+  final Map<String, DeckInfo> _decks = {};
+  final Map<String, List<Flashcard>> _cards = {};
+
+  /// デッキ → 端末 → カード → 覚え具合。
+  final Map<String, Map<String, Map<String, CardProgress>>> _progress = {};
+  bool loading = false;
+  String? lastError;
+  Timer? _pushTimer;
+  final Set<String> _dirty = {};
+
+  String get _device => _engine?.device ?? 'local';
+
+  List<DeckInfo> get decks {
+    final list = _decks.values.toList()
+      ..sort((a, b) {
+        final s = a.subject.compareTo(b.subject);
+        if (s != 0) return s;
+        // 教科の中では、間違えた問題の束を先に出す。
+        if (a.mistakes != b.mistakes) return a.mistakes ? -1 : 1;
+        return a.title.compareTo(b.title);
+      });
+    return list;
+  }
+
+  DeckInfo? deck(String id) => _decks[id];
+
+  Future<void> load() async {
+    if (_box != null) return;
+    _box = await Hive.openBox<dynamic>(_boxName);
+    final index = _box!.get('decks');
+    if (index is String) _applyIndex(jsonDecode(index) as Map);
+    for (final key in _box!.keys) {
+      final k = '$key';
+      if (k.startsWith('progress:')) {
+        final parts = k.split(':');
+        final raw = _box!.get(k);
+        if (parts.length >= 3 && raw is String) {
+          _setProgress(parts[1], parts.sublist(2).join(':'),
+              jsonDecode(raw) as Map);
+        }
+      }
+    }
+    notifyListeners();
+  }
+
+  void attach(HomeSyncEngine engine) {
+    if (!engine.enabled || _engine != null) return;
+    _engine = engine;
+    engine.onKv('decks', (_, value, __) async {
+      if (value == null) return;
+      await _storeIndex(value);
+    });
+    engine.onKv('deck:', (rest, value, __) async {
+      final i = rest.lastIndexOf(':');
+      if (i <= 0) return;
+      await _storePart(rest.substring(0, i), rest.substring(i + 1), value);
+    });
+    engine.onKv('cardProgress:', (rest, value, __) async {
+      final i = rest.indexOf(':');
+      if (i <= 0 || value == null) return;
+      final deck = rest.substring(0, i);
+      final device = rest.substring(i + 1);
+      _setProgress(deck, device, value);
+      await _box?.put('progress:$deck:$device', jsonEncode(value));
+      notifyListeners();
+    });
+  }
+
+  void _applyIndex(Map<dynamic, dynamic> raw) {
+    _decks.clear();
+    for (final e in raw.entries) {
+      if (e.value is Map) {
+        _decks['${e.key}'] = DeckInfo.fromJson(
+            '${e.key}', (e.value as Map).cast<String, dynamic>());
+      }
+    }
+  }
+
+  Future<void> _storeIndex(Map<String, dynamic> value) async {
+    _applyIndex(value);
+    await _box?.put('decks', jsonEncode(value));
+    notifyListeners();
+  }
+
+  Future<void> _storePart(
+      String deck, String part, Map<String, dynamic>? value) async {
+    if (value == null) {
+      await _box?.delete('deck:$deck:$part');
+    } else {
+      await _box?.put('deck:$deck:$part', jsonEncode(value));
+    }
+    _cards.remove(deck);
+    notifyListeners();
+  }
+
+  void _setProgress(String deck, String device, Map<dynamic, dynamic> value) {
+    final cards = value['cards'];
+    if (cards is! Map) return;
+    (_progress[deck] ??= {})[device] = {
+      for (final e in cards.entries)
+        if (e.value is Map) '${e.key}': CardProgress.fromJson(e.value as Map),
+    };
+  }
+
+  /// 家のサーバーから、目次と、まだ手元にない部分を読む(初めて開いたときなど)。
+  Future<void> refresh() async {
+    final api = _engine?.api;
+    if (api == null) return;
+    loading = true;
+    notifyListeners();
+    try {
+      final row = await api.get('kv', HomeSyncApi.recordId('k:decks'));
+      final data = row?['data'];
+      if (data is Map) await _storeIndex(data.cast<String, dynamic>());
+      for (final info in _decks.values) {
+        for (final p in info.parts) {
+          final stored = _box?.get('deck:${info.id}:${p.part}');
+          if (stored is String) {
+            final count = ((jsonDecode(stored) as Map)['cards'] as List?)?.length;
+            if (count == p.count) continue;
+          }
+          final part = await api.get(
+              'kv', HomeSyncApi.recordId('k:deck:${info.id}:${p.part}'));
+          final value = part?['data'];
+          if (value is Map) {
+            await _storePart(info.id, p.part, value.cast<String, dynamic>());
+          }
+        }
+      }
+      final progress = await api.list('kv',
+          filter: 'key ~ "cardProgress:" && deleted != true', limit: 200);
+      for (final r in progress) {
+        final key = r['key'] as String? ?? '';
+        final parts = key.split(':');
+        final value = r['data'];
+        if (parts.length < 3 || value is! Map) continue;
+        final device = parts.sublist(2).join(':');
+        if (device == _device) continue;
+        _setProgress(parts[1], device, value);
+        await _box?.put('progress:${parts[1]}:$device', jsonEncode(value));
+      }
+      lastError = null;
+    } catch (error) {
+      lastError = '$error';
+    } finally {
+      loading = false;
+      notifyListeners();
+    }
+  }
+
+  /// その束のカード全部(本の順)。
+  List<Flashcard> cardsOf(String deck) {
+    final cached = _cards[deck];
+    if (cached != null) return cached;
+    final info = _decks[deck];
+    final out = <Flashcard>[];
+    for (final p in info?.parts ?? const <DeckPart>[]) {
+      final raw = _box?.get('deck:$deck:${p.part}');
+      if (raw is! String) continue;
+      final cards = (jsonDecode(raw) as Map)['cards'];
+      for (final c in cards is List ? cards : const []) {
+        if (c is Map) {
+          final card = Flashcard.fromJson(c.cast<String, dynamic>(), p.part);
+          if (card != null) out.add(card);
+        }
+      }
+    }
+    if (out.isNotEmpty) _cards[deck] = out;
+    return out;
+  }
+
+  /// その束が、まだ端末に届いていない部分を持つか。
+  bool missingParts(String deck) {
+    final info = _decks[deck];
+    if (info == null) return true;
+    return info.parts.any((p) => _box?.get('deck:$deck:${p.part}') is! String);
+  }
+
+  /// 今日の復習に入るか(採点で×だったカードは、めくる前から入る)。
+  bool isDueCard(String deck, Flashcard card, DateTime now) {
+    final s = stateOf(deck, card.id);
+    if (s.isDue(now)) return true;
+    return s.isNew &&
+        card.dueFrom.isNotEmpty &&
+        card.dueFrom.compareTo(AgendaService.dateKey(now)) <= 0;
+  }
+
+  CardProgress stateOf(String deck, String cardId) {
+    CardProgress best = const CardProgress();
+    for (final device in (_progress[deck] ?? const {}).values) {
+      final s = device[cardId];
+      if (s != null && s.touched >= best.touched) best = s;
+    }
+    return best;
+  }
+
+  /// 束ごとの数(覚えた・今日の復習・苦手・まだ)。
+  ({int learned, int due, int weak, int fresh}) statsOf(String deck,
+      {DateTime? now}) {
+    final day = now ?? DateTime.now();
+    var learned = 0, due = 0, weak = 0, fresh = 0;
+    final cards = cardsOf(deck);
+    for (final c in cards) {
+      final s = stateOf(deck, c.id);
+      if (s.isNew) {
+        if (isDueCard(deck, c, day)) {
+          due++;
+        } else {
+          fresh++;
+        }
+        continue;
+      }
+      if (s.learned) learned++;
+      if (s.isDue(day)) due++;
+      if (s.weak) weak++;
+    }
+    if (cards.isEmpty) fresh = _decks[deck]?.count ?? 0;
+    return (learned: learned, due: due, weak: weak, fresh: fresh);
+  }
+
+  /// 範囲に入るカードを、出す順に並べる。
+  List<Flashcard> select(CardRange range, {DateTime? now, int newLimit = 30}) {
+    final day = now ?? DateTime.now();
+    final all = cardsOf(range.deck);
+    bool inRange(Flashcard c) {
+      switch (range.by) {
+        case 'no':
+          final n = c.number;
+          return n != null && n >= range.from && n <= range.to;
+        case 'page':
+          return c.page >= range.from && c.page <= range.to;
+        case 'part':
+          final p = int.tryParse(c.part) ?? -1;
+          return p >= range.from && p <= range.to;
+        default:
+          return true;
+      }
+    }
+
+    var picked = all.where(inRange).toList();
+    if (range.by == 'no' && picked.isNotEmpty) {
+      // 問題番号の範囲なら、同じページの熟語などのカードも一緒に出す。
+      final pages = picked.map((c) => c.page).toSet();
+      picked = all
+          .where((c) => inRange(c) || (c.number == null && pages.contains(c.page)))
+          .toList();
+    }
+    switch (range.by) {
+      case 'due':
+        return picked.where((c) => isDueCard(range.deck, c, day)).toList();
+      case 'weak':
+        return picked.where((c) => stateOf(range.deck, c.id).weak).toList();
+      case 'new':
+        return picked
+            .where((c) =>
+                stateOf(range.deck, c.id).isNew && !isDueCard(range.deck, c, day))
+            .take(newLimit)
+            .toList();
+    }
+    // 範囲の指定なら、よく覚えていて期限の来ていないものは後ろに回す。
+    final rest = <Flashcard>[];
+    final first = <Flashcard>[];
+    for (final c in picked) {
+      final s = stateOf(range.deck, c.id);
+      (s.stability >= 21 && !s.isDue(day) ? rest : first).add(c);
+    }
+    return [...first, ...rest];
+  }
+
+  /// 答えを記録する。
+  CardProgress answer(String deck, String cardId, ReviewGrade grade,
+      {DateTime? now}) {
+    final next = scheduleCard(stateOf(deck, cardId), grade, now ?? DateTime.now());
+    final mine = (_progress[deck] ??= {})[_device] ??= {};
+    mine[cardId] = next;
+    _dirty.add(deck);
+    unawaited(_box?.put('progress:$deck:$_device', jsonEncode(_progressJson(deck))));
+    _pushTimer ??= Timer(const Duration(seconds: 20), flush);
+    notifyListeners();
+    return next;
+  }
+
+  Map<String, dynamic> _progressJson(String deck) => {
+        'cards': {
+          for (final e in (_progress[deck]?[_device] ?? const {}).entries)
+            e.key: e.value.toJson(),
+        },
+      };
+
+  /// たまっている覚え具合を家のサーバーへ送る。
+  Future<void> flush() async {
+    _pushTimer?.cancel();
+    _pushTimer = null;
+    final engine = _engine;
+    if (engine == null) return;
+    for (final deck in _dirty.toList()) {
+      _dirty.remove(deck);
+      await engine.putKv('cardProgress:$deck:${engine.device}', {
+        ..._progressJson(deck),
+        'updated': DateTime.now().toIso8601String(),
+      });
+    }
+  }
+
+  /// テスト用: 束を直接入れる。
+  @visibleForTesting
+  Future<void> debugPut(Map<String, dynamic> index,
+      Map<String, Map<String, dynamic>> parts) async {
+    await load();
+    await _storeIndex(index);
+    for (final e in parts.entries) {
+      final i = e.key.lastIndexOf(':');
+      await _storePart(e.key.substring(0, i), e.key.substring(i + 1), e.value);
+    }
+  }
+
+  @visibleForTesting
+  Future<void> debugReset() async {
+    _decks.clear();
+    _cards.clear();
+    _progress.clear();
+    _dirty.clear();
+    _pushTimer?.cancel();
+    _pushTimer = null;
+    _box = null;
+  }
+}

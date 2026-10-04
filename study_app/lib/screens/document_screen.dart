@@ -145,8 +145,8 @@ class _StickerEditSheetState extends State<_StickerEditSheet> {
     return SafeArea(
       top: false,
       child: AnimatedPadding(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOut,
+        duration: Motion.fast,
+        curve: Motion.enter,
         padding: EdgeInsets.only(bottom: keyboardInset),
         child: SingleChildScrollView(
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -651,7 +651,7 @@ class _DocumentScreenState extends State<DocumentScreen>
                 ),
                 AnimatedOpacity(
                   opacity: enabled ? 1 : 0.45,
-                  duration: const Duration(milliseconds: 160),
+                  duration: Motion.fast,
                   child: IgnorePointer(
                     ignoring: !enabled,
                     child: Column(
@@ -1285,8 +1285,8 @@ class _DocumentScreenState extends State<DocumentScreen>
                   ),
                 ]
               : [
-                  const Icon(Icons.auto_awesome,
-                      size: 18, color: Color(0xFFAF52DE)),
+                  Icon(LucideIcons.highlighter300,
+                      size: 18, color: AppleDesign.secondaryLabel(context)),
                   const SizedBox(width: 8),
                   Text('候補 ${suggestions.length}件 ・ ✓で採用 ✕で不採用', style: label),
                   const SizedBox(width: 8),
@@ -3332,6 +3332,7 @@ class _DocumentScreenState extends State<DocumentScreen>
               behavior: HitTestBehavior.translucent,
               onPointerDown: (_) => StudyLog.instance.activity(),
               child: Scaffold(
+                backgroundColor: AppleDesign.background(context),
                 resizeToAvoidBottomInset: !phoneLayout,
                 // iPadなどの広い画面では、上部バーの代わりにページの上へ浮かぶ
                 // ツールバーを出す(自由ノートと同じ配置)。
@@ -3434,8 +3435,9 @@ class _DocumentScreenState extends State<DocumentScreen>
                             IconButton(
                               tooltip: '学習アシスタント',
                               isSelected: !compactTopBar && _sidebarVisible,
-                              selectedIcon: const Icon(CupertinoIcons.sparkles),
-                              icon: const Icon(CupertinoIcons.sparkles),
+                              selectedIcon:
+                                  const Icon(CupertinoIcons.text_bubble_fill),
+                              icon: const Icon(CupertinoIcons.text_bubble),
                               onPressed: _toggleAiPanel,
                             ),
                           if (!phoneLayout)
@@ -3500,7 +3502,7 @@ class _DocumentScreenState extends State<DocumentScreen>
                                 value: 'aiStickers',
                                 enabled: !_aiStickerSuggesting,
                                 child: _MenuRow(
-                                  icon: Icons.auto_awesome,
+                                  icon: LucideIcons.highlighter300,
                                   label: _aiStickerSuggesting
                                       ? 'Claudeが暗記箇所を解析中…'
                                       : 'AIで暗記マーカーを提案',
@@ -3572,7 +3574,7 @@ class _DocumentScreenState extends State<DocumentScreen>
                             child: Column(
                               children: [
                                 AnimatedSize(
-                                  duration: const Duration(milliseconds: 200),
+                                  duration: Motion.medium,
                                   child: !_aiGenerating
                                       ? const SizedBox(width: double.infinity)
                                       : Container(
@@ -3648,7 +3650,7 @@ class _DocumentScreenState extends State<DocumentScreen>
                                                 target,
                                                 duration: const Duration(
                                                     milliseconds: 260),
-                                                curve: Curves.easeOutCubic,
+                                                curve: Motion.enter,
                                               );
                                             }
                                           },
@@ -3855,8 +3857,8 @@ class _DocumentScreenState extends State<DocumentScreen>
       if (_ctrl.pageIndex > 0) {
         _pageController.animateToPage(
           _ctrl.pageIndex - 1,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOut,
+          duration: Motion.medium,
+          curve: Motion.enter,
         );
       }
       return KeyEventResult.handled;
@@ -3865,8 +3867,8 @@ class _DocumentScreenState extends State<DocumentScreen>
       if (_ctrl.pageIndex < _ctrl.doc.pages.length - 1) {
         _pageController.animateToPage(
           _ctrl.pageIndex + 1,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOut,
+          duration: Motion.medium,
+          curve: Motion.enter,
         );
       }
       return KeyEventResult.handled;
@@ -3902,15 +3904,15 @@ class _DocumentScreenState extends State<DocumentScreen>
       onPrevPage: ctrl.pageIndex > 0
           ? () => _pageController.animateToPage(
                 ctrl.pageIndex - 1,
-                duration: const Duration(milliseconds: 250),
-                curve: Curves.easeOut,
+                duration: Motion.medium,
+                curve: Motion.enter,
               )
           : null,
       onNextPage: ctrl.pageIndex < ctrl.doc.pages.length - 1
           ? () => _pageController.animateToPage(
                 ctrl.pageIndex + 1,
-                duration: const Duration(milliseconds: 250),
-                curve: Curves.easeOut,
+                duration: Motion.medium,
+                curve: Motion.enter,
               )
           : null,
     );
@@ -3959,7 +3961,7 @@ class _DocumentScreenState extends State<DocumentScreen>
           if (ctrl.pageIndex != index) ctrl.setPageIndex(index);
         },
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
+          duration: Motion.medium,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(AppleDesign.radius2xl),
             border: Border.all(

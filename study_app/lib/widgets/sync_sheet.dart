@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/sync_identity.dart';
+import 'apple_design.dart';
 
 /// 端末連携シート。
 /// この端末のコードを表示し、別端末のコードを入力して同期先を切り替える。
@@ -50,8 +51,8 @@ class _SyncSheetState extends State<SyncSheet> {
     return SafeArea(
       top: false,
       child: AnimatedPadding(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOut,
+        duration: Motion.fast,
+        curve: Motion.enter,
         padding: EdgeInsets.only(bottom: keyboardInset),
         child: SingleChildScrollView(
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,

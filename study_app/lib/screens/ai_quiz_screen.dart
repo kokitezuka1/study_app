@@ -7,6 +7,7 @@ import '../data/streak_service.dart';
 import '../models/models.dart';
 import '../widgets/ai_quiz_result_view.dart';
 import '../widgets/dots_indicator.dart';
+import '../widgets/apple_design.dart';
 
 /// AIが生成した類似問題を4択クイズ形式で学習する画面。
 /// フラッシュカード形式は ai_flashcard_screen.dart の AiFlashcardScreen に分離している。
@@ -75,9 +76,8 @@ class _AiQuizScreenState extends State<AiQuizScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(_finished
-            ? '4択クイズ'
-            : '4択クイズ (${_index + 1}/${_round.length})'),
+        title: Text(
+            _finished ? '4択クイズ' : '4択クイズ (${_index + 1}/${_round.length})'),
       ),
       body: _finished ? _resultView() : _quizBody(),
     );
@@ -220,7 +220,7 @@ class _QuizCardState extends State<_QuizCard> {
               const SizedBox(height: 6),
               AnimatedOpacity(
                 opacity: 1,
-                duration: const Duration(milliseconds: 250),
+                duration: Motion.medium,
                 child: Container(
                   width: double.infinity,
                   padding: const EdgeInsets.all(12),

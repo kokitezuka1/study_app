@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
@@ -202,23 +203,22 @@ class _AssignmentTile extends StatelessWidget {
     ].join(' ・ ');
     final range = a.rangeText;
     final graded = a.status == 'graded' && a.score != null && a.total != null;
+    final theme = Theme.of(context);
+    final (icon, color) = switch (a.status) {
+      'graded' => (CupertinoIcons.checkmark_seal, AppleDesign.gray),
+      'submitted' => (CupertinoIcons.hourglass, AppleDesign.gray),
+      'in_progress' => (CupertinoIcons.pencil, AppleDesign.tint(context)),
+      _ => (CupertinoIcons.doc_text, AppleDesign.gray),
+    };
+    final ratio = graded && a.total! > 0 ? a.score! / a.total! : 0.0;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(AppleDesign.radius2xl),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Row(
           children: [
-            Icon(
-              switch (a.status) {
-                'graded' => LucideIcons.circleCheck300,
-                'submitted' => LucideIcons.hourglass300,
-                'in_progress' => LucideIcons.pencilLine300,
-                _ => LucideIcons.fileText300,
-              },
-              color: AppleDesign.tint(context),
-            ),
-            const SizedBox(width: 12),
+            IconTile(icon, color: color, size: 32),
+            const SizedBox(width: 14),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -226,30 +226,35 @@ class _AssignmentTile extends StatelessWidget {
                   Text(a.displayTitle,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 16)),
+                      style: theme.textTheme.bodyLarge?.copyWith(fontSize: 16)),
                   const SizedBox(height: 2),
                   Text(details,
-                      style:
-                          AppleDesign.caption(context).copyWith(fontSize: 12)),
+                      style: theme.textTheme.bodySmall?.copyWith(fontSize: 12)),
                   if (range.isNotEmpty)
                     Text(range,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: AppleDesign.caption(context)
-                            .copyWith(fontSize: 12)),
+                        style:
+                            theme.textTheme.bodySmall?.copyWith(fontSize: 12)),
                 ],
               ),
             ),
-            const SizedBox(width: 8),
-            Text(
-              graded ? '${a.score}/${a.total}' : a.statusLabel,
-              style: graded
-                  ? Theme.of(context).textTheme.titleMedium
-                  : AppleDesign.caption(context),
-            ),
-            const SizedBox(width: 4),
-            Icon(LucideIcons.chevronRight300,
-                size: 18, color: AppleDesign.secondaryLabel(context)),
+            const SizedBox(width: 10),
+            if (graded)
+              ProgressRing(
+                value: ratio,
+                size: 40,
+                stroke: 4,
+                color: AppleDesign.tint(context),
+                child: Text('${a.score}/${a.total}',
+                    style: theme.textTheme.labelSmall
+                        ?.copyWith(fontWeight: FontWeight.w700, fontSize: 10)),
+              )
+            else
+              TagPill(a.statusLabel, color: color),
+            const SizedBox(width: 6),
+            Icon(CupertinoIcons.chevron_right,
+                size: 14, color: AppleDesign.tertiaryLabel(context)),
           ],
         ),
       ),
@@ -288,19 +293,32 @@ class _ResultSheet extends StatelessWidget {
                 style: AppleDesign.heading(context).copyWith(fontSize: 20)),
             const SizedBox(height: 8),
             if (a.score != null && a.total != null)
-              Text('${a.score} / ${a.total}',
-                  style: Theme.of(context).textTheme.displaySmall),
+              Row(
+                children: [
+                  ProgressRing(
+                    value: a.total! == 0 ? 0 : a.score! / a.total!,
+                    size: 64,
+                    stroke: 7,
+                    color: AppleDesign.tint(context),
+                    child: Text(
+                        '${a.total! == 0 ? 0 : (a.score! * 100 / a.total!).round()}%',
+                        style: Theme.of(context)
+                            .textTheme
+                            .labelMedium
+                            ?.copyWith(fontWeight: FontWeight.w700)),
+                  ),
+                  const SizedBox(width: 16),
+                  Text('${a.score} / ${a.total}',
+                      style: Theme.of(context).textTheme.displaySmall),
+                ],
+              ),
             if (weak.isNotEmpty) ...[
               const SizedBox(height: 8),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
                 children: [
-                  for (final tag in weak)
-                    Chip(
-                      label: Text(tag),
-                      visualDensity: VisualDensity.compact,
-                    ),
+                  for (final tag in weak) TagPill(tag),
                 ],
               ),
             ],
@@ -311,9 +329,12 @@ class _ResultSheet extends StatelessWidget {
                 children: [
                   for (final item in items)
                     GlassRow(
+                      iconColor: item['correct'] == true
+                          ? AppleDesign.green
+                          : AppleDesign.red,
                       icon: item['correct'] == true
-                          ? LucideIcons.circleCheck300
-                          : LucideIcons.circleX300,
+                          ? CupertinoIcons.checkmark_circle_fill
+                          : CupertinoIcons.xmark_circle_fill,
                       label: [
                         if (item['no'] != null) '${item['no']}',
                         if (item['tag'] is String &&

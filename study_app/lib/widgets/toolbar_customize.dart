@@ -24,7 +24,7 @@ enum ToolbarItem {
   duplicate('複製して読む', LucideIcons.bookCopy300),
   study('暗記モード', LucideIcons.graduationCap300),
   stickers('暗記マーカーの表示/非表示', LucideIcons.eyeOff300),
-  ai('AIアシスタント', LucideIcons.sparkles300);
+  ai('AIアシスタント', LucideIcons.messageSquareText300);
 
   const ToolbarItem(this.label, this.icon);
   final String label;

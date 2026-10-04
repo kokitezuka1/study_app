@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import '../state/document_controller.dart';
+import 'apple_design.dart';
 
 /// Appleメモ風のツールパレット。
 /// ペン/マーカー/消しゴムはペンの形のアイコンで並べ、選択中のツールが
@@ -33,7 +34,7 @@ class ToolPalette extends StatelessWidget {
     final showPencilControls = defaultTargetPlatform == TargetPlatform.iOS;
 
     return ColoredBox(
-      color: theme.scaffoldBackgroundColor,
+      color: AppleDesign.background(context),
       child: SafeArea(
         top: false,
         minimum: const EdgeInsets.fromLTRB(10, 7, 10, 8),
@@ -366,8 +367,8 @@ class ToolPalette extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: AnimatedSlide(
             offset: selected ? const Offset(0, -0.10) : const Offset(0, 0.06),
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOut,
+            duration: Motion.fast,
+            curve: Motion.enter,
             child: child,
           ),
         ),

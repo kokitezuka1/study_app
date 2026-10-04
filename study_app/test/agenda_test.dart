@@ -122,13 +122,15 @@ void main() {
 
     expect(find.text('朝(登校前)'), findsOneWidget);
     expect(find.text('3限 世界史(内職)'), findsOneWidget);
-    expect(find.text('0 / 2 完了'), findsOneWidget);
+    expect(find.text(' / 2 完了'), findsOneWidget);
+    expect(find.text('0'), findsOneWidget);
     expect(find.text('問題'), findsOneWidget, reason: '問題ノートを開くボタン');
 
     await tester.tap(find.byKey(const ValueKey('agenda-item-b1-1')));
     await tester.pump();
     expect(service.isChecked(today, 'b1-1'), isTrue);
-    expect(find.text('1 / 2 完了'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('1'), findsOneWidget);
     expect(find.text('25 / 70 分'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
   });

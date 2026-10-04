@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
+import 'flashcards.dart';
 import 'home_server.dart';
 import 'home_sync_api.dart';
 import 'home_sync_engine.dart';
@@ -25,6 +26,7 @@ class AgendaItem {
     this.material = '',
     this.range = '',
     this.problemError = '',
+    this.cards,
   });
 
   final String id;
@@ -41,6 +43,9 @@ class AgendaItem {
   final String range;
   final String problemError;
 
+  /// カードで覚える項目のとき、どの束のどこを出すか。
+  final CardRange? cards;
+
   static AgendaItem fromJson(Map<String, dynamic> j, String fallbackId) {
     String str(String k) => j[k] is String ? j[k] as String : '';
     final problems = j['problems'];
@@ -56,6 +61,7 @@ class AgendaItem {
       material: problems is Map ? '${problems['material'] ?? ''}' : '',
       range: problems is Map ? '${problems['range'] ?? ''}' : '',
       problemError: str('problemError'),
+      cards: CardRange.fromJson(j['cards']),
     );
   }
 }

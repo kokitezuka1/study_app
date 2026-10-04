@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
+import '../widgets/apple_design.dart';
 
 /// プリントの内容についてAIに質問できるチャット画面(出典付き)。
 /// Claude呼び出しは[onAsk]、保存は[onMessage]/[onClear]で呼び出し側に委ねている。
@@ -14,7 +15,8 @@ class DocumentChatScreen extends StatefulWidget {
   });
 
   final List<ChatMessage> initialHistory;
-  final Future<String?> Function(List<ChatMessage> history, String question) onAsk;
+  final Future<String?> Function(List<ChatMessage> history, String question)
+      onAsk;
   final void Function(ChatMessage message) onMessage;
   final VoidCallback onClear;
 
@@ -47,8 +49,8 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
       if (!_scrollController.hasClients) return;
       _scrollController.animateTo(
         _scrollController.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOut,
+        duration: Motion.medium,
+        curve: Motion.enter,
       );
     });
   }
@@ -58,7 +60,8 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
     if (text.isEmpty || _sending) return;
 
     final historyBeforeThisTurn = List<ChatMessage>.of(_messages);
-    final userMsg = ChatMessage(role: 'user', text: text, createdAt: DateTime.now());
+    final userMsg =
+        ChatMessage(role: 'user', text: text, createdAt: DateTime.now());
     setState(() {
       _messages.add(userMsg);
       _sending = true;
@@ -78,8 +81,8 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
         });
         return;
       }
-      final modelMsg =
-          ChatMessage(role: 'model', text: answer.trim(), createdAt: DateTime.now());
+      final modelMsg = ChatMessage(
+          role: 'model', text: answer.trim(), createdAt: DateTime.now());
       setState(() {
         _messages.add(modelMsg);
         _sending = false;
@@ -143,10 +146,8 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
                       child: Text(
                         'このプリントの内容について質問できます。\n答えは根拠にしたページ番号つきで返ってきます。',
                         textAlign: TextAlign.center,
-                        style: Theme.of(context)
-                            .textTheme
-                            .bodyMedium
-                            ?.copyWith(color: Theme.of(context).colorScheme.outline),
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color: Theme.of(context).colorScheme.outline),
                       ),
                     ),
                   )
@@ -154,7 +155,8 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
                     controller: _scrollController,
                     padding: const EdgeInsets.all(16),
                     itemCount: _messages.length,
-                    itemBuilder: (context, i) => _ChatBubble(message: _messages[i]),
+                    itemBuilder: (context, i) =>
+                        _ChatBubble(message: _messages[i]),
                   ),
           ),
           if (_sending)
@@ -220,13 +222,15 @@ class _ChatBubble extends StatelessWidget {
     final bg = isUser
         ? theme.colorScheme.primary
         : theme.colorScheme.surfaceContainerHighest;
-    final fg = isUser ? theme.colorScheme.onPrimary : theme.colorScheme.onSurface;
+    final fg =
+        isUser ? theme.colorScheme.onPrimary : theme.colorScheme.onSurface;
 
     return Align(
       alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 4),
-        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.75),
+        constraints:
+            BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.75),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
           color: bg,

@@ -9,8 +9,10 @@ import 'package:hive_flutter/hive_flutter.dart';
 import '../models/models.dart';
 import 'fsrs.dart';
 import 'agenda_service.dart';
+import 'flashcards.dart';
 import 'folder_store.dart';
 import 'recording_sync.dart';
+import 'study_goals.dart';
 import 'study_log.dart';
 import 'home_sync_engine.dart';
 import 'image_sync.dart';
@@ -89,6 +91,10 @@ class StudyRepository implements HomeSyncLocal {
     // 学習マネージャーの予定と、勉強の記録。
     AgendaService.instance.attach(homeSync);
     StudyLog.instance.attach(homeSync);
+    StudyGoals.instance.attach(homeSync);
+    // 教材から作ったフラッシュカードと、その覚え具合。
+    await FlashcardStore.instance.load();
+    FlashcardStore.instance.attach(homeSync);
     await _importLegacyGroupQuizzes();
   }
 

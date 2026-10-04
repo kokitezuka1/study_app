@@ -34,6 +34,19 @@ class HandwritingRecognitionService {
     }
   }
 
+  /// 手書きの画像(PNG、白地に黒)の文字を読む。読めない端末では null。
+  Future<String?> recognizePng(Uint8List png) async {
+    if (!isAvailablePlatform) return null;
+    try {
+      return await _channel.invokeMethod<String>('recognize', png);
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (error) {
+      debugPrint('Handwriting recognition failed: $error');
+      return null;
+    }
+  }
+
   Future<Uint8List> _render(
     StudyPage page,
     ui.Image sizingImage,

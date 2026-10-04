@@ -156,7 +156,7 @@ class _PenSlotPanelState extends State<PenSlotPanel> {
           hoverScale: 1.03,
           pressScale: 0.97,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
+            duration: Motion.medium,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
             decoration: ShapeDecoration(
               color: selected
@@ -301,7 +301,7 @@ class _PenSlotPanelState extends State<PenSlotPanel> {
               hoverScale: 1.03,
               pressScale: 0.97,
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
+                duration: Motion.medium,
                 height: 36,
                 decoration: ShapeDecoration(
                   color: AppleDesign.label(context).withValues(alpha: 0.06),
@@ -654,7 +654,7 @@ class _ColorDot extends StatelessWidget {
         onTap: onTap,
         onLongPress: onLongPress,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
+          duration: Motion.fast,
           width: 34,
           height: 34,
           padding: EdgeInsets.all(selected ? 3 : 0),

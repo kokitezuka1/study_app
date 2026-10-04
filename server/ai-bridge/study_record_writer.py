@@ -59,7 +59,14 @@ def render(pb: PocketBase, day: dt.date) -> str | None:
     notes: dict[str, dict] = {}
     reviews: dict[str, dict] = {}
     recordings: list[str] = []
+    cards: dict[str, dict] = {}
     for log in logs:
+        for deck, c in (log.get("cards") or {}).items():
+            cur = cards.setdefault(deck, {"subject": c.get("subject", ""), "recalled": 0, "again": 0,
+                                          "seconds": 0})
+            cur["recalled"] += int(c.get("recalled") or 0)
+            cur["again"] += int(c.get("again") or 0)
+            cur["seconds"] += float(c.get("seconds") or 0)
         for nid, n in (log.get("notes") or {}).items():
             cur = notes.setdefault(nid, {"title": n.get("title", ""), "subject": n.get("subject", ""), "seconds": 0})
             cur["seconds"] += float(n.get("seconds") or 0)
@@ -85,6 +92,16 @@ def render(pb: PocketBase, day: dt.date) -> str | None:
         lines += ["## 暗記マーカーの復習", ""]
         for r in reviews.values():
             lines.append(f"- {r['title']}: 正解 {r['correct']} / 不正解 {r['wrong']}")
+        lines.append("")
+    if cards:
+        total = sum(c["seconds"] for c in cards.values())
+        lines += [f"## フラッシュカード（合計 {minutes(total)}）", ""]
+        for deck, c in sorted(cards.items(), key=lambda x: -(x[1]["recalled"] + x[1]["again"])):
+            n = c["recalled"] + c["again"]
+            if n == 0:
+                continue
+            lines.append(f"- {deck}（{c['subject'] or '教科なし'}）: {n}枚・思い出せた {c['recalled']} / "
+                         f"もう一度 {c['again']}（{minutes(c['seconds'])}）")
         lines.append("")
     if graded:
         lines += ["## 問題の結果", ""]

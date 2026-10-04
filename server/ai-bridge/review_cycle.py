@@ -6,6 +6,9 @@
 
 毎朝の予定づくりで、その日に出す問題を「復習」の問題ノート(assignments、kind=review)に
 まとめる。どの問題番号がどの復習項目かは source.review_keys に残し、採点のときに使う。
+
+短い答えで確かめられる問題(計算の教科以外)は、ここではなくフラッシュカードの
+「間違えた問題」の束に入れる(mistake_cards.py)。ここに残るのは、手で解き直したい問題。
 """
 
 from __future__ import annotations
@@ -35,6 +38,7 @@ def record_results(pb, assignment: dict, result: dict, today: dt.date) -> None:
     items = data["items"]
     source = assignment.get("source") or {}
     review_keys = source.get("review_keys") if isinstance(source, dict) else None
+    to_cards = []
     for item in result.get("items") or []:
         no = str(item.get("no", "")).strip()
         correct = bool(item.get("correct"))
@@ -58,7 +62,11 @@ def record_results(pb, assignment: dict, result: dict, today: dt.date) -> None:
             continue
         if correct:
             continue
-        # ふつうの問題: ×だった問題を新しく覚える。
+        import mistake_cards  # 使うときに読み込む(deck_job を通して agenda_job を使うため)
+        if mistake_cards.suits_card(str(assignment.get("subject") or ""), item):
+            to_cards.append(item)
+            continue
+        # 手で解き直す問題: ×だった問題を新しく覚える。
         key = f"{assignment.get('assignment_id')}#{no}"
         items[key] = {
             "key": key,
@@ -76,6 +84,9 @@ def record_results(pb, assignment: dict, result: dict, today: dt.date) -> None:
             "history": [],
         }
     _save(pb, data)
+    if to_cards:
+        import mistake_cards
+        mistake_cards.add(pb, assignment, to_cards, today)
 
 
 def due_items(pb, today: dt.date) -> list[dict]:

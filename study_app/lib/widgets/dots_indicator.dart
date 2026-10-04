@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'apple_design.dart';
 
 /// AIクイズ/フラッシュカード画面で使う、現在位置を示すドットインジケーター。
 class DotsIndicator extends StatelessWidget {
@@ -15,7 +16,7 @@ class DotsIndicator extends StatelessWidget {
       children: [
         for (var i = 0; i < count; i++)
           AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
+            duration: Motion.medium,
             margin: const EdgeInsets.symmetric(horizontal: 3),
             width: i == index ? 18 : 7,
             height: 7,

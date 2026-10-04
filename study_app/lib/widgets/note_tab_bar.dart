@@ -84,7 +84,7 @@ class NoteTabBar extends StatelessWidget {
               hoverScale: 1.0,
               pressScale: 0.97,
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
+                duration: Motion.medium,
                 width: 180,
                 padding: const EdgeInsets.only(left: 4, right: 10),
                 decoration: BoxDecoration(

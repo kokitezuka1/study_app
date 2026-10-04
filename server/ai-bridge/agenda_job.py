@@ -148,8 +148,9 @@ class PocketBase:
         })
 
 
-def run_claude(prompt: str, tools: list[str] | None, timeout: int = 900) -> str:
-    args = [CLAUDE_BIN, "-p", prompt, "--model", CLAUDE_MODEL,
+def run_claude(prompt: str, tools: list[str] | None, timeout: int = 900,
+               model: str | None = None) -> str:
+    args = [CLAUDE_BIN, "-p", prompt, "--model", model or CLAUDE_MODEL,
             "--output-format", "json", "--max-turns", "12" if tools else "2",
             "--disallowedTools", " ".join(DENIED_TOOLS)]
     if tools:
@@ -165,10 +166,29 @@ def run_claude(prompt: str, tools: list[str] | None, timeout: int = 900) -> str:
 
 
 def parse_json(text: str) -> dict:
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end <= start:
+    """答えの中のJSON(オブジェクト)を読む。いくつかに分かれていたら、リストの中身をまとめる。"""
+    decoder = json.JSONDecoder()
+    found: list[dict] = []
+    i = text.find("{")
+    while i >= 0:
+        try:
+            obj, end = decoder.raw_decode(text, i)
+        except json.JSONDecodeError:
+            i = text.find("{", i + 1)
+            continue
+        if isinstance(obj, dict):
+            found.append(obj)
+        i = text.find("{", end)
+    if not found:
         raise RuntimeError("Claude の答えにJSONがありませんでした")
-    return json.loads(text[start:end + 1])
+    merged = max(found, key=len)
+    for other in found:
+        if other is merged:
+            continue
+        for k, v in other.items():
+            if isinstance(v, list) and isinstance(merged.get(k), list):
+                merged[k] = merged[k] + v
+    return merged
 
 
 # ---------------------------------------------------------------- 材料集め
@@ -198,17 +218,104 @@ def grades() -> str:
     return "\n\n".join(parts)
 
 
-def materials() -> list[dict]:
-    """問題を作れる教材(文字に起こしたもの)。成績・テストの答案は除く。"""
+def materials(pb: "PocketBase | None" = None) -> list[dict]:
+    """問題ノートを作れる教材(文字に起こしたもの)。成績・テストの答案と、カードにした本は除く。
+
+    deck_job.py が決めた出し方(kv materialProfiles)があれば、手で解くのに向くもの
+    (problems / both)だけにし、問題ノートの作り方(problem_style)を添える。
+    """
+    profiles, built = {}, set()
+    if pb is not None:
+        profiles = (pb.kv("materialProfiles") or {}).get("materials") or {}
+        built = {d for d, e in (pb.kv("decks") or {}).items()
+                 if isinstance(e, dict) and e.get("count")}
+    try:
+        import deck_job
+        skip_dirs = deck_job.book_dirs()
+    except Exception:  # noqa: BLE001
+        skip_dirs = []
     out = []
     for path in sorted(glob.glob(os.path.join(VAULT, "School", "**", "*.ocr.md"),
                                  recursive=True)):
         rel = os.path.relpath(path, VAULT)
-        if "成績・テスト結果" in rel:
+        if "成績・テスト結果" in rel or any(path.startswith(d + os.sep) for d in skip_dirs):
             continue
+        prof = profiles.get(rel)
+        if isinstance(prof, dict) and prof.get("use") not in ("problems", "both"):
+            # カード向きでも、カードがまだできていなければ問題ノートの材料にする。
+            if not (prof.get("use") == "cards" and prof.get("deck") not in built):
+                continue
+            prof = {**prof, "problem_style": "覚える内容の一問一答・穴埋め(カードができるまでの代わり)"}
         out.append({"id": f"m{len(out) + 1}", "path": path, "title": rel[:-len(".ocr.md")],
-                    "chars": os.path.getsize(path)})
+                    "chars": os.path.getsize(path),
+                    "style": (prof or {}).get("problem_style", "") if isinstance(prof, dict) else ""})
     return out
+
+
+def card_progress(pb: PocketBase) -> dict[str, dict]:
+    """端末ごとのカードの覚え具合を、カードごとに新しいほうでまとめる。{デッキ: {カード: 状態}}"""
+    out: dict[str, dict] = {}
+    for row in pb.list("kv", 'key ~ "cardProgress:" && deleted != true', per_page=200):
+        parts = str(row.get("key", "")).split(":")
+        data = row.get("data") or {}
+        if len(parts) < 3 or not isinstance(data.get("cards"), dict):
+            continue
+        merged = out.setdefault(parts[1], {})
+        for cid, st in data["cards"].items():
+            if isinstance(st, dict) and int(st.get("t", 0)) >= int(merged.get(cid, {}).get("t", 0)):
+                merged[cid] = st
+    return out
+
+
+def deck_list(pb: PocketBase, today: dt.date) -> tuple[str, dict]:
+    """予定づくりに見せるデッキの一覧(覚えた数・今日の復習の数つき)。"""
+    index = pb.kv("decks") or {}
+    progress = card_progress(pb)
+    lines = []
+    for deck, entry in sorted(index.items(), key=lambda e: (str(e[1].get("subject", "")), e[0])):
+        if not isinstance(entry, dict):
+            continue
+        st = progress.get(deck, {})
+        # アプリの FSRS の状態: st=安定度(日)、d=次に出す日、w=間違えた回数。
+        learned = sum(1 for v in st.values() if float(v.get("st", 0)) >= 7)
+        due = sum(1 for v in st.values() if (v.get("d") or "9999") <= today.isoformat())
+        weak = sum(1 for v in st.values()
+                   if int(v.get("w", 0)) >= 2 and float(v.get("st", 0)) < 21)
+        if entry.get("mistakes"):
+            # 間違えた問題のカードは、まだめくっていなくても次の日から今日の復習に入る。
+            for part in (entry.get("parts") or {}):
+                for c in (pb.kv(f"deck:{deck}:{part}") or {}).get("cards") or []:
+                    if c.get("id") not in st and str(c.get("dueFrom") or "9999") <= today.isoformat():
+                        due += 1
+        parts = entry.get("parts") or {}
+        if entry.get("mistakes"):
+            span = "採点で×だった問題"
+        elif entry.get("book") and any(isinstance(p, dict) and p.get("by") == "no"
+                                       for p in parts.values()):
+            nos = [p.get("noFrom") for p in parts.values() if isinstance(p, dict)] + \
+                  [p.get("noTo") for p in parts.values() if isinstance(p, dict)]
+            nos = [n for n in nos if n]
+            span = f"見出し語番号 {min(nos)}-{max(nos)}(by=\"no\" で範囲を指定)" if nos else ""
+        elif entry.get("book"):
+            pages = sorted((p for p in parts.values() if isinstance(p, dict) and p.get("count")),
+                           key=lambda p: p.get("from", 0))
+            spans: list[list[int]] = []
+            for p in pages:
+                if spans and p["from"] <= spans[-1][1] + 1:
+                    spans[-1][1] = max(spans[-1][1], p["to"])
+                else:
+                    spans.append([p["from"], p["to"]])
+            nos = [p.get("noFrom") for p in pages if p.get("noFrom")] + \
+                  [p.get("noTo") for p in pages if p.get("noTo")]
+            span = "カードがある範囲 " + "、".join(f"p.{a}-{b}" for a, b in spans) + \
+                   (f"(問題番号 {min(nos)}-{max(nos)})" if nos else "")
+        else:
+            secs = sorted({s for p in parts.values() if isinstance(p, dict) for s in p.get("sections", [])})
+            span = f"{len(parts)}部分" + (f"(見出し: {'、'.join(secs[:6])})" if secs else "")
+        lines.append(f"- {deck}: [{entry.get('subject', '')}] {entry.get('title', '')}"
+                     f"(形: {entry.get('style', '')}、{entry.get('count', 0)}枚、{span}。"
+                     f"覚えた{learned}・今日の復習{due}・苦手{weak})")
+    return "\n".join(lines), index
 
 
 def app_context(pb: PocketBase, today: dt.date) -> dict:
@@ -265,7 +372,8 @@ SCHEMA = """{
           "due": "YYYY-MM-DD または \\"\\"",
           "note_id": "関係する既存ノートの note_id(下の一覧にあるときだけ)。無ければ \\"\\"",
           "assignment_id": "既存の問題(下の一覧)を解くときはその assignment_id。無ければ \\"\\"",
-          "problems": null                 // データのある教材から問題ノートを作るとき: {"material": "m3", "range": "範囲", "count": 10}
+          "problems": null,                // 手で解く教材から問題ノートを作るとき: {"material": "m3", "range": "範囲", "count": 10}
+          "cards": null                    // カードで覚えるとき: {"deck": "vintage", "by": "no", "from": 521, "to": 560}
         }
       ]
     }
@@ -278,14 +386,16 @@ SCHEMA = """{
 
 
 def build_prompt(today: dt.date, now: dt.datetime, request: str, source: str,
-                 pb_ctx: dict, mats: list[dict], review: dict | None = None) -> str:
+                 pb_ctx: dict, mats: list[dict], review: dict | None = None,
+                 decks: str = "") -> str:
     combined = read_text(os.path.join(ROUTINE_OUT, "combined-input.txt"), 60000)
     profile = section(combined, "# 生徒プロフィール", "\n# ", 3000)
     classroom = section(combined, "## RAW: Classroom ToDo", "\n## RAW", 9000)
     sapuri = read_text(os.path.join(ROUTINE_OUT, "studysapuri.txt"), 3000)
     studyplus = read_text(os.path.join(ROUTINE_OUT, "studyplus.txt"), 1500)
     timetable = read_text(os.path.join(ROUTINE_OUT, "timetable-result.md"), 2500)
-    mat_list = "\n".join(f"- {m['id']}: {m['title']} ({m['chars'] // 1000}k字)" for m in mats)
+    mat_list = "\n".join(f"- {m['id']}: {m['title']} ({m['chars'] // 1000}k字)"
+                         + (f" — 作り方: {m['style']}" if m.get("style") else "") for m in mats)
     later = source == "app" and now.hour >= 9
     return f"""あなたは高校2年生の学習マネージャーです。今日 {today.isoformat()}({WEEKDAYS[today.weekday()]})の
 過ごし方を、時間帯ごとに細かく決めてください。問題を出すことが目的ではなく、成績・課題の提出日・
@@ -302,10 +412,17 @@ def build_prompt(today: dt.date, now: dt.datetime, request: str, source: str,
    今日から14日先までの小テスト・考査・提出の予定を調べる。予定の作成・変更・削除は絶対にしない。
 2. 下の材料と合わせて、Study Record の告知・提出日が近いもの・小テスト・弱点・前日にできなかったことを優先して計画する。
 3. 内職は、体育・実技・小テストがある授業・内職できない授業では入れない。授業ごとに「内職で何をするか」を決める。
-4. 「データのある教材」(下の一覧)の範囲を練習するときは、items の problems に教材IDと範囲と問題数を入れる
-   (問題ノートを自動で作り、予定から開けるようにする。1日に{MAX_PROBLEM_SETS}つまで)。範囲が複数のファイルに
-   またがるときは、material を ["m3", "m4"] のような配列にする。Vintage などはページ範囲(印刷のページ番号)ごとの
-   ファイルになっているので、小テスト・課題の範囲(例 p.250-265)に合うものを選ぶ。
+4. 教材は、その特性に合った出し方で練習させる。
+   - 覚えるもの(英文法・語法の問題集、英単語、世界史・地理などの用語、古文単語・助動詞、漢字など)は、
+     下の「カードのデッキ」から items の cards で出す。deck にデッキID、範囲は by で指定する:
+     by="no"(本の問題番号 from〜to。Vintage の小テスト「→ 538」のような番号はこれ) / by="page"(印刷のページ from〜to) /
+     by="part"(部分の番号 from〜to、0から) / by="due"(そのデッキの今日の復習だけ。from・to は 0) / by="weak"(苦手なカードだけ)。
+     カードは1枚20〜40秒の目安。通学中・休み時間・内職などのすき間時間に向く。今日の復習が多いデッキは by="due" を入れる。
+     「間違えた問題」のデッキ(採点で×だった問題)は、今日の復習があれば必ず by="due" で入れる。
+   - 手で解くもの(計算・読解・記述)は、「問題ノートを作れる教材」から items の problems で出す
+     (問題ノートを自動で作り、予定から開けるようにする。1日に{MAX_PROBLEM_SETS}つまで)。範囲が複数のファイルに
+     またがるときは、material を ["m3", "m4"] のような配列にする。
+   - 1つの項目に cards と problems の両方は入れない。
 5. 既存のノート・問題に関係する項目は note_id / assignment_id を入れる(一覧にあるものだけ。作り話をしない)。
 {"6. いまは " + now.strftime("%H:%M") + " なので、これより前の時間帯は入れない。" if later else ""}
 {f"7. 前に間違えた問題の復習ノートを作ってある(assignment_id={review['assignment_id']}、{review['count']}問、"
@@ -341,7 +458,10 @@ def build_prompt(today: dt.date, now: dt.datetime, request: str, source: str,
 ## 材料: アプリ(プリントノート)のノート一覧・問題・勉強記録・昨日の予定とチェック
 {json.dumps(pb_ctx, ensure_ascii=False)[:30000]}
 
-## データのある教材(問題を作れる)
+## カードのデッキ(覚えるもの)
+{decks or "(まだ無い)"}
+
+## 問題ノートを作れる教材(手で解くもの)
 {mat_list}
 """
 
@@ -358,12 +478,14 @@ def make_problem_set(item: dict, mats: dict[str, dict], today: dt.date) -> dict:
     text = "\n\n".join(f"===== {m['title']} =====\n" + read_text(m["path"], budget)
                         for m in chosen)
     mat = {"title": "、".join(m["title"] for m in chosen)}
+    styles = "。".join(m["style"] for m in chosen if m.get("style"))
     prompt = f"""次は教材「{mat['title']}」を文字に起こしたもの(スキャンの自動読み取りなので誤字を含む)です。
 範囲「{spec.get('range', '')}」から、{count}問の問題と解答を作ってください。
 - 教材が問題集(Vintage・ターゲットの確認テストなど)なら、その範囲の問題を、教材の問題番号を残してそのまま出題する
   (小テストは本の問題から出るため)。読み取りの誤字は文脈から直す。解答と解説も教材の解説から書く。
 - 教材が問題集でなければ、書かれている内容だけを使って練習問題を作る。
-- 手書きで解ける形(番号つき・書き込む欄・選択肢)にする。
+- 手書きで解ける形(番号つき・書き込む欄・選択肢)にする。{f"{chr(10)}- 教材に合った作り方: {styles}" if styles else ""}
+- 計算問題は途中式を書く余白として、問題のあとに空行を数行入れる。読解は本文(必要な部分)を載せてから設問を出す。
 次のJSONだけを出力します:
 {{"title": "問題ノートの名前(教科・教材・範囲が分かるもの)",
   "problems_markdown": "問題(Markdown。1問ごとに番号、解答欄として下線や空欄を入れる)",
@@ -382,6 +504,17 @@ def make_problem_set(item: dict, mats: dict[str, dict], today: dt.date) -> dict:
     }
 
 
+def clean_cards_spec(spec: dict) -> dict:
+    by = str(spec.get("by") or "all")
+    out = {"deck": str(spec["deck"]), "by": by if by in ("no", "page", "part", "due", "weak") else "all"}
+    for k in ("from", "to"):
+        try:
+            out[k] = int(spec.get(k) or 0)
+        except (TypeError, ValueError):
+            out[k] = 0
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--date", default="")
@@ -395,14 +528,15 @@ def main() -> int:
     try:
         status(args.status, state="running", stage="材料を集めています")
         pb = PocketBase()
-        mats = materials()
+        mats = materials(pb)
+        decks, deck_index = deck_list(pb, today)
         try:
             review = review_cycle.prepare_review_note(pb, today, record_id)
         except Exception as error:  # noqa: BLE001 - 復習が作れなくても予定は作る
             print(f"review note failed: {error}", file=sys.stderr)
             review = None
         prompt = build_prompt(today, now, args.request.strip()[:1500], args.source,
-                              app_context(pb, today), mats, review)
+                              app_context(pb, today), mats, review, decks)
         status(args.status, state="running", stage="Claudeが今日の予定を考えています")
         agenda = parse_json(run_claude(prompt, CALENDAR_READ_TOOLS, timeout=900))
         if not isinstance(agenda.get("blocks"), list):
@@ -412,6 +546,15 @@ def main() -> int:
         made = 0
         for block in agenda["blocks"]:
             for item in block.get("items") or []:
+                cards = item.get("cards")
+                if isinstance(cards, dict):
+                    item.pop("problems", None)
+                    if cards.get("deck") not in deck_index:
+                        item.pop("cards", None)
+                    else:
+                        item["cards"] = clean_cards_spec(cards)
+                    continue
+                item.pop("cards", None)
                 spec = item.get("problems")
                 if not isinstance(spec, dict) or made >= MAX_PROBLEM_SETS:
                     item.pop("problems", None)

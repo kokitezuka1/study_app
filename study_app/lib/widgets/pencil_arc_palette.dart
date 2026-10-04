@@ -410,7 +410,7 @@ class _PencilArcPaletteState extends State<PencilArcPalette> {
         key: ValueKey('arc-pen-${slot.id}'),
         tween: Tween(end: selected ? 1 : 0),
         duration: const Duration(milliseconds: 320),
-        curve: Curves.easeOutBack,
+        curve: Motion.settle,
         builder: (context, t, child) {
           final p = PencilArcPalette.pointAt(
               deg, PencilArcPalette.radius - 1 + 11 * t);

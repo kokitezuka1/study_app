@@ -1,0 +1,238 @@
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:study_app/data/agenda_service.dart';
+import 'package:study_app/data/flashcards.dart';
+import 'package:study_app/data/fsrs.dart';
+import 'package:study_app/screens/flashcards_screen.dart';
+
+Map<String, dynamic> _card(String no, int page,
+        {String front = 'Q', String answer = 'A', List<String>? choices}) =>
+    {
+      'id': 'vintage:$no',
+      'no': no,
+      'page': page,
+      'section': 'Section 148',
+      'kind': choices == null ? 'phrase' : 'choice',
+      'front': '$front $no',
+      'choices': choices ?? const [],
+      'answer': '$answer $no',
+      'point': 'ポイント',
+      'ja': '和訳',
+    };
+
+Future<void> _putVintage(FlashcardStore store) => store.debugPut({
+      'vintage': {
+        'title': 'Vintage',
+        'subject': '英語',
+        'style': 'grammar',
+        'book': true,
+        'count': 5,
+        'parts': {
+          '250': {'from': 250, 'to': 259, 'by': 'page', 'count': 5},
+        },
+      },
+    }, {
+      'vintage:250': {
+        'cards': [
+          _card('563', 250, choices: ['a', 'b']),
+          _card('564', 250, choices: ['a', 'b']),
+          _card('p250-1', 250),
+          _card('565', 252, choices: ['a', 'b']),
+          _card('p255-1', 255),
+        ],
+      },
+    });
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory dir;
+  final store = FlashcardStore.instance;
+
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('cards');
+    Hive.init(dir.path);
+    await Hive.openBox<dynamic>('settings');
+    await store.debugReset();
+  });
+
+  tearDown(() async {
+    await Hive.close()
+        .timeout(const Duration(seconds: 2), onTimeout: () => const []);
+    await dir.delete(recursive: true);
+  });
+
+  test('FSRSで次に出す時期を決め、間違えたら苦手に数える', () {
+    final now = DateTime(2026, 10, 4, 9);
+    var p = const CardProgress();
+    expect(p.isNew, isTrue);
+    p = scheduleCard(p, ReviewGrade.good, now);
+    expect(p.reps, 1);
+    expect(p.isDue(now), isFalse);
+    expect(p.toJson()['d'], isNotEmpty);
+    final later = now.add(const Duration(days: 30));
+    expect(p.isDue(later), isTrue);
+    p = scheduleCard(p, ReviewGrade.again, later);
+    p = scheduleCard(p, ReviewGrade.again, later);
+    expect(p.lapses, 2);
+    expect(p.weak, isTrue);
+    expect(p.isDue(later), isTrue, reason: 'もう一度は同じ日のうちに出し直す');
+    final back = CardProgress.fromJson(p.toJson());
+    expect(back.lapses, 2);
+    expect(back.phase, p.phase);
+    expect(formatCardInterval(const Duration(minutes: 10)), '10分');
+    expect(formatCardInterval(const Duration(days: 3)), '3日');
+  });
+
+  test('範囲の選び方: 問題番号なら同じページの熟語も、ページ・新しいもの・復習', () async {
+    await _putVintage(store);
+    List<String> nos(CardRange r) => [for (final c in store.select(r)) c.no];
+    expect(nos(const CardRange(deck: 'vintage', by: 'no', from: 563, to: 564)),
+        ['563', '564', 'p250-1']);
+    expect(nos(const CardRange(deck: 'vintage', by: 'page', from: 251, to: 259)),
+        ['565', 'p255-1']);
+    expect(nos(const CardRange(deck: 'vintage', by: 'due')), isEmpty);
+    expect(store.statsOf('vintage').fresh, 5);
+
+    final yesterday = DateTime.now().subtract(const Duration(days: 40));
+    store.answer('vintage', 'vintage:563', ReviewGrade.good, now: yesterday);
+    store.answer('vintage', 'vintage:564', ReviewGrade.again);
+    store.answer('vintage', 'vintage:564', ReviewGrade.again);
+    expect(nos(const CardRange(deck: 'vintage', by: 'due')), ['563', '564']);
+    expect(nos(const CardRange(deck: 'vintage', by: 'weak')), ['564']);
+    expect(nos(const CardRange(deck: 'vintage', by: 'new')),
+        ['p250-1', '565', 'p255-1']);
+    final s = store.statsOf('vintage');
+    expect(s.fresh, 3);
+    expect(s.weak, 1);
+    expect(
+        const CardRange(deck: 'vintage', by: 'no', from: 521, to: 560)
+            .describe(store.deck('vintage')),
+        'Vintage No.521–560');
+  });
+
+  test('予定の項目からカードの範囲を読む', () {
+    final item = AgendaItem.fromJson({
+      'id': 'b1-1',
+      'task': 'Vintage 小テストの範囲',
+      'cards': {'deck': 'vintage', 'by': 'no', 'from': 521, 'to': 560},
+    }, 'x');
+    expect(item.cards?.deck, 'vintage');
+    expect(item.cards?.from, 521);
+    expect(AgendaItem.fromJson({'id': 'a'}, 'x').cards, isNull);
+  });
+
+  testWidgets('答えを見て手ごたえを選ぶ。もう一度のカードは後でもう一度出る',
+      (tester) async {
+    await tester.runAsync(() => _putVintage(store));
+    final cards = [
+      for (final c in store.select(
+          const CardRange(deck: 'vintage', by: 'page', from: 250, to: 250)))
+        ('vintage', c),
+    ];
+    expect(cards.length, 3);
+    await tester.pumpWidget(MaterialApp(
+        home: FlashcardSessionScreen(title: 'テスト', cards: cards)));
+    await tester.pump();
+
+    expect(find.text('Q 563'), findsOneWidget);
+    expect(find.text('a'), findsOneWidget, reason: '選択肢');
+    expect(find.text('A 563'), findsNothing);
+    await tester.tap(find.text('答えを見る'));
+    await tester.pumpAndSettle();
+    expect(find.text('A 563'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('grade-again')));
+    await tester.pumpAndSettle();
+
+    for (final expected in ['Q 564', 'Q p250-1', 'Q 563']) {
+      expect(find.text(expected), findsOneWidget);
+      await tester.tap(find.text('答えを見る'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('grade-good')));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('3枚 終わりました'), findsOneWidget);
+    expect(find.text('間違えた 1枚をもう一度'), findsOneWidget);
+    expect(store.stateOf('vintage', 'vintage:563').lapses, 1);
+    await tester.pump(const Duration(seconds: 61));
+  });
+
+  test('採点で×だった問題のカードは、めくる前から次の日の復習に入る', () async {
+    await store.debugPut({
+      'miss-abc': {
+        'title': '間違えた問題（英語）',
+        'subject': '英語',
+        'style': 'qa',
+        'mistakes': true,
+        'count': 2,
+        'parts': {
+          '202610': {'from': 202610, 'to': 202610, 'by': 'month', 'count': 2,
+                     'label': '2026年10月'},
+        },
+      },
+    }, {
+      'miss-abc:202610': {
+        'cards': [
+          {'id': 'miss-abc:a#1', 'no': '1', 'front': 'Q1', 'answer': 'A1',
+           'dueFrom': '2026-10-05'},
+          {'id': 'miss-abc:a#2', 'no': '2', 'front': 'Q2', 'answer': 'A2',
+           'dueFrom': '2026-10-09'},
+        ],
+      },
+    });
+    final info = store.deck('miss-abc')!;
+    expect(info.mistakes, isTrue);
+    expect(info.styleLabel, '採点で×だった問題');
+    expect(info.parts.single.label, '2026年10月');
+    final day = DateTime(2026, 10, 5, 8);
+    expect(store.statsOf('miss-abc', now: day).due, 1);
+    expect(
+        [
+          for (final c in store.select(
+              const CardRange(deck: 'miss-abc', by: 'due'), now: day))
+            c.no
+        ],
+        ['1']);
+    expect(
+        store
+            .select(const CardRange(deck: 'miss-abc', by: 'part',
+                from: 202610, to: 202610))
+            .length,
+        2);
+  });
+
+  testWidgets('書いて答える: 手書き欄を出し、次のカードで消す', (tester) async {
+    await tester.runAsync(() => _putVintage(store));
+    final cards = [
+      for (final c in store.select(
+          const CardRange(deck: 'vintage', by: 'page', from: 250, to: 250)))
+        ('vintage', c),
+    ];
+    await tester.pumpWidget(MaterialApp(
+        home: FlashcardSessionScreen(title: 'テスト', cards: cards)));
+    await tester.pump();
+    expect(find.text('ここに答えを書く'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('toggle-write')));
+    await tester.pump();
+    expect(find.text('ここに答えを書く'), findsOneWidget);
+    expect(Hive.box<dynamic>('settings').get('flashcardWrite'), isTrue);
+
+    final pad = tester.getCenter(find.byKey(const ValueKey('answer-pad')));
+    final pen = await tester.startGesture(pad, kind: PointerDeviceKind.stylus);
+    await pen.moveBy(const Offset(40, 0));
+    await pen.up();
+    await tester.pump();
+    expect(find.text('ここに答えを書く'), findsNothing);
+
+    await tester.tap(find.text('答えを見る'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('grade-good')));
+    await tester.pumpAndSettle();
+    expect(find.text('Q 564'), findsOneWidget);
+    expect(find.text('ここに答えを書く'), findsOneWidget, reason: '次のカードでは消す');
+    await tester.pump(const Duration(seconds: 61));
+  });
+}

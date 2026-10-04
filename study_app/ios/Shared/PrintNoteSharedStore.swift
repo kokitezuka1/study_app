@@ -120,6 +120,9 @@ enum PrintNoteQuickAction: String, Codable, CaseIterable {
   case blank
   case lastNote
   case agenda
+  case studyTime
+  case addStudy
+  case goals
 }
 
 /// Runner、Share Extension、WidgetKit が共有するファイルベースの受信箱。

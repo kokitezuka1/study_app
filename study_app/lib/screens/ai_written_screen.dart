@@ -53,7 +53,8 @@ class _AiWrittenScreenState extends State<AiWrittenScreen> {
     super.dispose();
   }
 
-  void _handleGraded(AiWrittenItem item, String answer, AiGradingResult result) {
+  void _handleGraded(
+      AiWrittenItem item, String answer, AiGradingResult result) {
     if (_graded.contains(item.id)) return;
     _graded.add(item.id);
     if (result.score < aiWrittenCorrectThreshold) _wrong.add(item);
@@ -89,9 +90,8 @@ class _AiWrittenScreenState extends State<AiWrittenScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(_finished
-            ? '記述問題'
-            : '記述問題 (${_index + 1}/${_round.length})'),
+        title:
+            Text(_finished ? '記述問題' : '記述問題 (${_index + 1}/${_round.length})'),
       ),
       body: _finished ? _resultView() : _questionView(),
     );
@@ -203,7 +203,8 @@ class _WrittenCardState extends State<_WrittenCard> {
         children: [
           Card(
             elevation: 2,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             child: Padding(
               padding: const EdgeInsets.all(20),
               child: Text(item.question, style: theme.textTheme.titleMedium),
