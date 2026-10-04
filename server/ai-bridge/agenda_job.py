@@ -193,15 +193,62 @@ def parse_json(text: str) -> dict:
 
 # ---------------------------------------------------------------- 材料集め
 
+def study_record_path(d: dt.date) -> str:
+    return os.path.join(VAULT, "School", "Study Record", d.strftime("%Y.%m.%d") + ".md")
+
+
 def study_records(today: dt.date, days: int = 3) -> str:
     out = []
     for i in range(days, 0, -1):
         d = today - dt.timedelta(days=i - 1)
-        path = os.path.join(VAULT, "School", "Study Record", d.strftime("%Y.%m.%d") + ".md")
-        text = read_text(path, 4000)
+        # 前日の分(今日の学習プランの告知がある)は詳しく読む。
+        text = read_text(study_record_path(d), 7000 if i == 2 else 4000)
         if text:
             out.append(f"--- {d.isoformat()} ---\n{text}")
+        else:
+            out.append(f"--- {d.isoformat()}: 見つからない ---")
+    # アプリの勉強記録の書き出し(前日分)。
+    app_log = read_text(os.path.join(VAULT, "School", "Study Record", "プリントノート",
+                                     (today - dt.timedelta(days=1)).strftime("%Y.%m.%d") + ".md"), 3000)
+    if app_log:
+        out.append(f"--- 前日のアプリの記録 ---\n{app_log}")
     return "\n\n".join(out)
+
+
+DIARY_DIR = os.path.join(VAULT, "Daily", "Diary")
+
+
+def diary_path(d: dt.date) -> str:
+    return os.path.join(DIARY_DIR, d.strftime("%Y.%m.%d") + ".md")
+
+
+def diary_mtime(today: dt.date) -> float:
+    """前日と今日の日記の、いちばん新しい更新時刻(無ければ 0)。"""
+    times = [os.path.getmtime(p) for p in (diary_path(today - dt.timedelta(days=1)), diary_path(today))
+             if os.path.exists(p)]
+    return max(times, default=0.0)
+
+
+def diaries(today: dt.date) -> tuple[str, list[str]]:
+    """日記(Obsidian の Daily/Diary)の、本人が書いた部分。前日をいちばん詳しく、今日・おとといも。
+
+    朝ルーチンが足す「AIレビュー」より後は、本人の言葉ではないので除く。
+    読めた日付の一覧も返す(予定に「何を読んだか」を残すため)。
+    """
+    out, read = [], []
+    for days_ago, label, limit in ((2, "おととい", 1500), (1, "前日", 6000), (0, "今日", 4000)):
+        d = today - dt.timedelta(days=days_ago)
+        text = read_text(diary_path(d), 20000)
+        own = text.split("\n## AIレビュー")[0].strip()
+        if own:
+            out.append(f"--- {label} {d.isoformat()} の日記 ---\n{own[:limit]}")
+            read.append(d.isoformat())
+        else:
+            out.append(f"--- {label} {d.isoformat()} の日記: 見つからない(まだ書かれていない) ---")
+    memo = read_text(os.path.join(VAULT, "Daily", "近況メモ.md"), 2500).strip()
+    if memo:
+        out.append(f"--- 近況メモ ---\n{memo}")
+    return "\n\n".join(out), read
 
 
 def grades() -> str:
@@ -381,7 +428,14 @@ SCHEMA = """{
   "deadlines": [ {"date": "YYYY-MM-DD", "title": "提出物・小テスト・考査", "subject": "教科"} ],
   "untilTest": { "title": "次の大きなテスト", "date": "YYYY-MM-DD",
                  "days": [ {"date": "YYYY-MM-DD", "focus": "その日の重点"} ] },
-  "notes": "注意すること(部活・行事・体調など)"
+  "notes": "注意すること(部活・行事・体調など)",
+  "diary": {
+    "mood": "前日の気分(日記に書かれていれば。例 \\"3/5\\")。無ければ \\"\\"",
+    "health": "体調・疲れ・睡眠(日記に書かれていれば一言で)。無ければ \\"\\"",
+    "wishes": ["日記に書かれた、今日やりたいこと・明日やること"],
+    "events": ["日記・カレンダーにある今日の予定(時刻があれば添える)"],
+    "adjust": "それらをふまえて、今日の量・難しさ・順番をどう決めたか(1〜2文)"
+  }
 }"""
 
 
@@ -397,6 +451,7 @@ def build_prompt(today: dt.date, now: dt.datetime, request: str, source: str,
     mat_list = "\n".join(f"- {m['id']}: {m['title']} ({m['chars'] // 1000}k字)"
                          + (f" — 作り方: {m['style']}" if m.get("style") else "") for m in mats)
     later = source == "app" and now.hour >= 9
+    diary_text, _ = diaries(today)
     return f"""あなたは高校2年生の学習マネージャーです。今日 {today.isoformat()}({WEEKDAYS[today.weekday()]})の
 過ごし方を、時間帯ごとに細かく決めてください。問題を出すことが目的ではなく、成績・課題の提出日・
 小テスト・考査・部活などの状況をふまえて「朝起きたら何をするか」「何限の授業中の内職で何をするか」
@@ -407,10 +462,26 @@ def build_prompt(today: dt.date, now: dt.datetime, request: str, source: str,
   書かれた今日の分を土台にし、それを時間帯ごとの具体的な作業(教材・範囲・やり方・分数)に落とし込むのが、あなたの役割。
   告知にないものを足すのは、提出日・小テスト・前日にできなかったことなど、理由があるときだけにする。
 
+## いちばん大事なこと: 日記と連動する
+本人は毎日 Obsidian に日記を書いている。予定は、日記と Study Record を必ず読んでから作る。
+- 下の「日記」と「Study Record」を最初に読み、次をつかむ:
+  前日の気分(5段階)・体調・疲れ・睡眠、前日にやったこと・できなかったこと、「明日やること」(=今日やりたいこと)、
+  日記に書かれた今日の予定(外出・部活・用事・人と会う など)。今日の日記に書き足しがあれば、それがいちばん新しい本人の意思。
+- それらを総合して、今日の量・難しさ・順番・休憩を決める。
+  - 気分が低い(1〜2)・体調が悪い・疲れ・寝不足のとき: 勉強の量をふだんの6〜7割にし、重い記述・新しい単元は避けて、
+    カード・復習・短い項目を中心にする。休憩と早めの就寝(夜のブロックの最後)を予定に入れる。無理をさせない。
+  - 気分がよく体調もよいとき: 重めの課題(記述・演習・提出物)を、集中しやすい朝や帰宅直後に置く。
+  - 書かれていないことは決めつけない(「体調不明」なら、ふだんどおりの量にする)。
+- 日記の「明日やること」・今日やりたいことは、勉強以外(練習・趣味・用事など)も含めて必ず予定に入れる
+  (勉強以外は subject を「生活」「音楽」などにした項目でよい。できないときは、その理由を notes に書く)。
+- 日記・カレンダーにある予定の時間は空けておき、その前後の移動・準備も考える。
+- summary の最初の1文で、日記から読み取ったこと(気分・体調・やりたいこと)と、それをどう反映したかを書く。
+  diary の欄にも同じことをまとめる。日記が見つからないときは、その旨を diary.adjust と notes に書く。
+
 ## 手順
 1. Googleカレンダー(読み取りの道具だけ使える)で、今日の予定(授業の時間割・小テスト・提出・部活・行事)と、
    今日から14日先までの小テスト・考査・提出の予定を調べる。予定の作成・変更・削除は絶対にしない。
-2. 下の材料と合わせて、Study Record の告知・提出日が近いもの・小テスト・弱点・前日にできなかったことを優先して計画する。
+2. 日記の内容(気分・体調・やりたいこと・予定)を土台に、Study Record の告知・提出日が近いもの・小テスト・弱点・前日にできなかったことを優先して計画する。
 3. 内職は、体育・実技・小テストがある授業・内職できない授業では入れない。授業ごとに「内職で何をするか」を決める。
 4. 教材は、その特性に合った出し方で練習させる。
    - 覚えるもの(英文法・語法の問題集、英単語、世界史・地理などの用語、古文単語・助動詞、漢字など)は、
@@ -436,6 +507,9 @@ def build_prompt(today: dt.date, now: dt.datetime, request: str, source: str,
 次の形のJSONだけを出力する(前置き・コードブロック・コメントは不要)。
 {SCHEMA}
 
+## 材料: 日記(Obsidian の Daily/Diary。本人が書いた部分。いちばん大事)
+{diary_text}
+
 ## 材料: 生徒プロフィール
 {profile}
 
@@ -448,7 +522,7 @@ def build_prompt(today: dt.date, now: dt.datetime, request: str, source: str,
 ## 材料: 成績
 {grades()}
 
-## 材料: 最近の Study Record(前日からの引き継ぎ・前日の学習プランを含む)
+## 材料: 最近の Study Record(必ず読む。前日からの引き継ぎ・今日の学習プランの告知を含む)
 {study_records(today)}
 
 ## 材料: スタディサプリ / Studyplus
@@ -583,6 +657,14 @@ def main() -> int:
                 item["assignment_id"] = aid
                 item["problems"] = {"material": content["material"], "range": content["range"]}
 
+        _, diary_read = diaries(today)
+        diary = agenda.get("diary") if isinstance(agenda.get("diary"), dict) else {}
+        diary["read"] = diary_read
+        diary["studyRecords"] = [
+            (today - dt.timedelta(days=i)).isoformat() for i in (1, 0)
+            if os.path.exists(study_record_path(today - dt.timedelta(days=i)))]
+        agenda["diary"] = diary
+        agenda["diaryUpdatedAt"] = int(diary_mtime(today) * 1000)
         agenda.update({"date": today.isoformat(), "source": args.source,
                        "generatedAt": now.isoformat(timespec="seconds"),
                        "request": args.request.strip()[:300]})

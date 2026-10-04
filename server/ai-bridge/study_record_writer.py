@@ -14,7 +14,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from agenda_job import JST, VAULT, PocketBase  # noqa: E402
+from agenda_job import JST, VAULT, PocketBase, diary_mtime  # noqa: E402
 
 OUT_DIR = os.path.join(VAULT, "School", "Study Record", "プリントノート")
 
@@ -43,6 +43,9 @@ def render(pb: PocketBase, day: dt.date) -> str | None:
         lines += ["## 今日の予定とチェック", ""]
         if agenda.get("summary"):
             lines += [f"方針: {agenda['summary']}", ""]
+        diary = agenda.get("diary") or {}
+        if isinstance(diary, dict) and diary.get("adjust"):
+            lines += [f"日記から: {diary['adjust']}", ""]
         for block in agenda.get("blocks") or []:
             when = " ".join(x for x in (block.get("start"), block.get("end")) if x)
             lines.append(f"### {block.get('slot', '')}" + (f"（{when.replace(' ', '〜')}）" if when else ""))
@@ -132,9 +135,23 @@ def render(pb: PocketBase, day: dt.date) -> str | None:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def publish_diary_status(pb: PocketBase, today: dt.date) -> None:
+    """前日・今日の日記の更新時刻をアプリへ知らせる(予定を作った後に日記が書き足されたら、
+    アプリが「作り直す」を勧めるため)。変わったときだけ書く。"""
+    updated = int(diary_mtime(today) * 1000)
+    current = pb.kv("diaryStatus") or {}
+    if current.get("date") == today.isoformat() and current.get("updatedAt") == updated:
+        return
+    pb.put_kv("diaryStatus", {"date": today.isoformat(), "updatedAt": updated})
+
+
 def main() -> int:
     pb = PocketBase()
     now = dt.datetime.now(JST)
+    try:
+        publish_diary_status(pb, now.date())
+    except Exception as error:  # noqa: BLE001 - 書き出しは続ける
+        print(f"diary status failed: {error}", file=sys.stderr)
     days = [now.date()]
     if now.hour < 3:  # 夜中は前日分も仕上げる
         days.insert(0, now.date() - dt.timedelta(days=1))

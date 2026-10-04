@@ -69,7 +69,8 @@ class _AgendaScreenState extends State<AgendaScreen> {
                     AppleDesign.heading(sheetContext).copyWith(fontSize: 20)),
             const SizedBox(height: 6),
             Text(
-              '成績・課題の提出日・小テスト・時間割・これまでの記録をもとに、'
+              'Obsidian の日記(前日の気分・体調・やりたいこと・予定)と Study Record を必ず読み、'
+              '成績・課題の提出日・小テスト・時間割と合わせて、'
               '家のサーバーのClaudeが時間帯ごとの予定を作ります(数分かかります)。',
               style: AppleDesign.caption(sheetContext),
             ),
@@ -323,6 +324,133 @@ class _AgendaScreenState extends State<AgendaScreen> {
     );
   }
 
+  /// 予定を作った後に日記が書き足されたとき。
+  Widget _diaryChangedBanner(BuildContext context) {
+    final theme = Theme.of(context);
+    return AppSurface(
+      key: const ValueKey('agenda-diary-changed'),
+      padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+      child: Row(
+        children: [
+          Icon(CupertinoIcons.book, size: 18, color: AppleDesign.tint(context)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text('予定を作った後に日記が書き足されました。今の気分や予定に合わせて作り直せます。',
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: AppleDesign.label(context))),
+          ),
+          const SizedBox(width: 8),
+          TextButton(
+            onPressed: _service.generating != null ? null : _regenerate,
+            child: const Text('作り直す'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 日記(前日の気分・体調・やりたいこと・予定)から読み取ったことと、その反映。
+  Widget _diaryCard(BuildContext context, AgendaDiary diary) {
+    final theme = Theme.of(context);
+    String md(String iso) {
+      final p = iso.split('-');
+      return p.length == 3 ? '${int.parse(p[1])}/${int.parse(p[2])}' : iso;
+    }
+
+    final sources = [
+      if (diary.read.isNotEmpty) '日記 ${diary.read.map(md).join('・')}',
+      if (diary.studyRecords.isNotEmpty)
+        'Study Record ${diary.studyRecords.map(md).join('・')}',
+    ].join(' ／ ');
+    Widget list(String title, List<String> items) => Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: AppleDesign.secondaryLabel(context))),
+              const SizedBox(height: 4),
+              for (final t in items)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 3),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 7, right: 8),
+                        child: Container(
+                          width: 4,
+                          height: 4,
+                          decoration: BoxDecoration(
+                              color: AppleDesign.tertiaryLabel(context),
+                              shape: BoxShape.circle),
+                        ),
+                      ),
+                      Expanded(
+                          child: Text(t, style: theme.textTheme.bodySmall
+                              ?.copyWith(color: AppleDesign.label(context)))),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        );
+    return AppSurface(
+      key: const ValueKey('agenda-diary'),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const IconTile(CupertinoIcons.book, size: 26),
+              const SizedBox(width: 10),
+              Text('日記から', style: theme.textTheme.titleSmall),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(sources,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.right,
+                    style: theme.textTheme.labelSmall
+                        ?.copyWith(color: AppleDesign.tertiaryLabel(context))),
+              ),
+            ],
+          ),
+          if (diary.mood.isNotEmpty || diary.health.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                if (diary.mood.isNotEmpty) TagPill('気分 ${diary.mood}'),
+                if (diary.health.isNotEmpty) TagPill('体調 ${diary.health}'),
+              ],
+            ),
+          ],
+          if (diary.adjust.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(diary.adjust,
+                style: theme.textTheme.bodyMedium?.copyWith(height: 1.5)),
+          ],
+          if (diary.wishes.isNotEmpty) list('やりたいこと', diary.wishes),
+          if (diary.events.isNotEmpty) list('今日の予定', diary.events),
+          if (diary.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                  diary.read.isEmpty
+                      ? '前日・今日の日記が見つかりませんでした。日記を書いてから「作り直す」と、気分や予定に合わせます。'
+                      : '日記から読み取れることはありませんでした。',
+                  style: theme.textTheme.bodySmall),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _empty(BuildContext context) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 56, horizontal: 24),
         child: Column(
@@ -441,6 +569,23 @@ class _AgendaScreenState extends State<AgendaScreen> {
           ),
         ),
       ),
+      if (_date == AgendaService.today &&
+          _service.diaryChangedSince(_date)) ...[
+        const SizedBox(height: 12),
+        Entrance(
+          id: 'agenda-diary-changed-$_date',
+          child: _diaryChangedBanner(context),
+        ),
+      ],
+      if (!agenda.diary.isEmpty ||
+          agenda.diary.read.isNotEmpty ||
+          agenda.diaryUpdatedAt > 0) ...[
+        const SizedBox(height: 12),
+        Entrance(
+          id: 'agenda-diary-$_date',
+          child: _diaryCard(context, agenda.diary),
+        ),
+      ],
       const SizedBox(height: 14),
       for (var i = 0; i < agenda.blocks.length; i++)
         Entrance(

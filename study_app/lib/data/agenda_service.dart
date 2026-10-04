@@ -105,9 +105,17 @@ class Agenda {
     this.generatedAt,
     this.source = '',
     this.request = '',
+    this.diary = const AgendaDiary(),
+    this.diaryUpdatedAt = 0,
   });
 
   final String date;
+
+  /// 日記(Obsidian)から読み取ったこと。
+  final AgendaDiary diary;
+
+  /// 予定を作ったときに読んだ日記の更新時刻(ミリ秒)。
+  final int diaryUpdatedAt;
   final String summary;
   final List<AgendaBlock> blocks;
 
@@ -172,8 +180,61 @@ class Agenda {
       generatedAt: DateTime.tryParse(str(j['generatedAt'])),
       source: str(j['source']),
       request: str(j['request']),
+      diary: AgendaDiary.fromJson(j['diary']),
+      diaryUpdatedAt: (j['diaryUpdatedAt'] as num?)?.toInt() ?? 0,
     );
   }
+}
+
+/// 予定を作るときに、日記(前日の気分・体調・やりたいこと・予定)から読み取ったこと。
+class AgendaDiary {
+  const AgendaDiary({
+    this.mood = '',
+    this.health = '',
+    this.wishes = const [],
+    this.events = const [],
+    this.adjust = '',
+    this.read = const [],
+    this.studyRecords = const [],
+  });
+
+  factory AgendaDiary.fromJson(Object? raw) {
+    if (raw is! Map) return const AgendaDiary();
+    String str(Object? v) => v is String ? v.trim() : '';
+    List<String> list(Object? v) => [
+          if (v is List)
+            for (final e in v)
+              if (str(e).isNotEmpty) str(e),
+        ];
+    return AgendaDiary(
+      mood: str(raw['mood']),
+      health: str(raw['health']),
+      wishes: list(raw['wishes']),
+      events: list(raw['events']),
+      adjust: str(raw['adjust']),
+      read: list(raw['read']),
+      studyRecords: list(raw['studyRecords']),
+    );
+  }
+
+  final String mood;
+  final String health;
+  final List<String> wishes;
+  final List<String> events;
+  final String adjust;
+
+  /// 読んだ日記の日付。
+  final List<String> read;
+
+  /// 読んだ Study Record の日付。
+  final List<String> studyRecords;
+
+  bool get isEmpty =>
+      mood.isEmpty &&
+      health.isEmpty &&
+      wishes.isEmpty &&
+      events.isEmpty &&
+      adjust.isEmpty;
 }
 
 /// 学習マネージャー: 家のサーバーが作った今日の予定を読み、チェックを付け、作り直す。
@@ -228,6 +289,16 @@ class AgendaService extends ChangeNotifier {
     return _checks[date] = map;
   }
 
+  /// 予定を作った後に、日記(前日・今日)が書き足されたか。
+  bool diaryChangedSince(String date) {
+    final agenda = agendaFor(date);
+    final raw = _box?.get('diaryStatus');
+    if (agenda == null || raw is! Map || raw['date'] != date) return false;
+    final updated = (raw['updatedAt'] as num?)?.toInt() ?? 0;
+    // 古い予定(日記の時刻を持っていない)では知らせない。
+    return agenda.diaryUpdatedAt > 0 && updated > agenda.diaryUpdatedAt + 1000;
+  }
+
   bool isChecked(String date, String itemId) =>
       checksFor(date).containsKey(itemId);
 
@@ -237,6 +308,11 @@ class AgendaService extends ChangeNotifier {
     _engine = engine;
     engine.onKv('agenda:', (date, value, _) async {
       _store(date, value);
+    });
+    engine.onKv('diaryStatus', (id, value, _) async {
+      if (id.isNotEmpty) return;
+      await _box?.put('diaryStatus', value ?? const {});
+      notifyListeners();
     });
     engine.onKv('agendaChecks:', (date, value, _) async {
       final checked = value?['checked'];
