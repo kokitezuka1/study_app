@@ -195,6 +195,76 @@ class HomeServerClient {
     throw HomeServerException('サーバーのURLが未設定です');
   }
 
+  /// Server-Sent Events を受け取る POST(AIの回答を書かれていく途中から受け取る)。
+  /// 届いた `data:` の JSON ごとに [onEvent] を呼ぶ。サーバーがストリームでなく
+  /// JSON で答えたとき(409 など)は、その状態コードと中身を返す。
+  Future<HomeResponse> postStream(
+    String path,
+    Map<String, Object?> body, {
+    required void Function(Map<String, dynamic> event) onEvent,
+    Duration timeout = const Duration(minutes: 5),
+  }) async {
+    final bases = _bases();
+    final bytes = utf8.encode(jsonEncode(body));
+    for (var i = 0; i < bases.length; i++) {
+      final client = _client();
+      try {
+        final request = await client
+            .openUrl('POST', Uri.parse('${bases[i]}$path'))
+            .timeout(const Duration(seconds: 6), onTimeout: () {
+          throw _Unreachable('${bases[i]} に接続できません');
+        });
+        if (config.aiToken.isNotEmpty) {
+          request.headers.set(HttpHeaders.authorizationHeader,
+              'Bearer ${config.aiToken.trim()}');
+        }
+        request.headers.contentType = ContentType.json;
+        request.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');
+        request.contentLength = bytes.length;
+        request.add(bytes);
+        final response = await request.close().timeout(timeout);
+        _lastWorkingBase = bases[i];
+        final type = response.headers.contentType?.mimeType ?? '';
+        if (type != 'text/event-stream') {
+          final builder = BytesBuilder(copy: false);
+          await response.forEach(builder.add).timeout(timeout);
+          return HomeResponse(response.statusCode, builder.takeBytes());
+        }
+        await response
+            .cast<List<int>>()
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .timeout(timeout)
+            .forEach((line) {
+          if (!line.startsWith('data:')) return;
+          try {
+            final event = jsonDecode(line.substring(5).trim());
+            if (event is Map) onEvent(event.cast<String, dynamic>());
+          } on FormatException {
+            // 途中で切れた行は飛ばす。
+          }
+        });
+        return HomeResponse(response.statusCode, Uint8List(0));
+      } on HandshakeException {
+        throw HomeServerException('サーバーの証明書を確認できません。ルート証明書を端末に入れるか、設定に貼り付けてください');
+      } on _Unreachable catch (error) {
+        if (i == bases.length - 1) {
+          throw HomeServerException('サーバーにつながりません(${error.message})。'
+              '自宅のWi-FiかWireGuardに接続しているか確認してください');
+        }
+      } on SocketException catch (error) {
+        if (i == bases.length - 1) {
+          throw HomeServerException('サーバーにつながりません(${error.message})');
+        }
+      } on TimeoutException {
+        throw HomeServerException('サーバーの応答がありませんでした');
+      } finally {
+        client.close(force: true);
+      }
+    }
+    throw HomeServerException('サーバーのURLが未設定です');
+  }
+
   Future<HomeResponse> _requestTo(
     String base,
     String method,

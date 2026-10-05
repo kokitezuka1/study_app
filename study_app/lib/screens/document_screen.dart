@@ -18,6 +18,7 @@ import '../data/assignment_service.dart';
 import '../data/export_service.dart';
 import '../data/freeboard_layout.dart';
 import '../data/function_graph_service.dart';
+import '../data/ai_image_cache.dart';
 import '../data/claude_service.dart';
 import '../data/handwriting_recognition_service.dart';
 import '../data/image_rotation.dart';
@@ -1844,6 +1845,8 @@ class _DocumentScreenState extends State<DocumentScreen>
     final repo = context.read<StudyRepository>();
     final claude = ClaudeService();
     final doc = _ctrl.doc;
+    // 質問を打っている間に、ページ画像を送れる形にしておく。
+    AiImageCache.instance.prewarm(doc.pages.take(30).toList(), repo);
     return Navigator.push(
       context,
       MaterialPageRoute(
@@ -1851,11 +1854,12 @@ class _DocumentScreenState extends State<DocumentScreen>
           value: _ctrl,
           child: DocumentChatScreen(
             initialHistory: doc.chatHistory,
-            onAsk: (history, question) => claude.askAboutDocument(
+            onAsk: (history, question, onPartial) => claude.askAboutDocument(
               doc: doc,
               repo: repo,
               history: history,
               question: question,
+              onDelta: onPartial,
             ),
             onMessage: _ctrl.addChatMessage,
             onClear: _ctrl.clearChat,

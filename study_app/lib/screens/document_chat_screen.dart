@@ -15,8 +15,9 @@ class DocumentChatScreen extends StatefulWidget {
   });
 
   final List<ChatMessage> initialHistory;
-  final Future<String?> Function(List<ChatMessage> history, String question)
-      onAsk;
+  /// [onPartial] には、書かれていく途中の回答(それまでの全文)を渡す。
+  final Future<String?> Function(List<ChatMessage> history, String question,
+      void Function(String partial) onPartial) onAsk;
   final void Function(ChatMessage message) onMessage;
   final VoidCallback onClear;
 
@@ -30,6 +31,9 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
   final ScrollController _scrollController = ScrollController();
   bool _sending = false;
   String? _error;
+
+  /// 書かれていく途中の回答。
+  String _partial = '';
 
   @override
   void initState() {
@@ -65,6 +69,7 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
     setState(() {
       _messages.add(userMsg);
       _sending = true;
+      _partial = '';
       _error = null;
       _controller.clear();
     });
@@ -72,11 +77,19 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
     widget.onMessage(userMsg);
 
     try {
-      final answer = await widget.onAsk(historyBeforeThisTurn, text);
+      final answer =
+          await widget.onAsk(historyBeforeThisTurn, text, (partial) {
+        if (!mounted) return;
+        final atBottom = !_scrollController.hasClients ||
+            _scrollController.position.extentAfter < 60;
+        setState(() => _partial = partial);
+        if (atBottom) _scrollToBottom();
+      });
       if (!mounted) return;
       if (answer == null || answer.trim().isEmpty) {
         setState(() {
           _sending = false;
+          _partial = '';
           _error = '回答を取得できませんでした';
         });
         return;
@@ -86,6 +99,7 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
       setState(() {
         _messages.add(modelMsg);
         _sending = false;
+        _partial = '';
       });
       widget.onMessage(modelMsg);
       _scrollToBottom();
@@ -93,6 +107,7 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
       if (!mounted) return;
       setState(() {
         _sending = false;
+        _partial = '';
         _error = '送信に失敗しました: $e';
       });
     }
@@ -154,12 +169,17 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
                 : ListView.builder(
                     controller: _scrollController,
                     padding: const EdgeInsets.all(16),
-                    itemCount: _messages.length,
-                    itemBuilder: (context, i) =>
-                        _ChatBubble(message: _messages[i]),
+                    itemCount: _messages.length + (_partial.isEmpty ? 0 : 1),
+                    itemBuilder: (context, i) => i < _messages.length
+                        ? _ChatBubble(message: _messages[i])
+                        : _ChatBubble(
+                            message: ChatMessage(
+                                role: 'model',
+                                text: _partial,
+                                createdAt: DateTime.now())),
                   ),
           ),
-          if (_sending)
+          if (_sending && _partial.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 8),
               child: SizedBox(

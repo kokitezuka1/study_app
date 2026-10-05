@@ -1,13 +1,12 @@
 import 'dart:convert';
-import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
-import 'package:image/image.dart' as img;
+import 'package:crypto/crypto.dart';
 
 import '../models/models.dart';
+import 'ai_image_cache.dart';
 import 'home_server.dart';
-import 'page_bytes.dart';
 import 'repository.dart';
 import 'weak_points.dart';
 
@@ -33,6 +32,7 @@ class ClaudeService {
   /// 全文検索のインデックス作成に使う。抽出できなければnull。
   Future<String?> extractPageText(Uint8List imageBytes) async {
     final text = await _ask(
+      fast: true,
       'この画像に書かれている文字(印刷・手書きの両方)を、読む順に全て書き出してください。'
       '説明や前置きは不要で、書かれている文字だけを出力してください。',
       images: [imageBytes],
@@ -44,6 +44,7 @@ class ClaudeService {
   /// 画像内の語句の位置(左上原点・0〜1の正規化矩形)。見つからなければnull。
   Future<Rect?> locateTerm(Uint8List imageBytes, String term) async {
     final json = await _askJson(
+      fast: true,
       '画像内の「$term」という語句を探し、その文字だけを囲む最も正確な矩形を返してください。'
       '座標は画像左上を(0,0)、右下を(1,1)とする0〜1の小数です。'
       '見つからない場合は found を false にしてください。',
@@ -74,7 +75,7 @@ class ClaudeService {
     required List<StudyPage> pages,
     int count = 5,
   }) async {
-    final bytesList = await collectPageBytes(pages, repo);
+    final bytesList = await AiImageCache.instance.imagesFor(pages, repo);
     if (bytesList.isEmpty) return null;
 
     final prompt = StringBuffer()
@@ -87,6 +88,7 @@ class ClaudeService {
       ..writeln('画像に書かれていない内容を問う問題は作らないでください。');
 
     final json = await _askJson(
+      fast: true,
       prompt.toString(),
       images: bytesList,
       schema: '{"questions": [{"question": "問題文", "modelAnswer": "模範解答", '
@@ -246,6 +248,7 @@ class ClaudeService {
   Future<List<AiQuizItem>> _generateQuiz(
       String prompt, List<Uint8List> images) async {
     final json = await _askJson(
+      fast: true,
       prompt,
       images: images,
       schema: '{"quizzes": [{"question": "問題文", "choices": ["選択肢1", "選択肢2", '
@@ -272,7 +275,7 @@ class ClaudeService {
     final targetPages = scope == StudyGuideScope.page
         ? [doc.pages[selectedPageIndex]]
         : doc.pages.take(_maxImages).toList();
-    final bytesList = await collectPageBytes(targetPages, repo);
+    final bytesList = await AiImageCache.instance.imagesFor(targetPages, repo);
     if (bytesList.isEmpty) return null;
 
     final targetDescription = scope == StudyGuideScope.page
@@ -292,6 +295,7 @@ class ClaudeService {
       ..writeln('前置きや後書きの雑談は不要で、Markdown本文だけを返してください。');
 
     final text = await _ask(
+      fast: true,
       prompt.toString(),
       images: bytesList,
       timeout: const Duration(minutes: 10),
@@ -307,29 +311,80 @@ class ClaudeService {
   }
 
   /// ドキュメントの内容について1問質問し、返答を得る(出典付きチャット)。
-  /// [history]は保存済みの会話履歴(画像は含まない)。画像は毎回送り直す。
+  /// [history]は保存済みの会話履歴(画像は含まない)。
+  ///
+  /// 速さのため: 回答は書かれていく途中から [onDelta](それまでの全文)で渡す。家のサーバーは
+  /// 同じノートの会話を覚えているので、2問目からは画像を送らずに続きとして聞く(サーバーが
+  /// 覚えていなければ、画像と履歴をつけて送り直す)。ページ画像は一度作ったものを使い回す。
   Future<String?> askAboutDocument({
     required StudyDocument doc,
     required StudyRepository repo,
     required List<ChatMessage> history,
     required String question,
+    void Function(String partial)? onDelta,
   }) async {
-    final bytesList =
-        await collectPageBytes(doc.pages.take(_maxImages).toList(), repo);
+    if (!config.hasAi) {
+      throw HomeServerException('自宅サーバー(URLと合言葉)を設定してください');
+    }
+    final pages = doc.pages.take(_maxImages).toList();
+    final session = 'doc:${doc.id}:'
+        '${sha1Short([for (final p in pages) p.imageKey].join(','))}';
     final prompt = '添付画像は暗記プリント「${doc.title}」の各ページの写真です(1枚目がページ1、'
         '2枚目がページ2、という順番)。この内容にもとづいて、生徒からの質問に日本語で答えてください。'
         '答えの根拠になったページ番号を必ず文中に「(2ページ目より)」のように明記してください。'
         '画像に写っていないことは推測で答えず、分からないと正直に答えてください。\n\n'
         '質問: $question';
-    final text = await _ask(
-      prompt,
-      images: bytesList,
-      history: [
-        for (final m in history) {'role': m.role, 'text': m.text},
-      ],
-      timeout: const Duration(minutes: 5),
-    );
-    return text.trim().isEmpty ? null : text.trim();
+    final followup = '$question\n\n(前と同じプリントについて。根拠のページ番号を「(2ページ目より)」のように明記する)';
+    final client = HomeServerClient(config);
+    final buffer = StringBuffer();
+    String? finalText;
+    String? error;
+
+    Future<HomeResponse> send(bool withImages) async {
+      final images = withImages
+          ? await AiImageCache.instance.imagesFor(pages, repo)
+          : const <Uint8List>[];
+      buffer.clear();
+      return client.postStream(
+        '/ai/generate',
+        {
+          'prompt': prompt,
+          'followup': followup,
+          'session': session,
+          'stream': true,
+          if (withImages) 'fresh': true,
+          'images': [
+            for (final jpeg in images)
+              {'mediaType': 'image/jpeg', 'data': base64Encode(jpeg)},
+          ],
+          if (withImages && history.isNotEmpty)
+            'history': [
+              for (final m in history) {'role': m.role, 'text': m.text},
+            ],
+          'timeout': 300,
+        },
+        onEvent: (event) {
+          final delta = event['delta'];
+          if (delta is String && delta.isNotEmpty) {
+            buffer.write(delta);
+            onDelta?.call(buffer.toString());
+          }
+          if (event['done'] == true) finalText = event['text'] as String?;
+          if (event['error'] is String) error = event['error'] as String;
+        },
+        timeout: const Duration(minutes: 5, seconds: 30),
+      );
+    }
+
+    var response = await send(history.isEmpty);
+    if (response.statusCode == 409) response = await send(true);
+    if (response.statusCode >= 400) {
+      throw HomeServerException(response.json['error']?.toString() ??
+          'AIの呼び出しに失敗しました(${response.statusCode})');
+    }
+    if (error != null) throw HomeServerException(error!);
+    final text = (finalText ?? buffer.toString()).trim();
+    return text.isEmpty ? null : text;
   }
 
   /// 授業などの録音の文字起こしを、勉強に使える要約(Markdown)にする。
@@ -358,6 +413,7 @@ class ClaudeService {
   /// 文章を翻訳する。[to] は「英語」「日本語」など。
   Future<String> translateText(String text, {required String to}) async {
     final answer = await _ask(
+      fast: true,
       '次の文章を$toに翻訳してください。専門用語は正確に訳し、必要なら( )で原語を添えてください。'
       '訳文だけを出力してください。\n\n$text',
       timeout: const Duration(minutes: 3),
@@ -372,6 +428,7 @@ class ClaudeService {
     String ocrText = '',
   }) async {
     final answer = await _ask(
+      fast: true,
       '添付のノート・プリントの内容(印刷と手書き)を$toに翻訳してください。'
       '見出しや箇条書きの構造はMarkdownで保ってください。前置きは不要です。'
       '${ocrText.isEmpty ? '' : '\n\n参考: 端末で読み取った文字(誤りを含むことがあります)\n$ocrText'}',
@@ -386,8 +443,10 @@ class ClaudeService {
   /// 1回の依頼で送る画像の上限(サーバー側も40枚まで)。
   static const _maxImages = 30;
 
+  /// [fast] のときは速いモデル(sonnet)を使う(問題づくり・学習ガイド・翻訳など)。
   Future<String> _ask(
     String prompt, {
+    bool fast = false,
     List<Uint8List> images = const [],
     List<Map<String, String>> history = const [],
     bool json = false,
@@ -409,6 +468,7 @@ class ClaudeService {
         if (history.isNotEmpty) 'history': history,
         if (json) 'json': true,
         if (schema.isNotEmpty) 'schema': schema,
+        if (fast) 'model': 'sonnet',
         'timeout': timeout.inSeconds,
       },
       timeout: timeout + const Duration(seconds: 30),
@@ -418,12 +478,17 @@ class ClaudeService {
 
   Future<Map<String, dynamic>> _askJson(
     String prompt, {
+    bool fast = false,
     List<Uint8List> images = const [],
     required String schema,
     Duration timeout = const Duration(minutes: 3),
   }) async {
     final text = await _ask(prompt,
-        images: images, json: true, schema: schema, timeout: timeout);
+        fast: fast,
+        images: images,
+        json: true,
+        schema: schema,
+        timeout: timeout);
     return parseJsonObject(text);
   }
 
@@ -444,27 +509,15 @@ class ClaudeService {
   }
 }
 
-/// 画像を長辺1568px以内のJPEGにそろえる(別スレッドで処理する)。
-Future<List<Uint8List>> prepareImagesForAi(List<Uint8List> images) =>
-    compute(_prepareImages, images);
-
-/// 画像を長辺1568px以内のJPEGにそろえる(Claudeの画像入力に合う大きさ)。
-List<Uint8List> _prepareImages(List<Uint8List> images) {
-  const maxSide = 1568;
-  final result = <Uint8List>[];
-  for (final bytes in images) {
-    final decoded = img.decodeImage(bytes);
-    if (decoded == null) continue;
-    final longest = math.max(decoded.width, decoded.height);
-    final resized = longest <= maxSide
-        ? decoded
-        : img.copyResize(
-            decoded,
-            width: decoded.width >= decoded.height ? maxSide : null,
-            height: decoded.height > decoded.width ? maxSide : null,
-            interpolation: img.Interpolation.average,
-          );
-    result.add(img.encodeJpg(resized, quality: 85));
-  }
-  return result;
+/// 画像を長辺1568px以内のJPEGにそろえる(縮小は OS のデコーダー、JPEG にするのは別スレッド)。
+Future<List<Uint8List>> prepareImagesForAi(List<Uint8List> images) async {
+  final prepared = await Future.wait(images.map(AiImageCache.prepare));
+  return [
+    for (final p in prepared)
+      if (p != null) p
+  ];
 }
+
+/// 文字列の短い指紋(会話の鍵に使う)。
+String sha1Short(String text) =>
+    sha1.convert(utf8.encode(text)).toString().substring(0, 12);

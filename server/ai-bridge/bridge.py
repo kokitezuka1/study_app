@@ -15,6 +15,8 @@
   CLAUDE_IMAGE_MODE stream(画像をstream-jsonで直接渡す、既定)
                     / file(一時ファイルに保存し Read ツールで読ませる)
   CLAUDE_EXTRA_ARGS claude に追加で渡す引数(空白区切り)
+  CHAT_MODEL        ノートのチャット(質問)に使うモデル(既定 sonnet。速さ優先)
+  CHAT_DIR          チャットの会話を続けるための作業場所(既定 ~/printnote-ai/chat-sessions)
 """
 
 from __future__ import annotations
@@ -63,6 +65,12 @@ AGENDA_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 _agenda_slot = threading.Semaphore(1)
 MAX_IMAGES = 40
 MAX_SUGGESTIONS = 15
+
+# ノートのチャット: 速いモデルで、同じノートの2問目からは前の会話を続ける(画像を送り直さない)。
+CHAT_MODEL = os.environ.get("CHAT_MODEL", "sonnet")
+CHAT_DIR = os.path.expanduser(os.environ.get("CHAT_DIR", "~/printnote-ai/chat-sessions"))
+CHAT_TTL = 2 * 24 * 3600
+_chat_lock = threading.Lock()
 
 # サブスクリプションの利用枠を守るため、同時に動かす claude の数を絞る。
 CONCURRENCY = int(os.environ.get("AI_BRIDGE_CONCURRENCY", "2"))
@@ -166,7 +174,8 @@ def run_claude(req: dict) -> str:
         req, image_path=paths[0] if paths else None))
 
 
-def call_claude(images: list[dict], make_prompt, timeout: int | None = None) -> str:
+def call_claude(images: list[dict], make_prompt, timeout: int | None = None,
+                model: str | None = None) -> str:
     """画像(base64)と文章を Claude Code に渡し、最終回答の文字列を返す。
 
     make_prompt(paths) は文章を返す関数。file モードでは画像の保存先パスの
@@ -179,7 +188,7 @@ def call_claude(images: list[dict], make_prompt, timeout: int | None = None) -> 
     try:
         base = [
             CLAUDE_BIN, "-p",
-            "--model", CLAUDE_MODEL,
+            "--model", model or CLAUDE_MODEL,
             "--strict-mcp-config",
         ]
         if IMAGE_MODE == "file":
@@ -240,6 +249,116 @@ def call_claude(images: list[dict], make_prompt, timeout: int | None = None) -> 
         return _result_text(proc.stdout)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- チャット(続きの会話・途中表示)
+
+def _sessions_path() -> str:
+    return os.path.join(CHAT_DIR, "sessions.json")
+
+
+def _load_sessions() -> dict:
+    try:
+        with open(_sessions_path(), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def chat_session(key: str) -> str | None:
+    """アプリの会話の鍵(ノートとページ画像の組)に対応する Claude の会話ID。古いものは使わない。"""
+    if not key:
+        return None
+    with _chat_lock:
+        entry = _load_sessions().get(key) or {}
+    if time.time() - float(entry.get("at") or 0) > CHAT_TTL:
+        return None
+    return entry.get("id") or None
+
+
+def save_chat_session(key: str, session_id: str) -> None:
+    if not key or not session_id:
+        return
+    with _chat_lock:
+        os.makedirs(CHAT_DIR, exist_ok=True)
+        data = {k: v for k, v in _load_sessions().items()
+                if time.time() - float((v or {}).get("at") or 0) <= CHAT_TTL}
+        data[key] = {"id": session_id, "at": time.time()}
+        tmp = _sessions_path() + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, _sessions_path())
+
+
+def stream_claude(images: list[dict], text: str, *, model: str, resume: str | None,
+                  timeout: int, on_delta) -> tuple[str, str]:
+    """Claude Code を動かし、書かれていく文章を on_delta(差分) で渡す。(最終回答, 会話ID) を返す。
+
+    会話を続けるため、作業場所は CHAT_DIR に固定する(--resume はこの場所の会話を探す)。
+    """
+    for image in images:
+        if image.get("mediaType") not in ("image/jpeg", "image/png"):
+            raise ValueError("unsupported mediaType")
+    os.makedirs(CHAT_DIR, exist_ok=True)
+    args = [
+        CLAUDE_BIN, "-p", "--model", model, "--strict-mcp-config",
+        "--input-format", "stream-json", "--output-format", "stream-json",
+        "--include-partial-messages", "--verbose", "--max-turns", "1",
+        "--disallowedTools", "Read", *_DISALLOWED_TOOLS, *EXTRA_ARGS,
+    ]
+    if resume:
+        args += ["--resume", resume]
+    content = [
+        {"type": "image",
+         "source": {"type": "base64", "media_type": i["mediaType"], "data": i["data"]}}
+        for i in images
+    ]
+    content.append({"type": "text", "text": text})
+    message = {"type": "user", "message": {"role": "user", "content": content}}
+
+    started = time.monotonic()
+    proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, cwd=CHAT_DIR)
+    timer = threading.Timer(timeout, proc.kill)
+    timer.start()
+    result, session_id, first = None, "", None
+    try:
+        assert proc.stdin and proc.stdout
+        proc.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")
+        proc.stdin.close()
+        for raw in proc.stdout:
+            raw = raw.strip()
+            if not raw.startswith("{"):
+                continue
+            try:
+                event = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            session_id = event.get("session_id") or session_id
+            kind = event.get("type")
+            if kind == "stream_event":
+                ev = event.get("event") or {}
+                delta = ev.get("delta") or {}
+                if ev.get("type") == "content_block_delta" and delta.get("type") == "text_delta":
+                    if first is None:
+                        first = time.monotonic() - started
+                    on_delta(delta.get("text") or "")
+            elif kind == "result":
+                if event.get("is_error"):
+                    raise RuntimeError(f"claude error: {str(event.get('result'))[:300]}")
+                result = str(event.get("result") or "")
+        proc.wait(timeout=10)
+    finally:
+        timer.cancel()
+        if proc.poll() is None:
+            proc.kill()
+    log(f"chat {model} {'resume' if resume else 'new'} exited {proc.returncode} in "
+        f"{time.monotonic() - started:.1f}s (first text {first or 0:.1f}s, {len(images)} images)")
+    if result is None:
+        err = proc.stderr.read()[-300:] if proc.stderr else ""
+        raise RuntimeError(f"claude failed ({proc.returncode}): {err.strip()}")
+    return result, session_id
 
 
 def build_generate_prompt(req: dict, paths: list[str]) -> str:
@@ -472,6 +591,12 @@ def _agenda_worker(job: str, req: dict) -> None:
             "--request", str(req.get("request") or "")[:1500]]
     if date:
         args += ["--date", date]
+    # 別の systemd ユニットで動かす(AI中継を再起動しても、作っている途中の予定が止まらないように)。
+    env_file = os.path.expanduser("~/.config/printnote-ai.env")
+    if shutil.which("systemd-run") and os.path.exists(env_file):
+        args = ["systemd-run", "--user", "--wait", "--collect", "--quiet",
+                f"--unit=printnote-agenda-app-{job}", f"-p", f"EnvironmentFile={env_file}",
+                f"--working-directory={os.path.dirname(AGENDA_SCRIPT)}", *args]
     try:
         with _agenda_slot:
             proc = subprocess.run(args, capture_output=True, text=True, timeout=1800)
@@ -503,12 +628,21 @@ def start_grading() -> None:
     threading.Thread(target=run, daemon=True).start()
 
 
+AGENDA_STALE = 25 * 60
+
+
 def agenda_status(job: str) -> dict:
     try:
         with open(os.path.join(AGENDA_DIR, job + ".json")) as f:
-            return json.load(f)
+            data = json.load(f)
     except (OSError, json.JSONDecodeError):
         return {"state": "missing"}
+    # 途中で止まって、いつまでも「考えています」のままにならないように。
+    if data.get("state") in ("queued", "running") and \
+            time.time() - float(data.get("at") or 0) > AGENDA_STALE:
+        return {"state": "error", "stage": "失敗しました",
+                "error": "予定づくりが途中で止まりました。もう一度作り直してください"}
+    return data
 
 
 def podcast_status(job: str) -> dict:
@@ -670,6 +804,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.ACCEPTED, {"job": start_podcast(req)})
             return
 
+        if kind == "generate" and req.get("stream"):
+            self._chat(req)
+            return
+
         if not _claude_slot.acquire(timeout=CLAUDE_TIMEOUT):
             self._send(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "busy"})
             return
@@ -677,10 +815,12 @@ class Handler(BaseHTTPRequestHandler):
             if kind == "generate":
                 timeout = max(30, min(int(req.get("timeout") or CLAUDE_TIMEOUT), 900))
                 images = [i for i in req.get("images") or [] if isinstance(i, dict)]
+                # アプリが速さを優先したいとき(問題づくり・学習ガイドなど)は sonnet を選べる。
+                model = req.get("model") if req.get("model") in ("sonnet", "opus", "haiku") else None
                 text = call_claude(
-                    images, lambda paths: build_generate_prompt(req, paths), timeout)
-                log(f"generate returned {len(text)} chars")
-                self._send(HTTPStatus.OK, {"text": text, "model": CLAUDE_MODEL})
+                    images, lambda paths: build_generate_prompt(req, paths), timeout, model)
+                log(f"generate ({model or CLAUDE_MODEL}) returned {len(text)} chars")
+                self._send(HTTPStatus.OK, {"text": text, "model": model or CLAUDE_MODEL})
                 return
             answer = run_claude(req)
             suggestions = parse_suggestions(answer, req)
@@ -695,6 +835,62 @@ class Handler(BaseHTTPRequestHandler):
             _claude_slot.release()
         log(f"returned {len(suggestions)} suggestions")
         self._send(HTTPStatus.OK, {"suggestions": suggestions, "model": CLAUDE_MODEL})
+
+
+    def _chat(self, req: dict) -> None:
+        """ノートのチャット。書かれていく回答を Server-Sent Events で少しずつ返す。
+
+        req: prompt(最初の質問の全文)、followup(続きの会話で送る質問)、images、history、session(会話の鍵)、
+        fresh(画像が無くても新しい会話を始める)。
+        session があって画像が無いのに続きの会話が無ければ 409 need_images を返す(アプリが画像つきで送り直す)。
+        """
+        images = [i for i in req.get("images") or [] if isinstance(i, dict)]
+        key = str(req.get("session") or "")[:200]
+        fresh = bool(req.get("fresh"))
+        resume = chat_session(key) if key and not images and not fresh else None
+        if key and not images and not resume and not fresh:
+            self._send(HTTPStatus.CONFLICT, {"error": "need_images"})
+            return
+        if resume:
+            text = "## 依頼\n" + str(req.get("followup") or req.get("prompt") or "")
+        else:
+            text = build_generate_prompt(req, [])
+        if not _claude_slot.acquire(timeout=CLAUDE_TIMEOUT):
+            self._send(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "busy"})
+            return
+        model = str(req.get("model") or CHAT_MODEL)
+        if model not in ("sonnet", "opus", "haiku"):
+            model = CHAT_MODEL
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        gone = False
+
+        def emit(body: dict) -> None:
+            nonlocal gone
+            if gone:
+                return
+            try:
+                self.wfile.write(("data: " + json.dumps(body, ensure_ascii=False) + "\n\n").encode())
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                gone = True
+
+        try:
+            timeout = max(30, min(int(req.get("timeout") or CLAUDE_TIMEOUT), 900))
+            answer, session_id = stream_claude(
+                images, text, model=model, resume=resume, timeout=timeout,
+                on_delta=lambda d: emit({"delta": d}))
+            if key:
+                save_chat_session(key, session_id)
+            emit({"done": True, "text": answer, "model": model, "resumed": bool(resume)})
+        except Exception as error:  # noqa: BLE001 - 失敗理由をアプリへ返す
+            log(f"chat failed: {error}")
+            emit({"error": str(error)[:300]})
+        finally:
+            _claude_slot.release()
 
 
 def main() -> None:

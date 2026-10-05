@@ -265,7 +265,15 @@ class AgendaService extends ChangeNotifier {
 
   static String get today => dateKey(DateTime.now());
 
+  /// 作り直している途中の、書き終わった時間帯までの予定(作り直しが終わると消す)。
+  final Map<String, Agenda> _previews = {};
+
+  /// [date] の予定が、作り直しの途中の下書きか。
+  bool isPreview(String date) => _previews.containsKey(date);
+
   Agenda? agendaFor(String date) {
+    final preview = _previews[date];
+    if (preview != null) return preview;
     final cached = _agendas[date];
     if (cached != null) return cached;
     final raw = _box?.get('agenda:$date');
@@ -405,12 +413,28 @@ class AgendaService extends ChangeNotifier {
         throw HomeServerException('予定づくりを始められませんでした(${started.statusCode})');
       }
       final deadline = DateTime.now().add(const Duration(minutes: 30));
+      var shown = false;
       while (DateTime.now().isBefore(deadline)) {
-        await Future<void>.delayed(const Duration(seconds: 5));
+        await Future<void>.delayed(const Duration(seconds: 3));
         final status = (await client.request('GET', '/ai/agenda/$job')).json;
         final state = status['state'];
         generating = status['stage'] as String? ?? generating;
         notifyListeners();
+        // 書き終わった時間帯から先に見せる。
+        final partial = status['partial'];
+        if (partial is Map && !shown) {
+          final preview = Agenda.fromJson(partial.cast<String, dynamic>());
+          if (preview != null && preview.blocks.isNotEmpty) {
+            _previews[date] = preview;
+            notifyListeners();
+          }
+        }
+        // 予定そのものができたら先に出す(問題ノートは後から届く)。
+        if (status['planReady'] == true && !shown) {
+          shown = true;
+          _previews.remove(date);
+          await refresh(repo, date);
+        }
         if (state == 'done') {
           await refresh(repo, date);
           return;
@@ -421,6 +445,7 @@ class AgendaService extends ChangeNotifier {
       }
       throw HomeServerException('時間内に予定ができませんでした');
     } finally {
+      _previews.remove(date);
       generating = null;
       notifyListeners();
     }

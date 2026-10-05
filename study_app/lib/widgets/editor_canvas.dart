@@ -323,11 +323,16 @@ class _EditorCanvasState extends State<EditorCanvas>
 
   Widget _hoverTipOverlay(DocumentController ctrl, double scale) {
     if (_tipDiameter(ctrl) == null) return const SizedBox.shrink();
+    // 書いたときと同じ見え方にする(マーカーは半透明、鉛筆は少し薄い)。
     final color = switch (ctrl.tool) {
-      EditorTool.eraser => const Color(0xFF8E8E93),
-      EditorTool.sticker => Color(ctrl.markerStickerColor),
+      EditorTool.eraser => const Color(0xFF8E8E93).withValues(alpha: 0.3),
+      EditorTool.sticker =>
+        Color(ctrl.markerStickerColor).withValues(alpha: 0.5),
       EditorTool.laser => Color(ctrl.laserColor),
-      EditorTool.lasso => Theme.of(context).colorScheme.primary,
+      EditorTool.lasso =>
+        Theme.of(context).colorScheme.primary.withValues(alpha: 0.6),
+      EditorTool.marker => Color(ctrl.currentColor).withValues(alpha: 0.40),
+      EditorTool.pencil => Color(ctrl.currentColor).withValues(alpha: 0.72),
       _ => Color(ctrl.currentColor),
     };
     return Positioned.fill(
@@ -3512,7 +3517,8 @@ class _GlassPill extends StatelessWidget {
   }
 }
 
-/// Pencilを浮かせているときに、ペン先の太さ(消しゴムなら消える範囲)を円で示す。
+/// Pencilを浮かせているときに、ペン先を実際の太さ・色の点で示す(消しゴムなら消える範囲)。
+/// 縁取りはしない(書いたときの線と同じ見え方にする)。
 class _HoverTipPainter extends CustomPainter {
   const _HoverTipPainter({
     required this.center,
@@ -3531,42 +3537,9 @@ class _HoverTipPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final z = zoom <= 0 ? 1.0 : zoom;
-    // とても細いペンでも見えるよう、画面上で直径4pt以上にする。
-    final radius = math.max(diameter / 2, 2 / z);
-    final outline = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1 / z;
-    if (eraser) {
-      // 白い紙の上でも見えるよう、薄い灰色で塗り、濃い縁と白い縁を重ねる。
-      canvas.drawCircle(center, radius,
-          Paint()..color = const Color(0xFF8E8E93).withValues(alpha: 0.22));
-      canvas.drawCircle(
-          center,
-          radius + 0.75 / z,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.5 / z
-            ..color = Colors.white.withValues(alpha: 0.95));
-      canvas.drawCircle(
-          center,
-          radius,
-          outline
-            ..strokeWidth = 1.25 / z
-            ..color = const Color(0xFF3A3A3C).withValues(alpha: 0.85));
-      return;
-    }
-    canvas.drawCircle(
-        center, radius, Paint()..color = color.withValues(alpha: 0.35));
-    // 白い縁と細い濃い縁で、どんな背景でも見えるようにする。
-    canvas.drawCircle(center, radius + 0.5 / z,
-        outline..color = Colors.white.withValues(alpha: 0.9));
-    canvas.drawCircle(
-        center,
-        radius + 1.5 / z,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1 / z
-          ..color = Colors.black.withValues(alpha: 0.35));
+    // なげなわ(太さ0)だけは位置が分かるよう、画面上で直径3ptの点にする。
+    final radius = diameter > 0 ? diameter / 2 : 1.5 / z;
+    canvas.drawCircle(center, radius, Paint()..color = color);
   }
 
   @override

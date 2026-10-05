@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import glob
 import hashlib
@@ -25,6 +26,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -41,6 +43,11 @@ MIGRATION = os.path.join(HOME, "printnote-sync", "pb_migrations",
 PB = os.environ.get("PRINTNOTE_PB", "http://127.0.0.1:8090")
 CLAUDE_BIN = os.environ.get("CLAUDE_BIN", "claude")
 CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "opus")
+# 予定づくりの時間は、ほぼ書き出すJSONの長さで決まる(opus と sonnet で同じだった)ので、質のよい opus。
+AGENDA_MODEL = os.environ.get("AGENDA_MODEL", "opus")
+# カレンダーを読むだけの呼び出しは sonnet。
+CAL_MODEL = os.environ.get("AGENDA_CAL_MODEL", "sonnet")
+PROBLEM_MODEL = os.environ.get("AGENDA_PROBLEM_MODEL", "sonnet")
 JST = dt.timezone(dt.timedelta(hours=9))
 WEEKDAYS = "月火水木金土日"
 
@@ -165,6 +172,89 @@ def run_claude(prompt: str, tools: list[str] | None, timeout: int = 900,
         return proc.stdout
 
 
+def run_claude_stream(prompt: str, tools: list[str] | None, timeout: int = 900,
+                      model: str | None = None, on_text=None) -> str:
+    """run_claude と同じだが、書かれていく途中の文章を on_text(それまでの全文) で渡す(2秒ごと)。"""
+    args = [CLAUDE_BIN, "-p", prompt, "--model", model or CLAUDE_MODEL,
+            "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+            "--max-turns", "12" if tools else "2",
+            "--disallowedTools", " ".join(DENIED_TOOLS)]
+    if tools:
+        args += ["--allowedTools", " ".join(["ToolSearch", *tools])]
+    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, cwd="/tmp")
+    timer = threading.Timer(timeout, proc.kill)
+    timer.start()
+    text, result, last = "", None, 0.0
+    try:
+        assert proc.stdout
+        for raw in proc.stdout:
+            if not raw.startswith("{"):
+                continue
+            try:
+                event = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if event.get("type") == "stream_event":
+                ev = event.get("event") or {}
+                delta = ev.get("delta") or {}
+                if ev.get("type") == "content_block_start":
+                    text = ""  # 道具を使ったあとの新しい文章から数え直す
+                if delta.get("type") == "text_delta":
+                    text += delta.get("text") or ""
+                    if on_text and time.monotonic() - last > 2:
+                        last = time.monotonic()
+                        try:
+                            on_text(text)
+                        except Exception as error:  # noqa: BLE001 - 途中表示の失敗では止めない
+                            print(f"partial failed: {error}", file=sys.stderr)
+            elif event.get("type") == "result":
+                if event.get("is_error"):
+                    raise RuntimeError(f"Claude が失敗しました: {str(event.get('result'))[-400:]}")
+                result = str(event.get("result") or "")
+        proc.wait(timeout=10)
+    finally:
+        timer.cancel()
+        if proc.poll() is None:
+            proc.kill()
+    if result is None:
+        err = proc.stderr.read()[-400:] if proc.stderr else ""
+        raise RuntimeError(f"Claude が失敗しました: {err}")
+    return result
+
+
+def partial_agenda(text: str) -> dict:
+    """書きかけの予定のJSONから、書き終わった時間帯(blocks)と方針だけを取り出す。"""
+    out: dict = {}
+    m = re.search(r'"summary"\s*:\s*"((?:[^"\\]|\\.)*)"', text)
+    if m:
+        try:
+            out["summary"] = json.loads('"' + m.group(1) + '"')
+        except json.JSONDecodeError:
+            pass
+    start = text.find('"blocks"')
+    if start < 0:
+        return out
+    i = text.find("[", start)
+    if i < 0:
+        return out
+    decoder = json.JSONDecoder()
+    blocks, i = [], i + 1
+    while True:
+        while i < len(text) and text[i] in " \t\r\n,":
+            i += 1
+        if i >= len(text) or text[i] != "{":
+            break
+        try:
+            block, i = decoder.raw_decode(text, i)
+        except json.JSONDecodeError:
+            break
+        if isinstance(block, dict):
+            blocks.append(block)
+    out["blocks"] = blocks
+    return out
+
+
 def parse_json(text: str) -> dict:
     """答えの中のJSON(オブジェクト)を読む。いくつかに分かれていたら、リストの中身をまとめる。"""
     decoder = json.JSONDecoder()
@@ -249,6 +339,53 @@ def diaries(today: dt.date) -> tuple[str, list[str]]:
     if memo:
         out.append(f"--- 近況メモ ---\n{memo}")
     return "\n\n".join(out), read
+
+
+CAL_CACHE = os.path.join(HOME, "printnote-ai", "calendar-cache.json")
+CAL_MAX_AGE = 6 * 3600
+
+
+def fetch_calendar(today: dt.date) -> str | None:
+    """Googleカレンダーの予定を、別の(速い)呼び出しで読む。読めなければ None。
+
+    今日は全部、明日から14日先までは時間割の授業以外(小テスト・考査・提出・部活・行事・個人の予定)だけ。
+    短い行で書かせる(JSONで全件を書かせると、それだけで1分以上かかったため)。
+    """
+    end = today + dt.timedelta(days=14)
+    prompt = f"""Googleカレンダー(読み取りの道具だけ使える。すべてのカレンダー)を調べ、次を1件1行で書いてください。
+- {today.isoformat()}(今日)の予定はすべて
+- {(today + dt.timedelta(days=1)).isoformat()} から {end.isoformat()} までは、ふだんの授業(時間割)以外の予定だけ
+  (小テスト・考査・提出・部活・行事・模試・個人の予定)
+書き方: 「YYYY-MM-DD HH:MM-HH:MM 件名(カレンダー名)」。終日は時刻を書かない。前置き・まとめは不要。
+予定が無ければ「なし」とだけ書く。予定の作成・変更・削除・返信は絶対にしない。"""
+    try:
+        text = run_claude(prompt, CALENDAR_READ_TOOLS, timeout=300, model=CAL_MODEL).strip()
+    except Exception as error:  # noqa: BLE001 - 本番の呼び出しで読ませる
+        print(f"calendar prefetch failed: {error}", file=sys.stderr)
+        return None
+    lines = [ln.strip() for ln in text.splitlines() if re.match(r"^\s*[-・]?\s*\d{4}-\d{2}-\d{2}", ln)]
+    if not lines and "なし" not in text:
+        return None
+    return "\n".join(lines) if lines else "(この期間の予定はカレンダーに無い)"
+
+
+def calendar_for(today: dt.date, refresh: bool = False) -> str | None:
+    """カレンダーの予定(6時間以内に読んだものがあれば、それを使う)。"""
+    try:
+        with open(CAL_CACHE, encoding="utf-8") as f:
+            cache = json.load(f)
+        if not refresh and cache.get("date") == today.isoformat() \
+                and time.time() - float(cache.get("at") or 0) < CAL_MAX_AGE:
+            return cache.get("text")
+    except (OSError, json.JSONDecodeError):
+        pass
+    text = fetch_calendar(today)
+    if text is not None:
+        tmp = CAL_CACHE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"date": today.isoformat(), "at": time.time(), "text": text}, f, ensure_ascii=False)
+        os.replace(tmp, CAL_CACHE)
+    return text
 
 
 def grades() -> str:
@@ -413,21 +550,22 @@ SCHEMA = """{
         {
           "id": "b1-1",
           "subject": "英語",
-          "task": "具体的にやること(教材・範囲・やり方まで)",
+          "task": "具体的にやること(教材・範囲・やり方。40字以内)",
           "minutes": 20,
-          "reason": "なぜ今これをやるか(提出日・小テスト・弱点など)",
-          "due": "YYYY-MM-DD または \\"\\"",
-          "note_id": "関係する既存ノートの note_id(下の一覧にあるときだけ)。無ければ \\"\\"",
-          "assignment_id": "既存の問題(下の一覧)を解くときはその assignment_id。無ければ \\"\\"",
-          "problems": null,                // 手で解く教材から問題ノートを作るとき: {"material": "m3", "range": "範囲", "count": 10}
-          "cards": null                    // カードで覚えるとき: {"deck": "vintage", "by": "no", "from": 521, "to": 560}
+          "reason": "なぜ今か(20字以内)",
+          // ここから下は、当てはまるときだけ書く(無ければ項目ごと省く)
+          "due": "YYYY-MM-DD",
+          "note_id": "関係する既存ノートの note_id(下の一覧にあるときだけ)",
+          "assignment_id": "既存の問題(下の一覧)を解くときはその assignment_id",
+          "problems": {"material": "m3", "range": "範囲", "count": 10},  // 手で解く教材から問題ノートを作るとき
+          "cards": {"deck": "vintage", "by": "no", "from": 521, "to": 560}  // カードで覚えるとき
         }
       ]
     }
   ],
-  "deadlines": [ {"date": "YYYY-MM-DD", "title": "提出物・小テスト・考査", "subject": "教科"} ],
+  "deadlines": [ {"date": "YYYY-MM-DD", "title": "提出物・小テスト・考査", "subject": "教科"} ],  // 近い順に6件まで
   "untilTest": { "title": "次の大きなテスト", "date": "YYYY-MM-DD",
-                 "days": [ {"date": "YYYY-MM-DD", "focus": "その日の重点"} ] },
+                 "days": [ {"date": "YYYY-MM-DD", "focus": "その日の重点(15字以内)"} ] },  // days は7日まで
   "notes": "注意すること(部活・行事・体調など)",
   "diary": {
     "mood": "前日の気分(日記に書かれていれば。例 \\"3/5\\")。無ければ \\"\\"",
@@ -441,7 +579,7 @@ SCHEMA = """{
 
 def build_prompt(today: dt.date, now: dt.datetime, request: str, source: str,
                  pb_ctx: dict, mats: list[dict], review: dict | None = None,
-                 decks: str = "") -> str:
+                 decks: str = "", calendar: str | None = None) -> str:
     combined = read_text(os.path.join(ROUTINE_OUT, "combined-input.txt"), 60000)
     profile = section(combined, "# 生徒プロフィール", "\n# ", 3000)
     classroom = section(combined, "## RAW: Classroom ToDo", "\n## RAW", 9000)
@@ -479,8 +617,7 @@ def build_prompt(today: dt.date, now: dt.datetime, request: str, source: str,
   diary の欄にも同じことをまとめる。日記が見つからないときは、その旨を diary.adjust と notes に書く。
 
 ## 手順
-1. Googleカレンダー(読み取りの道具だけ使える)で、今日の予定(授業の時間割・小テスト・提出・部活・行事)と、
-   今日から14日先までの小テスト・考査・提出の予定を調べる。予定の作成・変更・削除は絶対にしない。
+{"1. 下の「Googleカレンダー」の材料(今日〜14日先の予定。読み取り済み)で、今日の予定(授業の時間割・小テスト・提出・部活・行事)と、" + chr(10) + "   これからの小テスト・考査・提出をつかむ。" if calendar is not None else "1. Googleカレンダー(読み取りの道具だけ使える)で、今日の予定(授業の時間割・小テスト・提出・部活・行事)と、" + chr(10) + "   今日から14日先までの小テスト・考査・提出の予定を調べる。予定の作成・変更・削除は絶対にしない。"}
 2. 日記の内容(気分・体調・やりたいこと・予定)を土台に、Study Record の告知・提出日が近いもの・小テスト・弱点・前日にできなかったことを優先して計画する。
 3. 内職は、体育・実技・小テストがある授業・内職できない授業では入れない。授業ごとに「内職で何をするか」を決める。
 4. 教材は、その特性に合った出し方で練習させる。
@@ -505,12 +642,14 @@ def build_prompt(today: dt.date, now: dt.datetime, request: str, source: str,
 
 ## 出力
 次の形のJSONだけを出力する(前置き・コードブロック・コメントは不要)。
+すぐ読めるよう簡潔に書く: 空の値("" や null や [])の項目は書かない。task は40字以内、reason は20字以内。
+1つの時間帯の項目は多くても4つまでにし、似た項目はまとめる。
 {SCHEMA}
 
 ## 材料: 日記(Obsidian の Daily/Diary。本人が書いた部分。いちばん大事)
 {diary_text}
 
-## 材料: 生徒プロフィール
+{"## 材料: Googleカレンダー(今日〜14日先)" + chr(10) + calendar + chr(10) + chr(10) if calendar is not None else ""}## 材料: 生徒プロフィール
 {profile}
 
 ## 材料: Classroom の課題(提出日つき)
@@ -568,7 +707,7 @@ def make_problem_set(item: dict, mats: dict[str, dict], today: dt.date) -> dict:
 教材:
 {text}
 """
-    data = parse_json(run_claude(prompt, None, timeout=600))
+    data = parse_json(run_claude(prompt, None, timeout=600, model=PROBLEM_MODEL))
     return {
         "title": str(data.get("title") or f"{item.get('subject', '')} {spec.get('range', '')}")[:120],
         "problems": str(data.get("problems_markdown") or ""),
@@ -601,6 +740,10 @@ def main() -> int:
     today = dt.date.fromisoformat(args.date) if args.date else now.date()
     try:
         status(args.status, state="running", stage="材料を集めています")
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=MAX_PROBLEM_SETS + 1)
+        # カレンダーは、材料集めと同時に別の呼び出しで読んでおく(本番の呼び出しを1往復にするため)。
+        # 朝の自動(source=morning)は読み直す。アプリからの作り直しは、6時間以内に読んだものを使う。
+        calendar_future = pool.submit(calendar_for, today, args.source == "morning")
         pb = PocketBase()
         mats = materials(pb)
         decks, deck_index = deck_list(pb, today)
@@ -609,15 +752,34 @@ def main() -> int:
         except Exception as error:  # noqa: BLE001 - 復習が作れなくても予定は作る
             print(f"review note failed: {error}", file=sys.stderr)
             review = None
+        pb_ctx = app_context(pb, today)
+        status(args.status, state="running", stage="カレンダーを読んでいます")
+        calendar = calendar_future.result()
         prompt = build_prompt(today, now, args.request.strip()[:1500], args.source,
-                              app_context(pb, today), mats, review, decks)
+                              pb_ctx, mats, review, decks, calendar)
         status(args.status, state="running", stage="Claudeが今日の予定を考えています")
-        agenda = parse_json(run_claude(prompt, CALENDAR_READ_TOOLS, timeout=900))
+        started = time.monotonic()
+        shown = [0]
+
+        def on_text(text: str) -> None:
+            part = partial_agenda(text)
+            blocks = part.get("blocks") or []
+            if len(blocks) > shown[0]:
+                shown[0] = len(blocks)
+                status(args.status, state="running",
+                       stage=f"予定を書いています({len(blocks)}つ目の時間帯まで)",
+                       partial={**part, "date": today.isoformat()})
+
+        agenda = parse_json(run_claude_stream(
+            prompt, None if calendar is not None else CALENDAR_READ_TOOLS,
+            timeout=900, model=AGENDA_MODEL, on_text=on_text if args.status else None))
+        print(f"plan {AGENDA_MODEL} in {time.monotonic() - started:.0f}s "
+              f"(calendar {'prefetched' if calendar is not None else 'by tools'})", file=sys.stderr)
         if not isinstance(agenda.get("blocks"), list):
             raise RuntimeError("予定の形が正しくありません")
 
         by_id = {m["id"]: m for m in mats}
-        made = 0
+        jobs: list[tuple[dict, int]] = []
         for block in agenda["blocks"]:
             for item in block.get("items") or []:
                 cards = item.get("cards")
@@ -630,32 +792,11 @@ def main() -> int:
                     continue
                 item.pop("cards", None)
                 spec = item.get("problems")
-                if not isinstance(spec, dict) or made >= MAX_PROBLEM_SETS:
+                if not isinstance(spec, dict) or len(jobs) >= MAX_PROBLEM_SETS:
                     item.pop("problems", None)
                     continue
-                status(args.status, state="running",
-                       stage=f"問題ノートを作っています({made + 1})")
-                try:
-                    content = make_problem_set(item, by_id, today)
-                except Exception as error:  # noqa: BLE001 - 予定そのものは出す
-                    item["problemError"] = str(error)[:200]
-                    continue
-                made += 1
-                aid = f"{today.isoformat()}_agenda_{made}"
-                pb.upsert("assignments", record_id("a:" + aid), {
-                    "assignment_id": aid, "kind": "daily",
-                    "subject": item.get("subject", ""), "title": content["title"],
-                    "for_date": today.isoformat(), "due": item.get("due", ""),
-                    "source": {"agenda": today.isoformat(), "material": content["material"],
-                               "ranges": [content["range"]]},
-                    "status": "new",
-                    "content": {"problems_markdown": content["problems"],
-                                "answers_markdown": content["answers"]},
-                    "deleted": False, "device": "server",
-                    "edited": int(time.time() * 1000),
-                })
-                item["assignment_id"] = aid
-                item["problems"] = {"material": content["material"], "range": content["range"]}
+                jobs.append((item, len(jobs) + 1))
+                item["problemsPending"] = True
 
         _, diary_read = diaries(today)
         diary = agenda.get("diary") if isinstance(agenda.get("diary"), dict) else {}
@@ -668,6 +809,42 @@ def main() -> int:
         agenda.update({"date": today.isoformat(), "source": args.source,
                        "generatedAt": now.isoformat(timespec="seconds"),
                        "request": args.request.strip()[:300]})
+        # 予定そのものは先に出す(問題ノートは後から足す)。
+        pb.put_kv(f"agenda:{today.isoformat()}", agenda)
+        if jobs:
+            status(args.status, state="running", planReady=True,
+                   stage=f"予定ができました。問題ノートを作っています({len(jobs)}つ)")
+
+        def make(job: tuple[dict, int]) -> None:
+            item, n = job
+            try:
+                content = make_problem_set(item, by_id, today)
+            except Exception as error:  # noqa: BLE001 - 予定そのものは出す
+                item["problemError"] = str(error)[:200]
+                item.pop("problems", None)
+                return
+            aid = f"{today.isoformat()}_agenda_{n}"
+            pb.upsert("assignments", record_id("a:" + aid), {
+                "assignment_id": aid, "kind": "daily",
+                "subject": item.get("subject", ""), "title": content["title"],
+                "for_date": today.isoformat(), "due": item.get("due", ""),
+                "source": {"agenda": today.isoformat(), "material": content["material"],
+                           "ranges": [content["range"]]},
+                "status": "new",
+                "content": {"problems_markdown": content["problems"],
+                            "answers_markdown": content["answers"]},
+                "deleted": False, "device": "server",
+                "edited": int(time.time() * 1000),
+            })
+            item["assignment_id"] = aid
+            item["problems"] = {"material": content["material"], "range": content["range"]}
+
+        # 問題ノートは同時に作る。
+        list(pool.map(make, jobs))
+        pool.shutdown(wait=False)
+        for item, _ in jobs:
+            item.pop("problemsPending", None)
+
         pb.put_kv(f"agenda:{today.isoformat()}", agenda)
         status(args.status, state="done", stage="できあがりました", date=today.isoformat())
         return 0
