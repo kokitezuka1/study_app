@@ -18,3 +18,6 @@ study_app/lib/firebase_options.dart
 
 # Pythonのキャッシュ
 __pycache__/
+
+# Web版カードの教材データ(本の内容を含むのでコミットしない)
+web_cards/data/

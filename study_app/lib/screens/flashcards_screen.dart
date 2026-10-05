@@ -712,6 +712,10 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
   bool _revealed = false;
   Timer? _studyTimer;
 
+  /// 「もう一度」を押したカード。忘却曲線で決めた時刻(10分後)が来るまでは出さない。
+  final List<(String, Flashcard, DateTime)> _waiting = [];
+  Timer? _waitTimer;
+
   /// 答えを手書きしてから見るか(設定に覚えておく)。
   bool _write = false;
   final _pad = AnswerPadController();
@@ -720,7 +724,37 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
   bool? _verdict;
   bool _reading = false;
 
-  bool get _finished => _index >= _queue.length;
+  /// いまカードを見せているか(待ちのカードだけが残っているときは false)。
+  bool get _onCard => _index < _queue.length;
+
+  /// 全部終わったか(「もう一度」の待ちも無い)。
+  bool get _finished => !_onCard && _waiting.isEmpty;
+
+  /// 時刻が来た「もう一度」のカードを、次に出す(いまのカードの直後)。
+  void _pullDue({bool all = false}) {
+    final now = DateTime.now();
+    final due = [
+      for (final w in _waiting)
+        if (all || !w.$3.isAfter(now)) w,
+    ]..sort((a, b) => a.$3.compareTo(b.$3));
+    if (due.isEmpty) return;
+    _waiting.removeWhere(due.contains);
+    final at = _onCard ? _index + 1 : _queue.length;
+    _queue.insertAll(at.clamp(0, _queue.length), [for (final d in due) (d.$1, d.$2)]);
+  }
+
+  void _syncWaitTimer() {
+    if (_waiting.isEmpty) {
+      _waitTimer?.cancel();
+      _waitTimer = null;
+      return;
+    }
+    _waitTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(_pullDue);
+      _syncWaitTimer();
+    });
+  }
 
   static const _writeKey = 'flashcardWrite';
 
@@ -757,6 +791,7 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
   @override
   void dispose() {
     _studyTimer?.cancel();
+    _waitTimer?.cancel();
     _focus.dispose();
     _pad.dispose();
     unawaited(_store.flush());
@@ -764,17 +799,17 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
   }
 
   String _currentDeckTitle() {
-    final deck = _finished ? _queue.last.$1 : _queue[_index].$1;
+    final deck = _onCard ? _queue[_index].$1 : _queue.last.$1;
     return _store.deck(deck)?.title ?? deck;
   }
 
   String _currentSubject() {
-    final deck = _finished ? _queue.last.$1 : _queue[_index].$1;
+    final deck = _onCard ? _queue[_index].$1 : _queue.last.$1;
     return _store.deck(deck)?.subject ?? '';
   }
 
   void _reveal() {
-    if (_finished || _revealed) return;
+    if (!_onCard || _revealed) return;
     setState(() => _revealed = true);
     if (_write && !_pad.isEmpty) unawaited(_readHandwriting(_queue[_index].$2));
   }
@@ -803,7 +838,7 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
   }
 
   void _grade(ReviewGrade grade) {
-    if (_finished || !_revealed) return;
+    if (!_onCard || !_revealed) return;
     final (deck, card) = _queue[_index];
     _store.answer(deck, card.id, grade);
     StudyLog.instance.card(
@@ -813,18 +848,21 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
       _counts[grade] = (_counts[grade] ?? 0) + 1;
       if (grade == ReviewGrade.again) {
         _missed.add(card.id);
-        // 少しあと(5枚後)にもう一度出す。
-        final at = (_index + 6).clamp(0, _queue.length);
-        _queue.insert(at, (deck, card));
+        // 忘却曲線で決めた時刻(10分後)になってから、もう一度出す。
+        final due = DateTime.fromMillisecondsSinceEpoch(
+            _store.stateOf(deck, card.id).due);
+        _waiting.add((deck, card, due));
       }
       _index++;
+      _pullDue();
       _revealed = false;
       _recognized = null;
       _verdict = null;
       _reading = false;
     });
     _pad.clear();
-    if (_finished) unawaited(_store.flush());
+    _syncWaitTimer();
+    if (!_onCard) unawaited(_store.flush());
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
@@ -913,8 +951,12 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
             child: _finished
                 ? KeyedSubtree(
                     key: const ValueKey('summary'), child: _summary(theme))
-                : KeyedSubtree(
-                    key: const ValueKey('cards'), child: _cardView(theme)),
+                : _onCard
+                    ? KeyedSubtree(
+                        key: const ValueKey('cards'), child: _cardView(theme))
+                    : KeyedSubtree(
+                        key: const ValueKey('waiting'),
+                        child: _waitingView(theme)),
           ),
         ),
       ),
@@ -1364,6 +1406,78 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+
+  /// ほかのカードが終わり、「もう一度」のカードの時刻を待っているとき。
+  Widget _waitingView(ThemeData theme) {
+    final next = _waiting.map((w) => w.$3).reduce((a, b) => a.isBefore(b) ? a : b);
+    final left = next.difference(DateTime.now());
+    final secs = left.inSeconds.clamp(0, 1 << 30);
+    final clock = '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}';
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(28),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: AppSurface(
+            padding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(CupertinoIcons.timer, size: 30, color: AppleDesign.tint(context)),
+                const SizedBox(height: 12),
+                Text('「もう一度」のカードを待っています',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.titleMedium),
+                const SizedBox(height: 6),
+                Text(
+                  '忘れかけた頃にもう一度見ると覚えやすいので、'
+                  '${_waiting.length}枚を少し時間をおいて出します。',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 16),
+                Text(clock,
+                    key: const ValueKey('waiting-clock'),
+                    style: theme.textTheme.headlineLarge?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -1,
+                        fontFeatures: const [FontFeature.tabularFigures()])),
+                Text('次のカードまで',
+                    style: theme.textTheme.labelSmall
+                        ?.copyWith(color: AppleDesign.secondaryLabel(context))),
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        key: const ValueKey('waiting-end'),
+                        onPressed: () => setState(() {
+                          _waiting.clear();
+                          _syncWaitTimer();
+                        }),
+                        child: const Text('ここで終える'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton(
+                        key: const ValueKey('waiting-now'),
+                        onPressed: () => setState(() {
+                          _pullDue(all: true);
+                          _syncWaitTimer();
+                        }),
+                        child: const Text('今すぐ出す'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

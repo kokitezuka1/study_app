@@ -79,7 +79,10 @@ void main() {
     p = scheduleCard(p, ReviewGrade.again, later);
     expect(p.lapses, 2);
     expect(p.weak, isTrue);
-    expect(p.isDue(later), isTrue, reason: 'もう一度は同じ日のうちに出し直す');
+    expect(p.isDue(later), isFalse, reason: 'もう一度のすぐあとには出さない');
+    expect(p.isDue(later.add(const Duration(minutes: 9))), isFalse);
+    expect(p.isDue(later.add(const Duration(minutes: 10))), isTrue,
+        reason: '10分たったら同じ日のうちに出し直す');
     final back = CardProgress.fromJson(p.toJson());
     expect(back.lapses, 2);
     expect(back.phase, p.phase);
@@ -101,7 +104,16 @@ void main() {
     store.answer('vintage', 'vintage:563', ReviewGrade.good, now: yesterday);
     store.answer('vintage', 'vintage:564', ReviewGrade.again);
     store.answer('vintage', 'vintage:564', ReviewGrade.again);
-    expect(nos(const CardRange(deck: 'vintage', by: 'due')), ['563', '564']);
+    // もう一度を押したカードは、10分たつまで今日の復習に入らない。
+    expect(nos(const CardRange(deck: 'vintage', by: 'due')), ['563']);
+    expect(
+        [
+          for (final c in store.select(
+              const CardRange(deck: 'vintage', by: 'due'),
+              now: DateTime.now().add(const Duration(minutes: 11))))
+            c.no
+        ],
+        ['563', '564']);
     expect(nos(const CardRange(deck: 'vintage', by: 'weak')), ['564']);
     expect(nos(const CardRange(deck: 'vintage', by: 'new')),
         ['p250-1', '565', 'p255-1']);
@@ -147,13 +159,24 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('grade-again')));
     await tester.pumpAndSettle();
 
-    for (final expected in ['Q 564', 'Q p250-1', 'Q 563']) {
+    Future<void> answerGood(String expected) async {
       expect(find.text(expected), findsOneWidget);
       await tester.tap(find.text('答えを見る'));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 600));
       await tester.tap(find.byKey(const ValueKey('grade-good')));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 600));
     }
+
+    for (final expected in ['Q 564', 'Q p250-1']) {
+      await answerGood(expected);
+    }
+    // 「もう一度」のカードは、すぐには出ない(10分後まで待つ)。
+    expect(find.text('Q 563'), findsNothing);
+    expect(find.byKey(const ValueKey('waiting-clock')), findsOneWidget);
+    expect(find.textContaining('9:5'), findsOneWidget, reason: '残り10分弱');
+    await tester.tap(find.byKey(const ValueKey('waiting-now')));
+    await tester.pump(const Duration(milliseconds: 600));
+    await answerGood('Q 563');
     expect(find.text('3枚 終わりました'), findsOneWidget);
     expect(find.text('間違えた 1枚をもう一度'), findsOneWidget);
     expect(store.stateOf('vintage', 'vintage:563').lapses, 1);

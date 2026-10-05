@@ -218,9 +218,13 @@ class CardProgress {
   bool get learned => stability >= 7;
   bool get weak => lapses >= 2 && stability < 21;
 
-  /// その日の終わりまでに出す時期が来ているか。
+  /// 出す時期が来ているか。ふだんはその日の終わりまでに来るものを含めるが、
+  /// 「もう一度」のあとの学び直し(10分後など)は、その時刻が来るまで出さない。
   bool isDue(DateTime now) {
     if (isNew) return false;
+    if (phase == CardState.learning || phase == CardState.relearning) {
+      return due <= now.millisecondsSinceEpoch;
+    }
     final end = DateTime(now.year, now.month, now.day + 1);
     return due < end.millisecondsSinceEpoch;
   }
