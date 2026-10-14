@@ -5,6 +5,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import 'agenda_service.dart';
 import 'home_sync_engine.dart';
+import 'app_boxes.dart';
 
 /// 目標の日(試験日など)。ウィジェットとダッシュボードで「あと何日」を出す。
 @immutable
@@ -68,7 +69,7 @@ class StudyGoals extends ChangeNotifier {
   HomeSyncEngine? _engine;
 
   static Box<dynamic>? get _box =>
-      Hive.isBoxOpen('settings') ? Hive.box<dynamic>('settings') : null;
+      AppBoxes.maybe('settings');
 
   void attach(HomeSyncEngine engine) {
     if (_engine != null) return;

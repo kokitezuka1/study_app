@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'app_boxes.dart';
 
 /// アプリのテーマ(ライト/ダーク/システムに合わせる)を管理する。
 class ThemeService extends ChangeNotifier {
@@ -11,7 +12,7 @@ class ThemeService extends ChangeNotifier {
   ThemeMode themeMode = ThemeMode.system;
 
   Future<void> init() async {
-    _box = await Hive.openBox<dynamic>(_boxName);
+    _box = await AppBoxes.open(_boxName);
     final raw = _box.get(_key) as String?;
     themeMode = switch (raw) {
       'light' => ThemeMode.light,

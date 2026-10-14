@@ -36,6 +36,7 @@
 		F8EBB1F253C6A0F25BE2FEEB /* PrintNoteAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF6F0941F825BC141BD3DCA4 /* PrintNoteAppIntents.swift */; };
 		FBE0E83EF1A6DB0CA3E549CE /* PrintNoteSharedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18DC2342BABD316D55CC2F9E /* PrintNoteSharedStore.swift */; };
 		A1C0FFEE0000000000000032 /* SpeechTranscriptionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000031 /* SpeechTranscriptionBridge.swift */; };
+		A1C0FFEE0000000000000042 /* PdfPageRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000041 /* PdfPageRenderer.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -132,6 +133,7 @@
 		DA95BB41BB710C0FE0AE17DB /* ShareExtension.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = ShareExtension.entitlements; sourceTree = "<group>"; };
 		EF6F0941F825BC141BD3DCA4 /* PrintNoteAppIntents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PrintNoteAppIntents.swift; sourceTree = "<group>"; };
 		A1C0FFEE0000000000000031 /* SpeechTranscriptionBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechTranscriptionBridge.swift; sourceTree = "<group>"; };
+		A1C0FFEE0000000000000041 /* PdfPageRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PdfPageRenderer.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -277,6 +279,7 @@
 				A1C0FFEE0000000000000003 /* InkChannelBridge.swift */,
 				A1C0FFEE0000000000000004 /* TextLayoutRecognizer.swift */,
 				A1C0FFEE0000000000000031 /* SpeechTranscriptionBridge.swift */,
+				A1C0FFEE0000000000000041 /* PdfPageRenderer.swift */,
 				EF6F0941F825BC141BD3DCA4 /* PrintNoteAppIntents.swift */,
 				CCC187D56E506EF84A191B16 /* Runner.entitlements */,
 			);
@@ -611,6 +614,7 @@
 				A1C0FFEE0000000000000013 /* InkChannelBridge.swift in Sources */,
 				A1C0FFEE0000000000000014 /* TextLayoutRecognizer.swift in Sources */,
 				A1C0FFEE0000000000000032 /* SpeechTranscriptionBridge.swift in Sources */,
+				A1C0FFEE0000000000000042 /* PdfPageRenderer.swift in Sources */,
 				F8EBB1F253C6A0F25BE2FEEB /* PrintNoteAppIntents.swift in Sources */,
 				FBE0E83EF1A6DB0CA3E549CE /* PrintNoteSharedStore.swift in Sources */,
 			);

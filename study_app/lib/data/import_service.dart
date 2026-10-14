@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -6,6 +7,7 @@ import 'package:cunning_document_scanner/cunning_document_scanner.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
+import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'package:printing/printing.dart';
@@ -17,10 +19,14 @@ enum PdfImportPhase { reading, rendering }
 
 @immutable
 class PdfImportProgress {
-  const PdfImportProgress({required this.phase, this.completedPages = 0});
+  const PdfImportProgress(
+      {required this.phase, this.completedPages = 0, this.totalPages = 0});
 
   final PdfImportPhase phase;
   final int completedPages;
+
+  /// 全部のページ数(分からなければ0)。
+  final int totalPages;
 }
 
 /// プリント画像の取り込み。カメラ / 写真・ファイル選択 / PDFに対応。
@@ -142,6 +148,9 @@ class ImportService {
     onProgress?.call(
       const PdfImportProgress(phase: PdfImportPhase.rendering),
     );
+    // iPhone・iPad・Mac は、端末の描画で何ページかずつ同時に画像にする(速い)。
+    final native = await _fromPdfNative(bytes, onProgress);
+    if (native != null) return native;
     // まず小さく画像化して各ページの大きさ(インチ)を調べ、ページごとに
     // 長辺が約3600pxになる解像度を決める(ポスターのような大判でも重くしない)。
     const probeDpi = 9.0;
@@ -166,6 +175,7 @@ class ImportService {
           PdfImportProgress(
             phase: PdfImportPhase.rendering,
             completedPages: completed,
+            totalPages: longInches.length,
           ),
         );
         return encoded;
@@ -175,6 +185,75 @@ class ImportService {
       }
     }
     return Future.wait(tasks);
+  }
+
+  static const _pdfChannel = MethodChannel('study_app/pdf');
+
+  /// 端末の描画(ios/Runner/PdfPageRenderer.swift)でページを画像にする。
+  /// 使えない環境(Web・テスト・古いアプリ)ではnullを返し、従来の方法にする。
+  Future<List<Uint8List>?> _fromPdfNative(
+    Uint8List bytes,
+    ValueChanged<PdfImportProgress>? onProgress,
+  ) async {
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.iOS &&
+            defaultTargetPlatform != TargetPlatform.macOS)) {
+      return null;
+    }
+    final Map<Object?, Object?>? opened;
+    try {
+      opened = await _pdfChannel.invokeMapMethod<Object?, Object?>(
+          'open', {'bytes': bytes});
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (error) {
+      if (error.code == 'locked_pdf') {
+        throw const FormatException('鍵のかかったPDFは読み込めません');
+      }
+      debugPrint('Native PDF open failed: $error');
+      return null;
+    }
+    final token = opened?['token'] as String?;
+    final count = (opened?['pages'] as num?)?.toInt() ?? 0;
+    if (token == null) return null;
+    if (count == 0) throw const FormatException('PDFにページがありません');
+    try {
+      final pages = List<Uint8List?>.filled(count, null);
+      var next = 0;
+      var completed = 0;
+      // 同時に描くページ数(CPUのコアを使う。1ページ40MBほど使うので4まで)。
+      final workers = (Platform.numberOfProcessors - 1).clamp(2, 4);
+      Future<void> worker() async {
+        while (next < count) {
+          final index = next++;
+          final data = await _pdfChannel.invokeMethod<Uint8List>('renderPage', {
+            'token': token,
+            'index': index,
+            'longSide': _pdfLongSide,
+            'minDpi': _pdfMinDpi,
+            'maxDpi': _pdfMaxDpi,
+            'pngLimit': _pdfPngLimit,
+          });
+          if (data == null) throw StateError('PDFページを画像化できませんでした');
+          pages[index] = data;
+          completed++;
+          onProgress?.call(PdfImportProgress(
+            phase: PdfImportPhase.rendering,
+            completedPages: completed,
+            totalPages: count,
+          ));
+        }
+      }
+
+      await Future.wait([for (var i = 0; i < workers; i++) worker()]);
+      return [for (final page in pages) page!];
+    } on MissingPluginException {
+      return null;
+    } finally {
+      unawaited(_pdfChannel
+          .invokeMethod<void>('close', {'token': token})
+          .catchError((Object _) {}));
+    }
   }
 
   /// 長辺がlongInchesインチのページを画像にするときの解像度。

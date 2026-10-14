@@ -95,7 +95,8 @@ void main() {
     List<String> nos(CardRange r) => [for (final c in store.select(r)) c.no];
     expect(nos(const CardRange(deck: 'vintage', by: 'no', from: 563, to: 564)),
         ['563', '564', 'p250-1']);
-    expect(nos(const CardRange(deck: 'vintage', by: 'page', from: 251, to: 259)),
+    expect(
+        nos(const CardRange(deck: 'vintage', by: 'page', from: 251, to: 259)),
         ['565', 'p255-1']);
     expect(nos(const CardRange(deck: 'vintage', by: 'due')), isEmpty);
     expect(store.statsOf('vintage').fresh, 5);
@@ -106,14 +107,14 @@ void main() {
     store.answer('vintage', 'vintage:564', ReviewGrade.again);
     // もう一度を押したカードは、10分たつまで今日の復習に入らない。
     expect(nos(const CardRange(deck: 'vintage', by: 'due')), ['563']);
-    expect(
-        [
-          for (final c in store.select(
-              const CardRange(deck: 'vintage', by: 'due'),
-              now: DateTime.now().add(const Duration(minutes: 11))))
-            c.no
-        ],
-        ['563', '564']);
+    expect([
+      for (final c in store.select(const CardRange(deck: 'vintage', by: 'due'),
+          now: DateTime.now().add(const Duration(minutes: 11))))
+        c.no
+    ], [
+      '563',
+      '564'
+    ]);
     expect(nos(const CardRange(deck: 'vintage', by: 'weak')), ['564']);
     expect(nos(const CardRange(deck: 'vintage', by: 'new')),
         ['p250-1', '565', 'p255-1']);
@@ -124,6 +125,88 @@ void main() {
         const CardRange(deck: 'vintage', by: 'no', from: 521, to: 560)
             .describe(store.deck('vintage')),
         'Vintage No.521–560');
+  });
+
+  test('次のテストの範囲: 新しいカードは範囲から先に出し、テストの日が過ぎたら使わない', () async {
+    await _putVintage(store);
+    List<String> fresh() => [
+          for (final c
+              in store.select(const CardRange(deck: 'vintage', by: 'new')))
+            c.no
+        ];
+    expect(fresh(), ['563', '564', 'p250-1', '565', 'p255-1']);
+
+    final today = DateTime.now();
+    await store.setTestRange(
+        'vintage',
+        TestRange(
+            deck: 'vintage',
+            by: 'page',
+            from: 252,
+            to: 255,
+            label: 'GE小テスト',
+            date: today));
+    expect(fresh(), ['565', 'p255-1', '563', '564', 'p250-1']);
+    final test = store.testRangeOf('vintage')!;
+    expect(test.rangeLabel, 'p.252–255');
+    final stats = store.testRangeStats(test);
+    expect((stats.total, stats.fresh, stats.learned), (2, 2, 0));
+    // 保存した範囲は、開き直しても残る。
+    await store.debugReset();
+    await store.load();
+    expect(store.testRangeOf('vintage')?.label, 'GE小テスト');
+
+    // テストの日が過ぎたら、ふつうの順に戻る。
+    expect(
+        store.testRangeOf('vintage', now: today.add(const Duration(days: 1))),
+        isNull);
+    await store.setTestRange('vintage', null);
+    expect(fresh(), ['563', '564', 'p250-1', '565', 'p255-1']);
+  });
+
+  testWidgets('束の画面で次のテストの範囲を入れると、範囲と覚えた数が出る', (tester) async {
+    await tester.runAsync(() => _putVintage(store));
+    await tester
+        .pumpWidget(const MaterialApp(home: DeckScreen(deckId: 'vintage')));
+    await tester.pump();
+    expect(find.text('次のテストの範囲を入れる'), findsOneWidget);
+    await tester.tap(find.text('次のテストの範囲を入れる'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.byKey(const ValueKey('test-range-from')), '563');
+    await tester.enterText(find.byKey(const ValueKey('test-range-to')), '565');
+    await tester.tap(find.byKey(const ValueKey('test-range-save')));
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('test-range-card')), findsOneWidget);
+    expect(find.textContaining('No.563–565 ・ 覚えた 0/4枚'), findsOneWidget);
+    expect(find.text('範囲をめくる'), findsOneWidget);
+    expect(find.text('ページで選ぶ'), findsWidgets);
+    await tester.runAsync(() => store.setTestRange('vintage', null));
+  });
+
+  test('次のテストの範囲は複数でもよく、カレンダーから入った範囲も読める', () async {
+    await _putVintage(store);
+    final range = TestRange.fromJson('vintage', {
+      'by': 'page',
+      'from': 250,
+      'to': 250,
+      'ranges': [
+        [250, 250],
+        [255, 255],
+      ],
+      'date': '2099-10-26',
+      'label': 'Vintage小テスト',
+      'source': 'calendar',
+    })!;
+    expect(range.source, 'calendar');
+    expect(range.rangeLabel, 'p.250–250, 255–255');
+    expect([for (final c in store.testRangeCards(range)) c.no],
+        ['563', '564', 'p250-1', 'p255-1']);
+    final back = TestRange.fromJson('vintage', range.toJson())!;
+    expect(back.more, [(255, 255)]);
+    expect(back.source, 'calendar');
   });
 
   test('予定の項目からカードの範囲を読む', () {
@@ -137,8 +220,7 @@ void main() {
     expect(AgendaItem.fromJson({'id': 'a'}, 'x').cards, isNull);
   });
 
-  testWidgets('答えを見て手ごたえを選ぶ。もう一度のカードは後でもう一度出る',
-      (tester) async {
+  testWidgets('答えを見て手ごたえを選ぶ。もう一度のカードは後でもう一度出る', (tester) async {
     await tester.runAsync(() => _putVintage(store));
     final cards = [
       for (final c in store.select(
@@ -146,8 +228,8 @@ void main() {
         ('vintage', c),
     ];
     expect(cards.length, 3);
-    await tester.pumpWidget(MaterialApp(
-        home: FlashcardSessionScreen(title: 'テスト', cards: cards)));
+    await tester.pumpWidget(
+        MaterialApp(home: FlashcardSessionScreen(title: 'テスト', cards: cards)));
     await tester.pump();
 
     expect(find.text('Q 563'), findsOneWidget);
@@ -192,17 +274,32 @@ void main() {
         'mistakes': true,
         'count': 2,
         'parts': {
-          '202610': {'from': 202610, 'to': 202610, 'by': 'month', 'count': 2,
-                     'label': '2026年10月'},
+          '202610': {
+            'from': 202610,
+            'to': 202610,
+            'by': 'month',
+            'count': 2,
+            'label': '2026年10月'
+          },
         },
       },
     }, {
       'miss-abc:202610': {
         'cards': [
-          {'id': 'miss-abc:a#1', 'no': '1', 'front': 'Q1', 'answer': 'A1',
-           'dueFrom': '2026-10-05'},
-          {'id': 'miss-abc:a#2', 'no': '2', 'front': 'Q2', 'answer': 'A2',
-           'dueFrom': '2026-10-09'},
+          {
+            'id': 'miss-abc:a#1',
+            'no': '1',
+            'front': 'Q1',
+            'answer': 'A1',
+            'dueFrom': '2026-10-05'
+          },
+          {
+            'id': 'miss-abc:a#2',
+            'no': '2',
+            'front': 'Q2',
+            'answer': 'A2',
+            'dueFrom': '2026-10-09'
+          },
         ],
       },
     });
@@ -212,17 +309,17 @@ void main() {
     expect(info.parts.single.label, '2026年10月');
     final day = DateTime(2026, 10, 5, 8);
     expect(store.statsOf('miss-abc', now: day).due, 1);
-    expect(
-        [
-          for (final c in store.select(
-              const CardRange(deck: 'miss-abc', by: 'due'), now: day))
-            c.no
-        ],
-        ['1']);
+    expect([
+      for (final c in store.select(const CardRange(deck: 'miss-abc', by: 'due'),
+          now: day))
+        c.no
+    ], [
+      '1'
+    ]);
     expect(
         store
-            .select(const CardRange(deck: 'miss-abc', by: 'part',
-                from: 202610, to: 202610))
+            .select(const CardRange(
+                deck: 'miss-abc', by: 'part', from: 202610, to: 202610))
             .length,
         2);
   });
@@ -234,8 +331,8 @@ void main() {
           const CardRange(deck: 'vintage', by: 'page', from: 250, to: 250)))
         ('vintage', c),
     ];
-    await tester.pumpWidget(MaterialApp(
-        home: FlashcardSessionScreen(title: 'テスト', cards: cards)));
+    await tester.pumpWidget(
+        MaterialApp(home: FlashcardSessionScreen(title: 'テスト', cards: cards)));
     await tester.pump();
     expect(find.text('ここに答えを書く'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('toggle-write')));

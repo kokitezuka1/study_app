@@ -9,6 +9,7 @@ import 'package:just_audio/just_audio.dart';
 import 'claude_service.dart';
 import 'home_server.dart';
 import 'note_recorder.dart';
+import 'app_boxes.dart';
 
 /// Podcastの形式(NotebookLMの音声概要の種類)。
 enum PodcastFormat {
@@ -97,7 +98,7 @@ class PodcastService extends ChangeNotifier {
   Stream<PodcastJob> get completed => _completed.stream;
 
   static Box<dynamic>? get _box =>
-      Hive.isBoxOpen('settings') ? Hive.box<dynamic>('settings') : null;
+      AppBoxes.maybe('settings');
 
   /// 前回の起動で待っていたPodcastの続きを待つ。
   void resume() {

@@ -76,12 +76,13 @@ import 'vocabulary_screen.dart';
 
 class DocumentScreen extends StatefulWidget {
   const DocumentScreen(
-      {super.key, required this.doc, this.initialPageIndex = 0});
+      {super.key, required this.doc, this.initialPageIndex});
 
   final StudyDocument doc;
 
   /// 開いたときに表示するページ(検索結果から特定ページに飛ぶ用)。
-  final int initialPageIndex;
+  /// 最初に開くページ。省略すると、前回このノートで最後に開いていたページ。
+  final int? initialPageIndex;
 
   @override
   State<DocumentScreen> createState() => _DocumentScreenState();
@@ -330,7 +331,9 @@ class _DocumentScreenState extends State<DocumentScreen>
       pencilInput: context.read<PencilInputService>(),
     );
     final maxIndex = widget.doc.pages.isEmpty ? 0 : widget.doc.pages.length - 1;
-    final initial = widget.initialPageIndex.clamp(0, maxIndex);
+    final initial = (widget.initialPageIndex ??
+            DocumentController.lastPageOf(widget.doc))
+        .clamp(0, maxIndex);
     _ctrl.pageIndex = initial;
     _pageController = PageController(initialPage: initial);
     _pencilInteractionSub = context
@@ -369,6 +372,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     _hidePencilPalette();
     unawaited(_ctrl.flush());
     _pageController.dispose();
+    _spreadZoom.dispose();
     _ctrl.dispose();
     super.dispose();
   }
@@ -2452,6 +2456,10 @@ class _DocumentScreenState extends State<DocumentScreen>
   /// 「複製して読む」で右側に開いているページ(nullなら閉じている)。
   int? _duplicateIndex;
 
+  /// 見開きの2ページを1枚として拡大縮小するためのズーム。
+  final SharedCanvasZoom _spreadZoom = SharedCanvasZoom();
+  int? _spreadZoomStart;
+
   void _togglePresentation() {
     setState(() {
       _presenting = !_presenting;
@@ -3634,8 +3642,12 @@ class _DocumentScreenState extends State<DocumentScreen>
                                         scrollDirection: vertical
                                             ? Axis.vertical
                                             : Axis.horizontal,
-                                        physics:
-                                            const NeverScrollableScrollPhysics(),
+                                        // 縦は1ページずつ止まらず、途中で止められる
+                                        // (指の動きはキャンバスから受け取って動かす)。
+                                        pageSnapping: !vertical,
+                                        physics: vertical
+                                            ? const _FlingOnlyPhysics()
+                                            : const NeverScrollableScrollPhysics(),
                                         itemCount: doc.pages.length,
                                         onPageChanged: ctrl.setPageIndex,
                                         itemBuilder: (context, i) => _canvasFor(
@@ -3644,6 +3656,10 @@ class _DocumentScreenState extends State<DocumentScreen>
                                           swipeAxis: vertical
                                               ? Axis.vertical
                                               : Axis.horizontal,
+                                          onScrollBy:
+                                              vertical ? _scrollPagesBy : null,
+                                          onScrollEnd:
+                                              vertical ? _flingPages : null,
                                           onPageSwipe: (direction) {
                                             final target = (ctrl.pageIndex +
                                                     direction)
@@ -3928,6 +3944,9 @@ class _DocumentScreenState extends State<DocumentScreen>
     StudyPage page, {
     required void Function(int direction) onPageSwipe,
     Axis swipeAxis = Axis.horizontal,
+    SharedCanvasZoom? sharedZoom,
+    void Function(double delta)? onScrollBy,
+    void Function(double velocity)? onScrollEnd,
   }) {
     final doc = ctrl.doc;
     return EditorCanvas(
@@ -3943,15 +3962,45 @@ class _DocumentScreenState extends State<DocumentScreen>
       onHandwritingChanged: () => _scheduleFunctionGraphSuggestion(page),
       onPageSwipe: onPageSwipe,
       pageSwipeAxis: swipeAxis,
+      sharedZoom: sharedZoom,
+      onScrollBy: onScrollBy,
+      onScrollEnd: onScrollEnd,
     );
+  }
+
+  /// 縦スクロール: 指でなぞった分だけページ全体を動かす。
+  void _scrollPagesBy(double delta) {
+    if (!_pageController.hasClients) return;
+    final pos = _pageController.position;
+    pos.jumpTo((pos.pixels - delta)
+        .clamp(pos.minScrollExtent, pos.maxScrollExtent)
+        .toDouble());
+  }
+
+  /// 縦スクロール: 指を離したら、その速さで少し流して止める。
+  void _flingPages(double velocity) {
+    if (!_pageController.hasClients) return;
+    final pos = _pageController.position;
+    if (pos is ScrollPositionWithSingleContext) pos.goBallistic(-velocity);
   }
 
   /// 見開き表示: ノートを開いたときのように、左右に2ページを並べる。
   /// 触れた方のページが「今のページ」になり、ツールバーの操作もそちらに効く。
+  /// 拡大縮小・移動は2ページを1枚の紙としてまとめて行う。
   Widget _spreadView(DocumentController ctrl) {
     final pages = ctrl.doc.pages;
     final left = ctrl.spreadStart;
     final right = left + 1;
+    if (_spreadZoomStart != left) {
+      // めくったら、次の見開きは全体が見える大きさから。
+      final flipped = _spreadZoomStart != null;
+      _spreadZoomStart = left;
+      if (flipped) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _spreadZoom.reset();
+        });
+      }
+    }
     void flip(int direction) {
       final target = (left + direction * 2).clamp(0, pages.length - 1).toInt();
       if (target != left) ctrl.setPageIndex(target);
@@ -3959,10 +4008,18 @@ class _DocumentScreenState extends State<DocumentScreen>
 
     Widget pane(int index) {
       final active = ctrl.pageIndex == index;
+      bool isPencil(PointerEvent e) =>
+          e.kind == ui.PointerDeviceKind.stylus ||
+          e.kind == ui.PointerDeviceKind.invertedStylus;
       return Listener(
         behavior: HitTestBehavior.translucent,
-        onPointerDown: (_) {
-          if (ctrl.pageIndex != index) ctrl.setPageIndex(index);
+        // Pencilは書いている途中で今のページを切り替えない(左から右のページへ
+        // 続けて書けるように)。書き終えたページが今のページになる。
+        onPointerDown: (e) {
+          if (!isPencil(e) && ctrl.pageIndex != index) ctrl.setPageIndex(index);
+        },
+        onPointerUp: (e) {
+          if (isPencil(e) && ctrl.pageIndex != index) ctrl.setPageIndex(index);
         },
         child: AnimatedContainer(
           duration: Motion.medium,
@@ -3975,59 +4032,77 @@ class _DocumentScreenState extends State<DocumentScreen>
               width: 1.5,
             ),
           ),
-          child: _canvasFor(ctrl, pages[index], onPageSwipe: flip),
+          child: _canvasFor(ctrl, pages[index],
+              onPageSwipe: flip, sharedZoom: _spreadZoom),
         ),
       );
     }
 
     return Padding(
       padding: const EdgeInsets.only(right: PenCaseRail.width + 20),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(child: pane(left)),
-          // ノートの綴じ目。
-          Container(
-            width: 10,
-            margin: const EdgeInsets.symmetric(vertical: 24),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(colors: [
-                Colors.black.withValues(alpha: 0),
-                Colors.black.withValues(alpha: 0.18),
-                Colors.black.withValues(alpha: 0),
-              ]),
+      child: SharedZoomViewer(
+        zoom: _spreadZoom,
+        panEnabled: ctrl.tool == EditorTool.view,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: pane(left)),
+            // ノートの綴じ目。
+            Container(
+              width: 10,
+              margin: const EdgeInsets.symmetric(vertical: 24),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(colors: [
+                  Colors.black.withValues(alpha: 0),
+                  Colors.black.withValues(alpha: 0.18),
+                  Colors.black.withValues(alpha: 0),
+                ]),
+              ),
             ),
-          ),
-          Expanded(
-            child: right < pages.length
-                ? pane(right)
-                : Center(
-                    child: Pressable(
-                      onTap: _addPages,
-                      child: LiquidGlass(
-                        borderRadius: AppleDesign.radius3xl,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 24, vertical: 18),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(LucideIcons.filePlus300,
-                                size: 28, color: AppleDesign.tint(context)),
-                            const SizedBox(height: 8),
-                            Text('ページを追加',
-                                style: Theme.of(context).textTheme.titleSmall),
-                            Text('右のページはまだありません',
-                                style: AppleDesign.caption(context)),
-                          ],
+            Expanded(
+              child: right < pages.length
+                  ? pane(right)
+                  : Center(
+                      child: Pressable(
+                        onTap: _addPages,
+                        child: LiquidGlass(
+                          borderRadius: AppleDesign.radius3xl,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 24, vertical: 18),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(LucideIcons.filePlus300,
+                                  size: 28, color: AppleDesign.tint(context)),
+                              const SizedBox(height: 8),
+                              Text('ページを追加',
+                                  style:
+                                      Theme.of(context).textTheme.titleSmall),
+                              Text('右のページはまだありません',
+                                  style: AppleDesign.caption(context)),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
 /// Apple Pencil Proのスクイーズ位置に表示するコンテキストパレット。
+
+/// 指では直接動かさず(キャンバスが受け取った動きで動かす)、離したときの慣性だけ使う。
+class _FlingOnlyPhysics extends ClampingScrollPhysics {
+  const _FlingOnlyPhysics({super.parent});
+
+  @override
+  _FlingOnlyPhysics applyTo(ScrollPhysics? ancestor) =>
+      _FlingOnlyPhysics(parent: buildParent(ancestor));
+
+  @override
+  bool shouldAcceptUserOffset(ScrollMetrics position) => false;
+}

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/cupertino.dart';
@@ -16,6 +17,7 @@ import '../data/streak_service.dart';
 import '../data/study_log.dart';
 import '../widgets/answer_pad.dart';
 import '../widgets/apple_design.dart';
+import '../data/app_boxes.dart';
 
 /// 教材から作ったフラッシュカードの一覧(教科ごと)。
 class FlashcardsScreen extends StatefulWidget {
@@ -328,6 +330,10 @@ class _DeckScreenState extends State<DeckScreen> {
       {bool shuffle = false}) async {
     final cards = _store.select(range);
     if (shuffle) cards.shuffle();
+    await _startCards(cards, title);
+  }
+
+  Future<void> _startCards(List<Flashcard> cards, String title) async {
     if (cards.isEmpty) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('出すカードがありません')));
@@ -337,13 +343,18 @@ class _DeckScreenState extends State<DeckScreen> {
         title: title, cards: [for (final c in cards) (widget.deckId, c)]);
   }
 
-  Future<void> _pickNumbers(DeckInfo info) async {
+  Future<void> _pickNumbers(DeckInfo info) => _pickRange(info, 'no');
+
+  Future<void> _pickPages(DeckInfo info) => _pickRange(info, 'page');
+
+  /// 番号(by=no)かページ(by=page)の範囲を入れて始める。
+  Future<void> _pickRange(DeckInfo info, String by) async {
     final from = TextEditingController();
     final to = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('問題番号で選ぶ'),
+        title: Text(by == 'page' ? 'ページで選ぶ' : '問題番号で選ぶ'),
         content: Row(
           children: [
             Expanded(
@@ -381,7 +392,7 @@ class _DeckScreenState extends State<DeckScreen> {
     final b = int.tryParse(to.text.trim()) ?? a;
     if (ok != true || a == null || b == null || !mounted) return;
     final range = CardRange(
-        deck: info.id, by: 'no', from: a < b ? a : b, to: a < b ? b : a);
+        deck: info.id, by: by, from: a < b ? a : b, to: a < b ? b : a);
     await _start(range, range.describe(info));
   }
 
@@ -455,6 +466,10 @@ class _DeckScreenState extends State<DeckScreen> {
                   ),
                 ),
               ),
+              if (info.book) ...[
+                const SizedBox(height: 14),
+                _testRangeCard(context, info),
+              ],
               const SizedBox(height: 14),
               _primaryAction(
                 context,
@@ -513,6 +528,15 @@ class _DeckScreenState extends State<DeckScreen> {
                         '小テストの範囲など',
                         () => _pickNumbers(info),
                       ),
+                      _divider(context),
+                      _actionRow(
+                        context,
+                        CupertinoIcons.book,
+                        AppleDesign.teal,
+                        'ページで選ぶ',
+                        '本のページ',
+                        () => _pickPages(info),
+                      ),
                     ],
                   ],
                 ),
@@ -537,6 +561,107 @@ class _DeckScreenState extends State<DeckScreen> {
         );
       },
     );
+  }
+
+  /// 次のテストの範囲。おすすめ(新しいカード・予定づくり)はこの範囲から出す。
+  Widget _testRangeCard(BuildContext context, DeckInfo info) {
+    final theme = Theme.of(context);
+    final test = _store.testRangeOf(info.id);
+    if (test == null) {
+      return AppSurface(
+        child: _actionRow(
+          context,
+          CupertinoIcons.flag,
+          AppleDesign.accent,
+          '次のテストの範囲を入れる',
+          'おすすめが範囲に合う',
+          () => _editTestRange(info),
+        ),
+      );
+    }
+    final stats = _store.testRangeStats(test);
+    final date = test.date;
+    final when = date == null
+        ? ''
+        : '${date.month}/${date.day}(${'月火水木金土日'[date.weekday - 1]})';
+    final title = [
+      when,
+      if (test.label.isNotEmpty) test.label else '次のテスト',
+      if (test.source == 'calendar') '(カレンダーから)',
+    ].where((e) => e.isNotEmpty).join(' ');
+    final ratio = stats.total == 0 ? 0.0 : stats.learned / stats.total;
+    return AppSurface(
+      key: const ValueKey('test-range-card'),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 10, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(CupertinoIcons.flag_fill,
+                    size: 16, color: AppleDesign.accent),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(title,
+                      style: theme.textTheme.titleSmall,
+                      overflow: TextOverflow.ellipsis),
+                ),
+                TextButton(
+                  key: const ValueKey('test-range-edit'),
+                  onPressed: () => _editTestRange(info),
+                  child: const Text('変更'),
+                ),
+              ],
+            ),
+            Text(
+                '${test.rangeLabel} ・ 覚えた ${stats.learned}/${stats.total}枚'
+                '${stats.fresh > 0 ? ' ・ まだ ${stats.fresh}枚' : ''}',
+                style: theme.textTheme.bodySmall),
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(
+                value: ratio,
+                minHeight: 5,
+                backgroundColor: AppleDesign.hairline(context),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                FilledButton.tonal(
+                  key: const ValueKey('test-range-all'),
+                  onPressed: stats.total == 0
+                      ? null
+                      : () => _startCards(_store.testRangeCards(test),
+                          '${info.title} ${test.rangeLabel}'),
+                  child: const Text('範囲をめくる'),
+                ),
+                if (stats.fresh > 0)
+                  OutlinedButton(
+                    onPressed: () => _start(CardRange(deck: info.id, by: 'new'),
+                        '${info.title} 範囲の新しいカード'),
+                    child: Text('まだのカード ${math.min(stats.fresh, 30)}枚'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editTestRange(DeckInfo info) async {
+    final current = _store.testRangeOf(info.id);
+    final result = await showDialog<(TestRange?,)>(
+      context: context,
+      builder: (context) => _TestRangeDialog(info: info, current: current),
+    );
+    if (result == null || !mounted) return;
+    await _store.setTestRange(info.id, result.$1);
   }
 
   Widget _divider(BuildContext context, {double indent = 58}) => Padding(
@@ -740,7 +865,8 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
     if (due.isEmpty) return;
     _waiting.removeWhere(due.contains);
     final at = _onCard ? _index + 1 : _queue.length;
-    _queue.insertAll(at.clamp(0, _queue.length), [for (final d in due) (d.$1, d.$2)]);
+    _queue.insertAll(
+        at.clamp(0, _queue.length), [for (final d in due) (d.$1, d.$2)]);
   }
 
   void _syncWaitTimer() {
@@ -758,8 +884,7 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
 
   static const _writeKey = 'flashcardWrite';
 
-  static Box<dynamic>? get _settings =>
-      Hive.isBoxOpen('settings') ? Hive.box<dynamic>('settings') : null;
+  static Box<dynamic>? get _settings => AppBoxes.maybe('settings');
 
   PencilInputService? get _pencil {
     try {
@@ -1413,7 +1538,8 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
 
   /// ほかのカードが終わり、「もう一度」のカードの時刻を待っているとき。
   Widget _waitingView(ThemeData theme) {
-    final next = _waiting.map((w) => w.$3).reduce((a, b) => a.isBefore(b) ? a : b);
+    final next =
+        _waiting.map((w) => w.$3).reduce((a, b) => a.isBefore(b) ? a : b);
     final left = next.difference(DateTime.now());
     final secs = left.inSeconds.clamp(0, 1 << 30);
     final clock = '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}';
@@ -1427,7 +1553,8 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(CupertinoIcons.timer, size: 30, color: AppleDesign.tint(context)),
+                Icon(CupertinoIcons.timer,
+                    size: 30, color: AppleDesign.tint(context)),
                 const SizedBox(height: 12),
                 Text('「もう一度」のカードを待っています',
                     textAlign: TextAlign.center,
@@ -1682,6 +1809,165 @@ class _GradeSegmentState extends State<_GradeSegment> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 次のテストの範囲を入れる。返り値は (範囲,)。範囲がnullなら消す。
+class _TestRangeDialog extends StatefulWidget {
+  const _TestRangeDialog({required this.info, this.current});
+
+  final DeckInfo info;
+  final TestRange? current;
+
+  @override
+  State<_TestRangeDialog> createState() => _TestRangeDialogState();
+}
+
+class _TestRangeDialogState extends State<_TestRangeDialog> {
+  late final _label = TextEditingController(text: widget.current?.label ?? '');
+  late final _from =
+      TextEditingController(text: widget.current?.from.toString() ?? '');
+  late final _to =
+      TextEditingController(text: widget.current?.to.toString() ?? '');
+  late final _more = TextEditingController(
+      text: (widget.current?.more ?? const [])
+          .map((r) => '${r.$1}-${r.$2}')
+          .join(', '));
+  late String _by = widget.current?.by ??
+      (widget.info.parts.any((p) => p.by == 'no') || widget.info.book
+          ? 'no'
+          : 'page');
+  late DateTime? _date = widget.current?.date;
+
+  @override
+  void dispose() {
+    _label.dispose();
+    _from.dispose();
+    _to.dispose();
+    _more.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _date ?? now,
+      firstDate: DateTime(now.year, now.month, now.day),
+      lastDate: now.add(const Duration(days: 365)),
+    );
+    if (picked != null) setState(() => _date = picked);
+  }
+
+  void _save() {
+    final a = int.tryParse(_from.text.trim());
+    final b = int.tryParse(_to.text.trim()) ?? a;
+    if (a == null || b == null) return;
+    Navigator.pop(context, (
+      TestRange(
+        deck: widget.info.id,
+        by: _by,
+        from: math.min(a, b),
+        to: math.max(a, b),
+        label: _label.text.trim(),
+        date: _date,
+        // 「494-509, 520-530」のように、2つ目以降の範囲。
+        more: [
+          for (final m
+              in RegExp(r'(\d+)\s*[-–〜~]\s*(\d+)').allMatches(_more.text))
+            (
+              math.min(int.parse(m.group(1)!), int.parse(m.group(2)!)),
+              math.max(int.parse(m.group(1)!), int.parse(m.group(2)!)),
+            ),
+        ],
+      ),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final date = _date;
+    return AlertDialog(
+      title: const Text('次のテストの範囲'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _label,
+              decoration: const InputDecoration(
+                  labelText: 'テストの名前(任意)', hintText: '例 GE小テスト'),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              key: const ValueKey('test-range-date'),
+              onPressed: _pickDate,
+              icon: const Icon(CupertinoIcons.calendar, size: 18),
+              label: Text(date == null
+                  ? 'テストの日を選ぶ'
+                  : '${date.month}/${date.day}(${'月火水木金土日'[date.weekday - 1]})'),
+            ),
+            const SizedBox(height: 12),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'no', label: Text('番号')),
+                ButtonSegment(value: 'page', label: Text('ページ')),
+              ],
+              selected: {_by},
+              onSelectionChanged: (v) => setState(() => _by = v.first),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('test-range-from'),
+                    controller: _from,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(hintText: 'から'),
+                  ),
+                ),
+                const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12),
+                    child: Text('〜')),
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('test-range-to'),
+                    controller: _to,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(hintText: 'まで'),
+                    onSubmitted: (_) => _save(),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const ValueKey('test-range-more'),
+              controller: _more,
+              decoration: const InputDecoration(
+                labelText: 'ほかの範囲(任意)',
+                hintText: '例 494-509, 520-530',
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        if (widget.current != null)
+          TextButton(
+            onPressed: () => Navigator.pop(context, (null,)),
+            child: const Text('消す'),
+          ),
+        TextButton(
+            onPressed: () => Navigator.pop(context), child: const Text('やめる')),
+        FilledButton(
+            key: const ValueKey('test-range-save'),
+            onPressed: _save,
+            child: const Text('保存')),
+      ],
     );
   }
 }

@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'app_boxes.dart';
 
 /// ノートごとのパスコードロック(この端末だけに保存する)。
 ///
@@ -19,7 +20,7 @@ class NoteLock {
   static final Set<String> _unlocked = {};
 
   static Box<dynamic>? get _box =>
-      Hive.isBoxOpen(_boxName) ? Hive.box<dynamic>(_boxName) : null;
+      AppBoxes.maybe(_boxName);
 
   static Map<String, dynamic> _locks() {
     final saved = _box?.get(_key);

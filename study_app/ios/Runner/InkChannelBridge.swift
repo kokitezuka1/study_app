@@ -6,6 +6,9 @@ final class InkChannelBridge {
   private let channel: FlutterMethodChannel
   private let controller = InkOverlayController()
 
+  /// このエンジンを表示しているFlutterの画面(iPadではウィンドウごとに別)。
+  weak var hostController: FlutterViewController?
+
   init(messenger: FlutterBinaryMessenger) {
     channel = FlutterMethodChannel(name: "study_app/ink", binaryMessenger: messenger)
     channel.setMethodCallHandler { [weak self] call, result in
@@ -98,9 +101,14 @@ final class InkChannelBridge {
   }
 
   private func sendStrokeEnded(_ stroke: InkStrokeResult) {
+    // 画像座標を画面の位置へ戻すための対応(見開きで、線を左右のページへ分けるのに使う)。
+    let viewport = controller.viewport
     channel.invokeMethod(
       "strokeEnded",
       arguments: [
+        "originX": viewport?.originX ?? 0,
+        "originY": viewport?.originY ?? 0,
+        "scale": viewport?.scale ?? 0,
         "id": stroke.id,
         "began": stroke.began,
         "points": Self.typedData(stroke.centerline.flatMap { [$0.x, $0.y] }),
@@ -113,14 +121,10 @@ final class InkChannelBridge {
 
   /// FlutterのルートViewへ、描画用の透明ビューと入力の受け口を取り付ける。
   private func attachIfNeeded() -> Bool {
-    if controller.hostView != nil { return true }
-    let windows = UIApplication.shared.connectedScenes
-      .compactMap { $0 as? UIWindowScene }
-      .flatMap { $0.windows }
-    let window = windows.first(where: { $0.isKeyWindow }) ?? windows.first
-    guard let root = window?.rootViewController as? FlutterViewController,
-      let view = root.view
-    else { return false }
+    guard let view = hostController?.viewIfLoaded else {
+      return controller.hostView != nil
+    }
+    // 閉じたウィンドウの画面が別のウィンドウで使われることもあるので、毎回確かめる。
     controller.attach(to: view)
     return true
   }

@@ -10,8 +10,11 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
 
+import 'widgets/activity_bar.dart';
 import 'widgets/liquid_glass_backdrop.dart';
 import 'data/agenda_service.dart';
+import 'data/app_boxes.dart';
+import 'data/app_windows.dart';
 import 'data/folder_store.dart';
 import 'data/app_theme.dart';
 import 'data/import_service.dart';
@@ -44,6 +47,9 @@ Future<void> main() async {
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   FirebaseFirestore.instance.settings =
       const Settings(persistenceEnabled: true);
+  // iPadの複数ウィンドウ: 保存データを持つのは最初のウィンドウだけ。
+  await AppWindows.init();
+  AppBoxes.start();
   // Hive はどの Box を開くより前に一度だけ初期化する。
   await Hive.initFlutter('study_app');
   final sync = SyncIdentity();
@@ -61,14 +67,16 @@ Future<void> main() async {
   await themeService.init();
   final iosIntegration = IosIntegrationService();
   await iosIntegration.initialize();
-  // 前回の起動で作っていたPodcastの続きを待つ。
-  PodcastService.instance.resume();
+  // 前回の起動で作っていたPodcastの続きを待つ(ホストのウィンドウだけ)。
+  if (AppWindows.isHost) PodcastService.instance.resume();
   FolderStore.instance.load();
   // リキッドガラスの屈折シェーダーを先に読んでおく。
   unawaited(LiquidGlassShader.load());
   // 学習マネージャーの予定が変わったら、時間帯の通知を予約し直す。
-  AgendaService.instance.addListener(
-      () => unawaited(notifications.syncAgenda(AgendaService.instance)));
+  if (AppWindows.isHost) {
+    AgendaService.instance.addListener(
+        () => unawaited(notifications.syncAgenda(AgendaService.instance)));
+  }
   final sharedContentImport = SharedContentImportService(
     repository: repo,
     importService: ImportService(),
@@ -134,7 +142,19 @@ class StudyApp extends StatelessWidget {
               scaffoldBackgroundColor:
                   Theme.of(context).scaffoldBackgroundColor,
             ),
-            child: child ?? const SizedBox.shrink(),
+            // 読み込み中の表示は画面の上に重ねるだけで、操作はふさがない。
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                child ?? const SizedBox.shrink(),
+                const Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: ActivityBarOverlay(),
+                ),
+              ],
+            ),
           ),
           home: const LibraryScreen(),
         ),

@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:hive_flutter/hive_flutter.dart';
+import 'app_boxes.dart';
 
 /// パスワード不要の端末連携ID。
 /// ランダムなコードをローカル(Hive)に保存し、キーチェーンや認証は一切使わない。
@@ -20,7 +21,7 @@ class SyncIdentity {
   String get id => _id;
 
   Future<void> init() async {
-    _box = await Hive.openBox<dynamic>(_boxName);
+    _box = await AppBoxes.open(_boxName);
     final existing = _box.get(_key);
     if (existing is String && existing.isNotEmpty) {
       _id = existing;

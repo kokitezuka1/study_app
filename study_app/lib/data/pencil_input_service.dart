@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'app_boxes.dart';
 
 enum PencilGesture { doubleTap, squeeze }
 
@@ -72,7 +73,7 @@ class PencilInputService {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
       _channel.setMethodCallHandler(_handleMethodCall);
     }
-    _settings = await Hive.openBox<dynamic>('settings');
+    _settings = await AppBoxes.open('settings');
     _pencilDetected = _settings?.get(_detectedKey) == true;
     _palmRejectionEnabled =
         _settings?.get(_enabledKey, defaultValue: true) != false;

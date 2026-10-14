@@ -4,9 +4,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 
 import 'home_server_secrets.dart';
+import 'app_boxes.dart';
 
 /// 自宅サーバーへの接続設定(端末ごとに保存する)。
 @immutable
@@ -58,7 +58,7 @@ class HomeServerConfig {
   /// 保存した設定。未入力の項目は、ビルド時に組み込んだ自宅サーバーの値を使う。
   static HomeServerConfig load() {
     final saved =
-        Hive.isBoxOpen(_boxName) ? Hive.box<dynamic>(_boxName).get(_key) : null;
+        AppBoxes.isOpen(_boxName) ? AppBoxes.box(_boxName).get(_key) : null;
     final config = saved is Map
         ? HomeServerConfig.fromJson(saved)
         : const HomeServerConfig();
@@ -69,8 +69,8 @@ class HomeServerConfig {
   }
 
   Future<void> save() async {
-    if (!Hive.isBoxOpen(_boxName)) return;
-    await Hive.box<dynamic>(_boxName).put(_key, toJson());
+    if (!AppBoxes.isOpen(_boxName)) return;
+    await AppBoxes.box(_boxName).put(_key, toJson());
   }
 }
 

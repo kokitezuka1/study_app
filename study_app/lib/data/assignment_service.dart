@@ -13,6 +13,7 @@ import 'import_service.dart';
 import 'page_text_layout.dart';
 import 'recording_insights.dart';
 import 'repository.dart';
+import 'app_boxes.dart';
 
 /// 学習支援の問題1件(PocketBaseの `assignments` の1行)。
 ///
@@ -175,7 +176,7 @@ class AssignmentService extends ChangeNotifier {
   String? lastError;
 
   static Box<dynamic>? get _box =>
-      Hive.isBoxOpen('settings') ? Hive.box<dynamic>('settings') : null;
+      AppBoxes.maybe('settings');
 
   /// 前回取得した一覧(サーバーに届かないときも表示できるように)。
   void loadCache() {

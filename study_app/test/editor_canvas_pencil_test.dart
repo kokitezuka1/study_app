@@ -8,6 +8,7 @@ import 'package:image/image.dart' as image;
 import 'package:provider/provider.dart';
 import 'package:flutter/services.dart';
 import 'package:study_app/data/marker_suggestion_service.dart';
+import 'package:study_app/ink/native_ink_bridge.dart';
 import 'package:study_app/data/page_text_layout.dart';
 import 'package:study_app/data/pencil_input_service.dart';
 import 'package:study_app/data/repository.dart';
@@ -56,6 +57,8 @@ Future<void> _pumpCanvas(
   List<VocabularyEntry> vocabulary = const [],
   void Function(VocabularyEntry)? onVocabularyTap,
   void Function(int)? onPageSwipe,
+  void Function(double)? onScrollBy,
+  void Function(double)? onScrollEnd,
   void Function(Sticker)? onStickerTap,
   VoidCallback? onHandwritingChanged,
   Axis pageSwipeAxis = Axis.horizontal,
@@ -79,6 +82,8 @@ Future<void> _pumpCanvas(
               vocabulary: vocabulary,
               onVocabularyTap: onVocabularyTap,
               onPageSwipe: onPageSwipe,
+              onScrollBy: onScrollBy,
+              onScrollEnd: onScrollEnd,
               onHandwritingChanged: onHandwritingChanged,
               pageSwipeAxis: pageSwipeAxis,
             ),
@@ -1021,6 +1026,321 @@ void main() {
     final zoomed = await hoverDiameter();
     // ページ上では半分の大きさ = 拡大後の画面上では同じ大きさ。
     expect(zoomed, closeTo(atFit / 2, 0.01));
+    await tester.pump(const Duration(milliseconds: 400));
+  });
+
+  testWidgets('普通のページも100%未満まで縮小でき、離すと中央に戻る', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final controller = DocumentController(
+      repository,
+      document,
+      pencilInput: PencilInputService.inMemory(pencilDetected: true),
+    );
+    addTearDown(controller.dispose);
+    controller.setTool(EditorTool.view);
+    await _pumpCanvas(tester, repository, controller);
+    final viewer =
+        tester.widget<InteractiveViewer>(find.byType(InteractiveViewer).first);
+    final transform = viewer.transformationController!;
+    final viewport = tester.getRect(find.byType(EditorCanvas));
+
+    // 左上寄りで2本指をつまむ(ピンチイン)。
+    final a = viewport.center + const Offset(-200, -150);
+    final b = viewport.center + const Offset(-40, -30);
+    final f1 = await tester.startGesture(a, kind: ui.PointerDeviceKind.touch);
+    final f2 = await tester.startGesture(b, kind: ui.PointerDeviceKind.touch);
+    await tester.pump();
+    final mid = (a + b) / 2;
+    for (var i = 1; i <= 10; i++) {
+      final t = i / 10 * 0.35;
+      await f1.moveTo(Offset.lerp(a, mid, t)!);
+      await f2.moveTo(Offset.lerp(b, mid, t)!);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await f1.up();
+    await f2.up();
+    await tester.pumpAndSettle();
+
+    final m = transform.value;
+    final zoom = m.getMaxScaleOnAxis();
+    expect(zoom, lessThan(0.9));
+    expect(zoom, greaterThanOrEqualTo(0.5));
+    expect(m.storage[12], closeTo(viewport.width * (1 - zoom) / 2, 0.5));
+    expect(m.storage[13], closeTo(viewport.height * (1 - zoom) / 2, 0.5));
+  });
+
+  testWidgets('見開きの2ページは1枚としてまとめて拡大縮小する', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    document.pages.add(StudyPage(
+      id: 'page2',
+      imageKey: 'background',
+      imageWidth: 300,
+      imageHeight: 200,
+    ));
+    final controller = DocumentController(
+      repository,
+      document,
+      pencilInput: PencilInputService.inMemory(pencilDetected: true),
+    );
+    addTearDown(controller.dispose);
+    controller.setTool(EditorTool.view);
+    final zoom = SharedCanvasZoom();
+    addTearDown(zoom.dispose);
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          Provider<StudyRepository>.value(value: repository),
+          ChangeNotifierProvider<DocumentController>.value(value: controller),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: SharedZoomViewer(
+              zoom: zoom,
+              panEnabled: true,
+              child: Row(
+                children: [
+                  for (final page in document.pages)
+                    Expanded(
+                      child: EditorCanvas(
+                        key: ValueKey(page.id),
+                        page: page,
+                        sharedZoom: zoom,
+                        onStickerTap: (_) {},
+                        onImageNoteTap: (_) {},
+                        onImageNoteCrop: (_) {},
+                        onImageRectPicked: (_) {},
+                        onQuestionTap: (_) {},
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 30)),
+    );
+    await tester.pump();
+    // ページごとの拡大縮小はなく、外側の1つだけ。
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    final left = find.byKey(const ValueKey('page'));
+    final right = find.byKey(const ValueKey('page2'));
+    final leftBefore = tester.getRect(left);
+    final rightBefore = tester.getRect(right);
+
+    // 左のページの上でピンチアウトする。
+    final center = leftBefore.center;
+    final f1 = await tester.startGesture(center - const Offset(20, 0),
+        kind: ui.PointerDeviceKind.touch);
+    final f2 = await tester.startGesture(center + const Offset(20, 0),
+        kind: ui.PointerDeviceKind.touch);
+    await tester.pump();
+    for (var i = 1; i <= 10; i++) {
+      await f1.moveTo(center - Offset(20.0 + i * 8, 0));
+      await f2.moveTo(center + Offset(20.0 + i * 8, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await f1.up();
+    await f2.up();
+    await tester.pumpAndSettle();
+
+    final leftAfter = tester.getRect(left);
+    final rightAfter = tester.getRect(right);
+    final leftScale = leftAfter.width / leftBefore.width;
+    final rightScale = rightAfter.width / rightBefore.width;
+    expect(leftScale, greaterThan(1.5));
+    expect(rightScale, closeTo(leftScale, 0.001));
+    // 2ページは並んだまま(右のページは左のページのすぐ右)。
+    expect(rightAfter.left, closeTo(leftAfter.right, 0.5));
+  });
+
+  testWidgets('見開きでは、左のページから右のページへ続けて書ける', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    document.pages.add(StudyPage(
+      id: 'page2',
+      imageKey: 'background',
+      imageWidth: 300,
+      imageHeight: 200,
+    ));
+    final controller = DocumentController(
+      repository,
+      document,
+      pencilInput: PencilInputService.inMemory(pencilDetected: true),
+    );
+    addTearDown(controller.dispose);
+    controller.setTool(EditorTool.pen);
+    final zoom = SharedCanvasZoom();
+    addTearDown(zoom.dispose);
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          Provider<StudyRepository>.value(value: repository),
+          ChangeNotifierProvider<DocumentController>.value(value: controller),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: SharedZoomViewer(
+              zoom: zoom,
+              panEnabled: false,
+              child: Row(
+                children: [
+                  for (final page in document.pages)
+                    Expanded(
+                      child: EditorCanvas(
+                        key: ValueKey(page.id),
+                        page: page,
+                        sharedZoom: zoom,
+                        onStickerTap: (_) {},
+                        onImageNoteTap: (_) {},
+                        onImageNoteCrop: (_) {},
+                        onImageRectPicked: (_) {},
+                        onQuestionTap: (_) {},
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 30)),
+    );
+    await tester.pump();
+
+    // 左のページの画像座標→画面の対応(ページは区画の中央に収まる)。
+    (Offset, double) frameOf(Finder canvas) {
+      final rect = tester.getRect(canvas);
+      final scale = math.min(rect.width / 300, rect.height / 200);
+      return (
+        rect.topLeft +
+            Offset((rect.width - 300 * scale) / 2,
+                (rect.height - 200 * scale) / 2),
+        scale,
+      );
+    }
+
+    final (leftOrigin, leftScale) = frameOf(find.byKey(const ValueKey('page')));
+    final (rightOrigin, rightScale) =
+        frameOf(find.byKey(const ValueKey('page2')));
+    // 左のページの真ん中から、右のページの真ん中まで横に1本。
+    final start = leftOrigin + const Offset(150, 100) * leftScale;
+    final end = rightOrigin + const Offset(150, 100) * rightScale;
+    final points = [
+      for (var i = 0; i <= 40; i++)
+        (Offset.lerp(start, end, i / 40)! - leftOrigin) / leftScale,
+    ];
+    zoom.inkDowns.add(const Duration(seconds: 5));
+    final left = tester.state(find.byKey(const ValueKey('page')))
+        as NativeInkClient;
+    left.onNativeStrokeEnded(NativeInkStroke(
+      id: 'cross',
+      began: const Duration(seconds: 5),
+      points: points,
+      pressures: List.filled(points.length, 0.5),
+      width: 2,
+      spacing: 0.5,
+      viewOrigin: leftOrigin,
+      viewScale: leftScale,
+    ));
+    await tester.pump();
+
+    final leftStrokes = document.pages[0].strokes;
+    final rightStrokes = document.pages[1].strokes;
+    expect(leftStrokes, hasLength(1));
+    expect(rightStrokes, hasLength(1));
+    // 左のページの部分は左端の外へ出ず、右のページの部分は右のページの座標になる。
+    expect(leftStrokes.single.points.first.dx, closeTo(150, 0.01));
+    expect(leftStrokes.single.points.last.dx, lessThanOrEqualTo(300));
+    expect(rightStrokes.single.points.first.dx, greaterThanOrEqualTo(0));
+    expect(rightStrokes.single.points.last.dx, closeTo(150, 0.01));
+    expect(rightStrokes.single.points.last.dy, closeTo(100, 0.01));
+    expect(rightStrokes.single.width, closeTo(2 * leftScale / rightScale, 1e-6));
+    // 書き終えた右のページが今のページになる。
+    expect(controller.pageIndex, 1);
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+  });
+
+  testWidgets('縦スクロールでは、指でなぞった分だけ動かし、ページ単位でめくらない', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final controller = DocumentController(
+      repository,
+      document,
+      pencilInput: PencilInputService.inMemory(pencilDetected: true),
+    );
+    addTearDown(controller.dispose);
+    var swiped = 0;
+    var scrolled = 0.0;
+    double? released;
+    await _pumpCanvas(
+      tester,
+      repository,
+      controller,
+      onPageSwipe: (value) => swiped = value,
+      onScrollBy: (d) => scrolled += d,
+      onScrollEnd: (v) => released = v,
+      pageSwipeAxis: Axis.vertical,
+    );
+    final center = tester.getCenter(find.byType(EditorCanvas));
+    final finger = await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+    await finger.down(center + const Offset(0, 60));
+    for (var i = 1; i <= 6; i++) {
+      await finger.moveTo(center + Offset(0, 60 - i * 10.0),
+          timeStamp: Duration(milliseconds: 16 * i));
+    }
+    await finger.up(timeStamp: const Duration(milliseconds: 112));
+    await tester.pump();
+    expect(scrolled, closeTo(-60, 0.01));
+    expect(released, isNotNull);
+    expect(released!, lessThan(0));
+    expect(swiped, 0);
+    expect(controller.currentPage.strokes, isEmpty);
+  });
+
+  testWidgets('ページをめくっても、拡大縮小と位置はそのまま', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    document.pages.add(StudyPage(
+      id: 'page2',
+      imageKey: 'background',
+      imageWidth: 300,
+      imageHeight: 200,
+    ));
+    final controller = DocumentController(
+      repository,
+      document,
+      pencilInput: PencilInputService.inMemory(pencilDetected: true),
+    );
+    addTearDown(controller.dispose);
+    await _pumpCanvas(tester, repository, controller);
+    final zoomed = Matrix4.diagonal3Values(2, 2, 1)..setTranslationRaw(-100, -50, 0);
+    tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer).first)
+        .transformationController!
+        .value = zoomed;
+    await tester.pump();
+
+    // 前のページのキャンバスは閉じ、次のページは新しく作られる(アプリと同じ)。
+    await tester.pumpWidget(const SizedBox());
+    controller.setPageIndex(1);
+    await _pumpCanvas(tester, repository, controller);
+    final next = tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer).first)
+        .transformationController!
+        .value;
+    expect(tester.widget<EditorCanvas>(find.byType(EditorCanvas)).page.id, 'page2');
+    expect(next, zoomed);
     await tester.pump(const Duration(milliseconds: 400));
   });
 }

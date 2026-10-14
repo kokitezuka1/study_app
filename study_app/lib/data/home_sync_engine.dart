@@ -8,6 +8,8 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'home_server.dart';
 import 'home_server_secrets.dart';
 import 'home_sync_api.dart';
+import 'app_boxes.dart';
+import 'app_windows.dart';
 
 /// 同期エンジンが端末内のデータを読み書きするための窓口(StudyRepositoryが実装)。
 abstract class HomeSyncLocal {
@@ -66,7 +68,12 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   HomeSyncApi? get api => _api;
 
   /// この端末の名前(書き込んだ端末を残すため)。
-  String get device => _device;
+  String get device => _device.isEmpty && _mirror
+      ? (_state?.get('device') as String? ?? '')
+      : _device;
+
+  /// iPadの2つ目以降のウィンドウ。送受信はホストのウィンドウに頼む。
+  bool _mirror = false;
 
   /// kv のキーの頭(例 `recording:`)ごとの受け取り口。
   final Map<String, KvHandler> _kvHandlers = {};
@@ -87,7 +94,12 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     if (homeServerSyncKey.isEmpty || kIsWeb) return;
     final config = HomeServerConfig.load();
     if (config.baseUrl.isEmpty) return;
-    _state = await Hive.openBox<dynamic>(_stateBoxName);
+    _state = await AppBoxes.open(_stateBoxName);
+    if (!AppWindows.isHost) {
+      _startMirror(config);
+      return;
+    }
+    _registerWindowOps();
     _device = _state!.get('device') as String? ??
         'd${Random.secure().nextInt(1 << 32).toRadixString(36)}';
     await _state!.put('device', _device);
@@ -96,9 +108,75 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     ready = _initialSync();
   }
 
+  void _startMirror(HomeServerConfig config) {
+    _mirror = true;
+    _device = _state!.get('device') as String? ?? '';
+    // 問題・予定づくりなど、サーバーへ直接聞く機能はこのウィンドウからも使う。
+    _api = HomeSyncApi(HomeServerClient(config), homeServerSyncKey);
+    WidgetsBinding.instance.addObserver(this);
+    AppBoxes.onOtherChange = _onHostChange;
+    // このウィンドウを使っている間も、ホストに受信を続けてもらう。
+    _pullTimer = Timer.periodic(_pullInterval, (_) {
+      if (_active) unawaited(pullNow());
+    });
+  }
+
+  /// ほかのウィンドウからの送受信の依頼を受ける(ホスト)。
+  void _registerWindowOps() {
+    if (!AppWindows.supported) return;
+    AppBoxes.hostOps['sync.push'] = (args) async {
+      schedulePush(args['id'] as String);
+      return null;
+    };
+    AppBoxes.hostOps['sync.remove'] = (args) async {
+      await removeRemote(args['id'] as String,
+          (args['images'] as List? ?? const []).cast<String>());
+      return null;
+    };
+    AppBoxes.hostOps['sync.pull'] = (_) async {
+      await pullNow();
+      return null;
+    };
+    AppBoxes.hostOps['sync.now'] = (_) async {
+      await syncNow();
+      return null;
+    };
+    AppBoxes.hostOps['sync.kv'] = (args) async {
+      final data = args['data'];
+      await putKv(args['key'] as String,
+          data is Map ? Map<String, dynamic>.from(data) : null);
+      return null;
+    };
+  }
+
+  /// ホストが受け取ったkvを、このウィンドウの受け取り口にも渡す。
+  Future<void> _onHostChange(Map<dynamic, dynamic> change) async {
+    final key = change['kv'];
+    if (key is! String) return;
+    final value = change['value'];
+    final record = change['record'];
+    for (final entry in _kvHandlers.entries) {
+      if (!key.startsWith(entry.key)) continue;
+      try {
+        await entry.value(
+          key.substring(entry.key.length),
+          value is Map ? Map<String, dynamic>.from(value) : null,
+          record is Map ? Map<String, dynamic>.from(record) : {},
+        );
+      } catch (error) {
+        debugPrint('Window kv handler failed for $key: $error');
+      }
+      break;
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _active = state == AppLifecycleState.resumed;
+    if (_mirror) {
+      if (_active) unawaited(syncNow());
+      return;
+    }
     if (_active) {
       unawaited(syncNow());
     } else {
@@ -124,6 +202,10 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
 
   /// 今すぐ送受信する(設定画面の「今すぐ同期」・前面復帰時)。
   Future<void> syncNow() async {
+    if (_mirror) {
+      await _askHost('sync.now');
+      return;
+    }
     await _flushPushes();
     await _flushPendingKv();
     await pullNow();
@@ -132,6 +214,10 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   /// ノートを保存したときに呼ぶ。少し待ってまとめて送る。
   void schedulePush(String documentId) {
     if (_api == null) return;
+    if (_mirror) {
+      unawaited(_askHost('sync.push', {'id': documentId}));
+      return;
+    }
     _pushQueue.add(documentId);
     _pushTimer?.cancel();
     _pushTimer = Timer(_pushDelay, () => unawaited(_flushPushes()));
@@ -250,6 +336,11 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> removeRemote(String noteId, Iterable<String> imageKeys) async {
     final api = _api;
     if (api == null) return;
+    if (_mirror) {
+      await _askHost(
+          'sync.remove', {'id': noteId, 'images': imageKeys.toList()});
+      return;
+    }
     _pushQueue.remove(noteId);
     final state = _state!;
     try {
@@ -283,6 +374,10 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> pullNow() async {
     final api = _api;
     if (api == null || _pulling) return;
+    if (_mirror) {
+      await _askHost('sync.pull');
+      return;
+    }
     _pulling = true;
     notifyListeners();
     final state = _state!;
@@ -322,6 +417,7 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
           if (record['device'] == _device) break;
           try {
             await entry.value(key.substring(entry.key.length), value, record);
+            AppWindows.broadcast({'kv': key, 'value': value, 'record': record});
           } catch (error) {
             debugPrint('Home sync kv handler failed for $key: $error');
           }
@@ -483,6 +579,10 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> putKv(String key, Map<String, dynamic>? data) async {
     final state = _state;
     if (_api == null || state == null) return;
+    if (_mirror) {
+      await _askHost('sync.kv', {'key': key, 'data': data});
+      return;
+    }
     await state.put('pendingKv:$key', {
       'data': data,
       'edited': DateTime.now().millisecondsSinceEpoch,
@@ -578,6 +678,14 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       await _state?.put('blob:$key', true);
     } catch (error) {
       debugPrint('Home sync image upload failed: $error');
+    }
+  }
+
+  Future<void> _askHost(String op, [Map<String, Object?>? args]) async {
+    try {
+      await AppBoxes.askHost(op, args);
+    } catch (error) {
+      debugPrint('Window sync request failed ($op): $error');
     }
   }
 

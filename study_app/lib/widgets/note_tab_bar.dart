@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../models/models.dart';
 import 'apple_design.dart';
+import '../data/app_boxes.dart';
 
 /// 開いているノートのタブ(端末に保存し、次に開いたときも残す)。
 class NoteTabs {
@@ -16,7 +17,7 @@ class NoteTabs {
   static const maxTabs = 12;
 
   static Box<dynamic>? get _box =>
-      Hive.isBoxOpen(_boxName) ? Hive.box<dynamic>(_boxName) : null;
+      AppBoxes.maybe(_boxName);
 
   static List<String> load() {
     final saved = _box?.get(_key);

@@ -7,6 +7,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'home_sync_engine.dart';
 import 'note_recorder.dart';
 import 'recording_insights.dart';
+import 'app_boxes.dart';
 
 /// 録音(音声・情報)と、その文字起こし・要約を、家のサーバー経由で端末間に同期する。
 ///
@@ -45,7 +46,7 @@ class RecordingSync {
   Future<void> attach(HomeSyncEngine engine) async {
     if (!engine.enabled || _engine != null) return;
     _engine = engine;
-    _state = await Hive.openBox<dynamic>(_boxName);
+    _state = await AppBoxes.open(_boxName);
 
     NoteRecorder.onSaved = (r) => unawaited(_queue(r));
     NoteRecorder.onDeleted = (r) => unawaited(_deleted(r));

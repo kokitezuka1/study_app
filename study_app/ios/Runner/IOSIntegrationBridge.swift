@@ -9,14 +9,16 @@ import WidgetKit
 final class IOSIntegrationBridge {
   static let shared = IOSIntegrationBridge()
 
-  private var channel: FlutterMethodChannel?
+  /// いま前面にあるウィンドウのチャンネル(iPadでは複数ウィンドウある)。
+  private weak var channel: FlutterMethodChannel?
   private lazy var storeResult: Result<PrintNoteSharedStore, Error> = Result {
     try PrintNoteSharedStore()
   }
 
   private init() {}
 
-  func attach(to messenger: FlutterBinaryMessenger) {
+  /// ウィンドウ(Flutterエンジン)ごとのチャンネルを作る。最初のものを既定にする。
+  func makeChannel(messenger: FlutterBinaryMessenger) -> FlutterMethodChannel {
     let channel = FlutterMethodChannel(
       name: PrintNoteIntegration.methodChannelName,
       binaryMessenger: messenger
@@ -24,6 +26,13 @@ final class IOSIntegrationBridge {
     channel.setMethodCallHandler { [weak self] call, result in
       self?.handle(call: call, result: result)
     }
+    if self.channel == nil { self.channel = channel }
+    return channel
+  }
+
+  /// 前面になったウィンドウへ、ウィジェット・共有シートからの知らせを送る。
+  func setActive(_ channel: FlutterMethodChannel?) {
+    guard let channel else { return }
     self.channel = channel
   }
 

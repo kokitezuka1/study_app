@@ -6,6 +6,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import '../models/models.dart';
 import 'agenda_service.dart';
 import 'home_sync_engine.dart';
+import 'app_boxes.dart';
 
 /// アプリでの勉強の記録(1日ごと)。家のサーバーへ送り、Study Record の隣に書き出される。
 ///
@@ -35,7 +36,7 @@ class StudyLog extends ChangeNotifier with WidgetsBindingObserver {
   bool _foreground = true;
 
   static Box<dynamic>? get _box =>
-      Hive.isBoxOpen('settings') ? Hive.box<dynamic>('settings') : null;
+      AppBoxes.maybe('settings');
 
   void attach(HomeSyncEngine engine) {
     if (_engine != null) return;

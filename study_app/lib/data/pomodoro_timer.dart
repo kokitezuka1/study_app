@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'app_boxes.dart';
 
 enum PomodoroPhase {
   focus('集中'),
@@ -27,7 +28,7 @@ class PomodoroTimer extends ChangeNotifier {
 
   static const _key = 'pomodoro';
   static Box<dynamic>? get _box =>
-      Hive.isBoxOpen('settings') ? Hive.box<dynamic>('settings') : null;
+      AppBoxes.maybe('settings');
 
   int focusMinutes = 25;
   int restMinutes = 5;

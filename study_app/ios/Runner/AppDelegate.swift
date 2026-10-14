@@ -5,13 +5,6 @@ import VisionKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
-  private var liveTextChannel: FlutterMethodChannel?
-  private var pencilInputChannel: FlutterMethodChannel?
-  private var handwritingRecognitionChannel: FlutterMethodChannel?
-  private var pencilInteraction: UIPencilInteraction?
-  private var pencilInteractionBridge: PencilInteractionBridge?
-  private var inkChannelBridge: InkChannelBridge?
-  private var speechBridge: SpeechTranscriptionBridge?
   private let iosIntegrationBridge = IOSIntegrationBridge.shared
 
   override func application(
@@ -28,11 +21,10 @@ import VisionKit
     return didLaunch
   }
 
+  /// iPadではウィンドウごとにFlutterの中身(エンジン)が作られ、そのたびに呼ばれる。
+  /// エンジンごとの部品は WindowHub が、そのウィンドウと一緒に持つ。
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    iosIntegrationBridge.attach(
-      to: engineBridge.applicationRegistrar.messenger()
-    )
 
     let channel = FlutterMethodChannel(
       name: "study_app/live_text",
@@ -50,7 +42,6 @@ import VisionKit
         result(FlutterMethodNotImplemented)
       }
     }
-    liveTextChannel = channel
 
     let handwritingChannel = FlutterMethodChannel(
       name: "study_app/handwriting_recognition",
@@ -63,7 +54,6 @@ import VisionKit
       }
       self?.recognizeHandwriting(call: call, result: result)
     }
-    handwritingRecognitionChannel = handwritingChannel
 
     let pencilChannel = FlutterMethodChannel(
       name: "study_app/pencil_input",
@@ -80,21 +70,20 @@ import VisionKit
         result(false)
       }
     }
-    pencilInputChannel = pencilChannel
 
-    // Apple Pencilの低遅延インク描画(InkOverlay.swift)。
-    inkChannelBridge = InkChannelBridge(
-      messenger: engineBridge.applicationRegistrar.messenger()
-    )
-
-    // 録音の文字起こし(SpeechTranscriptionBridge.swift)。
-    speechBridge = SpeechTranscriptionBridge(
-      messenger: engineBridge.applicationRegistrar.messenger()
-    )
-
-    let bridge = PencilInteractionBridge(channel: pencilChannel)
-    pencilInteractionBridge = bridge
-    installPencilInteraction(bridge, attemptsRemaining: 20)
+    let messenger = engineBridge.applicationRegistrar.messenger()
+    WindowHub.shared.engineInitialized(
+      EngineParts(
+        channels: [channel, handwritingChannel, pencilChannel],
+        // Apple Pencilの低遅延インク描画(InkOverlay.swift)。
+        ink: InkChannelBridge(messenger: messenger),
+        // 録音の文字起こし(SpeechTranscriptionBridge.swift)。
+        speech: SpeechTranscriptionBridge(messenger: messenger),
+        // PDFの取り込み(PdfPageRenderer.swift)。
+        pdf: PdfPageRenderer(messenger: messenger),
+        pencil: PencilInteractionBridge(channel: pencilChannel),
+        integration: iosIntegrationBridge.makeChannel(messenger: messenger)
+      ))
   }
 
   override func application(
@@ -120,30 +109,6 @@ import VisionKit
       performActionFor: shortcutItem,
       completionHandler: completionHandler
     )
-  }
-
-  /// FlutterのルートViewが生成された後にUIPencilInteractionを取り付ける。
-  private func installPencilInteraction(
-    _ bridge: PencilInteractionBridge,
-    attemptsRemaining: Int
-  ) {
-    DispatchQueue.main.async { [weak self] in
-      guard let self else { return }
-      guard let view = Self.topViewController()?.view else {
-        guard attemptsRemaining > 0 else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-          self?.installPencilInteraction(
-            bridge,
-            attemptsRemaining: attemptsRemaining - 1
-          )
-        }
-        return
-      }
-      let interaction = UIPencilInteraction()
-      interaction.delegate = bridge
-      view.addInteraction(interaction)
-      self.pencilInteraction = interaction
-    }
   }
 
   private func openLiveText(call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -329,7 +294,7 @@ import VisionKit
 }
 
 /// Apple Pencil ProのスクイーズとApple PencilのダブルタップをFlutterへ渡す。
-private final class PencilInteractionBridge: NSObject, UIPencilInteractionDelegate {
+final class PencilInteractionBridge: NSObject, UIPencilInteractionDelegate {
   private let channel: FlutterMethodChannel
 
   init(channel: FlutterMethodChannel) {

@@ -451,10 +451,103 @@ def card_progress(pb: PocketBase) -> dict[str, dict]:
     return out
 
 
+CAL_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2})\b.*小テスト")
+
+
+def calendar_test_ranges(calendar: str | None, today: dt.date) -> dict:
+    """カレンダーの小テストの予定から、Vintage・ターゲットの範囲を読む(Claudeは使わない)。
+
+    例「2026-10-26 【小テスト】英CⅡ ターゲット1900(1251-1350)+構文例文(051-060)／
+    GE Vintage文法語法p.280-301+イディオムp.494-509」→ target No.1251-1350、vintage p.280-301 と p.494-509。
+    今日より後で、いちばん近い日のものを使う。
+    """
+    out: dict[str, dict] = {}
+    for line in (calendar or "").splitlines():
+        m = CAL_LINE.match(line.strip())
+        if not m or m.group(1) < today.isoformat():
+            continue
+        date = m.group(1)
+        text = line.replace("‐", "-").replace("－", "-").replace("〜", "-").replace("～", "-")
+        found: dict[str, dict] = {}
+        t = re.search(r"ターゲット\s*1900\s*[(（]\s*(\d{1,4})\s*-\s*(\d{1,4})", text)
+        if t:
+            found["target"] = {"by": "no", "ranges": [[int(t.group(1)), int(t.group(2))]],
+                               "label": "ターゲット小テスト"}
+        v = re.search(r"Vintage(.*?)(?:[／/]|$)", text)
+        if v:
+            pages = [[int(a), int(b)] for a, b in re.findall(r"p\.?\s*(\d{1,3})\s*-\s*(\d{1,3})", v.group(1))]
+            if pages:
+                found["vintage"] = {"by": "page", "ranges": pages, "label": "Vintage小テスト"}
+        for deck, r in found.items():
+            if deck in out and out[deck]["date"] <= date:
+                continue
+            lo, hi = r["ranges"][0]
+            out[deck] = {**r, "date": date, "from": lo, "to": hi, "source": "calendar"}
+    return out
+
+
+def sync_calendar_test_ranges(pb: PocketBase, calendar: str | None, today: dt.date) -> None:
+    """カレンダーで分かった次の小テストの範囲を kv `testRanges` に入れる。
+    本人がアプリで入れた範囲(source が calendar 以外)がまだ有効なら、そちらを優先して残す。"""
+    found = calendar_test_ranges(calendar, today)
+    if not found:
+        return
+    stored = pb.kv("testRanges") or {}
+    changed = False
+    for deck, r in found.items():
+        old = stored.get(deck) if isinstance(stored.get(deck), dict) else None
+        manual_active = (old is not None and old.get("source") != "calendar"
+                         and str(old.get("date") or "9999") >= today.isoformat())
+        if manual_active:
+            continue
+        if old and all(old.get(k) == r.get(k) for k in ("date", "by", "ranges")):
+            continue
+        stored[deck] = {**r, "updated": int(time.time() * 1000)}
+        changed = True
+    if changed:
+        pb.put_kv("testRanges", stored)
+
+
+def test_ranges(pb: PocketBase, today: dt.date) -> dict:
+    """アプリで入れた「次のテストの範囲」(kv `testRanges`)。テストの日が過ぎたものは除く。"""
+    out = {}
+    for deck, r in (pb.kv("testRanges") or {}).items():
+        if not isinstance(r, dict) or r.get("from") is None or r.get("to") is None:
+            continue
+        if str(r.get("date") or "9999") < today.isoformat():
+            continue
+        out[deck] = r
+    return out
+
+
+def test_range_line(pb: PocketBase, deck: str, entry: dict, r: dict, st: dict) -> str:
+    """次のテストの範囲と、その中で覚えた枚数・まだの枚数。"""
+    by = "page" if r.get("by") == "page" else "no"
+    spans = [(int(a), int(b)) for a, b in (r.get("ranges") or [[r["from"], r["to"]]])]
+    total = learned = fresh = 0
+    for part in (entry.get("parts") or {}):
+        for c in (pb.kv(f"deck:{deck}:{part}") or {}).get("cards") or []:
+            key = c.get("page") if by == "page" else (int(c["no"]) if str(c.get("no", "")).isdigit() else None)
+            if key is None or not any(lo <= int(key) <= hi for lo, hi in spans):
+                continue
+            total += 1
+            s = st.get(c.get("id"))
+            if not s:
+                fresh += 1
+            elif float(s.get("st", 0)) >= 7:
+                learned += 1
+    when = f"{r['date']} " if r.get("date") else ""
+    name = r.get("label") or "次のテスト"
+    span_text = "、".join(f"{lo}-{hi}" for lo, hi in spans)
+    return (f"  次のテスト: {when}{name} 範囲 by=\"{by}\" {span_text}"
+            f"(範囲内 {total}枚、覚えた{learned}・まだ{fresh}。範囲が複数なら、cards の項目を範囲ごとに分ける)")
+
+
 def deck_list(pb: PocketBase, today: dt.date) -> tuple[str, dict]:
     """予定づくりに見せるデッキの一覧(覚えた数・今日の復習の数つき)。"""
     index = pb.kv("decks") or {}
     progress = card_progress(pb)
+    ranges = test_ranges(pb, today)
     lines = []
     for deck, entry in sorted(index.items(), key=lambda e: (str(e[1].get("subject", "")), e[0])):
         if not isinstance(entry, dict):
@@ -499,6 +592,8 @@ def deck_list(pb: PocketBase, today: dt.date) -> tuple[str, dict]:
         lines.append(f"- {deck}: [{entry.get('subject', '')}] {entry.get('title', '')}"
                      f"(形: {entry.get('style', '')}、{entry.get('count', 0)}枚、{span}。"
                      f"覚えた{learned}・今日の復習{due}・苦手{weak})")
+        if deck in ranges:
+            lines.append(test_range_line(pb, deck, entry, ranges[deck], st))
     return "\n".join(lines), index
 
 
@@ -577,9 +672,28 @@ SCHEMA = """{
 }"""
 
 
+PACE_PLAN = os.path.join(VAULT, "School", "学習ペース計画.md")
+
+
+def pace_history(pb: PocketBase, today: dt.date, days: int = 21) -> str:
+    """これまでの予定のうち、世界史(スタサプ)の項目と、やったかどうか(チェック)。"""
+    lines = []
+    for back in range(days, 0, -1):
+        day = (today - dt.timedelta(days=back)).isoformat()
+        agenda = pb.kv(f"agenda:{day}") or {}
+        checked = ((pb.kv(f"agendaChecks:{day}") or {}).get("checked") or {})
+        for block in agenda.get("blocks") or []:
+            for item in block.get("items") or []:
+                task = str(item.get("task") or "")
+                if item.get("subject") == "世界史" or "スタサプ" in task:
+                    mark = "✓" if item.get("id") in checked else "未"
+                    lines.append(f"- {day} [{mark}] {item.get('subject', '')}: {task}")
+    return "\n".join(lines) or "(まだない)"
+
+
 def build_prompt(today: dt.date, now: dt.datetime, request: str, source: str,
                  pb_ctx: dict, mats: list[dict], review: dict | None = None,
-                 decks: str = "", calendar: str | None = None) -> str:
+                 decks: str = "", calendar: str | None = None, pace: str = "") -> str:
     combined = read_text(os.path.join(ROUTINE_OUT, "combined-input.txt"), 60000)
     profile = section(combined, "# 生徒プロフィール", "\n# ", 3000)
     classroom = section(combined, "## RAW: Classroom ToDo", "\n## RAW", 9000)
@@ -626,11 +740,24 @@ def build_prompt(today: dt.date, now: dt.datetime, request: str, source: str,
      by="no"(本の問題番号 from〜to。Vintage の小テスト「→ 538」のような番号はこれ) / by="page"(印刷のページ from〜to) /
      by="part"(部分の番号 from〜to、0から) / by="due"(そのデッキの今日の復習だけ。from・to は 0) / by="weak"(苦手なカードだけ)。
      カードは1枚20〜40秒の目安。通学中・休み時間・内職などのすき間時間に向く。今日の復習が多いデッキは by="due" を入れる。
+     「次のテスト」が書かれたデッキ(Vintage・ターゲットの小テストなど)は、テストの日まで、新しく覚える範囲・
+     1周する範囲をその範囲の中から出す(範囲の外の先のページ・番号には進まない)。まだのカードが残っていれば
+     範囲の続きを、覚え終わりに近ければ範囲全体の1周や by="weak" を出す。テストの前日・当日は範囲全体を必ず1周させる。
+     「次のテスト」が書かれていないデッキで、Study Record・カレンダーに小テストの範囲が書かれていれば、それに合わせる。
      「間違えた問題」のデッキ(採点で×だった問題)は、今日の復習があれば必ず by="due" で入れる。
    - 手で解くもの(計算・読解・記述)は、「問題ノートを作れる教材」から items の problems で出す
      (問題ノートを自動で作り、予定から開けるようにする。1日に{MAX_PROBLEM_SETS}つまで)。範囲が複数のファイルに
      またがるときは、material を ["m3", "m4"] のような配列にする。
    - 1つの項目に cards と problems の両方は入れない。
+4b. 学校より少し先に進める(「学習ペース計画」に沿う):
+   - 世界史探究は、学校の授業を受けない。講義はすべてスタディサプリで自宅で受ける(世界史の授業の時間は、内職で
+     ウィニングコンパスなどの演習にあてる)。計画表の「目標の週」に合わせて、その週の講を1回15〜30分(1〜2チャプター)
+     ずつ、ほぼ毎日入れる。task には必ず「スタサプ世界史 第18講 チャプター1〜2」のように講の番号を書く。
+   - どこまで見たかは「世界史・スタサプのこれまで」(✓=やった)と、計画表の [x] から判断し、続きから出す。
+     計画より遅れていれば休日に1回多く入れ、進んでいれば次の講へ進む。見た日には、同じ範囲のカード(福本プリント・
+     ウィニングコンパスの束)を5〜10分入れる。11/9〜15 は計画どおり考査の復習を中心にする。
+   - ほかの教科も、計画の順番で、その教科の授業の前日(または当日の朝)に予習を1つ入れ、授業を復習にする
+     (化学基礎は最優先)。量は計画の「1日の量の目安」を基本に、日記の気分・体調で増減する。
 5. 既存のノート・問題に関係する項目は note_id / assignment_id を入れる(一覧にあるものだけ。作り話をしない)。
 {"6. いまは " + now.strftime("%H:%M") + " なので、これより前の時間帯は入れない。" if later else ""}
 {f"7. 前に間違えた問題の復習ノートを作ってある(assignment_id={review['assignment_id']}、{review['count']}問、"
@@ -657,6 +784,12 @@ def build_prompt(today: dt.date, now: dt.datetime, request: str, source: str,
 
 ## 材料: 時間割の取り込み結果
 {timetable}
+
+## 材料: 学習ペース計画(School/学習ペース計画.md。シラバスより少し先を進める計画。本人が書き換えることがある)
+{read_text(PACE_PLAN, 9000) or "(まだない)"}
+
+## 材料: 世界史・スタサプのこれまで(過去3週間の予定と、やったか ✓/未)
+{pace or "(まだない)"}
 
 ## 材料: 成績
 {grades()}
@@ -755,8 +888,19 @@ def main() -> int:
         pb_ctx = app_context(pb, today)
         status(args.status, state="running", stage="カレンダーを読んでいます")
         calendar = calendar_future.result()
+        # カレンダーの小テストの範囲(Vintage・ターゲット)を「次のテストの範囲」に入れ、デッキ一覧を作り直す。
+        try:
+            sync_calendar_test_ranges(pb, calendar, today)
+            decks, deck_index = deck_list(pb, today)
+        except Exception as error:  # noqa: BLE001 - 読めなくても予定は作る
+            print(f"calendar test ranges failed: {error}", file=sys.stderr)
+        try:
+            pace = pace_history(pb, today)
+        except Exception as error:  # noqa: BLE001 - 読めなくても予定は作る
+            print(f"pace history failed: {error}", file=sys.stderr)
+            pace = ""
         prompt = build_prompt(today, now, args.request.strip()[:1500], args.source,
-                              pb_ctx, mats, review, decks, calendar)
+                              pb_ctx, mats, review, decks, calendar, pace)
         status(args.status, state="running", stage="Claudeが今日の予定を考えています")
         started = time.monotonic()
         shown = [0]

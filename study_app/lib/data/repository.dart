@@ -17,6 +17,8 @@ import 'study_log.dart';
 import 'home_sync_engine.dart';
 import 'image_sync.dart';
 import 'srs.dart';
+import 'app_boxes.dart';
+import 'app_windows.dart';
 
 Future<ui.Image> decodeUiImage(Uint8List bytes) async {
   final codec = await ui.instantiateImageCodec(bytes);
@@ -64,14 +66,32 @@ class StudyRepository implements HomeSyncLocal {
 
   /// Hive は呼び出し側(main)で initFlutter 済みである前提。
   Future<void> init() async {
-    _images = await Hive.openBox<dynamic>(_imagesBoxName);
-    _documents = await Hive.openBox<dynamic>(_documentsBoxName);
-    _imageSync = await Hive.openBox<dynamic>(_imageSyncBoxName);
-    _groupQuizzes = await Hive.openBox<dynamic>(_groupQuizzesBoxName);
+    _images = await AppBoxes.open(_imagesBoxName);
+    _documents = await AppBoxes.open(_documentsBoxName);
+    _imageSync = await AppBoxes.open(_imageSyncBoxName);
+    _groupQuizzes = await AppBoxes.open(_groupQuizzesBoxName);
   }
 
-  /// 他の端末の変更を取り込んだノートのID(開いているノートの更新に使う)。
-  Stream<String> get remoteDocumentChanges => homeSync.remoteChanges;
+  /// 他の端末・ほかのウィンドウの変更を取り込んだノートのID
+  /// (開いているノートの更新に使う)。
+  Stream<String> get remoteDocumentChanges {
+    final controller = StreamController<String>.broadcast();
+    final subscriptions = <StreamSubscription<Object?>>[];
+    controller.onListen = () {
+      subscriptions
+        ..add(homeSync.remoteChanges.listen(controller.add))
+        ..add(AppBoxes.externalChanges
+            .where((c) => c.$1 == _documentsBoxName && c.$2 is String)
+            .listen((c) => controller.add(c.$2! as String)));
+    };
+    controller.onCancel = () async {
+      for (final s in subscriptions) {
+        await s.cancel();
+      }
+      subscriptions.clear();
+    };
+    return controller.stream;
+  }
 
   /// 以前のFirebase同期の連携コード。手元に無い画像をFirebaseから読む
   /// (自宅サーバーへの移行用)ためだけに使う。同期そのものは自宅サーバー。
@@ -85,6 +105,17 @@ class StudyRepository implements HomeSyncLocal {
   Future<void> _startHomeSync() async {
     await homeSync.start();
     // 録音と、その文字起こし・要約も同期する。
+    if (!AppWindows.isHost) {
+      // 2つ目以降のウィンドウ: 送受信はホストが行う。ここでは各機能の
+      // 受け取り口だけつなぎ、手元の表示に使う。
+      FolderStore.instance.attach(homeSync);
+      AgendaService.instance.attach(homeSync);
+      StudyLog.instance.attach(homeSync);
+      StudyGoals.instance.attach(homeSync);
+      await FlashcardStore.instance.load();
+      FlashcardStore.instance.attach(homeSync);
+      return;
+    }
     await RecordingSync.instance.attach(homeSync);
     // 空のフォルダやフォルダの色も同期する。
     FolderStore.instance.attach(homeSync);
@@ -433,6 +464,9 @@ class StudyRepository implements HomeSyncLocal {
   /// ローカルキャッシュに無ければStorage、Firestore分割画像、旧単一Blobの
   /// 順で取得して補う。送信直後の一時的な未反映を短い再試行で吸収する。
   Future<Uint8List?> ensureImageBytes(String key) async {
+    final images = _images;
+    // ほかのウィンドウでは、画像はホストから必要な分だけ取ってくる。
+    if (images is MirrorBox) await images.ensure(key);
     final cached = imageBytes(key);
     if (cached != null) return cached;
     const retryDelays = [

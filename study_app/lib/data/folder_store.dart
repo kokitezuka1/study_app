@@ -5,6 +5,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import '../models/models.dart';
 import 'home_sync_engine.dart';
+import 'app_boxes.dart';
 
 /// ライブラリのフォルダ。
 ///
@@ -39,7 +40,7 @@ class FolderStore extends ChangeNotifier {
   HomeSyncEngine? _engine;
 
   static Box<dynamic>? get _box =>
-      Hive.isBoxOpen('settings') ? Hive.box<dynamic>('settings') : null;
+      AppBoxes.maybe('settings');
 
   void load() {
     final raw = _box?.get(_key);

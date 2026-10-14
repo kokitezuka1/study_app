@@ -4,7 +4,9 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show TransformationController;
 
+import '../data/app_boxes.dart';
 import '../data/freeboard_layout.dart';
 import '../data/marker_suggestion_service.dart';
 import '../data/pen_style_store.dart';
@@ -464,8 +466,22 @@ class DocumentController extends ChangeNotifier {
 
   void setPageIndex(int i) {
     pageIndex = i.clamp(0, doc.pages.length - 1);
+    // 次にこのノートを開いたとき、このページから開く(この端末だけに覚える)。
+    unawaited(AppBoxes.maybe('settings')?.put(
+        'lastPage:${doc.id}', doc.pages.isEmpty ? 0 : doc.pages[pageIndex].id));
     notifyListeners();
   }
+
+  /// 前回このノートで最後に開いていたページ(無ければ0)。
+  static int lastPageOf(StudyDocument doc) {
+    final id = AppBoxes.maybe('settings')?.get('lastPage:${doc.id}');
+    final i = doc.pages.indexWhere((p) => p.id == id);
+    return i < 0 ? 0 : i;
+  }
+
+  /// ページをめくっても同じ拡大縮小を保つための、ノート共通の表示位置。
+  /// 各ページのキャンバスが、表示を変えたらここへ書き、ここが変わったら合わせる。
+  final TransformationController pageView = TransformationController();
 
   void toggleRedoMode() {
     redoMode = !redoMode;
@@ -1736,6 +1752,7 @@ class DocumentController extends ChangeNotifier {
     _remoteSub?.cancel();
     _remoteRetry?.cancel();
     _enqueueSave();
+    pageView.dispose();
     super.dispose();
   }
 }

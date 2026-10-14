@@ -6,6 +6,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import 'claude_service.dart';
 import 'note_recorder.dart';
+import 'app_boxes.dart';
 
 /// Markdownの記号を外して、ページに書きやすい文章にする(見出し・箇条書き・強調)。
 String plainFromMarkdown(String markdown) {
@@ -190,11 +191,11 @@ class RecordingInsights extends ChangeNotifier {
   Future<Box<dynamic>> _open() async {
     final box = _box;
     if (box != null && box.isOpen) return box;
-    return _box = await Hive.openBox<dynamic>(_boxName);
+    return _box = await AppBoxes.open(_boxName);
   }
 
   static Box<dynamic>? get _settings =>
-      Hive.isBoxOpen('settings') ? Hive.box<dynamic>('settings') : null;
+      AppBoxes.maybe('settings');
 
   /// 録音を止めたら自動で文字起こし・要約するか。
   bool get auto => _settings?.get(_autoKey) as bool? ?? true;

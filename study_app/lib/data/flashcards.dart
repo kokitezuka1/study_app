@@ -8,6 +8,7 @@ import 'agenda_service.dart';
 import 'fsrs.dart';
 import 'home_sync_api.dart';
 import 'home_sync_engine.dart';
+import 'app_boxes.dart';
 
 /// フラッシュカード1枚(家のサーバーが教材から作る)。
 @immutable
@@ -96,16 +97,18 @@ class DeckInfo {
   final int count;
   final List<DeckPart> parts;
 
-  String get styleLabel => mistakes ? '採点で×だった問題' : switch (style) {
-        'grammar' => '文法・語法',
-        'words' => '単語',
-        'term' => '一問一答',
-        'cloze' => '穴埋め',
-        'kanji' => '漢字',
-        'kobun' => '古文・漢文',
-        'pronunciation' => '発音',
-        _ => '問いと答え',
-      };
+  String get styleLabel => mistakes
+      ? '採点で×だった問題'
+      : switch (style) {
+          'grammar' => '文法・語法',
+          'words' => '単語',
+          'term' => '一問一答',
+          'cloze' => '穴埋め',
+          'kanji' => '漢字',
+          'kobun' => '古文・漢文',
+          'pronunciation' => '発音',
+          _ => '問いと答え',
+        };
 
   static DeckInfo fromJson(String id, Map<String, dynamic> j) {
     final parts = <DeckPart>[];
@@ -176,7 +179,8 @@ class DeckPart {
         noFrom: (j['noFrom'] as num?)?.toInt(),
         noTo: (j['noTo'] as num?)?.toInt(),
         sections: [
-          for (final s in j['sections'] is List ? j['sections'] as List : const [])
+          for (final s
+              in j['sections'] is List ? j['sections'] as List : const [])
             '$s',
         ],
         title: j['label'] as String? ?? '',
@@ -229,9 +233,8 @@ class CardProgress {
     return due < end.millisecondsSinceEpoch;
   }
 
-  FsrsMemory? get memory => isNew
-      ? null
-      : FsrsMemory(stability: stability, difficulty: difficulty);
+  FsrsMemory? get memory =>
+      isNew ? null : FsrsMemory(stability: stability, difficulty: difficulty);
 
   Map<String, dynamic> toJson() => {
         'st': double.parse(stability.toStringAsFixed(3)),
@@ -300,7 +303,8 @@ Map<ReviewGrade, Duration> previewCard(CardProgress p, DateTime now) =>
 /// カードをどこから出すか(学習マネージャーの予定の指定と同じ形)。
 @immutable
 class CardRange {
-  const CardRange({required this.deck, this.by = 'all', this.from = 0, this.to = 0});
+  const CardRange(
+      {required this.deck, this.by = 'all', this.from = 0, this.to = 0});
 
   final String deck;
 
@@ -324,13 +328,111 @@ class CardRange {
     return switch (by) {
       'no' => '$name No.$from–$to',
       'page' => '$name p.$from–$to',
-      'part' => from == to ? '$name ${from + 1}' : '$name ${from + 1}–${to + 1}',
+      'part' =>
+        from == to ? '$name ${from + 1}' : '$name ${from + 1}–${to + 1}',
       'due' => '$name 今日の復習',
       'weak' => '$name 苦手',
       'new' => '$name 新しいカード',
       _ => name,
     };
   }
+}
+
+/// 次のテストの範囲(Vintage の小テスト、ターゲットの小テストなど)。
+/// kv `testRanges` に `{デッキ: {label, date, by, from, to, ranges, source, updated}}` で置き、
+/// 端末どうしと家のサーバー(予定づくり)で共有する。おすすめ(新しいカード・予定のカード)はこの範囲から出す。
+/// 範囲は複数あってよい(例 Vintage 文法語法 p.280-301 とイディオム p.494-509)。`source` が
+/// `calendar` のものは、家のサーバーがカレンダーの小テストの予定から自動で入れたもの。
+class TestRange {
+  const TestRange({
+    required this.deck,
+    required this.by,
+    required this.from,
+    required this.to,
+    this.label = '',
+    this.date,
+    this.more = const [],
+    this.source = 'app',
+  });
+
+  final String deck;
+
+  /// 2つ目以降の範囲。
+  final List<(int, int)> more;
+
+  /// app(自分で入れた) / calendar(カレンダーから自動)
+  final String source;
+
+  /// no(本の問題番号・見出し語番号) / page(ページ)
+  final String by;
+  final int from;
+  final int to;
+  final String label;
+
+  /// テストの日(この日が過ぎたら使わない)。
+  final DateTime? date;
+
+  /// 範囲(1つ目と、2つ目以降)。
+  List<CardRange> get ranges => [
+        CardRange(deck: deck, by: by, from: from, to: to),
+        for (final (a, b) in more)
+          CardRange(deck: deck, by: by, from: a, to: b),
+      ];
+
+  /// テストの日がまだ来ていない(当日を含む)。日付がなければずっと有効。
+  bool activeOn(DateTime day) {
+    final d = date;
+    if (d == null) return true;
+    return !DateTime(d.year, d.month, d.day)
+        .isBefore(DateTime(day.year, day.month, day.day));
+  }
+
+  String get rangeLabel {
+    final spans =
+        [(from, to), ...more].map((r) => '${r.$1}–${r.$2}').join(', ');
+    return by == 'page' ? 'p.$spans' : 'No.$spans';
+  }
+
+  static TestRange? fromJson(String deck, Object? raw) {
+    if (raw is! Map) return null;
+    final from = (raw['from'] as num?)?.toInt();
+    final to = (raw['to'] as num?)?.toInt();
+    if (from == null || to == null) return null;
+    final date =
+        raw['date'] is String ? DateTime.tryParse(raw['date'] as String) : null;
+    final spans = <(int, int)>[
+      for (final r in raw['ranges'] is List ? raw['ranges'] as List : const [])
+        if (r is List && r.length == 2 && r[0] is num && r[1] is num)
+          ((r[0] as num).toInt(), (r[1] as num).toInt()),
+    ];
+    return TestRange(
+      deck: deck,
+      by: raw['by'] == 'page' ? 'page' : 'no',
+      from: from,
+      to: to,
+      label: raw['label'] is String ? raw['label'] as String : '',
+      date: date,
+      more: spans.length > 1 ? spans.sublist(1) : const [],
+      source: raw['source'] is String ? raw['source'] as String : 'app',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'by': by,
+        'from': from,
+        'to': to,
+        'ranges': [
+          [from, to],
+          for (final (a, b) in more) [a, b],
+        ],
+        'source': source,
+        if (label.isNotEmpty) 'label': label,
+        if (date != null)
+          'date': '${date!.year.toString().padLeft(4, '0')}-'
+              '${date!.month.toString().padLeft(2, '0')}-'
+              '${date!.day.toString().padLeft(2, '0')}',
+        'updated': DateTime.now().millisecondsSinceEpoch,
+      };
 }
 
 /// フラッシュカード: 家のサーバーが作った束を受け取り、覚え具合を端末どうしで合わせる。
@@ -352,6 +454,9 @@ class FlashcardStore extends ChangeNotifier {
 
   /// デッキ → 端末 → カード → 覚え具合。
   final Map<String, Map<String, Map<String, CardProgress>>> _progress = {};
+
+  /// デッキ → 次のテストの範囲。
+  final Map<String, TestRange> _testRanges = {};
   bool loading = false;
   String? lastError;
   Timer? _pushTimer;
@@ -375,17 +480,19 @@ class FlashcardStore extends ChangeNotifier {
 
   Future<void> load() async {
     if (_box != null) return;
-    _box = await Hive.openBox<dynamic>(_boxName);
+    _box = await AppBoxes.open(_boxName);
     final index = _box!.get('decks');
     if (index is String) _applyIndex(jsonDecode(index) as Map);
+    final ranges = _box!.get('testRanges');
+    if (ranges is String) _applyTestRanges(jsonDecode(ranges) as Map);
     for (final key in _box!.keys) {
       final k = '$key';
       if (k.startsWith('progress:')) {
         final parts = k.split(':');
         final raw = _box!.get(k);
         if (parts.length >= 3 && raw is String) {
-          _setProgress(parts[1], parts.sublist(2).join(':'),
-              jsonDecode(raw) as Map);
+          _setProgress(
+              parts[1], parts.sublist(2).join(':'), jsonDecode(raw) as Map);
         }
       }
     }
@@ -404,6 +511,11 @@ class FlashcardStore extends ChangeNotifier {
       if (i <= 0) return;
       await _storePart(rest.substring(0, i), rest.substring(i + 1), value);
     });
+    engine.onKv('testRanges', (_, value, __) async {
+      _applyTestRanges(value ?? const {});
+      await _box?.put('testRanges', jsonEncode(value ?? const {}));
+      notifyListeners();
+    });
     engine.onKv('cardProgress:', (rest, value, __) async {
       final i = rest.indexOf(':');
       if (i <= 0 || value == null) return;
@@ -413,6 +525,58 @@ class FlashcardStore extends ChangeNotifier {
       await _box?.put('progress:$deck:$device', jsonEncode(value));
       notifyListeners();
     });
+  }
+
+  void _applyTestRanges(Map<dynamic, dynamic> raw) {
+    _testRanges.clear();
+    for (final e in raw.entries) {
+      final range = TestRange.fromJson('${e.key}', e.value);
+      if (range != null) _testRanges['${e.key}'] = range;
+    }
+  }
+
+  /// [deck]の次のテストの範囲(テストの日が過ぎたものは返さない)。
+  TestRange? testRangeOf(String deck, {DateTime? now}) {
+    final range = _testRanges[deck];
+    if (range == null || !range.activeOn(now ?? DateTime.now())) return null;
+    return range;
+  }
+
+  /// 次のテストの範囲を決める(nullで消す)。ほかの端末と予定づくりにも伝わる。
+  Future<void> setTestRange(String deck, TestRange? range) async {
+    if (range == null) {
+      _testRanges.remove(deck);
+    } else {
+      _testRanges[deck] = range;
+    }
+    final json = {for (final e in _testRanges.entries) e.key: e.value.toJson()};
+    notifyListeners();
+    await _box?.put('testRanges', jsonEncode(json));
+    await _engine?.putKv('testRanges', json);
+  }
+
+  /// テスト範囲のカード(範囲が複数なら、まとめて重ならないように)。
+  List<Flashcard> testRangeCards(TestRange range, {DateTime? now}) {
+    final seen = <String>{};
+    return [
+      for (final r in range.ranges)
+        for (final c in select(r, now: now))
+          if (seen.add(c.id)) c,
+    ];
+  }
+
+  /// テスト範囲の中の、覚えた枚数と全体の枚数。
+  ({int learned, int total, int fresh}) testRangeStats(TestRange range,
+      {DateTime? now}) {
+    final day = now ?? DateTime.now();
+    final cards = testRangeCards(range, now: day);
+    var learned = 0, fresh = 0;
+    for (final c in cards) {
+      final s = stateOf(range.deck, c.id);
+      if (s.learned) learned++;
+      if (s.isNew && !isDueCard(range.deck, c, day)) fresh++;
+    }
+    return (learned: learned, total: cards.length, fresh: fresh);
   }
 
   void _applyIndex(Map<dynamic, dynamic> raw) {
@@ -465,7 +629,8 @@ class FlashcardStore extends ChangeNotifier {
         for (final p in info.parts) {
           final stored = _box?.get('deck:${info.id}:${p.part}');
           if (stored is String) {
-            final count = ((jsonDecode(stored) as Map)['cards'] as List?)?.length;
+            final count =
+                ((jsonDecode(stored) as Map)['cards'] as List?)?.length;
             if (count == p.count) continue;
           }
           final part = await api.get(
@@ -591,7 +756,8 @@ class FlashcardStore extends ChangeNotifier {
       // 問題番号の範囲なら、同じページの熟語などのカードも一緒に出す。
       final pages = picked.map((c) => c.page).toSet();
       picked = all
-          .where((c) => inRange(c) || (c.number == null && pages.contains(c.page)))
+          .where(
+              (c) => inRange(c) || (c.number == null && pages.contains(c.page)))
           .toList();
     }
     switch (range.by) {
@@ -600,11 +766,22 @@ class FlashcardStore extends ChangeNotifier {
       case 'weak':
         return picked.where((c) => stateOf(range.deck, c.id).weak).toList();
       case 'new':
-        return picked
-            .where((c) =>
-                stateOf(range.deck, c.id).isNew && !isDueCard(range.deck, c, day))
-            .take(newLimit)
-            .toList();
+        final fresh = picked.where((c) =>
+            stateOf(range.deck, c.id).isNew && !isDueCard(range.deck, c, day));
+        // 次のテストの範囲があれば、新しく覚えるカードはその範囲から先に出す。
+        final test = range.by == 'all' || range.by == 'new'
+            ? testRangeOf(range.deck, now: day)
+            : null;
+        if (test != null) {
+          final inTest =
+              testRangeCards(test, now: day).map((c) => c.id).toSet();
+          final sorted = [
+            ...fresh.where((c) => inTest.contains(c.id)),
+            ...fresh.where((c) => !inTest.contains(c.id)),
+          ];
+          return sorted.take(newLimit).toList();
+        }
+        return fresh.take(newLimit).toList();
     }
     // 範囲の指定なら、よく覚えていて期限の来ていないものは後ろに回す。
     final rest = <Flashcard>[];
@@ -619,11 +796,13 @@ class FlashcardStore extends ChangeNotifier {
   /// 答えを記録する。
   CardProgress answer(String deck, String cardId, ReviewGrade grade,
       {DateTime? now}) {
-    final next = scheduleCard(stateOf(deck, cardId), grade, now ?? DateTime.now());
+    final next =
+        scheduleCard(stateOf(deck, cardId), grade, now ?? DateTime.now());
     final mine = (_progress[deck] ??= {})[_device] ??= {};
     mine[cardId] = next;
     _dirty.add(deck);
-    unawaited(_box?.put('progress:$deck:$_device', jsonEncode(_progressJson(deck))));
+    unawaited(
+        _box?.put('progress:$deck:$_device', jsonEncode(_progressJson(deck))));
     _pushTimer ??= Timer(const Duration(seconds: 20), flush);
     notifyListeners();
     return next;
@@ -668,6 +847,7 @@ class FlashcardStore extends ChangeNotifier {
     _decks.clear();
     _cards.clear();
     _progress.clear();
+    _testRanges.clear();
     _dirty.clear();
     _pushTimer?.cancel();
     _pushTimer = null;

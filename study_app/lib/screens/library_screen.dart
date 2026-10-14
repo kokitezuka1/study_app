@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
 
@@ -45,6 +44,8 @@ import 'search_screen.dart';
 import 'goals_screen.dart';
 import 'study_time_screen.dart';
 import 'weak_point_dashboard_screen.dart';
+import '../data/app_boxes.dart';
+import '../data/app_windows.dart';
 
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({super.key});
@@ -223,6 +224,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _bindIosIntegration();
       _bindNotificationTaps();
+      _bindWindowRequests();
       AssignmentService.instance.loadCache();
       unawaited(_refreshAssignments());
     });
@@ -573,7 +575,32 @@ class _LibraryScreenState extends State<LibraryScreen>
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_sharedItemsSubscription?.cancel());
     unawaited(_quickActionSubscription?.cancel());
+    unawaited(_windowSubscription?.cancel());
+    unawaited(_parkedSubscription?.cancel());
     super.dispose();
+  }
+
+  /// iPadの「新しいウインドウで開く」で開いたウィンドウは、そのノートから始める。
+  void _bindWindowRequests() {
+    _windowSubscription =
+        AppWindows.openDocumentRequests.listen(_openDocumentById);
+    _parkedSubscription = AppWindows.parked.listen((_) {
+      if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);
+    });
+    final initial = AppWindows.initialDocument;
+    AppWindows.initialDocument = null;
+    if (initial != null) _openDocumentById(initial);
+  }
+
+  StreamSubscription<String>? _windowSubscription;
+  StreamSubscription<void>? _parkedSubscription;
+
+  void _openDocumentById(String id) {
+    if (!mounted) return;
+    final doc = context.read<StudyRepository>().documentById(id);
+    if (doc == null) return;
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    unawaited(_openDocument(doc));
   }
 
   Future<void> _openDocument(StudyDocument doc) async {
@@ -717,6 +744,12 @@ class _LibraryScreenState extends State<LibraryScreen>
                   lib.setSyncEnabled(doc, v);
                 },
               ),
+              if (AppWindows.supported)
+                ListTile(
+                  leading: const Icon(Icons.open_in_new),
+                  title: const Text('新しいウインドウで開く'),
+                  onTap: () => Navigator.pop(sheetContext, 3),
+                ),
               ListTile(
                 leading: const Icon(Icons.drive_file_rename_outline),
                 title: const Text('名前・フォルダを編集'),
@@ -743,7 +776,9 @@ class _LibraryScreenState extends State<LibraryScreen>
     );
     if (action == null || !mounted) return;
 
-    if (action == 0) {
+    if (action == 3) {
+      await AppWindows.openWindow(documentId: doc.id);
+    } else if (action == 0) {
       final meta = await _askMeta(
           initialTitle: doc.title,
           initialSubject: doc.subject,
@@ -3235,15 +3270,15 @@ enum _LibrarySort {
 
   static _LibrarySort load() {
     final box =
-        Hive.isBoxOpen('settings') ? Hive.box<dynamic>('settings') : null;
+        AppBoxes.maybe('settings');
     final name = box?.get(_key);
     return _LibrarySort.values.firstWhere((s) => s.name == name,
         orElse: () => _LibrarySort.updatedDesc);
   }
 
   void save() {
-    if (Hive.isBoxOpen('settings')) {
-      unawaited(Hive.box<dynamic>('settings').put(_key, name));
+    if (AppBoxes.isOpen('settings')) {
+      unawaited(AppBoxes.box('settings').put(_key, name));
     }
   }
 

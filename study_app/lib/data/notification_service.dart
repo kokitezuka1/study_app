@@ -8,6 +8,7 @@ import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import 'agenda_service.dart';
+import 'app_boxes.dart';
 
 /// 「今日の復習」の毎日リマインダー通知を管理する。
 /// 端末ローカルの通知のみで、サーバー側の予約は行わない。
@@ -55,7 +56,7 @@ class NotificationService extends ChangeNotifier {
   static const _agendaIdCount = 100;
 
   Future<void> init() async {
-    _box = await Hive.openBox<dynamic>(_boxName);
+    _box = await AppBoxes.open(_boxName);
     final raw = _box.get(_key);
     if (raw is Map) {
       enabled = raw['enabled'] as bool? ?? false;

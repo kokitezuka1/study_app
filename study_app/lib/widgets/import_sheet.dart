@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../data/import_service.dart';
 import '../data/notebook_template.dart';
+import 'activity_bar.dart';
 
 Future<NotebookPageTemplate?> showNotebookTemplateSheet(
   BuildContext context, {
@@ -162,116 +163,51 @@ Future<List<Uint8List>> _correctScansWithProgress(
   BuildContext context,
   ImportService service,
   List<Uint8List> images,
-) async {
-  final progress = ValueNotifier(0);
-  final dialog = showDialog<void>(
-    context: context,
-    useRootNavigator: true,
-    barrierDismissible: false,
-    builder: (_) => PopScope(
-      canPop: false,
-      child: AlertDialog(
-        content: ValueListenableBuilder<int>(
-          valueListenable: progress,
-          builder: (context, completed, _) => Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SizedBox.square(
-                dimension: 22,
-                child: CircularProgressIndicator(strokeWidth: 2.5),
-              ),
-              const SizedBox(width: 16),
-              Flexible(
-                child: Text(completed == 0
-                    ? 'スキャンを自動補正しています…'
-                    : '$completed / ${images.length} ページ補正しました'),
-              ),
-            ],
-          ),
+) =>
+    // 画面はふさがず、上の読み込み中の表示で進み具合を出す。
+    ActivityCenter.instance.run('スキャンを自動補正しています', (task) {
+      return service.correctScans(
+        images,
+        onProgress: (completed) => task.update(
+          label: '$completed / ${images.length} ページ補正しました',
+          progress: images.isEmpty ? null : completed / images.length,
         ),
-      ),
-    ),
-  );
-  try {
-    return await service.correctScans(
-      images,
-      onProgress: (completed) => progress.value = completed,
-    );
-  } finally {
-    if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
-    await dialog;
-    progress.dispose();
-  }
-}
+      );
+    });
 
 Future<List<Uint8List>> _importPdfWithProgress(
   BuildContext context,
   ImportService service,
 ) async {
-  final progress = ValueNotifier(
-    const PdfImportProgress(phase: PdfImportPhase.reading),
-  );
-  Future<void>? dialogFuture;
-  var dialogVisible = false;
-
+  ActivityTask? task;
+  Completer<void>? done;
+  // ファイルを選ぶまでは何も出さず、変換が始まったら上の表示で進み具合を出す。
   void updateProgress(PdfImportProgress next) {
-    progress.value = next;
-    if (dialogVisible || !context.mounted) return;
-    dialogVisible = true;
-    dialogFuture = showDialog<void>(
-      context: context,
-      useRootNavigator: true,
-      barrierDismissible: false,
-      builder: (_) => _PdfImportProgressDialog(progress: progress),
+    if (task == null) {
+      done = Completer<void>();
+      unawaited(ActivityCenter.instance.run('PDFを読み込んでいます', (t) {
+        task = t;
+        return done!.future;
+      }));
+    }
+    final total = next.totalPages;
+    task?.update(
+      label: switch (next.phase) {
+        PdfImportPhase.reading => 'PDFを読み込んでいます',
+        PdfImportPhase.rendering when total > 0 =>
+          'PDFを変換しています ${next.completedPages} / $total ページ',
+        PdfImportPhase.rendering when next.completedPages == 0 =>
+          'PDFを変換しています',
+        PdfImportPhase.rendering => '${next.completedPages}ページ変換しました',
+      },
+      progress: total > 0 ? next.completedPages / total : null,
     );
   }
 
   try {
     return await service.fromPdf(onProgress: updateProgress);
   } finally {
-    if (dialogVisible && context.mounted) {
-      Navigator.of(context, rootNavigator: true).pop();
-      await dialogFuture;
-    }
-    progress.dispose();
-  }
-}
-
-class _PdfImportProgressDialog extends StatelessWidget {
-  const _PdfImportProgressDialog({required this.progress});
-
-  final ValueListenable<PdfImportProgress> progress;
-
-  @override
-  Widget build(BuildContext context) {
-    return PopScope(
-      canPop: false,
-      child: AlertDialog(
-        content: ValueListenableBuilder<PdfImportProgress>(
-          valueListenable: progress,
-          builder: (context, value, _) {
-            final message = switch (value.phase) {
-              PdfImportPhase.reading => 'PDFを読み込んでいます…',
-              PdfImportPhase.rendering when value.completedPages == 0 =>
-                'ページを高速変換しています…',
-              PdfImportPhase.rendering => '${value.completedPages}ページ変換しました',
-            };
-            return Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2.5),
-                ),
-                const SizedBox(width: 16),
-                Flexible(child: Text(message)),
-              ],
-            );
-          },
-        ),
-      ),
-    );
+    done?.complete();
   }
 }
 

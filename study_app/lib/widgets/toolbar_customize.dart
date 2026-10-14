@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'apple_design.dart';
 import 'glass_controls.dart';
+import '../data/app_boxes.dart';
 
 /// 上部ツールバーに並べられるボタン(「戻る」と「設定」は常に表示)。
 enum ToolbarItem {
@@ -55,7 +56,7 @@ class ToolbarLayout {
   ];
 
   static Box<dynamic>? get _box =>
-      Hive.isBoxOpen('settings') ? Hive.box<dynamic>('settings') : null;
+      AppBoxes.maybe('settings');
 
   /// 表示するボタン(並び順どおり)。
   static List<ToolbarItem> load() {

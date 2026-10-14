@@ -13,9 +13,15 @@ class NativeInkStroke {
     required this.pressures,
     required this.width,
     required this.spacing,
+    this.viewOrigin,
+    this.viewScale,
   });
 
   final String id;
+
+  /// 描いたときの、画像座標(0,0)の画面上の位置と倍率(画像→画面の対応)。
+  final Offset? viewOrigin;
+  final double? viewScale;
 
   /// 書き始めの時刻。FlutterのPointerEvent.timeStampと同じ時計。
   final Duration began;
@@ -234,6 +240,13 @@ class NativeInkBridge {
           pressures: pressures,
           width: (args['width'] as num).toDouble(),
           spacing: (args['spacing'] as num).toDouble(),
+          viewOrigin: args['scale'] is num && (args['scale'] as num) > 0
+              ? Offset((args['originX'] as num).toDouble(),
+                  (args['originY'] as num).toDouble())
+              : null,
+          viewScale: args['scale'] is num && (args['scale'] as num) > 0
+              ? (args['scale'] as num).toDouble()
+              : null,
         ));
       case 'hold':
         final id = args['id'] as String;

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+import 'app_boxes.dart';
 
 /// ノートに付けた録音1件。音声ファイルは端末に置き、家のサーバー経由で
 /// 他の端末と同期する(他の端末では、再生するときに取りに行く)。
@@ -175,7 +176,7 @@ class NoteRecorder extends ChangeNotifier {
   static Future<Box<dynamic>> _open() async {
     final box = _box;
     if (box != null && box.isOpen) return box;
-    return _box = await Hive.openBox<dynamic>(_boxName);
+    return _box = await AppBoxes.open(_boxName);
   }
 
   /// この端末にあるすべての録音(同期の最初の送信に使う)。

@@ -5,6 +5,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import '../ink/pen_case.dart';
 import '../ink/pen_style.dart';
+import 'app_boxes.dart';
 
 /// ツールごとのペン設定を、端末の設定ボックスへ保存する。
 ///
@@ -19,8 +20,8 @@ class PenStyleStore {
       for (final entry in defaults.entries)
         entry.key: PenStyle.defaults(entry.value),
     };
-    if (!Hive.isBoxOpen(_boxName)) return result;
-    final saved = Hive.box<dynamic>(_boxName).get(_key);
+    if (!AppBoxes.isOpen(_boxName)) return result;
+    final saved = AppBoxes.box(_boxName).get(_key);
     if (saved is! Map) return result;
     for (final entry in defaults.entries) {
       final json = saved[entry.key];
@@ -30,8 +31,8 @@ class PenStyleStore {
   }
 
   static void save(Map<String, PenStyle> styles) {
-    if (!Hive.isBoxOpen(_boxName)) return;
-    unawaited(Hive.box<dynamic>(_boxName).put(_key, {
+    if (!AppBoxes.isOpen(_boxName)) return;
+    unawaited(AppBoxes.box(_boxName).put(_key, {
       for (final entry in styles.entries) entry.key: entry.value.toJson(),
     }).catchError((Object error) {
       debugPrint('Could not save pen styles: $error');
@@ -43,7 +44,7 @@ class PenStyleStore {
   static const _writingKey = 'writingSettings';
 
   static Box<dynamic>? get _box =>
-      Hive.isBoxOpen(_boxName) ? Hive.box<dynamic>(_boxName) : null;
+      AppBoxes.maybe(_boxName);
 
   static void _put(String key, Object value) {
     final box = _box;

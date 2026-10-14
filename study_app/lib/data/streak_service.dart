@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'app_boxes.dart';
 
 String _dateStr(DateTime d) =>
     '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -30,7 +31,7 @@ class StreakService extends ChangeNotifier {
   double get todayProgress => (todaySeconds / thresholdSeconds).clamp(0.0, 1.0);
 
   Future<void> init() async {
-    _box = await Hive.openBox<dynamic>(_boxName);
+    _box = await AppBoxes.open(_boxName);
     final raw = _box.get(_key);
     if (raw is Map) {
       current = raw['current'] as int? ?? 0;

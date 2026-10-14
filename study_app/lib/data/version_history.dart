@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import '../models/models.dart';
+import 'app_boxes.dart';
 
 /// 保存した履歴バージョン1件。
 class NoteVersion {
@@ -75,7 +76,7 @@ class VersionHistory {
   static Box<dynamic>? _box;
 
   static Future<Box<dynamic>> _open() async =>
-      _box ??= await Hive.openBox<dynamic>(_boxName);
+      _box ??= await AppBoxes.open(_boxName);
 
   static Future<List<NoteVersion>> list(String docId) async {
     final box = await _open();
@@ -124,7 +125,7 @@ class VersionHistory {
 
   /// どれかのバージョンが使っている画像なら、ページを消しても画像は残す。
   static Future<bool> usesImage(String docId, String key) async {
-    if (!Hive.isBoxOpen(_boxName) && _box == null) return false;
+    if (!AppBoxes.isOpen(_boxName) && _box == null) return false;
     for (final version in await list(docId)) {
       if (version.imageKeys.contains(key)) return true;
     }

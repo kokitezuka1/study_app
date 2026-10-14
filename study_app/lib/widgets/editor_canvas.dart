@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart' show VelocityTracker;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -40,9 +41,23 @@ class EditorCanvas extends StatefulWidget {
     this.onPageSwipe,
     this.onHandwritingChanged,
     this.pageSwipeAxis = Axis.horizontal,
+    this.sharedZoom,
+    this.onScrollBy,
+    this.onScrollEnd,
   });
 
   final StudyPage page;
+
+  /// 縦に続けてスクロールする表示: 指でなぞった分だけ全体を動かす(ページ単位でめくらない)。
+  /// 値は画面上の移動量(下へなぞると正)。
+  final void Function(double delta)? onScrollBy;
+
+  /// 指を離したときの速さ(画面上、毎秒)。慣性で少し流すのに使う。
+  final void Function(double velocity)? onScrollEnd;
+
+  /// 見開きのように、ほかのページと一緒に拡大縮小するときの共有のズーム。
+  /// あれば、このキャンバスは自分では拡大縮小しない([SharedZoomViewer]が行う)。
+  final SharedCanvasZoom? sharedZoom;
   final void Function(Sticker sticker) onStickerTap;
   final void Function(ImageNote note) onImageNoteTap;
   final void Function(ImageNote note) onImageNoteCrop;
@@ -63,6 +78,7 @@ class EditorCanvas extends StatefulWidget {
 }
 
 class _EditorCanvasState extends State<EditorCanvas>
+    with SingleTickerProviderStateMixin
     implements NativeInkClient {
   ui.Image? _image;
   String? _imageLoadError;
@@ -73,6 +89,7 @@ class _EditorCanvasState extends State<EditorCanvas>
   final Set<int> _rejectedPalmPointers = {};
   final Set<int> _pendingStylusPointers = {};
   final Set<int> _navigationTouchPointers = {};
+  VelocityTracker? _scrollVelocity;
   int _navigationPointer = -1;
   Offset? _navigationLast;
   Offset _navigationDelta = Offset.zero;
@@ -105,7 +122,12 @@ class _EditorCanvasState extends State<EditorCanvas>
   final GlobalKey _canvasKey = GlobalKey();
   final GlobalKey _viewportKey = GlobalKey();
   final Set<int> _nativeInkPointers = {};
-  final List<Duration> _nativeInkDowns = [];
+  final List<Duration> _ownInkDowns = [];
+
+  /// Pencilの接触時刻。見開きでは2ページで共有する(右で書き始めた線を
+  /// 左のページが受け取ることもあるため)。
+  List<Duration> get _nativeInkDowns =>
+      widget.sharedZoom?.inkDowns ?? _ownInkDowns;
   final Map<String, Stroke> _nativeShapes = {};
   bool _nativeConfigQueued = false;
   bool _routeIsCurrent = true;
@@ -123,11 +145,31 @@ class _EditorCanvasState extends State<EditorCanvas>
   Timer? _laserTimer;
   static const _laserHold = Duration(milliseconds: 600);
   static const _laserFade = Duration(milliseconds: 500);
-  final TransformationController _transformationController =
-      TransformationController();
+  final TransformationController _ownTransform = TransformationController();
+
+  /// 拡大縮小の状態。見開きでは2ページで共有する。
+  TransformationController get _transformationController =>
+      widget.sharedZoom?.controller ?? _ownTransform;
+
+  /// 拡大縮小している範囲(見開きでは2ページ全体)の大きさ。
+  Size get _zoomViewportSize =>
+      widget.sharedZoom?.viewportSize ?? _canvasViewportSize;
   DateTime? _lastLayerWarningAt;
   Size _canvasViewportSize = Size.zero;
   Offset _boardViewportOrigin = Offset.zero;
+
+  /// 普通のページで、ピンチを離した後に表示を整える(100%未満は中央へ、
+  /// 拡大中はページの外が見えないところまで戻す)アニメーション。
+  late final AnimationController _settleAnimation = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  )..addListener(_onSettleTick);
+  Matrix4? _settleFrom;
+  Matrix4? _settleTo;
+
+  /// 普通のページで縮小できる下限。上のツールバーにページが隠れないよう、
+  /// 100%未満まで小さくできる。
+  static const double _pageMinZoom = 0.5;
 
   // 無限フリーボード: 広がったときに、見ている位置と大きさを保つための前回の値。
   bool _boardViewReady = false;
@@ -374,7 +416,42 @@ class _EditorCanvasState extends State<EditorCanvas>
     super.initState();
     _ctrl = context.read<DocumentController>();
     _transformationController.addListener(_scheduleNativeInkConfig);
+    widget.sharedZoom?._inkMembers.add(this);
+    if (_followsPageView) {
+      // ページをめくっても、前のページと同じ拡大縮小・位置で表示する。
+      _ownTransform.value = Matrix4.copy(_ctrl.pageView.value);
+      _ownTransform.addListener(_pushPageView);
+      _ctrl.pageView.addListener(_pullPageView);
+    }
     _loadImage();
+  }
+
+  /// ノート共通の表示位置(拡大縮小)に合わせるキャンバスか。見開き・無限ボードは除く。
+  bool get _followsPageView =>
+      widget.sharedZoom == null && !widget.page.infiniteBoard;
+
+  void _pushPageView() {
+    if (_ctrl.pageView.value != _ownTransform.value) {
+      _ctrl.pageView.value = Matrix4.copy(_ownTransform.value);
+    }
+  }
+
+  void _pullPageView() {
+    if (_ownTransform.value != _ctrl.pageView.value) {
+      _ownTransform.value = Matrix4.copy(_ctrl.pageView.value);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant EditorCanvas oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sharedZoom != widget.sharedZoom) {
+      (oldWidget.sharedZoom?.controller ?? _ownTransform)
+          .removeListener(_scheduleNativeInkConfig);
+      _transformationController.addListener(_scheduleNativeInkConfig);
+      oldWidget.sharedZoom?._inkMembers.remove(this);
+      widget.sharedZoom?._inkMembers.add(this);
+    }
   }
 
   @override
@@ -384,7 +461,12 @@ class _EditorCanvasState extends State<EditorCanvas>
     _laserTimer?.cancel();
     _hoverTimer?.cancel();
     _hoverPoint.dispose();
-    _transformationController.dispose();
+    _settleAnimation.dispose();
+    _transformationController.removeListener(_scheduleNativeInkConfig);
+    widget.sharedZoom?._inkMembers.remove(this);
+    _ownTransform.removeListener(_pushPageView);
+    _ctrl.pageView.removeListener(_pullPageView);
+    _ownTransform.dispose();
     _liveStrokeRepaint.dispose();
     _image?.dispose();
     super.dispose();
@@ -625,7 +707,11 @@ class _EditorCanvasState extends State<EditorCanvas>
 
   /// このキャンバスで、Pencilの線をネイティブ側が描いている状態か。
   bool _nativeInkHandles(DocumentController ctrl) =>
-      NativeInkBridge.instance.readyFor(this) &&
+      (NativeInkBridge.instance.readyFor(this) ||
+          // 見開きでは、もう片方のページのために動いていても、こちらの線も描く。
+          (widget.sharedZoom?._inkMembers
+                  .any(NativeInkBridge.instance.readyFor) ??
+              false)) &&
       isDrawingTool(ctrl.tool) &&
       _canEditWithTool(ctrl.tool);
 
@@ -660,22 +746,82 @@ class _EditorCanvasState extends State<EditorCanvas>
         !viewportBox.hasSize) {
       return null;
     }
-    // ズーム(InteractiveViewer)も含めた、キャンバス座標→画面座標の対応。
-    final origin = canvasBox.localToGlobal(Offset.zero);
-    final zoom = canvasBox.localToGlobal(const Offset(1, 0)).dx - origin.dx;
-    if (zoom <= 0) return null;
-    final scale = zoom * canvasBox.size.width / _boardBounds.width;
+    final frame = _imageFrame();
+    if (frame == null) return null;
+    final (origin, scale) = frame;
+    var clip = _visibleGlobalRect(viewportBox);
+    var board = _boardBounds;
+    // 見開き: 隣のページまで続けて書けるように、受け付ける範囲を2ページ分にする。
+    // 線は書き終わったときに、ページごとに分けて保存する(_commitAcrossPages)。
+    for (final other
+        in widget.sharedZoom?._inkMembers ?? const <_EditorCanvasState>[]) {
+      if (identical(other, this)) continue;
+      final otherClip = other._visibleClip();
+      final otherBoard = other._boardGlobalRect();
+      if (otherClip == null || otherBoard == null) continue;
+      clip = clip.expandToInclude(otherClip);
+      board = board.expandToInclude(Rect.fromPoints(
+        (otherBoard.topLeft - origin) / scale,
+        (otherBoard.bottomRight - origin) / scale,
+      ));
+    }
     final style = ctrl.currentPenStyle;
     return NativeInkConfig(
-      origin: origin + _boardOrigin * scale,
+      origin: origin,
       scale: scale,
-      clip: viewportBox.localToGlobal(Offset.zero) & viewportBox.size,
-      board: _boardBounds,
+      clip: clip,
+      board: board,
       color: ctrl.currentColor,
       width: ctrl.strokeWidth(widget.page),
       style: style,
       holdToShape: style.holdToShape && ctrl.shapeCorrectionEnabled,
     );
+  }
+
+  /// 画像座標(0,0)の画面上の位置と、画像1単位あたりの画面上の長さ。
+  /// 拡大縮小(見開きでは外側の拡大も)を含む。
+  (Offset, double)? _imageFrame() {
+    final canvasBox = _canvasKey.currentContext?.findRenderObject();
+    if (canvasBox is! RenderBox || !canvasBox.attached || !canvasBox.hasSize) {
+      return null;
+    }
+    final origin = canvasBox.localToGlobal(Offset.zero);
+    final zoom = canvasBox.localToGlobal(const Offset(1, 0)).dx - origin.dx;
+    if (zoom <= 0) return null;
+    final scale = zoom * canvasBox.size.width / _boardBounds.width;
+    return (origin + _boardOrigin * scale, scale);
+  }
+
+  /// 書き込める範囲(画面の座標)。
+  Rect? _boardGlobalRect() {
+    final frame = _imageFrame();
+    if (frame == null) return null;
+    final (origin, scale) = frame;
+    return Rect.fromPoints(origin + _boardBounds.topLeft * scale,
+        origin + _boardBounds.bottomRight * scale);
+  }
+
+  Rect? _visibleClip() {
+    final viewportBox = _viewportKey.currentContext?.findRenderObject();
+    if (viewportBox is! RenderBox ||
+        !viewportBox.attached ||
+        !viewportBox.hasSize) {
+      return null;
+    }
+    return _visibleGlobalRect(viewportBox);
+  }
+
+  /// このキャンバスのうち、画面に見えている範囲(画面の座標)。
+  Rect _visibleGlobalRect(RenderBox viewportBox) {
+    final shared = widget.sharedZoom;
+    if (shared == null) {
+      return viewportBox.localToGlobal(Offset.zero) & viewportBox.size;
+    }
+    // 見開きでは外側で拡大しているので、拡大後の位置を求め、見えている範囲で切る。
+    final rect = MatrixUtils.transformRect(
+        viewportBox.getTransformTo(null), Offset.zero & viewportBox.size);
+    final outer = shared.viewportGlobalRect;
+    return outer == null ? rect : rect.intersect(outer);
   }
 
   @override
@@ -724,6 +870,11 @@ class _EditorCanvasState extends State<EditorCanvas>
       bridge.reject(stroke.id);
       return;
     }
+    if ((widget.sharedZoom?._inkMembers.length ?? 0) > 1 &&
+        _commitAcrossPages(ctrl, stroke)) {
+      _commitNativeAfterPresented(stroke.id);
+      return;
+    }
     final style = ctrl.currentPenStyle;
     final freehand = Stroke(
       id: newId(),
@@ -738,6 +889,69 @@ class _EditorCanvasState extends State<EditorCanvas>
     _commitStroke(ctrl, _nativeShapes.remove(stroke.id) ?? freehand);
     if (!freehand.isMarker) widget.onHandwritingChanged?.call();
     _commitNativeAfterPresented(stroke.id);
+  }
+
+  /// 見開きで描いた線を、通ったページごとに分けて保存する。
+  /// 左のページから右のページへ続けて書いた線は、両方のページに入る。
+  /// このページだけに収まる線ならfalse(ふつうに保存する)。
+  bool _commitAcrossPages(DocumentController ctrl, NativeInkStroke stroke) {
+    final frame = _imageFrame();
+    if (frame == null) return false;
+    final origin = stroke.viewOrigin ?? frame.$1;
+    final scale = stroke.viewScale ?? frame.$2;
+    final pages = <(_EditorCanvasState, (Offset, double), Rect)>[];
+    for (final member in widget.sharedZoom!._inkMembers) {
+      final f = member._imageFrame();
+      final board = member._boardGlobalRect();
+      if (f != null && board != null) pages.add((member, f, board));
+    }
+    // 点ごとに、画面上でどのページの上にあるかを調べ、続いている区間に分ける。
+    final runs = <(_EditorCanvasState, (Offset, double), List<int>)>[];
+    for (var i = 0; i < stroke.points.length; i++) {
+      final global = origin + stroke.points[i] * scale;
+      final hit = pages.where((p) => p.$3.contains(global)).firstOrNull;
+      if (hit == null) continue; // 綴じ目など、どのページでもない所は書かない。
+      if (runs.isEmpty || !identical(runs.last.$1, hit.$1)) {
+        runs.add((hit.$1, hit.$2, [i]));
+      } else {
+        runs.last.$3.add(i);
+      }
+    }
+    if (runs.isEmpty) return false;
+    if (runs.length == 1 &&
+        identical(runs.single.$1, this) &&
+        (scale - frame.$2).abs() < 1e-6 &&
+        (origin - frame.$1).distance < 0.01) {
+      return false;
+    }
+    _nativeShapes.remove(stroke.id);
+    final style = ctrl.currentPenStyle;
+    for (final (member, (mOrigin, mScale), indices) in runs) {
+      final ratio = scale / mScale;
+      final part = Stroke(
+        id: newId(),
+        color: ctrl.currentColor,
+        width: stroke.width * ratio,
+        isMarker: ctrl.tool == EditorTool.marker,
+        kind: strokeKindFor(style.kind),
+        points: [
+          for (final i in indices)
+            (origin + stroke.points[i] * scale - mOrigin) / mScale,
+        ],
+        pressures: [
+          for (final i in indices)
+            if (i < stroke.pressures.length) stroke.pressures[i],
+        ],
+        ink: style.strokeStyle(stroke.spacing * ratio),
+      );
+      member._commitStroke(ctrl, part);
+      if (!part.isMarker) member.widget.onHandwritingChanged?.call();
+    }
+    // 書き終えたページを「今のページ」にする(ツールバーの操作が効くページ)。
+    final last = runs.last.$1.widget.page.id;
+    final index = ctrl.doc.pages.indexWhere((p) => p.id == last);
+    if (index >= 0 && index != ctrl.pageIndex) ctrl.setPageIndex(index);
+    return true;
   }
 
   /// Flutter側で描いた線が実際に画面へ出てから、ネイティブ側の線を消す。
@@ -991,6 +1205,8 @@ class _EditorCanvasState extends State<EditorCanvas>
       _navigationPointer = event.pointer;
       _navigationLast = event.localPosition;
       _navigationDelta = Offset.zero;
+      _scrollVelocity = VelocityTracker.withKind(event.kind)
+        ..addPosition(event.timeStamp, event.position);
     } else {
       // 2本指はInteractiveViewerのピンチズームへ完全に譲る。
       _navigationPointer = -1;
@@ -1008,25 +1224,71 @@ class _EditorCanvasState extends State<EditorCanvas>
     _navigationLast = event.localPosition;
     if (previous == null) return;
     final delta = event.localPosition - previous;
+    _scrollVelocity?.addPosition(event.timeStamp, event.position);
     final zoom = _transformationController.value.getMaxScaleOnAxis();
+    final scroll = widget.onScrollBy;
     if (zoom > 1.01) {
-      _panCanvasBy(delta);
+      final rest = _panCanvasBy(delta);
+      // ページの端まで動かしたら、残りで次のページへ続けてスクロールする。
+      if (scroll != null && rest.abs() > 0.01) scroll(rest);
+    } else if (scroll != null) {
+      scroll(delta.dy);
     } else {
       _navigationDelta += delta;
     }
   }
 
-  void _panCanvasBy(Offset delta) {
+  /// 普通のページの表示位置を整える。100%以下ならページを画面の中央に、
+  /// 拡大中は画面がページの外にはみ出さない位置へ戻す。
+  void _settlePageView() {
+    final size = _canvasViewportSize;
+    if (size.isEmpty) return;
     final current = _transformationController.value;
     final zoom = current.getMaxScaleOnAxis();
-    if (zoom <= 1.0) return;
-    final size = _canvasViewportSize;
+    final tx = current.storage[12];
+    final ty = current.storage[13];
+    final double nx;
+    final double ny;
+    if (zoom <= 1.0) {
+      nx = size.width * (1 - zoom) / 2;
+      ny = size.height * (1 - zoom) / 2;
+    } else {
+      nx = tx.clamp(size.width * (1 - zoom), 0.0).toDouble();
+      ny = ty.clamp(size.height * (1 - zoom), 0.0).toDouble();
+    }
+    if ((nx - tx).abs() < 0.5 && (ny - ty).abs() < 0.5) return;
+    _settleFrom = Matrix4.copy(current);
+    _settleTo = Matrix4.copy(current)..setTranslationRaw(nx, ny, 0);
+    _settleAnimation.forward(from: 0);
+  }
+
+  void _onSettleTick() {
+    final from = _settleFrom;
+    final to = _settleTo;
+    if (from == null || to == null) return;
+    final t = Curves.easeOutCubic.transform(_settleAnimation.value);
+    final next = Matrix4.copy(from)
+      ..setTranslationRaw(
+        ui.lerpDouble(from.storage[12], to.storage[12], t)!,
+        ui.lerpDouble(from.storage[13], to.storage[13], t)!,
+        0,
+      );
+    _transformationController.value = next;
+  }
+
+  /// 拡大中のページを動かす。ページの端で止まって動かせなかった縦の量を返す。
+  double _panCanvasBy(Offset delta) {
+    final current = _transformationController.value;
+    final zoom = current.getMaxScaleOnAxis();
+    if (zoom <= 1.0) return delta.dy;
+    final size = _zoomViewportSize;
     final minX = size.width * (1 - zoom);
     final minY = size.height * (1 - zoom);
     final tx = (current.storage[12] + delta.dx).clamp(minX, 0.0).toDouble();
     final ty = (current.storage[13] + delta.dy).clamp(minY, 0.0).toDouble();
     final next = Matrix4.copy(current)..setTranslationRaw(tx, ty, 0);
     _transformationController.value = next;
+    return current.storage[13] + delta.dy - ty;
   }
 
   void _endTouchNavigation(PointerEvent event) {
@@ -1036,6 +1298,14 @@ class _EditorCanvasState extends State<EditorCanvas>
     _navigationPointer = -1;
     _navigationLast = null;
     _navigationDelta = Offset.zero;
+    final tracker = _scrollVelocity;
+    _scrollVelocity = null;
+    if (wasNavigationPointer && widget.onScrollEnd != null) {
+      final v = tracker?.getVelocity().pixelsPerSecond.dy ?? 0;
+      widget.onScrollEnd!(
+          _transformationController.value.getMaxScaleOnAxis() > 1.01 ? 0 : v);
+      return;
+    }
     if (!wasNavigationPointer ||
         _transformationController.value.getMaxScaleOnAxis() > 1.01) {
       return;
@@ -1863,8 +2133,175 @@ class _EditorCanvasState extends State<EditorCanvas>
       _canvasViewportSize = Size(vw, vh);
       _boardViewportOrigin = Offset((vw - fw) / 2, (vh - fh) / 2);
       final infinite = widget.page.infiniteBoard;
-      if (infinite) _syncInfiniteBoardView(vw, vh, scale, fw, fh);
+      final shared = widget.sharedZoom;
+      if (infinite && shared == null) {
+        _syncInfiniteBoardView(vw, vh, scale, fw, fh);
+      }
 
+      final content = SizedBox(
+        width: vw,
+        height: vh,
+        child: Center(
+          child: SizedBox(
+            key: _canvasKey,
+            width: fw,
+            height: fh,
+            child: MouseRegion(
+                opaque: false,
+                onExit: (_) => _hideHover(),
+                child: Listener(
+                  behavior: HitTestBehavior.opaque,
+                  onPointerHover: (e) => _onPointerHover(e, ctrl),
+                  onPointerDown: (e) {
+                    _hideHover();
+                    _onPointerDown(e, ctrl, scale);
+                    _followEraser(e, ctrl);
+                  },
+                  onPointerMove: (e) {
+                    _onPointerMove(e, ctrl, scale);
+                    _followEraser(e, ctrl);
+                  },
+                  onPointerUp: (e) {
+                    _onPointerEnd(e, ctrl, scale);
+                    if (e.pointer == _eraserPointer) _stopFollowingEraser();
+                  },
+                  onPointerCancel: (e) {
+                    _onPointerEnd(e, ctrl, scale);
+                    if (e.pointer == _eraserPointer) _stopFollowingEraser();
+                  },
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Positioned.fill(
+                        child: _nightFilter(
+                          ctrl,
+                          RepaintBoundary(
+                            child: CustomPaint(
+                              painter: PagePainter(
+                                image: image,
+                                strokes: const [],
+                                workspaceInsets: _boardInsets,
+                                boardColor: Colors.white,
+                                seamlessBoard: widget.page.infiniteBoard,
+                                pageImageVisible: widget.page.layerSettings
+                                    .isVisible(PageLayer.background),
+                              ),
+                              isComplex: true,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Positioned.fill(
+                        child: _nightFilter(
+                          ctrl,
+                          RepaintBoundary(
+                            child: CustomPaint(
+                              painter: PagePainter(
+                                image: image,
+                                strokes: ctrl.redoMode ||
+                                        !widget.page.layerSettings
+                                            .isVisible(PageLayer.handwriting)
+                                    ? const []
+                                    : widget.page.strokes,
+                                drawImage: false,
+                                revision: ctrl.contentRevision,
+                                lassoPoints: _lasso,
+                                selected: _selected.isEmpty ? null : _selected,
+                                selectionRect:
+                                    _selectionRect?.shift(_dragOffset),
+                                selectionOffset: _dragOffset,
+                                workspaceInsets: _boardInsets,
+                                multiplyHighlights: ctrl.multiplyHighlights,
+                              ),
+                              isComplex: true,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (!ctrl.redoMode &&
+                          widget.page.layerSettings.isVisible(PageLayer.images))
+                        for (final i in widget.page.imageNotes)
+                          _imageNoteOverlay(ctrl, i, scale),
+                      if (!ctrl.redoMode &&
+                          widget.page.layerSettings.isVisible(PageLayer.text))
+                        for (final t in widget.page.textNotes)
+                          _textNoteOverlay(ctrl, t, scale),
+                      if (!ctrl.redoMode &&
+                          widget.page.layerSettings
+                              .isVisible(PageLayer.studyMarks))
+                        for (final entry in widget.vocabulary)
+                          if (entry.pageId == widget.page.id &&
+                              entry.sourceRect != null)
+                            _vocabularyOverlay(entry, scale),
+                      if (widget.page.layerSettings
+                              .isVisible(PageLayer.studyMarks) &&
+                          ctrl.showWeakHeatmap)
+                        for (final s in widget.page.stickers)
+                          if (s.wrongCount > 0) _heatmapOverlay(s, scale),
+                      if (widget.page.layerSettings
+                          .isVisible(PageLayer.studyMarks)) ...[
+                        for (final (i, s) in widget.page.stickers.indexed)
+                          _stickerOverlay(ctrl, s, i, scale),
+                        for (final q in widget.page.questionMarkers)
+                          _questionOverlay(ctrl, q, scale),
+                        for (final s in widget.page.stickers)
+                          if (!s.isMarker && s.hints.isNotEmpty)
+                            _stickerHintOverlay(s, scale),
+                      ],
+                      // 隠した付箋の上にヒントを書くときも線が見えるよう、付箋より上に描く。
+                      if (_active != null &&
+                          widget.page.layerSettings
+                              .isVisible(PageLayer.handwriting))
+                        Positioned.fill(
+                          child: RepaintBoundary(
+                            child: CustomPaint(
+                              painter: PagePainter(
+                                image: image,
+                                strokes: const [],
+                                drawImage: false,
+                                activeStroke: _active,
+                                workspaceInsets: _boardInsets,
+                                repaint: _liveStrokeRepaint,
+                                multiplyHighlights: ctrl.multiplyHighlights,
+                              ),
+                              willChange: true,
+                            ),
+                          ),
+                        ),
+                      if (_markerDraft != null)
+                        _markerDraftOverlay(ctrl, scale),
+                      _hoverTipOverlay(ctrl, scale),
+                      if (_laserTrail != null || _fadingLasers.isNotEmpty)
+                        _laserOverlay(ctrl, scale),
+                      if (_rubberStart != null && _rubberEnd != null)
+                        _rubberBand(ctrl, scale),
+                      if (ctrl.tool == EditorTool.textSelect)
+                        ..._textSelectionOverlays(scale, fw),
+                      if (ctrl.searchQuery.trim().isNotEmpty)
+                        ..._searchHighlights(ctrl.searchQuery, scale),
+                      for (final s in ctrl.markerSuggestionsFor(widget.page))
+                        _suggestionBox(s, scale),
+                      for (final s in ctrl.markerSuggestionsFor(widget.page))
+                        _suggestionControls(ctrl, s, scale),
+                      if (ctrl.tool == EditorTool.lasso &&
+                          _selectionRect != null &&
+                          !_draggingSelection)
+                        _selectionToolbar(scale),
+                      if (ctrl.tool == EditorTool.image &&
+                          _selectedImageNote != null &&
+                          _imageDragMode == null)
+                        _imageSelectionToolbar(
+                            ctrl, _selectedImageNote!, scale),
+                    ],
+                  ),
+                )),
+          ),
+        ),
+      );
+      if (shared != null) {
+        // 見開き: 拡大縮小は外側(SharedZoomViewer)で2ページまとめて行う。
+        return KeyedSubtree(key: _viewportKey, child: content);
+      }
       return InteractiveViewer(
         key: _viewportKey,
         transformationController: _transformationController,
@@ -1872,173 +2309,21 @@ class _EditorCanvasState extends State<EditorCanvas>
         scaleEnabled: true,
         // キャンバス自由移動: ページの外まで動かし、小さく縮小もできる。
         // 無限フリーボードは、ボードが広がっても同じだけ拡大できるようにする。
-        minScale: infinite ? 0.2 : (ctrl.freeCanvas ? 0.4 : 1.0),
+        // 普通のページも100%未満まで縮小できる。縮小の余白ぶんだけ境界を広げ、
+        // 指を離したら中央に寄せる(拡大中はページの外を見せない)。
+        minScale: infinite ? 0.2 : (ctrl.freeCanvas ? 0.4 : _pageMinZoom),
         maxScale: infinite ? math.max(8.0, 8.0 * _pageFit / scale) : 8.0,
         boundaryMargin: infinite || ctrl.freeCanvas
             ? const EdgeInsets.all(double.infinity)
-            : EdgeInsets.zero,
-        child: SizedBox(
-          width: vw,
-          height: vh,
-          child: Center(
-            child: SizedBox(
-              key: _canvasKey,
-              width: fw,
-              height: fh,
-              child: MouseRegion(
-                  opaque: false,
-                  onExit: (_) => _hideHover(),
-                  child: Listener(
-                    behavior: HitTestBehavior.opaque,
-                    onPointerHover: (e) => _onPointerHover(e, ctrl),
-                    onPointerDown: (e) {
-                      _hideHover();
-                      _onPointerDown(e, ctrl, scale);
-                      _followEraser(e, ctrl);
-                    },
-                    onPointerMove: (e) {
-                      _onPointerMove(e, ctrl, scale);
-                      _followEraser(e, ctrl);
-                    },
-                    onPointerUp: (e) {
-                      _onPointerEnd(e, ctrl, scale);
-                      if (e.pointer == _eraserPointer) _stopFollowingEraser();
-                    },
-                    onPointerCancel: (e) {
-                      _onPointerEnd(e, ctrl, scale);
-                      if (e.pointer == _eraserPointer) _stopFollowingEraser();
-                    },
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        Positioned.fill(
-                          child: _nightFilter(
-                            ctrl,
-                            RepaintBoundary(
-                              child: CustomPaint(
-                                painter: PagePainter(
-                                  image: image,
-                                  strokes: const [],
-                                  workspaceInsets: _boardInsets,
-                                  boardColor: Colors.white,
-                                  seamlessBoard: widget.page.infiniteBoard,
-                                  pageImageVisible: widget.page.layerSettings
-                                      .isVisible(PageLayer.background),
-                                ),
-                                isComplex: true,
-                              ),
-                            ),
-                          ),
-                        ),
-                        Positioned.fill(
-                          child: _nightFilter(
-                            ctrl,
-                            RepaintBoundary(
-                              child: CustomPaint(
-                                painter: PagePainter(
-                                  image: image,
-                                  strokes: ctrl.redoMode ||
-                                          !widget.page.layerSettings
-                                              .isVisible(PageLayer.handwriting)
-                                      ? const []
-                                      : widget.page.strokes,
-                                  drawImage: false,
-                                  revision: ctrl.contentRevision,
-                                  lassoPoints: _lasso,
-                                  selected:
-                                      _selected.isEmpty ? null : _selected,
-                                  selectionRect:
-                                      _selectionRect?.shift(_dragOffset),
-                                  selectionOffset: _dragOffset,
-                                  workspaceInsets: _boardInsets,
-                                  multiplyHighlights: ctrl.multiplyHighlights,
-                                ),
-                                isComplex: true,
-                              ),
-                            ),
-                          ),
-                        ),
-                        if (!ctrl.redoMode &&
-                            widget.page.layerSettings
-                                .isVisible(PageLayer.images))
-                          for (final i in widget.page.imageNotes)
-                            _imageNoteOverlay(ctrl, i, scale),
-                        if (!ctrl.redoMode &&
-                            widget.page.layerSettings.isVisible(PageLayer.text))
-                          for (final t in widget.page.textNotes)
-                            _textNoteOverlay(ctrl, t, scale),
-                        if (!ctrl.redoMode &&
-                            widget.page.layerSettings
-                                .isVisible(PageLayer.studyMarks))
-                          for (final entry in widget.vocabulary)
-                            if (entry.pageId == widget.page.id &&
-                                entry.sourceRect != null)
-                              _vocabularyOverlay(entry, scale),
-                        if (widget.page.layerSettings
-                                .isVisible(PageLayer.studyMarks) &&
-                            ctrl.showWeakHeatmap)
-                          for (final s in widget.page.stickers)
-                            if (s.wrongCount > 0) _heatmapOverlay(s, scale),
-                        if (widget.page.layerSettings
-                            .isVisible(PageLayer.studyMarks)) ...[
-                          for (final (i, s) in widget.page.stickers.indexed)
-                            _stickerOverlay(ctrl, s, i, scale),
-                          for (final q in widget.page.questionMarkers)
-                            _questionOverlay(ctrl, q, scale),
-                          for (final s in widget.page.stickers)
-                            if (!s.isMarker && s.hints.isNotEmpty)
-                              _stickerHintOverlay(s, scale),
-                        ],
-                        // 隠した付箋の上にヒントを書くときも線が見えるよう、付箋より上に描く。
-                        if (_active != null &&
-                            widget.page.layerSettings
-                                .isVisible(PageLayer.handwriting))
-                          Positioned.fill(
-                            child: RepaintBoundary(
-                              child: CustomPaint(
-                                painter: PagePainter(
-                                  image: image,
-                                  strokes: const [],
-                                  drawImage: false,
-                                  activeStroke: _active,
-                                  workspaceInsets: _boardInsets,
-                                  repaint: _liveStrokeRepaint,
-                                  multiplyHighlights: ctrl.multiplyHighlights,
-                                ),
-                                willChange: true,
-                              ),
-                            ),
-                          ),
-                        if (_markerDraft != null)
-                          _markerDraftOverlay(ctrl, scale),
-                        _hoverTipOverlay(ctrl, scale),
-                        if (_laserTrail != null || _fadingLasers.isNotEmpty)
-                          _laserOverlay(ctrl, scale),
-                        if (_rubberStart != null && _rubberEnd != null)
-                          _rubberBand(ctrl, scale),
-                        if (ctrl.tool == EditorTool.textSelect)
-                          ..._textSelectionOverlays(scale, fw),
-                        if (ctrl.searchQuery.trim().isNotEmpty)
-                          ..._searchHighlights(ctrl.searchQuery, scale),
-                        for (final s in ctrl.markerSuggestionsFor(widget.page))
-                          _suggestionBox(s, scale),
-                        for (final s in ctrl.markerSuggestionsFor(widget.page))
-                          _suggestionControls(ctrl, s, scale),
-                        if (ctrl.tool == EditorTool.lasso &&
-                            _selectionRect != null &&
-                            !_draggingSelection)
-                          _selectionToolbar(scale),
-                        if (ctrl.tool == EditorTool.image &&
-                            _selectedImageNote != null &&
-                            _imageDragMode == null)
-                          _imageSelectionToolbar(
-                              ctrl, _selectedImageNote!, scale),
-                      ],
-                    ),
-                  )),
-            ),
-          ),
-        ),
+            : EdgeInsets.symmetric(
+                horizontal: vw * (1 / _pageMinZoom - 1) / 2,
+                vertical: vh * (1 / _pageMinZoom - 1) / 2,
+              ),
+        onInteractionStart: (_) => _settleAnimation.stop(),
+        onInteractionEnd: (_) {
+          if (!infinite && !ctrl.freeCanvas) _settlePageView();
+        },
+        child: content,
       );
     });
   }
@@ -3014,6 +3299,7 @@ class _EditorCanvasState extends State<EditorCanvas>
         valueListenable: _transformationController,
         builder: (context, m, _) {
           final z = m.getMaxScaleOnAxis();
+          final sharedBounds = _sharedVisibleBounds();
           final inverse = Matrix4.inverted(m);
           final visibleTopLeft = MatrixUtils.transformPoint(
                 inverse,
@@ -3028,10 +3314,11 @@ class _EditorCanvasState extends State<EditorCanvas>
                 ),
               ) -
               _boardViewportOrigin;
-          final visibleBounds = Rect.fromPoints(
-            visibleTopLeft,
-            visibleBottomRight,
-          );
+          final visibleBounds = sharedBounds ??
+              Rect.fromPoints(
+                visibleTopLeft,
+                visibleBottomRight,
+              );
           return CustomSingleChildLayout(
             delegate: _FloatingBarLayoutDelegate(
               anchor: anchor,
@@ -3046,6 +3333,17 @@ class _EditorCanvasState extends State<EditorCanvas>
           );
         },
       ),
+    );
+  }
+
+  /// 見開きで、このページのうち画面に見えている範囲(ページの座標)。
+  Rect? _sharedVisibleBounds() {
+    final outer = widget.sharedZoom?.viewportGlobalRect;
+    final canvas = _canvasKey.currentContext?.findRenderObject();
+    if (outer == null || canvas is! RenderBox || !canvas.attached) return null;
+    return Rect.fromPoints(
+      canvas.globalToLocal(outer.topLeft),
+      canvas.globalToLocal(outer.bottomRight),
     );
   }
 
@@ -3549,4 +3847,124 @@ class _HoverTipPainter extends CustomPainter {
       old.color != color ||
       old.eraser != eraser ||
       old.zoom != zoom;
+}
+
+/// 見開きの2ページを1枚の紙のように拡大縮小するための、共有のズーム。
+class SharedCanvasZoom {
+  final TransformationController controller = TransformationController();
+  final GlobalKey viewportKey = GlobalKey();
+
+  /// 一緒に表示しているページのキャンバス(Pencilの線をページをまたいで書くため)。
+  final List<_EditorCanvasState> _inkMembers = [];
+
+  /// Pencilの接触時刻(ネイティブで描いた線との照合用)。
+  final List<Duration> inkDowns = [];
+
+  RenderBox? get _box {
+    final box = viewportKey.currentContext?.findRenderObject();
+    return box is RenderBox && box.attached && box.hasSize ? box : null;
+  }
+
+  Size get viewportSize => _box?.size ?? Size.zero;
+
+  /// 拡大縮小している範囲(画面の座標)。
+  Rect? get viewportGlobalRect {
+    final box = _box;
+    return box == null ? null : box.localToGlobal(Offset.zero) & box.size;
+  }
+
+  void reset() => controller.value = Matrix4.identity();
+
+  void dispose() => controller.dispose();
+}
+
+/// [SharedCanvasZoom]で、中のページをまとめて拡大縮小する。
+/// 1ページのときと同じく、100%未満まで縮小でき、離すと中央に寄る。
+class SharedZoomViewer extends StatefulWidget {
+  const SharedZoomViewer({
+    super.key,
+    required this.zoom,
+    required this.panEnabled,
+    required this.child,
+  });
+
+  final SharedCanvasZoom zoom;
+  final bool panEnabled;
+  final Widget child;
+
+  @override
+  State<SharedZoomViewer> createState() => _SharedZoomViewerState();
+}
+
+class _SharedZoomViewerState extends State<SharedZoomViewer>
+    with SingleTickerProviderStateMixin {
+  static const double _minZoom = 0.5;
+
+  late final AnimationController _settle = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  )..addListener(_onTick);
+  Matrix4? _from;
+  Matrix4? _to;
+
+  TransformationController get _controller => widget.zoom.controller;
+
+  @override
+  void dispose() {
+    _settle.dispose();
+    super.dispose();
+  }
+
+  void _settleView(Size size) {
+    if (size.isEmpty) return;
+    final current = _controller.value;
+    final zoom = current.getMaxScaleOnAxis();
+    final tx = current.storage[12];
+    final ty = current.storage[13];
+    final nx = zoom <= 1.0
+        ? size.width * (1 - zoom) / 2
+        : tx.clamp(size.width * (1 - zoom), 0.0).toDouble();
+    final ny = zoom <= 1.0
+        ? size.height * (1 - zoom) / 2
+        : ty.clamp(size.height * (1 - zoom), 0.0).toDouble();
+    if ((nx - tx).abs() < 0.5 && (ny - ty).abs() < 0.5) return;
+    _from = Matrix4.copy(current);
+    _to = Matrix4.copy(current)..setTranslationRaw(nx, ny, 0);
+    _settle.forward(from: 0);
+  }
+
+  void _onTick() {
+    final from = _from;
+    final to = _to;
+    if (from == null || to == null) return;
+    final t = Curves.easeOutCubic.transform(_settle.value);
+    _controller.value = Matrix4.copy(from)
+      ..setTranslationRaw(
+        ui.lerpDouble(from.storage[12], to.storage[12], t)!,
+        ui.lerpDouble(from.storage[13], to.storage[13], t)!,
+        0,
+      );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final size = constraints.biggest;
+      return InteractiveViewer(
+        key: widget.zoom.viewportKey,
+        transformationController: _controller,
+        panEnabled: widget.panEnabled,
+        scaleEnabled: true,
+        minScale: _minZoom,
+        maxScale: 8.0,
+        boundaryMargin: EdgeInsets.symmetric(
+          horizontal: size.width * (1 / _minZoom - 1) / 2,
+          vertical: size.height * (1 / _minZoom - 1) / 2,
+        ),
+        onInteractionStart: (_) => _settle.stop(),
+        onInteractionEnd: (_) => _settleView(size),
+        child: SizedBox.fromSize(size: size, child: widget.child),
+      );
+    });
+  }
 }

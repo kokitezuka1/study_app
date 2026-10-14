@@ -10,6 +10,7 @@ import 'home_server.dart';
 import 'home_sync_api.dart';
 import 'home_sync_engine.dart';
 import 'repository.dart';
+import 'app_boxes.dart';
 
 /// 学習マネージャーの予定の1項目(何を何分やるか)。
 @immutable
@@ -256,7 +257,7 @@ class AgendaService extends ChangeNotifier {
   String? generating;
 
   static Box<dynamic>? get _box =>
-      Hive.isBoxOpen('settings') ? Hive.box<dynamic>('settings') : null;
+      AppBoxes.maybe('settings');
 
   static String dateKey(DateTime d) {
     String two(int v) => v.toString().padLeft(2, '0');
