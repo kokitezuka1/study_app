@@ -572,6 +572,163 @@ class _AgendaScreenState extends State<AgendaScreen> {
     );
   }
 
+  /// 優先度順(最優先 → できれば今日 → 余裕があれば)に並べたまとまり。
+  /// 時間帯の古い予定は、そのままの順。
+  List<AgendaBlock> _orderedBlocks(Agenda agenda) {
+    if (!agenda.blocks.any((b) => b.isPriority)) return agenda.blocks;
+    int rank(AgendaBlock b) => switch (b.kind) {
+          'must' => 0,
+          'should' => 1,
+          'extra' => 2,
+          _ => 3,
+        };
+    final sorted = [...agenda.blocks];
+    // List.sort は安定とは限らないので、元の順を添える。
+    final indexed = [for (var i = 0; i < sorted.length; i++) (i, sorted[i])]
+      ..sort((a, b) {
+        final c = rank(a.$2).compareTo(rank(b.$2));
+        return c != 0 ? c : a.$1.compareTo(b.$1);
+      });
+    return [for (final e in indexed) e.$2];
+  }
+
+  /// 「いまやること」: 優先度の順で最初のまだ終わっていない項目を1つだけ大きく出す。
+  Widget _nowCard(BuildContext context, Agenda agenda) {
+    final theme = Theme.of(context);
+    final tint = AppleDesign.tint(context);
+    final blocks = _orderedBlocks(agenda);
+    AgendaItem? next;
+    AgendaBlock? nextBlock;
+    for (final b in blocks) {
+      for (final i in b.items) {
+        if (!_service.isChecked(_date, i.id)) {
+          next = i;
+          nextBlock = b;
+          break;
+        }
+      }
+      if (next != null) break;
+    }
+    final title = _date == AgendaService.today ? 'いまやること' : '最初にやること';
+    if (next == null) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: AppSurface(
+          key: const ValueKey('agenda-now-done'),
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              IconTile(CupertinoIcons.checkmark_seal_fill,
+                  color: AppleDesign.green, size: 32),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                    agenda.items.isEmpty
+                        ? '予定の項目がありません'
+                        : _date == AgendaService.today
+                            ? '今日の予定はすべて終わりました'
+                            : '明日の予定はすべて終わりました',
+                    style: theme.textTheme.titleMedium),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    final item = next;
+    final block = nextBlock!;
+    // 最優先がすべて済んで、次の優先度に進んだときの一言。
+    final mustBlocks = blocks.where((b) => b.kind == 'must').toList();
+    final movedOn = block.kind != 'must' &&
+        mustBlocks.isNotEmpty &&
+        mustBlocks.every(
+            (b) => b.items.every((i) => _service.isChecked(_date, i.id)));
+    final color = _blockColor(context, block.kind) ?? tint;
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final action = _itemAction(context, item);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: AppSurface(
+        key: const ValueKey('agenda-now'),
+        padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                IconTile(CupertinoIcons.scope, color: color, size: 26),
+                const SizedBox(width: 10),
+                Text(title, style: theme.textTheme.titleSmall),
+                const SizedBox(width: 8),
+                if (block.isPriority) TagPill(block.slot),
+              ],
+            ),
+            if (movedOn) ...[
+              const SizedBox(height: 8),
+              Text('最優先はすべて終わりました。次に進みます。',
+                  key: const ValueKey('agenda-now-moved'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                      color: AppleDesign.green, fontWeight: FontWeight.w600)),
+            ],
+            const SizedBox(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CheckCircle(
+                  key: const ValueKey('agenda-now-check'),
+                  checked: false,
+                  size: 30,
+                  onChanged: (_) => _toggleItem(item),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(item.task,
+                          key: const ValueKey('agenda-now-task'),
+                          style: theme.textTheme.titleMedium
+                              ?.copyWith(height: 1.35)),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (item.subject.isNotEmpty) TagPill(item.subject),
+                          if (item.minutes > 0)
+                            _meta(context, CupertinoIcons.timer,
+                                '${item.minutes}分', muted),
+                          if (item.when.isNotEmpty)
+                            _meta(context, CupertinoIcons.clock, item.when,
+                                muted),
+                          if (item.due.isNotEmpty)
+                            _meta(context, CupertinoIcons.flag_fill,
+                                '締切 ${_md(item.due)}', AppleDesign.red),
+                        ],
+                      ),
+                      if (item.reason.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text(item.reason, style: theme.textTheme.bodySmall),
+                      ],
+                    ],
+                  ),
+                ),
+                if (action != null)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: KeyedSubtree(
+                        key: const ValueKey('agenda-now-action'),
+                        child: action),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   /// 予定を作った後に日記が書き足されたとき。
   Widget _diaryChangedBanner(BuildContext context) {
     final theme = Theme.of(context);
@@ -731,6 +888,10 @@ class _AgendaScreenState extends State<AgendaScreen> {
     final made = agenda.generatedAt?.toLocal();
     return [
       Entrance(
+        id: 'agenda-now-$_date',
+        child: _nowCard(context, agenda),
+      ),
+      Entrance(
         id: 'agenda-summary-$_date',
         child: AppSurface(
           padding: const EdgeInsets.all(18),
@@ -783,9 +944,11 @@ class _AgendaScreenState extends State<AgendaScreen> {
                 ],
               ),
               if (agenda.summary.isNotEmpty) ...[
-                const SizedBox(height: 14),
+                const SizedBox(height: 10),
                 Text(agenda.summary,
-                    style: theme.textTheme.bodyMedium?.copyWith(height: 1.55)),
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(height: 1.45)),
               ],
               if (agenda.notes.isNotEmpty) ...[
                 const SizedBox(height: 10),
@@ -826,17 +989,6 @@ class _AgendaScreenState extends State<AgendaScreen> {
           child: _diaryChangedBanner(context),
         ),
       ],
-      if (!agenda.diary.isEmpty ||
-          agenda.diary.read.isNotEmpty ||
-          agenda.diaryUpdatedAt > 0) ...[
-        const SizedBox(height: 12),
-        Entrance(
-          id: 'agenda-diary-$_date',
-          child: _diaryCard(context, agenda.diary),
-        ),
-      ],
-      const SizedBox(height: 14),
-      _questionsCard(context),
       for (var i = 0; i < agenda.blocks.length; i++)
         Entrance(
           id: 'agenda-block-$_date-${agenda.blocks[i].id}',
@@ -847,6 +999,18 @@ class _AgendaScreenState extends State<AgendaScreen> {
             child: _blockCard(context, agenda.blocks[i]),
           ),
         ),
+      if (!agenda.diary.isEmpty ||
+          agenda.diary.read.isNotEmpty ||
+          agenda.diaryUpdatedAt > 0) ...[
+        Entrance(
+          id: 'agenda-diary-$_date',
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: _diaryCard(context, agenda.diary),
+          ),
+        ),
+      ],
+      _questionsCard(context),
       if (agenda.deadlines.isNotEmpty) ...[
         _sectionTitle(context, '近い提出・テスト'),
         AppSurface(
@@ -1088,13 +1252,12 @@ class _AgendaScreenState extends State<AgendaScreen> {
     );
   }
 
-  Widget _itemRow(BuildContext context, AgendaItem item) {
-    final theme = Theme.of(context);
-    final checked = _service.isChecked(_date, item.id);
+  /// 項目の主な操作ボタン(カード・問題・ノート・授業の振り返り)。なければ null。
+  /// 項目の行と「いまやること」のカードで同じものを使う。
+  Widget? _itemAction(BuildContext context, AgendaItem item) {
     final repo = context.read<StudyRepository>();
     final hasNote = item.assignmentId.isNotEmpty ||
         (item.noteId.isNotEmpty && repo.documentById(item.noteId) != null);
-    final muted = theme.colorScheme.onSurfaceVariant;
     Widget? action;
     final question = item.classQuestion.isEmpty
         ? null
@@ -1118,6 +1281,14 @@ class _AgendaScreenState extends State<AgendaScreen> {
           AppleDesign.tint(context),
           () => _openItem(item));
     }
+    return action;
+  }
+
+  Widget _itemRow(BuildContext context, AgendaItem item) {
+    final theme = Theme.of(context);
+    final checked = _service.isChecked(_date, item.id);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final action = _itemAction(context, item);
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
