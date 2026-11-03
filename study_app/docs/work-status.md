@@ -26,7 +26,7 @@
 
 ## ぶつからないための決まり
 - 同じフォルダで同時にアプリのコードを書くのは1つだけ。並行させるときは worktree を使う。
-- 版は前の版の次から上げる(今: 0.5.50+66 まで使用済み)。
+- 版は前の版の次から上げる(今: 0.5.54+70 まで使用済み)。
 - サーバーの agenda_job.py などは、リポジトリ・~/printnote-ai・~/printnote-server-src の3か所をそろえる。直す前に必ず diff。
 
 ## 2026-11-03 夜の作業(利用上限で中断)
@@ -34,3 +34,10 @@
 - 統合ブランチ integrate/2026-11-03(worktree .claude/worktrees/integrate、bdd5d24): P1-c(切り取り・コピー・貼り付け・前面/背面・画像として保存・⌘キー)、予定の「いまやること」カード、iPhoneホームの整理、P1-d(長押しメニュー)。テスト298件通過。**まだ端末に入れていない。work ブランチにもまだ入れていない**(fork-2 がメインのフォルダでペンを作業中のため。終わったら fork-2 の変更をコミット→integrate をマージ→版を上げて iPad・Mac・iPhone へ)。
 - P2-a(テキストボックス)は利用上限のため途中で止めた。未着手として再開する。
 - サーバー: fix_order_fronts.py --apply を nohup で実行(ログ ~/printnote-ai/fix_order_fronts.log、バックアップ ~/printnote-ai/deck-backup/vintage-20261103.json)。結果は未確認。
+
+## 2026-11-04
+- 0.5.53: fork-2 のペン改善(①③②)と夜の統合分(P1-c・P1-d・いまやることカード・iPhoneホーム)をまとめて iPad・Mac・iPhone へ。
+- 0.5.54: P2-a テキストボックス(選んでから編集・回転・Aa の書式・既定として保存)を3台へ。テスト319件。
+- iPhone が署名の設定(無料の開発用、11/9 期限)から外れていた → iPhone をつないだ状態で xcodebuild -allowProvisioningUpdates -allowProvisioningDeviceRegistration で作り直して解決。
+- fix_order_fronts.py: サーバーの Claude が利用上限(429)で batch 80 で失敗。適用前に止まったのでデータは変わっていない。上限が戻ったらやり直す。
+- 進行中: P2-b(丸で囲んで選ぶ)・P2-c(キーボードのツール切替)を Sonnet が worktree で作業中。
