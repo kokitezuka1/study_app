@@ -83,6 +83,60 @@ const stickerColors = [
   0xFFC98B8B
 ];
 
+/// 新しいテキストボックスの既定の書式。文字の大きさはポイント(ふつうを18とする)で持ち、ページの大きさによらない。
+class TextDefaults {
+  const TextDefaults({
+    required this.color,
+    required this.points,
+    this.bold = false,
+    this.italic = false,
+    this.underline = false,
+    this.align = 0,
+    this.boxStyle = 0,
+    this.boxColor = 0xFFFFF59D,
+  });
+
+  final int color;
+  final double points;
+  final bool bold;
+  final bool italic;
+  final bool underline;
+  final int align;
+  final int boxStyle;
+  final int boxColor;
+
+  String encode() => jsonEncode({
+        'c': color,
+        'pt': points,
+        'b': bold,
+        'i': italic,
+        'u': underline,
+        'al': align,
+        'bs': boxStyle,
+        'bc': boxColor,
+      });
+
+  static TextDefaults? decode(String? raw) {
+    if (raw == null) return null;
+    try {
+      final j = jsonDecode(raw);
+      if (j is! Map) return null;
+      return TextDefaults(
+        color: (j['c'] as num?)?.toInt() ?? penColors.first,
+        points: (j['pt'] as num?)?.toDouble() ?? 18,
+        bold: j['b'] == true,
+        italic: j['i'] == true,
+        underline: j['u'] == true,
+        align: (j['al'] as num?)?.toInt() ?? 0,
+        boxStyle: (j['bs'] as num?)?.toInt() ?? 0,
+        boxColor: (j['bc'] as num?)?.toInt() ?? 0xFFFFF59D,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
 class DocumentController extends ChangeNotifier {
   /// アプリ内スプリットスクリーンで、Pencil のネイティブ描画を受け持つノート
   /// (最後に触った側)。null ならどのノートでもよい。
@@ -614,7 +668,7 @@ class DocumentController extends ChangeNotifier {
 
   /// 選んだものを、枠 [from] から枠 [to] へ写す(移動・拡大縮小・回転をまとめて)。
   /// ドラッグが終わったときに1回だけ呼ぶので、元に戻すも1回で済む。
-  /// 手書きは点と太さを、画像は枠と向きを、テキストは枠と文字の大きさ(回転はまだ無い)を変える。
+  /// 手書きは点と太さを、画像・テキストは枠と向き(テキストは文字の大きさも)を変える。
   void transformSelection(
     StudyPage page,
     SelectionSet selection,
@@ -629,7 +683,9 @@ class DocumentController extends ChangeNotifier {
     final oldImages = {
       for (final i in selection.images) i: (i.rect, i.rotation)
     };
-    final oldTexts = {for (final n in selection.texts) n: (n.rect, n.fontSize)};
+    final oldTexts = {
+      for (final n in selection.texts) n: (n.rect, n.fontSize, n.rotation)
+    };
     for (final s in selection.strokes) {
       for (var i = 0; i < s.points.length; i++) {
         s.points[i] = t.apply(s.points[i]);
@@ -645,13 +701,15 @@ class DocumentController extends ChangeNotifier {
       if (i.rotation < 0) i.rotation += 360;
     }
     for (final n in selection.texts) {
-      // テキストはまだ回せないので、中心を写して比率どおり拡大縮小するだけ。
+      // 中心を写して、比率どおり拡大縮小し、向きも回す。
       final c = t.apply(n.rect.center);
       n.rect = Rect.fromCenter(
           center: c,
           width: n.rect.width * t.scale,
           height: n.rect.height * t.scale);
       n.fontSize *= t.scale.abs();
+      n.rotation = (n.rotation + t.rotationDegrees) % 360;
+      if (n.rotation < 0) n.rotation += 360;
     }
     _pushUndo(() {
       for (final s in selection.strokes) {
@@ -666,9 +724,10 @@ class DocumentController extends ChangeNotifier {
         i.rotation = rotation;
       }
       for (final n in selection.texts) {
-        final (rect, fontSize) = oldTexts[n]!;
+        final (rect, fontSize, rotation) = oldTexts[n]!;
         n.rect = rect;
         n.fontSize = fontSize;
+        n.rotation = rotation;
       }
     });
     _save();
@@ -1328,18 +1387,119 @@ class DocumentController extends ChangeNotifier {
   }
 
   TextNote addTextNote(StudyPage page, Rect rect) {
+    final d = textDefaults;
     final note = TextNote(
       id: newId(),
       rect: rect,
       text: '',
-      color: penColors.first,
-      fontSize: textFontSize(page),
+      color: d?.color ?? penColors.first,
+      fontSize:
+          d == null ? textFontSize(page) : textFontSize(page) * d.points / 18,
+      bold: d?.bold ?? false,
+      italic: d?.italic ?? false,
+      underline: d?.underline ?? false,
+      align: d?.align ?? 0,
+      boxStyle: d?.boxStyle ?? 0,
+      boxColor: d?.boxColor ?? 0xFFFFF59D,
     );
     page.textNotes.add(note);
     _pushUndo(() => page.textNotes.remove(note));
     _save();
     notifyListeners();
     return note;
+  }
+
+  TextDefaults? _textDefaults;
+  bool _textDefaultsLoaded = false;
+
+  /// 新しいテキストボックスの既定の書式(端末ごと。書き込み設定と同じ保存先)。無ければ null。
+  TextDefaults? get textDefaults {
+    if (!_textDefaultsLoaded) {
+      _textDefaultsLoaded = true;
+      _textDefaults =
+          TextDefaults.decode(PenStyleStore.loadString(_textDefaultsKey));
+    }
+    return _textDefaults;
+  }
+
+  static const _textDefaultsKey = 'textDefaults';
+
+  /// [note] の書式を、新しい箱の既定として保存する。
+  void saveTextDefaults(StudyPage page, TextNote note) {
+    final d = TextDefaults(
+      color: note.color,
+      points: note.fontSize / textFontSize(page) * 18,
+      bold: note.bold,
+      italic: note.italic,
+      underline: note.underline,
+      align: note.align,
+      boxStyle: note.boxStyle,
+      boxColor: note.boxColor,
+    );
+    _textDefaults = d;
+    _textDefaultsLoaded = true;
+    PenStyleStore.saveString(_textDefaultsKey, d.encode());
+  }
+
+  /// 書式をまとめて変える(元に戻せる)。[refit] を渡すと、変えたあとの枠(文字に合わせた高さ)を求めて反映する。
+  void setTextNoteFormat(
+    TextNote note, {
+    int? color,
+    double? fontSize,
+    bool? bold,
+    bool? italic,
+    bool? underline,
+    int? align,
+    int? boxStyle,
+    int? boxColor,
+    Rect Function(TextNote)? refit,
+  }) {
+    final old = (
+      note.color,
+      note.fontSize,
+      note.bold,
+      note.italic,
+      note.underline,
+      note.align,
+      note.boxStyle,
+      note.boxColor,
+      note.rect,
+    );
+    note.color = color ?? note.color;
+    note.fontSize = fontSize ?? note.fontSize;
+    note.bold = bold ?? note.bold;
+    note.italic = italic ?? note.italic;
+    note.underline = underline ?? note.underline;
+    note.align = align ?? note.align;
+    note.boxStyle = boxStyle ?? note.boxStyle;
+    note.boxColor = boxColor ?? note.boxColor;
+    if (refit != null) note.rect = refit(note);
+    final changed = old !=
+        (
+          note.color,
+          note.fontSize,
+          note.bold,
+          note.italic,
+          note.underline,
+          note.align,
+          note.boxStyle,
+          note.boxColor,
+          note.rect,
+        );
+    if (!changed) return;
+    _pushUndo(() {
+      note.color = old.$1;
+      note.fontSize = old.$2;
+      note.bold = old.$3;
+      note.italic = old.$4;
+      note.underline = old.$5;
+      note.align = old.$6;
+      note.boxStyle = old.$7;
+      note.boxColor = old.$8;
+      note.rect = old.$9;
+    });
+    _save();
+    notifyListeners();
   }
 
   void updateTextNote(TextNote note, {String? text, int? color}) {
@@ -1366,9 +1526,21 @@ class DocumentController extends ChangeNotifier {
   }
 
   /// テキストボックスの移動・大きさの変更を確定する(元に戻せる)。
-  void commitTextNoteRect(TextNote note, Rect oldRect) {
-    if (note.rect == oldRect) return;
-    _pushUndo(() => note.rect = oldRect);
+  /// 回転・文字の大きさ(角のつまみで文字ごと拡大縮小したとき)も一緒に戻せる。
+  void commitTextNoteRect(TextNote note, Rect oldRect,
+      {double? oldRotation, double? oldFontSize}) {
+    final rotation = oldRotation ?? note.rotation;
+    final fontSize = oldFontSize ?? note.fontSize;
+    if (note.rect == oldRect &&
+        note.rotation == rotation &&
+        note.fontSize == fontSize) {
+      return;
+    }
+    _pushUndo(() {
+      note.rect = oldRect;
+      note.rotation = rotation;
+      note.fontSize = fontSize;
+    });
     _save();
     notifyListeners();
   }
@@ -1454,6 +1626,13 @@ class DocumentController extends ChangeNotifier {
         text: t.text,
         color: t.color,
         fontSize: t.fontSize,
+        rotation: t.rotation,
+        bold: t.bold,
+        italic: t.italic,
+        underline: t.underline,
+        align: t.align,
+        boxStyle: t.boxStyle,
+        boxColor: t.boxColor,
       );
 
   /// 選んだものを、アプリ内クリップボードへ深いコピー(新しいid)で入れる。
@@ -2030,7 +2209,12 @@ class DocumentController extends ChangeNotifier {
       }
     }
     for (final note in rotated.textNotes) {
-      note.rect = turnRect(note.rect);
+      // 画像と同じく、箱そのものも一緒に回す。
+      note.rect = Rect.fromCenter(
+          center: turn(note.rect.center),
+          width: note.rect.width,
+          height: note.rect.height);
+      note.rotation = (note.rotation + 90) % 360;
     }
     for (final note in rotated.imageNotes) {
       // 画像そのものも一緒に回す(枠だけ回すと縦横が入れ替わって歪む)。

@@ -8,6 +8,7 @@ import '../data/repository.dart';
 import '../models/models.dart';
 import 'image_note_thumb.dart';
 import 'page_painter.dart';
+import 'text_note_style.dart';
 
 /// 先頭ページの「現在の見た目」を軽量に表示するサムネイル。
 ///
@@ -257,16 +258,28 @@ class _PageContentThumbnailState extends State<PageContentThumbnail> {
       key: ValueKey('thumbnail-text-note-${note.id}'),
       rect: _onBoard(note.rect, insets),
       child: IgnorePointer(
-        child: ClipRect(
-          child: Padding(
-            padding: const EdgeInsets.all(2),
-            child: Text(
-              note.text,
-              overflow: TextOverflow.clip,
-              style: TextStyle(
-                color: Color(note.color),
-                fontSize: note.fontSize,
-                height: 1.25,
+        child: Transform.rotate(
+          angle: note.rotation * math.pi / 180,
+          child: DecoratedBox(
+            decoration: note.fillDecoration(1) ?? const BoxDecoration(),
+            position: DecorationPosition.background,
+            child: DecoratedBox(
+              decoration: note.borderDecoration(1) ?? const BoxDecoration(),
+              position: DecorationPosition.foreground,
+              child: ClipRect(
+                child: Padding(
+                  padding: EdgeInsets.all(note.padding),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: Text(
+                      note.text,
+                      overflow: TextOverflow.clip,
+                      textAlign: note.textAlign,
+                      style: note.style(1),
+                      strutStyle: note.strut(1),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),

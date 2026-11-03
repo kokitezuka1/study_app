@@ -150,7 +150,8 @@ class SelectionSet {
       out = out == null ? r : out.expandToInclude(r);
     }
     for (final t in texts) {
-      out = out == null ? t.rect : out.expandToInclude(t.rect);
+      final r = FrameGeometry(t.rect, t.rotation).bounds;
+      out = out == null ? r : out.expandToInclude(r);
     }
     return out;
   }
@@ -218,11 +219,18 @@ FrameHandle? hitFrameHandle(
     FrameHandle.top: r.topCenter,
     FrameHandle.bottom: r.bottomCenter,
   };
+  // 低い枠では角と辺の中央が近いので、範囲に入ったうち、いちばん近いつまみを選ぶ。
+  FrameHandle? nearest;
+  var nearestDistance = hit;
   for (final entry in points.entries) {
-    if (enabled.contains(entry.key) && (entry.value - local).distance <= hit) {
-      return entry.key;
+    if (!enabled.contains(entry.key)) continue;
+    final d = (entry.value - local).distance;
+    if (d <= nearestDistance) {
+      nearest = entry.key;
+      nearestDistance = d;
     }
   }
+  if (nearest != null) return nearest;
   if (enabled.contains(FrameHandle.move) &&
       r.inflate(movePadding / ds).contains(local)) {
     return FrameHandle.move;

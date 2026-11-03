@@ -28,21 +28,9 @@ import 'image_note_thumb.dart';
 import 'page_painter.dart';
 import 'selection_frame.dart';
 import 'sticker_visual.dart';
+import 'text_note_style.dart';
 import 'translation_sheet.dart';
 import '../data/perf_log.dart';
-
-/// テキストボックスのつまみ(Googleスライドと同じ: 四隅・四辺の中央で大きさ、枠で移動)。
-enum _TextHandle {
-  move,
-  left,
-  right,
-  top,
-  bottom,
-  topLeft,
-  topRight,
-  bottomLeft,
-  bottomRight,
-}
 
 /// 1ページ分の編集キャンバス。
 /// 表示モード: 1本指パン+ピンチズーム / 描画モード: 1本指描画+2本指ズーム
@@ -159,9 +147,21 @@ class _EditorCanvasState extends State<EditorCanvas>
   FrameHandle? _imageDragMode;
   TextNote? _textDragNote;
 
+  /// テキストツールで選んでいる箱(編集中の箱も含む)。枠とオブジェクトメニューを出す。
+  TextNote? _selectedTextNote;
+
+  /// 押した箱が、押す前から選ばれていたか(もう一度タップ=編集)。
+  bool _downTextWasSelected = false;
+
+  /// 「Aa」の書式のパネルを開いているか。
+  bool _textFormatOpen = false;
+  bool _textDefaultsSaved = false;
+  double _textDragStartRotation = 0;
+  double _textDragStartFontSize = 0;
+
   /// 動かしている間の、そろえ線(画像座標。中心=点線、端=実線)。
   List<GuideLine> _guides = const [];
-  _TextHandle? _textDragMode;
+  FrameHandle? _textDragMode;
   Rect? _textDragStartRect;
   Offset? _textDragStartPoint;
   Rect? _imageDragStartRect;
@@ -720,6 +720,8 @@ class _EditorCanvasState extends State<EditorCanvas>
   void _startEditingTextNote(TextNote note, {required bool isNew}) {
     _commitEditingTextNote();
     _editingTextNote = note;
+    _selectedTextNote = note;
+    _textFormatOpen = false;
     final controller = TextEditingController(text: note.text);
     _textEditController = controller;
     // 文字を打つたびに、枠の高さを文字に合わせる(Googleスライドの「テキストに合わせてサイズを変更」)。
@@ -753,6 +755,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     _textFocusNode = null;
     final text = controller.text;
     if (_newTextNoteWasEmpty && text.trim().isEmpty) {
+      if (_selectedTextNote == note) _selectedTextNote = null;
       _ctrl.deleteTextNote(widget.page, note);
     } else if (text != note.text) {
       _ctrl.updateTextNote(note, text: text);
@@ -763,6 +766,7 @@ class _EditorCanvasState extends State<EditorCanvas>
   }
 
   void _deleteEditingTextNote(TextNote note) {
+    if (_selectedTextNote == note) _selectedTextNote = null;
     if (_editingTextNote == note) {
       _editingTextNote = null;
       _textEditController?.dispose();
@@ -1448,7 +1452,7 @@ class _EditorCanvasState extends State<EditorCanvas>
 
   TextNote? _textNoteAt(Offset imagePoint) {
     for (final t in widget.page.textNotes.reversed) {
-      if (t.rect.contains(imagePoint)) return t;
+      if (t.contains(imagePoint)) return t;
     }
     return null;
   }
@@ -1820,20 +1824,21 @@ class _EditorCanvasState extends State<EditorCanvas>
           });
         }
       case EditorTool.text:
-        // 編集中のテキストボックス内をタップした場合は、カーソル移動などを
-        // TextField自身に任せ、こちらでは何もしない(再編集開始による中断を防ぐ)。
-        final editing = _editingTextNote;
-        if (editing != null) {
-          final handle = _textHandleAt(editing.rect, p, scale);
+        // 選んでいる(または編集中の)箱のつまみは、いつでも使える。
+        // 編集中の箱の中は、カーソル移動などを TextField 自身に任せる(再編集開始による中断を防ぐ)。
+        final current = _selectedTextNote;
+        if (current != null && widget.page.textNotes.contains(current)) {
+          final handle = _textHandleAt(current, p, scale);
           if (handle != null) {
-            _beginTextDrag(editing, handle, p);
+            _beginTextDrag(current, handle, p);
             break;
           }
-          if (editing.rect.contains(p)) break;
+          if (current == _editingTextNote && current.contains(p)) break;
         }
         final hit = _textNoteAt(p);
         if (hit != null) {
           _downTextNote = hit;
+          _downTextWasSelected = hit == _selectedTextNote;
           _downPosition = p;
         } else {
           setState(() {
@@ -1875,81 +1880,103 @@ class _EditorCanvasState extends State<EditorCanvas>
     _imageDragStartPoint = p;
   }
 
-  void _beginTextDrag(TextNote note, _TextHandle handle, Offset p) {
+  void _beginTextDrag(TextNote note, FrameHandle handle, Offset p) {
     _textDragNote = note;
     _textDragMode = handle;
     _textDragStartRect = note.rect;
+    _textDragStartRotation = note.rotation;
+    _textDragStartFontSize = note.fontSize;
     _textDragStartPoint = p;
   }
 
-  /// 編集中のテキストボックスのつまみ・枠への当たり判定(中は文字の入力に任せる)。
-  _TextHandle? _textHandleAt(Rect r, Offset p, double scale) {
-    final hit = 20 / _displayScale(scale);
-    // 高さは文字に合わせて決まるので、上下の辺のつまみは無い(Googleスライドと同じ)。
-    final handles = {
-      _TextHandle.topLeft: r.topLeft,
-      _TextHandle.topRight: r.topRight,
-      _TextHandle.bottomLeft: r.bottomLeft,
-      _TextHandle.bottomRight: r.bottomRight,
-      _TextHandle.left: r.centerLeft,
-      _TextHandle.right: r.centerRight,
-    };
-    for (final entry in handles.entries) {
-      if ((entry.value - p).distance <= hit) return entry.key;
-    }
-    final band = 12 / _displayScale(scale);
-    if (r.inflate(band).contains(p) && !r.deflate(band / 3).contains(p)) {
-      return _TextHandle.move;
+  /// 選んでいるテキストボックスで使うつまみ: 四隅(文字ごと拡大縮小)・左右の辺(幅)・回転。
+  /// 高さは文字に合わせて決まるので、上下の辺のつまみは無い(Googleスライドと同じ)。
+  static const _textHandles = {
+    FrameHandle.rotate,
+    ...frameCornerHandles,
+    FrameHandle.left,
+    FrameHandle.right,
+  };
+
+  /// 選んでいる箱のつまみ・(編集中は)枠への当たり判定。回していても、回転を戻した座標で判定する。
+  /// 編集中の箱の中は文字の入力に任せる。選んだだけの箱は、本体を押して動かす。
+  FrameHandle? _textHandleAt(TextNote note, Offset p, double scale) {
+    final g = FrameGeometry(note.rect, note.rotation);
+    final ds = _displayScale(scale);
+    final handle = hitFrameHandle(g, p, ds, enabled: _textHandles);
+    if (handle != null) return handle;
+    if (note == _editingTextNote) {
+      final local = g.toLocal(p);
+      final band = 12 / ds;
+      final r = note.rect;
+      if (r.inflate(band).contains(local) &&
+          !r.deflate(band / 3).contains(local)) {
+        return FrameHandle.move;
+      }
     }
     return null;
   }
 
-  /// つまみを動かしたあとのテキストボックス。動かした辺だけが動き、反対の辺は止まる。
-  Rect _draggedTextRect(TextNote note, Offset p, double scale) {
-    final start = _textDragStartRect!;
-    final d = p - _textDragStartPoint!;
+  /// ドラッグ中の箱を更新する。移動はそろえ線に吸い付き、角は文字ごと同じ比率で拡大縮小、
+  /// 左右の辺は幅だけ変え、高さは文字に合わせ直す(止まっている側は動かない)。回転は15°ごとに吸い付く。
+  void _applyTextDrag(TextNote note, Offset p, double scale) {
     final mode = _textDragMode!;
-    if (mode == _TextHandle.move) {
-      return _clampedMove(_snapTextRect(note, start.shift(d), mode, scale));
+    final startRect = _textDragStartRect!;
+    final start = FrameGeometry(startRect, _textDragStartRotation);
+    final from = _textDragStartPoint!;
+    final to = mode == FrameHandle.move ? p : _clampToBoard(p);
+    final next =
+        _dragFrameSnapped(start, mode, from, to, scale, excludeText: note);
+    if (mode == FrameHandle.move) {
+      note.rect = _clampedMove(next.rect);
+      return;
     }
-    final minW = note.fontSize * 2;
-    final minH = note.fontSize * 1.5;
-    final bounds = _boardBounds;
-    var l = start.left, t = start.top, r = start.right, b = start.bottom;
-    final moveLeft = mode == _TextHandle.left ||
-        mode == _TextHandle.topLeft ||
-        mode == _TextHandle.bottomLeft;
-    final moveRight = mode == _TextHandle.right ||
-        mode == _TextHandle.topRight ||
-        mode == _TextHandle.bottomRight;
-    final moveTop = mode == _TextHandle.top ||
-        mode == _TextHandle.topLeft ||
-        mode == _TextHandle.topRight;
-    final moveBottom = mode == _TextHandle.bottom ||
-        mode == _TextHandle.bottomLeft ||
-        mode == _TextHandle.bottomRight;
-    if (moveLeft) l = (l + d.dx).clamp(bounds.left, r - minW);
-    if (moveRight) r = (r + d.dx).clamp(l + minW, bounds.right);
-    if (moveTop) t = (t + d.dy).clamp(bounds.top, b - minH);
-    if (moveBottom) b = (b + d.dy).clamp(t + minH, bounds.bottom);
-    var next = _snapTextRect(note, Rect.fromLTRB(l, t, r, b), mode, scale);
-    if (next.width < minW) next = Rect.fromLTRB(l, next.top, r, next.bottom);
-    // 横幅を変えたら、高さは文字に合わせ直す(上の辺を動かしたときは下の辺を止める)。
+    if (mode == FrameHandle.rotate) {
+      note.rotation = next.rotation;
+      return;
+    }
+    final base = _ctrl.textFontSize(widget.page);
+    var fontSize = _textDragStartFontSize;
+    var width = next.rect.width;
+    if (frameCornerHandles.contains(mode)) {
+      final k = (width / startRect.width)
+          .clamp(base * 6 / 18 / fontSize, base * 108 / 18 / fontSize)
+          .toDouble();
+      width = startRect.width * k;
+      fontSize = _textDragStartFontSize * k;
+    } else {
+      width = math.max(width, fontSize * 2);
+    }
+    note.fontSize = fontSize;
     final text = note == _editingTextNote
         ? (_textEditController?.text ?? note.text)
         : note.text;
-    final fitted = _fittedTextRect(note, next, text);
-    return moveTop
-        ? Rect.fromLTRB(
-            next.left, next.bottom - fitted.height, next.right, next.bottom)
-        : fitted;
+    final height =
+        _fittedTextRect(note, Rect.fromLTWH(0, 0, width, 1), text).height;
+    note.rect = _anchoredTextRect(start, mode, width, height);
   }
 
-  /// 動かしている辺・中心を、ページの端と中央、ほかのテキストボックス・画像の端と中央に
-  /// 吸い付ける(画面で7px以内)。吸い付いた線は [_guides] に入れて表示する。
-  Rect _snapTextRect(TextNote note, Rect r, _TextHandle mode, double scale) {
-    return _snapRect(r, FrameHandle.values.byName(mode.name), scale,
-        excludeText: note);
+  /// 幅 [width]・高さ [height] にした枠。動かしていない側(角なら対角、辺なら反対の辺と上)が
+  /// ページ上で動かないように、回転も考えて位置を直す。
+  Rect _anchoredTextRect(
+      FrameGeometry start, FrameHandle mode, double width, double height) {
+    final r = start.rect;
+    final movesLeft = mode == FrameHandle.left ||
+        mode == FrameHandle.topLeft ||
+        mode == FrameHandle.bottomLeft;
+    final movesTop =
+        mode == FrameHandle.topLeft || mode == FrameHandle.topRight;
+    final fixed =
+        Offset(movesLeft ? r.right : r.left, movesTop ? r.bottom : r.top);
+    final next = Rect.fromLTWH(
+      movesLeft ? fixed.dx - width : fixed.dx,
+      movesTop ? fixed.dy - height : fixed.dy,
+      width,
+      height,
+    );
+    if (start.rotation == 0) return next;
+    final now = FrameGeometry.rotateAround(fixed, next.center, start.rotation);
+    return next.shift(start.toPage(fixed) - now);
   }
 
   /// 枠 [r] を [handle] で動かしているときの吸い付き(中身は selection_frame.dart の [snapFrame])。
@@ -1965,7 +1992,9 @@ class _EditorCanvasState extends State<EditorCanvas>
     // 動かしている本人(投げ縄で選んだものも含む)には吸い付かない。
     final targets = [
       for (final t in widget.page.textNotes)
-        if (t != excludeText && !(excludeSelection?.texts.contains(t) ?? false))
+        if (t != excludeText &&
+            !(excludeSelection?.texts.contains(t) ?? false) &&
+            t.rotation == 0)
           t.rect,
       for (final i in widget.page.imageNotes)
         if (i != excludeImage &&
@@ -1994,6 +2023,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     Offset to,
     double scale, {
     ImageNote? excludeImage,
+    TextNote? excludeText,
     SelectionSet? excludeSelection,
   }) {
     final raw = dragFrame(start, handle, from, to);
@@ -2004,8 +2034,19 @@ class _EditorCanvasState extends State<EditorCanvas>
     if (handle == FrameHandle.move) {
       final b = raw.bounds;
       final snapped = _snapRect(b, handle, scale,
-          excludeImage: excludeImage, excludeSelection: excludeSelection);
+          excludeImage: excludeImage,
+          excludeText: excludeText,
+          excludeSelection: excludeSelection);
       return raw.copyWith(rect: raw.rect.shift(snapped.topLeft - b.topLeft));
+    }
+    if (start.rotation == 0 &&
+        (handle == FrameHandle.left || handle == FrameHandle.right)) {
+      // 左右の辺は幅だけ変える(辺を、そろえ線へ吸い付ける)。
+      return raw.copyWith(
+          rect: _snapRect(raw.rect, handle, scale,
+              excludeImage: excludeImage,
+              excludeText: excludeText,
+              excludeSelection: excludeSelection));
     }
     if (start.rotation != 0 || !frameCornerHandles.contains(handle)) {
       _guides = const [];
@@ -2013,7 +2054,9 @@ class _EditorCanvasState extends State<EditorCanvas>
     }
     // 比率を保つので、吸い付いた角をつまみの位置として、もう一度枠を求める。
     final snapped = _snapRect(raw.rect, handle, scale,
-        excludeImage: excludeImage, excludeSelection: excludeSelection);
+        excludeImage: excludeImage,
+        excludeText: excludeText,
+        excludeSelection: excludeSelection);
     final cornerBefore = switch (handle) {
       FrameHandle.topLeft => raw.rect.topLeft,
       FrameHandle.topRight => raw.rect.topRight,
@@ -2041,21 +2084,12 @@ class _EditorCanvasState extends State<EditorCanvas>
     return result;
   }
 
-  /// テキストボックスの中の余白(画像座標。文字の大きさに比例)。
-  double _textPadding(TextNote t) => t.fontSize * 0.15;
+  /// テキストボックスの中の余白・文字のスタイルは text_note_style.dart で決める(PDF・サムネイルと共通)。
+  double _textPadding(TextNote t) => t.padding;
 
-  TextStyle _textStyle(TextNote t, double scale) => TextStyle(
-        fontSize: t.fontSize * scale,
-        color: Color(t.color),
-        height: 1.25,
-      );
+  TextStyle _textStyle(TextNote t, double scale) => t.style(scale);
 
-  /// 打っているときと表示しているときで、行の高さ・位置がずれないようにそろえる。
-  StrutStyle _textStrut(TextNote t, double scale) => StrutStyle(
-        fontSize: t.fontSize * scale,
-        height: 1.25,
-        forceStrutHeight: true,
-      );
+  StrutStyle _textStrut(TextNote t, double scale) => t.strut(scale);
 
   /// 横幅はそのままで、高さを文字に合わせた枠(画像座標)。
   Rect _fittedTextRect(TextNote t, Rect r, String text) {
@@ -2063,6 +2097,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     final painter = TextPainter(
       text: TextSpan(text: text.isEmpty ? ' ' : text, style: _textStyle(t, 1)),
       strutStyle: _textStrut(t, 1),
+      textAlign: t.textAlign,
       textDirection: TextDirection.ltr,
     )..layout(maxWidth: math.max(1, r.width - pad * 2));
     var height = painter.height;
@@ -2076,7 +2111,11 @@ class _EditorCanvasState extends State<EditorCanvas>
   void _cancelTextDrag() {
     final note = _textDragNote;
     final rect = _textDragStartRect;
-    if (note != null && rect != null) note.rect = rect;
+    if (note != null && rect != null) {
+      note.rect = rect;
+      note.rotation = _textDragStartRotation;
+      note.fontSize = _textDragStartFontSize;
+    }
     _textDragNote = null;
     _textDragMode = null;
     _textDragStartRect = null;
@@ -2216,14 +2255,15 @@ class _EditorCanvasState extends State<EditorCanvas>
         final dragNote = _textDragNote;
         final downText = _downTextNote;
         if (dragNote != null && _textDragMode != null) {
-          setState(() => dragNote.rect = _draggedTextRect(dragNote, p, scale));
+          setState(() => _applyTextDrag(dragNote, p, scale));
         } else if (downText != null) {
           if ((p - _downPosition!).distance > 12 / scale) {
-            // 編集していないテキストボックスは、押してそのまま動かすと移動する。
+            // 編集していないテキストボックスは、押してそのまま動かすと移動する(選ばれる)。
             _downTextNote = null;
-            _beginTextDrag(downText, _TextHandle.move, _downPosition!);
-            setState(
-                () => downText.rect = _draggedTextRect(downText, p, scale));
+            if (downText != _editingTextNote) _commitEditingTextNote();
+            _selectedTextNote = downText;
+            _beginTextDrag(downText, FrameHandle.move, _downPosition!);
+            setState(() => _applyTextDrag(downText, p, scale));
           }
         } else if (_rubberStart != null) {
           setState(() => _rubberEnd = _clampToBoard(p));
@@ -2457,14 +2497,28 @@ class _EditorCanvasState extends State<EditorCanvas>
       _textDragStartRect = null;
       _textDragStartPoint = null;
       _guides = const [];
-      if (startRect != null) _ctrl.commitTextNoteRect(dragText, startRect);
+      if (startRect != null) {
+        _ctrl.commitTextNoteRect(dragText, startRect,
+            oldRotation: _textDragStartRotation,
+            oldFontSize: _textDragStartFontSize);
+      }
       setState(() {});
     }
 
     final downText = _downTextNote;
     if (downText != null) {
       _downTextNote = null;
-      _startEditingTextNote(downText, isNew: false);
+      if (_downTextWasSelected) {
+        // 選んである箱をもう一度タップ=編集。
+        _startEditingTextNote(downText, isNew: false);
+      } else {
+        // 1回目のタップは選ぶだけ(枠とメニューを出す。キーボードは出さない)。
+        _commitEditingTextNote();
+        setState(() {
+          _selectedTextNote = downText;
+          _textFormatOpen = false;
+        });
+      }
     }
 
     final downVocabulary = _downVocabulary;
@@ -2590,13 +2644,8 @@ class _EditorCanvasState extends State<EditorCanvas>
     _selRevision = _ctrl.contentRevision;
   }
 
-  /// 枠で使うつまみ。テキストはまだ回せないので、テキストを含む選択では回転のつまみを出さない。
-  Set<FrameHandle> get _selectionHandles => _sel.texts.isEmpty
-      ? frameDefaultHandles
-      : {
-          for (final h in frameDefaultHandles)
-            if (h != FrameHandle.rotate) h
-        };
+  /// 枠で使うつまみ(移動・回転・四隅)。テキストも回せる。
+  Set<FrameHandle> get _selectionHandles => frameDefaultHandles;
 
   /// ray-castingによる点の多角形内包判定。
   bool _inPolygon(Offset p, List<Offset> poly) {
@@ -2619,6 +2668,13 @@ class _EditorCanvasState extends State<EditorCanvas>
     if (note != null && widget.page.imageNotes.contains(note)) {
       return SelectionSet(images: [note]);
     }
+    // 文字を打っている間は、⌘C などは TextField に任せる。
+    final text = _selectedTextNote;
+    if (text != null &&
+        _editingTextNote == null &&
+        widget.page.textNotes.contains(text)) {
+      return SelectionSet(texts: [text]);
+    }
     return null;
   }
 
@@ -2627,6 +2683,8 @@ class _EditorCanvasState extends State<EditorCanvas>
     setState(() {
       if (_ctrl.tool == EditorTool.image) {
         _selectedImageNote = next.images.isEmpty ? null : next.images.first;
+      } else if (_ctrl.tool == EditorTool.text) {
+        _selectedTextNote = next.texts.isEmpty ? null : next.texts.first;
       } else {
         _sel = next;
         _resetSelectionFrame();
@@ -2642,6 +2700,9 @@ class _EditorCanvasState extends State<EditorCanvas>
         _imageDragMode = null;
         _imageDragStartRect = null;
         _imageDragStartPoint = null;
+      } else if (_ctrl.tool == EditorTool.text) {
+        _selectedTextNote = null;
+        _textFormatOpen = false;
       } else {
         _clearSelection();
       }
@@ -2769,6 +2830,14 @@ class _EditorCanvasState extends State<EditorCanvas>
     if (_textDragNote != null &&
         (ctrl.tool != EditorTool.text || !_canEditWithTool(EditorTool.text))) {
       _cancelTextDrag();
+    }
+    if (_selectedTextNote != null &&
+        (ctrl.tool != EditorTool.text ||
+            !_canEditWithTool(EditorTool.text) ||
+            !widget.page.textNotes.contains(_selectedTextNote))) {
+      // ツール切り替え、または消えた箱の選択は解除する。
+      _selectedTextNote = null;
+      _textFormatOpen = false;
     }
     if (_editingTextNote != null &&
         (ctrl.tool != EditorTool.text || !_canEditWithTool(EditorTool.text))) {
@@ -2975,8 +3044,19 @@ class _EditorCanvasState extends State<EditorCanvas>
                         _suggestionControls(ctrl, s, scale),
                       if (ctrl.tool == EditorTool.lasso && _selFrame != null)
                         _selectionFrame(_selDragFrame ?? _selFrame!, scale,
-                            showRotate: _sel.texts.isEmpty,
                             thin: _draggingSelection),
+                      if (ctrl.tool == EditorTool.text &&
+                          _selectedTextNote != null)
+                        _selectionFrame(
+                            FrameGeometry(_selectedTextNote!.rect,
+                                _selectedTextNote!.rotation),
+                            scale,
+                            handles: {
+                              ...frameCornerHandles,
+                              FrameHandle.left,
+                              FrameHandle.right,
+                            },
+                            thin: _textDragMode != null),
                       if (ctrl.tool == EditorTool.image &&
                           _selectedImageNote != null)
                         _selectionFrame(
@@ -2993,6 +3073,16 @@ class _EditorCanvasState extends State<EditorCanvas>
                           _imageDragMode == null)
                         _imageSelectionToolbar(
                             ctrl, _selectedImageNote!, scale),
+                      if (ctrl.tool == EditorTool.text &&
+                          _selectedTextNote != null &&
+                          _editingTextNote == null &&
+                          _textDragMode == null)
+                        _textSelectionToolbar(_selectedTextNote!, scale),
+                      if (ctrl.tool == EditorTool.text &&
+                          _selectedTextNote != null &&
+                          _textFormatOpen &&
+                          _textDragMode == null)
+                        _textFormatPanel(_selectedTextNote!, scale),
                       if (_pageMenuPoint != null)
                         _pageLongPressMenu(ctrl, scale),
                     ],
@@ -3338,6 +3428,8 @@ class _EditorCanvasState extends State<EditorCanvas>
     }
     final textMode = ctrl.tool == EditorTool.text;
     final lassoPicked = ctrl.tool == EditorTool.lasso && _sel.texts.contains(t);
+    // テキストツールで選んでいる箱の枠は、共通の選択の枠(_selectionFrame)で描く。
+    final outlined = (textMode && t != _selectedTextNote) || lassoPicked;
     return Positioned.fromRect(
       rect: r,
       child: IgnorePointer(
@@ -3345,24 +3437,35 @@ class _EditorCanvasState extends State<EditorCanvas>
           lassoPicked,
           r,
           scale,
-          Container(
-            padding: EdgeInsets.all(_textPadding(t) * scale),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(4),
-              border: textMode || lassoPicked
-                  ? Border.all(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .primary
-                          .withValues(alpha: 0.6),
-                      width: 1.2,
-                    )
-                  : null,
-            ),
-            child: Text(
-              t.text,
-              style: _textStyle(t, scale),
-              strutStyle: _textStrut(t, scale),
+          Transform.rotate(
+            angle: t.rotation * math.pi / 180,
+            child: Container(
+              padding: EdgeInsets.all(_textPadding(t) * scale),
+              decoration: t.fillDecoration(scale),
+              foregroundDecoration: t.borderDecoration(scale),
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(4),
+                  border: outlined
+                      ? Border.all(
+                          color: Theme.of(context)
+                              .colorScheme
+                              .primary
+                              .withValues(alpha: 0.6),
+                          width: 1.2,
+                        )
+                      : null,
+                ),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Text(
+                    t.text,
+                    textAlign: t.textAlign,
+                    style: _textStyle(t, scale),
+                    strutStyle: _textStrut(t, scale),
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -3392,58 +3495,57 @@ class _EditorCanvasState extends State<EditorCanvas>
   }
 
   Widget _editingTextOverlay(TextNote t, Rect r, double scale) {
-    final color = Theme.of(context).colorScheme.primary;
     return Stack(
       clipBehavior: Clip.none,
       children: [
         Positioned.fromRect(
           rect: r,
-          child: Container(
-            padding: EdgeInsets.all(_textPadding(t) * scale),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(4),
-              border: Border.all(color: color, width: 1.5),
-              color:
-                  Theme.of(context).colorScheme.surface.withValues(alpha: 0.92),
-            ),
-            child: TextField(
-              controller: _textEditController,
-              focusNode: _textFocusNode,
-              autofocus: true,
-              maxLines: null,
-              minLines: 1,
-              style: _textStyle(t, scale),
-              strutStyle: _textStrut(t, scale),
-              cursorColor: Color(t.color),
-              // 枠やつまみを触ったときは、入力をやめない(キーボードを閉じない)。
-              onTapOutside: (event) {
-                if (_textDragNote != null) return;
-                _textFocusNode?.unfocus();
-              },
-              decoration: const InputDecoration(
-                border: InputBorder.none,
-                isDense: true,
-                contentPadding: EdgeInsets.zero,
+          child: Transform.rotate(
+            angle: t.rotation * math.pi / 180,
+            child: Container(
+              padding: EdgeInsets.all(_textPadding(t) * scale),
+              decoration: t.boxStyle == 1
+                  ? t.fillDecoration(scale)
+                  : BoxDecoration(
+                      borderRadius: BorderRadius.circular(4),
+                      color: Theme.of(context)
+                          .colorScheme
+                          .surface
+                          .withValues(alpha: 0.92),
+                    ),
+              foregroundDecoration: t.borderDecoration(scale),
+              child: TextField(
+                controller: _textEditController,
+                focusNode: _textFocusNode,
+                autofocus: true,
+                maxLines: null,
+                minLines: 1,
+                textAlign: t.textAlign,
+                style: _textStyle(t, scale),
+                strutStyle: _textStrut(t, scale),
+                cursorColor: Color(t.color),
+                // 枠やつまみを触ったときは、入力をやめない(キーボードを閉じない)。
+                onTapOutside: (event) {
+                  if (_textDragNote != null) return;
+                  _textFocusNode?.unfocus();
+                },
+                decoration: const InputDecoration(
+                  border: InputBorder.none,
+                  isDense: true,
+                  contentPadding: EdgeInsets.zero,
+                ),
               ),
             ),
           ),
         ),
-        for (final c in [
-          r.topLeft,
-          r.topRight,
-          r.centerLeft,
-          r.centerRight,
-          r.bottomLeft,
-          r.bottomRight,
-        ])
-          _textHandleDot(c, color),
         // 道具の帯を触った指・ペンで、新しいテキストボックスを作らない。
-        _floatingBarAt(
-            r,
-            Listener(
-              onPointerDown: (e) => _overlayPointers.add(e.pointer),
-              child: _textEditToolbar(t),
-            )),
+        if (_textDragMode == null)
+          _floatingBarAt(
+              _toCanvasRect(FrameGeometry(t.rect, t.rotation).bounds, scale),
+              Listener(
+                onPointerDown: (e) => _overlayPointers.add(e.pointer),
+                child: _textEditToolbar(t),
+              )),
       ],
     );
   }
@@ -3456,25 +3558,6 @@ class _EditorCanvasState extends State<EditorCanvas>
           widget.page.imageHeight.toDouble()),
       toCanvas: (p) => _toCanvasPoint(p, scale),
       zoom: _transformationController.value.getMaxScaleOnAxis(),
-    );
-  }
-
-  /// テキストボックスのつまみ(白い四角)。拡大しても画面上の大きさは同じ。
-  Widget _textHandleDot(Offset center, Color color) {
-    final size = 12 / _transformationController.value.getMaxScaleOnAxis();
-    return Positioned(
-      left: center.dx - size / 2,
-      top: center.dy - size / 2,
-      width: size,
-      height: size,
-      child: IgnorePointer(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            border: Border.all(color: color, width: size * 0.15),
-          ),
-        ),
-      ),
     );
   }
 
@@ -3520,6 +3603,18 @@ class _EditorCanvasState extends State<EditorCanvas>
             ),
             _fontSizeButton(t, smaller: false),
             const SizedBox(width: 2),
+            TextButton(
+              key: const ValueKey('text-format-button'),
+              onPressed: () =>
+                  setState(() => _textFormatOpen = !_textFormatOpen),
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                minimumSize: const Size(32, 32),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+              ),
+              child: const Text('Aa',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            ),
             IconButton(
               visualDensity: VisualDensity.compact,
               iconSize: 18,
@@ -3568,6 +3663,184 @@ class _EditorCanvasState extends State<EditorCanvas>
       ),
     );
   }
+
+  /// 選んだテキストボックスの上に出す、黒い角丸のオブジェクトメニュー(先頭は書式の「Aa」)。
+  Widget _textSelectionToolbar(TextNote note, double scale) {
+    final r =
+        _toCanvasRect(FrameGeometry(note.rect, note.rotation).bounds, scale);
+    return _objectMenu(
+        r, _objectMenuItems(SelectionSet(texts: [note]), textFormat: true));
+  }
+
+  /// 「Aa」の書式パネル: 色 / サイズ / B・I・U / 揃え / 箱のスタイル / 既定として保存。
+  Widget _textFormatPanel(TextNote t, double scale) {
+    final z = _transformationController.value.getMaxScaleOnAxis();
+    final r = _toCanvasRect(FrameGeometry(t.rect, t.rotation).bounds, scale);
+    final scheme = Theme.of(context).colorScheme;
+
+    Widget swatch(int c, bool on, VoidCallback onTap) => GestureDetector(
+          onTap: onTap,
+          child: Container(
+            width: 22,
+            height: 22,
+            margin: const EdgeInsets.symmetric(horizontal: 3),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Color(c),
+              border: Border.all(
+                color: on ? scheme.onSurface : Colors.black26,
+                width: on ? 2 : 1,
+              ),
+            ),
+          ),
+        );
+
+    Widget toggle(String key, IconData icon, bool on, VoidCallback onTap) =>
+        IconButton(
+          key: ValueKey(key),
+          visualDensity: VisualDensity.compact,
+          iconSize: 20,
+          isSelected: on,
+          style: IconButton.styleFrom(
+            backgroundColor: on ? scheme.primaryContainer : null,
+          ),
+          icon: Icon(icon),
+          onPressed: onTap,
+        );
+
+    Widget label(String text) => Padding(
+          padding: const EdgeInsets.only(top: 8, bottom: 2),
+          child: Text(text,
+              style: Theme.of(context)
+                  .textTheme
+                  .labelSmall
+                  ?.copyWith(color: scheme.onSurfaceVariant)),
+        );
+
+    void format({
+      int? color,
+      bool? bold,
+      bool? italic,
+      bool? underline,
+      int? align,
+      int? boxStyle,
+      int? boxColor,
+    }) {
+      _ctrl.setTextNoteFormat(t,
+          color: color,
+          bold: bold,
+          italic: italic,
+          underline: underline,
+          align: align,
+          boxStyle: boxStyle,
+          boxColor: boxColor,
+          refit: (n) =>
+              _fittedTextRect(n, n.rect, _textEditController?.text ?? n.text));
+      setState(() => _textDefaultsSaved = false);
+    }
+
+    final panel = Listener(
+      key: const ValueKey('text-format-panel'),
+      onPointerDown: (e) => _overlayPointers.add(e.pointer),
+      child: Material(
+        elevation: 6,
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+          child: SizedBox(
+            width: 280,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                label('文字の色'),
+                Row(children: [
+                  for (final c in penColors)
+                    swatch(c, t.color == c, () => format(color: c)),
+                ]),
+                label('サイズ'),
+                Row(children: [
+                  _fontSizeButton(t, smaller: true),
+                  SizedBox(
+                    width: 34,
+                    child: Text('${_fontPoints(t)}',
+                        key: const ValueKey('text-format-size'),
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.labelLarge),
+                  ),
+                  _fontSizeButton(t, smaller: false),
+                  const Spacer(),
+                  toggle('text-bold', Icons.format_bold, t.bold,
+                      () => format(bold: !t.bold)),
+                  toggle('text-italic', Icons.format_italic, t.italic,
+                      () => format(italic: !t.italic)),
+                  toggle('text-underline', Icons.format_underlined, t.underline,
+                      () => format(underline: !t.underline)),
+                ]),
+                label('揃え'),
+                Row(children: [
+                  toggle('text-align-0', Icons.format_align_left, t.align == 0,
+                      () => format(align: 0)),
+                  toggle('text-align-1', Icons.format_align_center,
+                      t.align == 1, () => format(align: 1)),
+                  toggle('text-align-2', Icons.format_align_right, t.align == 2,
+                      () => format(align: 2)),
+                ]),
+                label('箱'),
+                Row(children: [
+                  for (final (i, name) in const ['なし', '背景', '枠線'].indexed)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        key: ValueKey('text-box-$i'),
+                        label: Text(name),
+                        selected: t.boxStyle == i,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) => format(boxStyle: i),
+                      ),
+                    ),
+                ]),
+                if (t.boxStyle != 0) ...[
+                  const SizedBox(height: 6),
+                  Row(children: [
+                    for (final c in _textBoxColors)
+                      swatch(c, t.boxColor == c, () => format(boxColor: c)),
+                  ]),
+                ],
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: FilledButton.tonal(
+                    key: const ValueKey('text-save-defaults'),
+                    onPressed: () {
+                      _ctrl.saveTextDefaults(widget.page, t);
+                      setState(() => _textDefaultsSaved = true);
+                    },
+                    child: Text(_textDefaultsSaved ? '保存しました' : '既定として保存'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    // メニュー(枠の上)のさらに上に出す。入らなければ枠の下。
+    return _floatingBarAt(
+        Rect.fromLTRB(r.left, r.top - (_editingTextNote != null ? 100 : 48) / z,
+            r.right, r.bottom),
+        panel);
+  }
+
+  static const _textBoxColors = [
+    0xFFFFF59D,
+    0xFFFFCCBC,
+    0xFFBBDEFB,
+    0xFFC8E6C9,
+    0xFFE0E0E0,
+    0xFF202124,
+  ];
 
   Widget _imageNoteOverlay(
       DocumentController ctrl, ImageNote note, double scale) {
@@ -3622,7 +3895,7 @@ class _EditorCanvasState extends State<EditorCanvas>
 
   /// オブジェクトメニューの中身。画像1枚: 切り抜き | 切り取り / コピー / 複製 / 削除 / …。
   /// 手書き・テキストを含むときは先頭に 色。「…」の中は 前面へ / 背面へ / 画像として保存。
-  List<Widget> _objectMenuItems(SelectionSet sel) {
+  List<Widget> _objectMenuItems(SelectionSet sel, {bool textFormat = false}) {
     final single =
         sel.strokes.isEmpty && sel.texts.isEmpty && sel.images.length == 1
             ? sel.images.first
@@ -3633,7 +3906,11 @@ class _EditorCanvasState extends State<EditorCanvas>
         _menuText('切り抜き', () => widget.onImageNoteCrop(single)),
         _menuDivider(),
       ],
-      if (hasInk) ...[
+      if (textFormat) ...[
+        _menuText(
+            'Aa', () => setState(() => _textFormatOpen = !_textFormatOpen)),
+        _menuDivider(),
+      ] else if (hasInk) ...[
         _menuText('色', () => setState(() => _selColorsOpen = !_selColorsOpen)),
         if (_selColorsOpen)
           for (final color in penColors)
@@ -4501,11 +4778,14 @@ class _EditorCanvasState extends State<EditorCanvas>
 
   /// 選んだものの枠(投げ縄・画像で共通。つまみの大きさは拡大しても画面で同じ)。
   Widget _selectionFrame(FrameGeometry g, double scale,
-      {bool showRotate = true, bool thin = false}) {
+      {bool showRotate = true,
+      bool thin = false,
+      Set<FrameHandle> handles = frameCornerHandles}) {
     return SelectionFrameOverlay(
       key: const ValueKey('selection-frame'),
       rect: _toCanvasRect(g.rect, scale),
       rotation: g.rotation,
+      handles: handles,
       showRotate: showRotate,
       thin: thin,
       zoom: _transformationController.value.getMaxScaleOnAxis(),
@@ -4515,8 +4795,7 @@ class _EditorCanvasState extends State<EditorCanvas>
   /// 選択範囲の上に出す、黒い角丸のオブジェクトメニュー(投げ縄の選択。画像1枚なら画像のメニュー)。
   Widget _selectionToolbar(double scale) {
     final screen = _toCanvasRect(_selectionRect!, scale);
-    return _objectMenu(screen, _objectMenuItems(_sel),
-        hasRotate: _sel.texts.isEmpty);
+    return _objectMenu(screen, _objectMenuItems(_sel));
   }
 
   Widget _rubberBand(DocumentController ctrl, double scale) {

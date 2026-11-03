@@ -13,6 +13,7 @@ import '../models/models.dart';
 import '../widgets/image_note_thumb.dart';
 import '../widgets/page_painter.dart';
 import '../widgets/sticker_visual.dart';
+import '../widgets/text_note_style.dart';
 
 class QuizTarget {
   QuizTarget(this.doc, this.page, this.sticker);
@@ -434,12 +435,21 @@ class _QuizPageViewState extends State<_QuizPageView> {
     return Positioned.fromRect(
       rect: r,
       child: IgnorePointer(
-        child: Text(
-          t.text,
-          style: TextStyle(
-            fontSize: t.fontSize * scale,
-            color: Color(t.color),
-            height: 1.25,
+        child: Transform.rotate(
+          angle: t.rotation * math.pi / 180,
+          child: Container(
+            padding: EdgeInsets.all(t.padding * scale),
+            decoration: t.fillDecoration(scale),
+            foregroundDecoration: t.borderDecoration(scale),
+            child: SizedBox(
+              width: double.infinity,
+              child: Text(
+                t.text,
+                textAlign: t.textAlign,
+                style: t.style(scale),
+                strutStyle: t.strut(scale),
+              ),
+            ),
           ),
         ),
       ),

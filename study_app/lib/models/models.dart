@@ -339,13 +339,45 @@ class TextNote {
     required this.text,
     required this.color,
     required this.fontSize,
+    this.rotation = 0,
+    this.bold = false,
+    this.italic = false,
+    this.underline = false,
+    this.align = 0,
+    this.boxStyle = 0,
+    this.boxColor = 0xFFFFF59D,
   });
 
   final String id;
+
+  /// 回転する前の枠(画像座標)。回転は枠の中心まわり。
   Rect rect;
   String text;
   int color;
   double fontSize;
+
+  /// 回転(度、時計回り)。
+  double rotation;
+  bool bold;
+  bool italic;
+  bool underline;
+
+  /// 0 左 / 1 中 / 2 右。
+  int align;
+
+  /// 0 なし / 1 背景色 / 2 枠線。
+  int boxStyle;
+  int boxColor;
+
+  /// 画像座標の点[p]が、回転した箱の上にあるか。
+  bool contains(Offset p) => rect.contains(toLocal(p));
+
+  /// 回転した箱の上の点を、回転する前の枠の座標へ戻す(ImageNote と同じ式)。
+  Offset toLocal(Offset p) => ImageNote.rotateAround(p, rect.center, -rotation);
+
+  /// 回転する前の枠の座標の点を、ページ上の位置へ。
+  Offset toPage(Offset local) =>
+      ImageNote.rotateAround(local, rect.center, rotation);
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -358,6 +390,13 @@ class TextNote {
         'text': text,
         'color': color,
         'fs': _r2(fontSize),
+        if (rotation != 0) 'rot': _r2(rotation),
+        if (bold) 'b': 1,
+        if (italic) 'i': 1,
+        if (underline) 'u': 1,
+        if (align != 0) 'al': align,
+        if (boxStyle != 0) 'bs': boxStyle,
+        if (boxStyle != 0 || boxColor != 0xFFFFF59D) 'bc': boxColor,
       };
 
   factory TextNote.fromJson(Map<String, dynamic> j) {
@@ -369,8 +408,17 @@ class TextNote {
       text: j['text'] as String? ?? '',
       color: j['color'] as int? ?? 0xFF202124,
       fontSize: (j['fs'] as num?)?.toDouble() ?? 24,
+      rotation: (j['rot'] as num?)?.toDouble() ?? 0,
+      bold: _asBool(j['b']),
+      italic: _asBool(j['i']),
+      underline: _asBool(j['u']),
+      align: (j['al'] as num?)?.toInt() ?? 0,
+      boxStyle: (j['bs'] as num?)?.toInt() ?? 0,
+      boxColor: (j['bc'] as num?)?.toInt() ?? 0xFFFFF59D,
     );
   }
+
+  static bool _asBool(Object? v) => v == true || v == 1;
 }
 
 /// 自由配置の画像メモ。位置・サイズはすべて元画像のピクセル座標系。

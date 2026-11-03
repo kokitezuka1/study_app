@@ -603,7 +603,11 @@ void main() {
     await tester.pump();
     _expectRect(note.rect, original);
 
-    // タップで編集を始めると、高さが1行ぶん(文字に合わせた高さ)になる。
+    // 動かした箱は選ばれている(枠とメニューが出る)。ここでもう一度タップすると編集になる。
+    expect(find.byKey(const ValueKey('selection-frame')), findsOneWidget);
+    expect(find.byKey(const ValueKey('object-menu')), findsOneWidget);
+
+    // 選んである箱をタップすると編集が始まり、高さが1行ぶん(文字に合わせた高さ)になる。
     await tester.tapAt(_imagePointOnScreen(tester, page, original.center));
     await tester.pump();
     expect(find.byType(TextField), findsOneWidget);
@@ -635,6 +639,183 @@ void main() {
     _expectRect(note.rect, Rect.fromLTWH(60, 50, 140, h));
     expect(find.text('18'), findsOneWidget);
     await controller.flush();
+  });
+
+  group('テキストボックスの選択・書式・回転', () {
+    const original = Rect.fromLTWH(60, 50, 100, 40);
+
+    Future<(DocumentController, StudyPage, TextNote)> pumpText(
+        WidgetTester tester) async {
+      final repository = _CanvasRepository();
+      final document = _canvasDocument();
+      final page = document.pages.single;
+      final controller = DocumentController(repository, document);
+      final note = controller.addTextNote(page, original)..text = 'abc';
+      controller.setTool(EditorTool.text);
+      addTearDown(controller.dispose);
+      await _pumpCanvas(tester, repository, controller);
+      return (controller, page, note);
+    }
+
+    Future<void> tapAtImage(
+        WidgetTester tester, StudyPage page, Offset p) async {
+      await tester.tapAt(_imagePointOnScreen(tester, page, p));
+      await tester.pump();
+    }
+
+    double displayScale(WidgetTester tester, StudyPage page) =>
+        (_imagePointOnScreen(tester, page, const Offset(1, 0)) -
+                _imagePointOnScreen(tester, page, Offset.zero))
+            .dx;
+
+    testWidgets('テキストの箱を1回タップすると選ぶだけ(枠とメニュー)、もう1回で編集、空きをタップで新しい箱',
+        (tester) async {
+      final (controller, page, note) = await pumpText(tester);
+      await tapAtImage(tester, page, original.center);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.byKey(const ValueKey('selection-frame')), findsOneWidget);
+      expect(find.byKey(const ValueKey('object-menu')), findsOneWidget);
+      expect(find.text('Aa'), findsOneWidget);
+      _expectRect(note.rect, original);
+
+      await tapAtImage(tester, page, original.center);
+      expect(find.byType(TextField), findsOneWidget);
+
+      // 編集をやめて空きをタップすると、新しい箱が作られる(今までどおり)。
+      await tapAtImage(tester, page, const Offset(240, 170));
+      expect(page.textNotes, hasLength(2));
+      expect(find.byType(TextField), findsOneWidget);
+      controller.setTool(EditorTool.view);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await controller.flush();
+    });
+
+    testWidgets('角のつまみを2倍の幅まで引くと fontSize も2倍になり、左上は止まり、undo 1回で戻る',
+        (tester) async {
+      final (controller, page, note) = await pumpText(tester);
+      final fontSize = note.fontSize;
+      await tapAtImage(tester, page, original.center);
+      expect(find.byType(TextField), findsNothing);
+
+      // 右下 (160, 90) を右へ 100 引く → 幅 200(2倍)。
+      await _dragImagePoints(tester, page, original.bottomRight,
+          original.bottomRight + const Offset(100, 0));
+      expect(note.fontSize, closeTo(fontSize * 2, 0.01));
+      expect(note.rect.left, closeTo(60, 0.01));
+      expect(note.rect.top, closeTo(50, 0.01));
+      expect(note.rect.width, closeTo(200, 0.01));
+      expect(find.byType(TextField), findsNothing, reason: 'つまみを引いても編集は始まらない');
+
+      controller.undo();
+      await tester.pump();
+      expect(note.fontSize, fontSize);
+      _expectRect(note.rect, original);
+      await controller.flush();
+    });
+
+    testWidgets('回転つまみで回すと rotation が付き、回した箱は回転を戻した座標で当たる', (tester) async {
+      final (controller, page, note) = await pumpText(tester);
+      await tapAtImage(tester, page, original.center);
+      final ds = displayScale(tester, page);
+      final knob = Offset(original.center.dx, original.bottom + 24 / ds);
+      // 下のつまみを、中心の左へ回す(時計回りに90°)。
+      await _dragImagePoints(
+          tester,
+          page,
+          knob,
+          Offset(original.center.dx - (knob.dy - original.center.dy),
+              original.center.dy));
+      expect(note.rotation, closeTo(90, 0.01));
+      _expectRect(note.rect, original);
+      expect(find.byType(TextField), findsNothing);
+
+      // 90°回すと縦長になる: 元の枠の外(下)でも、回した箱の中なら当たる。
+      expect(note.contains(const Offset(110, 105)), isTrue);
+      expect(note.contains(const Offset(155, 70)), isFalse);
+      await tapAtImage(tester, page, const Offset(110, 105));
+      expect(find.byType(TextField), findsOneWidget,
+          reason: '選んである箱の回した範囲をタップ=編集');
+
+      controller.undo();
+      await tester.pump();
+      expect(note.rotation, 0);
+      await controller.flush();
+    });
+
+    testWidgets('「Aa」の書式パネルで 太字・中央揃え・背景色 を付け、既定として保存すると新しい箱に使われる',
+        (tester) async {
+      final (controller, page, note) = await pumpText(tester);
+      await tapAtImage(tester, page, original.center);
+      expect(find.byKey(const ValueKey('text-format-panel')), findsNothing);
+      await tester.tap(find.text('Aa'));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('text-format-panel')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('text-bold')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('text-italic')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('text-underline')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('text-align-1')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('text-box-1')));
+      await tester.pump();
+      expect(note.bold, isTrue);
+      expect(note.italic, isTrue);
+      expect(note.underline, isTrue);
+      expect(note.align, 1);
+      expect(note.boxStyle, 1);
+
+      await tester.tap(find.byKey(const ValueKey('text-save-defaults')));
+      await tester.pump();
+      final added =
+          controller.addTextNote(page, const Rect.fromLTWH(10, 10, 50, 20));
+      expect(added.bold, isTrue);
+      expect(added.align, 1);
+      expect(added.boxStyle, 1);
+      expect(added.fontSize, closeTo(note.fontSize, 0.01));
+
+      // 元に戻すと書式も戻る。
+      controller.undo();
+      await tester.pump();
+      expect(page.textNotes, [note], reason: '1つ目の undo は追加した箱を消す');
+      controller.undo();
+      await tester.pump();
+      expect(note.boxStyle, 0);
+      expect(note.align, 1);
+      await controller.flush();
+    });
+
+    testWidgets('投げ縄でテキストを選んで回転すると、箱の向きも回り、undo 1回で戻る', (tester) async {
+      final repository = _CanvasRepository();
+      final document = _canvasDocument();
+      final page = document.pages.single;
+      final controller = DocumentController(repository, document);
+      const textRect = Rect.fromLTWH(80, 120, 60, 20);
+      final text = controller.addTextNote(page, textRect)..text = 'abc';
+      controller.setTool(EditorTool.lasso);
+      addTearDown(controller.dispose);
+      await _pumpCanvas(tester, repository, controller);
+
+      await _lassoAround(tester, page, const Rect.fromLTRB(70, 110, 150, 150));
+      final ds = displayScale(tester, page);
+      final knob = Offset(textRect.center.dx, textRect.bottom + 24 / ds);
+      await _dragImagePoints(
+          tester,
+          page,
+          knob,
+          Offset(textRect.center.dx - (knob.dy - textRect.center.dy),
+              textRect.center.dy));
+      expect(text.rotation, closeTo(90, 0.01));
+      _expectRect(text.rect, textRect);
+
+      controller.undo();
+      await tester.pump();
+      expect(text.rotation, 0);
+      await controller.flush();
+    });
   });
 
   testWidgets('「写真・図」で何もないところを押す・ドラッグしても写真は入らず、選びが外れるだけ', (tester) async {
@@ -2088,10 +2269,10 @@ void main() {
     final original = List.of(stroke.points);
 
     await _lassoAround(tester, page, const Rect.fromLTRB(70, 45, 230, 150));
-    // 枠は3つをまとめて囲む。テキストを含むので回転のつまみは出ない。
+    // 枠は3つをまとめて囲む。テキストを含んでいても回転のつまみは出る。
     final frame = tester.widget<SelectionFrameOverlay>(
         find.byKey(const ValueKey('selection-frame')));
-    expect(frame.showRotate, isFalse);
+    expect(frame.showRotate, isTrue);
 
     // 枠の中をドラッグ(30, 12)。ドラッグ中はデータを変えない。
     final gesture = await _dragImagePoints(

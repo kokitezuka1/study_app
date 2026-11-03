@@ -8,6 +8,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../models/models.dart';
 import '../widgets/page_painter.dart';
+import '../widgets/text_note_style.dart';
 import 'freeboard_layout.dart';
 import 'repository.dart';
 
@@ -98,14 +99,43 @@ class PdfExportService {
   }
 
   void _drawTextNote(Canvas canvas, TextNote t) {
+    canvas.save();
+    if (t.rotation != 0) {
+      final c = t.rect.center;
+      canvas.translate(c.dx, c.dy);
+      canvas.rotate(t.rotation * math.pi / 180);
+      canvas.translate(-c.dx, -c.dy);
+    }
+    final fill = t.fillDecoration(1);
+    if (fill != null) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(t.rect, Radius.circular(t.boxRadius)),
+        Paint()..color = Color(t.boxColor),
+      );
+    }
+    // 画面と同じ余白・行の高さ・揃えで描く。
+    final pad = t.padding;
+    final inner = math.max(1.0, t.rect.width - pad * 2);
     final painter = TextPainter(
-      text: TextSpan(
-        text: t.text,
-        style: TextStyle(color: Color(t.color), fontSize: t.fontSize),
-      ),
+      text: TextSpan(text: t.text, style: t.style(1)),
+      strutStyle: t.strut(1),
+      textAlign: t.textAlign,
       textDirection: TextDirection.ltr,
-    )..layout(maxWidth: t.rect.width);
-    painter.paint(canvas, t.rect.topLeft);
+    )..layout(minWidth: inner, maxWidth: inner);
+    painter.paint(canvas, t.rect.topLeft + Offset(pad, pad));
+    painter.dispose();
+    if (t.boxStyle == 2) {
+      final w = t.boxBorderWidth;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            t.rect.deflate(w / 2), Radius.circular(t.boxRadius)),
+        Paint()
+          ..color = Color(t.boxColor)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = w,
+      );
+    }
+    canvas.restore();
   }
 
   void _drawSticker(Canvas canvas, Sticker s, int number) {
