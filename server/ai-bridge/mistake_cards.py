@@ -23,6 +23,8 @@ def deck_id(subject: str) -> str:
 
 def suits_card(subject: str, item: dict) -> bool:
     """カードで出し直すのに向くか(短い答えで、計算の教科でない)。"""
+    if item.get("no_card"):
+        return False
     question = str(item.get("question") or "").strip()
     answer = str(item.get("answer") or "").strip()
     if not question or not answer:

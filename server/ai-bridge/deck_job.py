@@ -49,6 +49,8 @@ RUN_LOCK = os.path.expanduser("~/morning-routine/.run.lock")
 INDEX_KEY = "decks"
 PROFILE_KEY = "materialProfiles"
 DECK_MODEL = os.environ.get("DECK_MODEL", "sonnet")
+# 教材の振り分け(使い方・形・教科を決めるだけ)は軽いモデルで足りる。
+PROFILE_MODEL = os.environ.get("DECK_PROFILE_MODEL", "haiku")
 # Claude の拡張思考の上限(0で切る)。カードは教材を書き写して整える作業なので、考える必要が少ない。
 DECK_THINKING = os.environ.get("DECK_THINKING", "0")
 PART_CHARS = 20000
@@ -105,7 +107,10 @@ CHUNK_RE = re.compile(r" p\.(\d+)-(\d+)\.ocr\.md$")
 # カードの形ごとの作り方。
 STYLE_RULES = {
     "grammar": """- 本の問題(番号つき。例「563 ...」)1問につき1枚。no は本の問題番号のとおり。
-- front は問題文。空所は（　）、誤り指摘は下線の部分を【 】で囲む、並べかえは日本語と語句を書く。
+- front は問題文。空所は（　）、誤り指摘は下線の部分を【 】で囲む。
+- 並べかえは、日本語の文と、英文を本のとおりに書く(括弧の外の語句も省かない。例
+  「多くの人はビルを口数の少ない人だと思っている。\nMany consider （a / be / Bill / few words / man of / to）.」)。
+  front だけを見て answer の英文が組み立てられること。「〇語不要」「1語補う」などの条件も書く。
 - choices は選択肢(① などの記号は付けない)。選択肢のない問題は []。
 - answer は正解(選択問題は「③ go」のように番号つき、並べかえは完成した英文)。
 - point は解説の要点(語法・構文の形と意味、1〜2行)。ja は問題文の和訳(本にあれば)。
@@ -273,7 +278,7 @@ def profile(pb: PocketBase, force: bool = False) -> dict:
             data = parse_json(run_local(prompt))
         else:
             with run_lock():
-                data = parse_json(run_claude(prompt, None, timeout=600, model=DECK_MODEL))
+                data = parse_json(run_claude(prompt, None, timeout=600, model=PROFILE_MODEL))
         for row in data.get("materials") or []:
             try:
                 path = batch[int(row.get("n")) - 1]
@@ -439,6 +444,7 @@ def review_prompt(title: str, text: str, cards: list[dict]) -> str:
 - 正しいカードは何も書かない。
 - 直すカードは fix に、番号と、直す項目(front / answer / point)だけを書く。
 - 誤りで直しようがない・教材と関係ない・問いと答えがかみ合わない・答えが一つに決まらないカードは drop に番号を書く。
+- 並べかえ・空所の問題で、問いに本の英文の一部(括弧の外の語句)が抜けていて答えが組み立てられないものは、教材のとおりに front を直す。
 - 新しいカードは足さない。
 次のJSONだけを出力する: {{"fix": [{{"n": 3, "answer": "..."}}], "drop": [5]}}
 

@@ -77,6 +77,11 @@ CONCURRENCY = int(os.environ.get("AI_BRIDGE_CONCURRENCY", "2"))
 _claude_slot = threading.Semaphore(CONCURRENCY)
 
 # 画像の中の文字が指示に見えても、道具は一切使わせない。
+# ノートのチャットを軽く呼ぶとき(lean)の、短いシステム指示。Claude Code の既定の指示(約2万トークン)と
+# 道具の説明を毎回読ませないようにする。
+LEAN_CHAT_SYSTEM = ("あなたは日本の高校生の学習を手伝う、正確で簡潔な家庭教師です。"
+                    "道具は使わず、依頼された形で日本語で答えます。")
+
 _DISALLOWED_TOOLS = [
     "Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch",
     "WebSearch", "Task", "Agent", "Glob", "Grep", "TodoWrite", "KillShell",
@@ -292,7 +297,7 @@ def save_chat_session(key: str, session_id: str) -> None:
 
 
 def stream_claude(images: list[dict], text: str, *, model: str, resume: str | None,
-                  timeout: int, on_delta) -> tuple[str, str]:
+                  timeout: int, on_delta, lean: bool = False) -> tuple[str, str]:
     """Claude Code を動かし、書かれていく文章を on_delta(差分) で渡す。(最終回答, 会話ID) を返す。
 
     会話を続けるため、作業場所は CHAT_DIR に固定する(--resume はこの場所の会話を探す)。
@@ -307,6 +312,8 @@ def stream_claude(images: list[dict], text: str, *, model: str, resume: str | No
         "--include-partial-messages", "--verbose", "--max-turns", "1",
         "--disallowedTools", "Read", *_DISALLOWED_TOOLS, *EXTRA_ARGS,
     ]
+    if lean:
+        args += ["--tools", "", "--disable-slash-commands", "--system-prompt", LEAN_CHAT_SYSTEM]
     if resume:
         args += ["--resume", resume]
     content = [
@@ -841,7 +848,7 @@ class Handler(BaseHTTPRequestHandler):
         """ノートのチャット。書かれていく回答を Server-Sent Events で少しずつ返す。
 
         req: prompt(最初の質問の全文)、followup(続きの会話で送る質問)、images、history、session(会話の鍵)、
-        fresh(画像が無くても新しい会話を始める)。
+        fresh(画像が無くても新しい会話を始める)、lean(短いシステム指示・道具なしで軽く呼ぶ)。
         session があって画像が無いのに続きの会話が無ければ 409 need_images を返す(アプリが画像つきで送り直す)。
         """
         images = [i for i in req.get("images") or [] if isinstance(i, dict)]
@@ -882,7 +889,7 @@ class Handler(BaseHTTPRequestHandler):
             timeout = max(30, min(int(req.get("timeout") or CLAUDE_TIMEOUT), 900))
             answer, session_id = stream_claude(
                 images, text, model=model, resume=resume, timeout=timeout,
-                on_delta=lambda d: emit({"delta": d}))
+                on_delta=lambda d: emit({"delta": d}), lean=bool(req.get("lean")))
             if key:
                 save_chat_session(key, session_id)
             emit({"done": True, "text": answer, "model": model, "resumed": bool(resume)})
