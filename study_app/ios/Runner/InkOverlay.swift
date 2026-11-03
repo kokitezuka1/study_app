@@ -103,6 +103,7 @@ final class InkOverlayController: NSObject, UIGestureRecognizerDelegate {
     overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     view.addSubview(overlay)
     view.addGestureRecognizer(recognizer)
+    overlay.warmUp()
   }
 
   func updateViewport(_ viewport: InkViewport?) {
@@ -475,6 +476,42 @@ final class InkOverlayView: UIView {
 
   required init?(coder: NSCoder) {
     fatalError("init(coder:) is not supported")
+  }
+
+  private static var warmedUp = false
+
+  /// 最初の1画の遅れをなくすため、ほとんど見えない短い線を一度だけ描いておく
+  /// (Tertiary NotePad がPencilKitに対して行っているのと同じ考え方)。
+  /// 輪郭の計算と、線のレイヤーの最初の描画の準備を、書く前に済ませる。
+  func warmUp() {
+    guard !Self.warmedUp, window != nil || superview != nil else { return }
+    Self.warmedUp = true
+    let spacing = 0.75
+    let stabilizer = InkStabilizer(spacing: spacing, sigma: 2.4)
+    for i in 0..<17 {
+      let x = Double(i) * 3
+      stabilizer.add(InkSample(x: x, y: 20 + 8 * sin(x / 6), p: 0.5))
+    }
+    let style = InkOutlineStyle(
+      width: 2.5, sensitivity: 0, pressureGain: 1, sharpness: 0, pattern: .solid,
+      spacing: spacing)
+    let polygons = inkOutline(stabilizer.centerline(finished: true), style: style, finished: true)
+    let path = CGMutablePath()
+    for polygon in polygons where polygon.count > 2 {
+      path.move(to: CGPoint(x: polygon[0].x, y: polygon[0].y))
+      for point in polygon.dropFirst() { path.addLine(to: CGPoint(x: point.x, y: point.y)) }
+      path.closeSubpath()
+    }
+    let layer = CAShapeLayer()
+    layer.frame = CGRect(x: 0, y: 0, width: 64, height: 40)
+    layer.contentsScale = window?.screen.scale ?? UIScreen.main.scale
+    layer.fillColor = UIColor.black.cgColor
+    layer.path = path
+    // 見えないほど薄くする(0にすると描画が省かれて準備にならない)。
+    layer.opacity = 0.02
+    layer.actions = ["path": NSNull(), "opacity": NSNull()]
+    self.layer.addSublayer(layer)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { layer.removeFromSuperlayer() }
   }
 
   func setClip(_ rect: CGRect?) {

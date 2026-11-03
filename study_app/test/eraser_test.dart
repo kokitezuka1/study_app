@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:study_app/data/repository.dart';
 import 'package:study_app/models/models.dart';
@@ -73,5 +72,39 @@ void main() {
     expect(page.strokes, isEmpty);
     ctrl.undo();
     expect(page.strokes.map((s) => s.id), ['s0', 's1', 's2']);
+  });
+
+  test('なぞり中は通知も保存もせず、終わりに1回だけ。変わった範囲を返す', () {
+    var notified = 0;
+    ctrl.addListener(() => notified++);
+    ctrl.beginErase(page);
+    final damage = ctrl.eraseAlongQuiet(
+        page, const Offset(50, 100), const Offset(250, 100), 10);
+    expect(damage, isNotNull);
+    // 消えた線(x=100,200)の範囲を含む。
+    expect(damage!.contains(const Offset(100, 100)), isTrue);
+    expect(damage.contains(const Offset(200, 100)), isTrue);
+    expect(damage.contains(const Offset(300, 100)), isFalse);
+    expect(
+        ctrl.eraseAlongQuiet(
+            page, const Offset(260, 400), const Offset(270, 400), 10),
+        isNull);
+    expect(notified, 0);
+    expect(page.strokes.map((s) => s.id), ['s2']);
+    ctrl.endErase(page);
+    expect(notified, 1);
+    ctrl.undo();
+    expect(page.strokes.map((s) => s.id), ['s0', 's1', 's2']);
+  });
+
+  test('何も消えなかったなぞりは、保存も元に戻す履歴も増やさない', () {
+    var notified = 0;
+    ctrl.addListener(() => notified++);
+    ctrl.beginErase(page);
+    ctrl.eraseAlongQuiet(
+        page, const Offset(10, 900), const Offset(40, 900), 10);
+    ctrl.endErase(page);
+    expect(notified, 0);
+    expect(page.strokes.length, 3);
   });
 }

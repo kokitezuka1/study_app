@@ -28,3 +28,9 @@
 - 同じフォルダで同時にアプリのコードを書くのは1つだけ。並行させるときは worktree を使う。
 - 版は前の版の次から上げる(今: 0.5.50+66 まで使用済み)。
 - サーバーの agenda_job.py などは、リポジトリ・~/printnote-ai・~/printnote-server-src の3か所をそろえる。直す前に必ず diff。
+
+## 2026-11-03 夜の作業(利用上限で中断)
+- コミット: ブランチ work/2026-11-goodnotes-parity(732b926 まで)。
+- 統合ブランチ integrate/2026-11-03(worktree .claude/worktrees/integrate、bdd5d24): P1-c(切り取り・コピー・貼り付け・前面/背面・画像として保存・⌘キー)、予定の「いまやること」カード、iPhoneホームの整理、P1-d(長押しメニュー)。テスト298件通過。**まだ端末に入れていない。work ブランチにもまだ入れていない**(fork-2 がメインのフォルダでペンを作業中のため。終わったら fork-2 の変更をコミット→integrate をマージ→版を上げて iPad・Mac・iPhone へ)。
+- P2-a(テキストボックス)は利用上限のため途中で止めた。未着手として再開する。
+- サーバー: fix_order_fronts.py --apply を nohup で実行(ログ ~/printnote-ai/fix_order_fronts.log、バックアップ ~/printnote-ai/deck-backup/vintage-20261103.json)。結果は未確認。

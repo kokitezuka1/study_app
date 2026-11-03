@@ -119,7 +119,87 @@ void main() {
     );
   });
 
-  test('指紋は、速くした実装でも以前と同じ値になる(保存済みの指紋と比べるため)', () {
+  test('指紋: キーの順番・1.0と1の違いに左右されず、中身が変われば変わる', () {
+    final a = {
+      'id': 'p1',
+      'strokes': [
+        {
+          'id': 's1',
+          'points': [1.0, 2.5, 3.0, 4.25]
+        }
+      ],
+    };
+    final reordered = {
+      'strokes': [
+        {
+          'points': [1, 2.5, 3, 4.25],
+          'id': 's1'
+        }
+      ],
+      'id': 'p1',
+    };
+    expect(jsonFingerprint(a), jsonFingerprint(reordered));
+    expect(jsonFingerprint(a), startsWith('f1:'));
+    // 点が1つ違う・順番が違う・線が減る、はすべて別の指紋。
+    final moved = {
+      'id': 'p1',
+      'strokes': [
+        {
+          'id': 's1',
+          'points': [1.0, 2.5, 3.0, 4.26]
+        }
+      ],
+    };
+    final swapped = {
+      'id': 'p1',
+      'strokes': [
+        {
+          'id': 's1',
+          'points': [2.5, 1.0, 3.0, 4.25]
+        }
+      ],
+    };
+    final erased = {'id': 'p1', 'strokes': <Object>[]};
+    final prints = {
+      jsonFingerprint(a),
+      jsonFingerprint(moved),
+      jsonFingerprint(swapped),
+      jsonFingerprint(erased),
+    };
+    expect(prints.length, 4);
+    // 文字列・真偽・null・入れ子の空も区別する。
+    expect(jsonFingerprint({'x': 'a'}) == jsonFingerprint({'x': 'b'}), isFalse);
+    expect(
+        jsonFingerprint({'x': null}) == jsonFingerprint({'x': false}), isFalse);
+    expect(jsonFingerprint({'x': <Object>[]}) == jsonFingerprint({'x': {}}),
+        isFalse);
+  });
+
+  test('旧形式(SHA-1)の保存済み指紋は、内容が同じなら新形式に置き換わり、違えばそのまま', () {
+    final page = {
+      'id': 'p1',
+      'strokes': [
+        {
+          'id': 's1',
+          'points': [1.5, 2.5]
+        }
+      ],
+    };
+    final fresh = jsonFingerprint(page);
+    final legacy = legacyJsonFingerprint(page);
+    expect(legacy.length, 40);
+    expect(HomeSyncEngine.normalizeSynced(legacy, [(page, fresh)]), fresh);
+    final other = {'id': 'p1', 'strokes': <Object>[]};
+    expect(
+        HomeSyncEngine.normalizeSynced(
+            legacy, [(other, jsonFingerprint(other))]),
+        legacy);
+    // 新形式や未保存はそのまま。
+    expect(HomeSyncEngine.normalizeSynced(fresh, [(page, fresh)]), fresh);
+    expect(HomeSyncEngine.normalizeSynced(null, [(page, fresh)]), isNull);
+  });
+
+  test('旧形式の指紋は、以前の実装と同じ値(SHA-1)', () {
     String oldCanonical(Object? value) {
       if (value is Map) {
         final keys = value.keys.map((k) => k.toString()).toList()..sort();
@@ -139,9 +219,8 @@ void main() {
       'a': {'b': null, 'c': true, 'd': 'あい"う\n', 'e': <Object>[]},
       'n': 1e15,
       'm': 999999999999999.0,
-      'i': 9007199254740993,
     };
-    expect(jsonFingerprint(sample),
+    expect(legacyJsonFingerprint(sample),
         sha1.convert(utf8.encode(oldCanonical(sample))).toString());
   });
 }

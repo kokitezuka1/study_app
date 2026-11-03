@@ -1495,6 +1495,147 @@ void main() {
     expect(tip, findsNothing);
   });
 
+  testWidgets('消しゴムでなぞる間は画面全体を作り直さず、離したときに保存・元に戻す(1回)をまとめる', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final page = document.pages.single;
+    final controller = DocumentController(
+      repository,
+      document,
+      pencilInput: PencilInputService.inMemory(pencilDetected: true),
+    );
+    addTearDown(controller.dispose);
+    // 横に並んだ線を5本。なぞった先の3本だけ消える位置に置く。
+    for (var i = 0; i < 5; i++) {
+      page.strokes.add(Stroke(
+        id: 'e$i',
+        color: 0xFF000000,
+        width: 3,
+        isMarker: false,
+        points: [Offset(100.0 + i * 100, 100), Offset(100.0 + i * 100, 120)],
+      ));
+    }
+    controller.setTool(EditorTool.eraser);
+    await _pumpCanvas(tester, repository, controller);
+    var notified = 0;
+    controller.addListener(() => notified++);
+
+    final from = _imagePointOnScreen(tester, page, const Offset(50, 110));
+    final mid = _imagePointOnScreen(tester, page, const Offset(250, 110));
+    final to = _imagePointOnScreen(tester, page, const Offset(320, 110));
+    await tester.sendEventToBinding(PointerDownEvent(
+      pointer: 99,
+      device: 99,
+      position: from,
+      kind: ui.PointerDeviceKind.stylus,
+      buttons: kPrimaryButton,
+      pressure: 0.5,
+      pressureMin: 0,
+      pressureMax: 1,
+    ));
+    await tester.pump();
+    for (final (a, b) in [(from, mid), (mid, to)]) {
+      await tester.sendEventToBinding(PointerMoveEvent(
+        pointer: 99,
+        device: 99,
+        position: b,
+        delta: b - a,
+        kind: ui.PointerDeviceKind.stylus,
+        buttons: kPrimaryButton,
+        pressure: 0.5,
+        pressureMin: 0,
+        pressureMax: 1,
+      ));
+      await tester.pump();
+    }
+    // 間をとばさず、通り道の3本(x=100,200,300)が消えている。
+    expect(page.strokes.map((s) => s.id), ['e3', 'e4']);
+    // なぞっている間は、コントローラの通知(全体の作り直し)をしていない。
+    expect(notified, 0);
+
+    await tester.sendEventToBinding(PointerUpEvent(
+      pointer: 99,
+      device: 99,
+      position: to,
+      kind: ui.PointerDeviceKind.stylus,
+    ));
+    await tester.pump();
+    expect(notified, 1, reason: '離したときに1回だけ更新');
+    expect(page.strokes.length, 2);
+    controller.undo();
+    expect(page.strokes.map((s) => s.id), ['e0', 'e1', 'e2', 'e3', 'e4'],
+        reason: '1回の元に戻すで、なぞった分が全部戻る');
+    await controller.flush();
+  });
+
+  testWidgets('線が多いページ(画像を使う経路)でも、なぞった線だけが消え、1回で元に戻る', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final page = document.pages.single;
+    final controller = DocumentController(
+      repository,
+      document,
+      pencilInput: PencilInputService.inMemory(pencilDetected: true),
+    );
+    addTearDown(controller.dispose);
+    // 100本(y=100の行に20本、残りは下の行)。y=100の行だけをなぞる。
+    for (var i = 0; i < 100; i++) {
+      final x = 20.0 + (i % 20) * 10;
+      final y = 100.0 + (i ~/ 20) * 60;
+      page.strokes.add(Stroke(
+        id: 'm$i',
+        color: 0xFF000000,
+        width: 3,
+        isMarker: false,
+        points: [Offset(x, y), Offset(x, y + 20)],
+      ));
+    }
+    controller.setTool(EditorTool.eraser);
+    await _pumpCanvas(tester, repository, controller);
+    var notified = 0;
+    controller.addListener(() => notified++);
+
+    final from = _imagePointOnScreen(tester, page, const Offset(5, 110));
+    final to = _imagePointOnScreen(tester, page, const Offset(215, 110));
+    await tester.sendEventToBinding(PointerDownEvent(
+      pointer: 97,
+      device: 97,
+      position: from,
+      kind: ui.PointerDeviceKind.stylus,
+      buttons: kPrimaryButton,
+      pressure: 0.5,
+      pressureMin: 0,
+      pressureMax: 1,
+    ));
+    await tester.pump();
+    await tester.sendEventToBinding(PointerMoveEvent(
+      pointer: 97,
+      device: 97,
+      position: to,
+      delta: to - from,
+      kind: ui.PointerDeviceKind.stylus,
+      buttons: kPrimaryButton,
+      pressure: 0.5,
+      pressureMin: 0,
+      pressureMax: 1,
+    ));
+    await tester.pump();
+    expect(page.strokes.length, 80, reason: 'y=100の行の20本だけ消える');
+    expect(page.strokes.every((s) => s.points.first.dy >= 160), isTrue);
+    expect(notified, 0);
+    await tester.sendEventToBinding(PointerUpEvent(
+      pointer: 97,
+      device: 97,
+      position: to,
+      kind: ui.PointerDeviceKind.stylus,
+    ));
+    await tester.pump();
+    expect(notified, 1);
+    controller.undo();
+    expect(page.strokes.length, 100);
+    await controller.flush();
+  });
+
   testWidgets('iPadでマウスの移動として届くPencilの浮かせでも、円が出る', (tester) async {
     final repository = _CanvasRepository();
     final document = _canvasDocument();

@@ -857,20 +857,56 @@ class DocumentController extends ChangeNotifier {
   void eraseAt(StudyPage page, Offset imagePoint, double radius) =>
       eraseAlong(page, imagePoint, imagePoint, radius);
 
-  /// [from] から [to] へ消しゴムを動かしたとき、その間の線も飛ばさず消す。
-  /// 位置は端末から飛び飛びにしか届かないので、間を消しゴムの半分の幅ごとに埋める。
-  /// 画面の更新・保存・元に戻すは、まとめて1回。
+  /// [from] から [to] へ消しゴムを動かしたとき、その間の線も飛ばさず消す(1回だけの操作用)。
   void eraseAlong(StudyPage page, Offset from, Offset to, double radius) {
-    if (page.strokes.isEmpty) return;
+    beginErase(page);
+    eraseAlongQuiet(page, from, to, radius);
+    endErase(page);
+  }
+
+  // ---- 消しゴムで1回なぞる間 ----
+  // なぞっている間は、画面全体の作り直し・保存の予約・元に戻すの記録をせず、
+  // 線を取り除くだけにする(文字の多いノートで、1回動かすごとに全体を描き直すと遅れる)。
+  // 指を離したとき([endErase])に、保存・更新・元に戻す(1回で戻る)をまとめて行う。
+
+  StudyPage? _erasePage;
+  List<Stroke>? _eraseBefore;
+  bool _eraseChanged = false;
+
+  /// なぞり始め。
+  void beginErase(StudyPage page) {
+    if (_erasePage != null) endErase(_erasePage!);
+    _erasePage = page;
+    _eraseBefore = List<Stroke>.of(page.strokes);
+    _eraseChanged = false;
+  }
+
+  /// [from] から [to] の間を消す。変わった範囲(画像座標)を返す。何も消えなければ null。
+  /// 位置は端末から飛び飛びにしか届かないので、間を消しゴムの半分の幅ごとに埋める。
+  Rect? eraseAlongQuiet(StudyPage page, Offset from, Offset to, double radius) {
+    if (page.strokes.isEmpty) return null;
     final distance = (to - from).distance;
     final steps = math.max(1, (distance / math.max(1.0, radius * 0.5)).ceil());
-    final before = List<Stroke>.of(page.strokes);
-    var changed = false;
+    Rect? damage;
     for (var i = 1; i <= steps; i++) {
       final point = steps == 1 ? to : from + (to - from) * (i / steps);
-      if (_eraseStep(page, point, radius)) changed = true;
+      final hit = _eraseStep(page, point, radius);
+      if (hit != null) {
+        damage = damage == null ? hit : damage.expandToInclude(hit);
+      }
     }
-    if (!changed) return;
+    if (damage != null) _eraseChanged = true;
+    return damage;
+  }
+
+  /// なぞり終わり。消えた線があれば、保存・更新・元に戻す(1回)をまとめて行う。
+  void endErase(StudyPage page) {
+    final before = _eraseBefore;
+    final changed = _eraseChanged;
+    _erasePage = null;
+    _eraseBefore = null;
+    _eraseChanged = false;
+    if (before == null || !changed) return;
     page.handwrittenText = null;
     _pushUndo(() {
       page.strokes
@@ -880,6 +916,9 @@ class DocumentController extends ChangeNotifier {
     _save();
     notifyListeners();
   }
+
+  /// ストロークの外接する四角(画像座標)。
+  Rect strokeBounds(Stroke s) => _boundsOf(s);
 
   /// ストロークの外接する四角(点が増えたら作り直す)。消しゴムから遠いものを素早く除く。
   final Expando<(int, Rect)> _strokeBounds = Expando();
@@ -901,31 +940,39 @@ class DocumentController extends ChangeNotifier {
     return rect;
   }
 
-  /// 1点ぶん消す。何か変わったら true(画面の更新などは呼んだ側でまとめる)。
-  bool _eraseStep(StudyPage page, Offset p, double radius) {
+  /// 1点ぶん消す。何か変わったら、変わった範囲(画像座標)を返す(画面の更新などは呼んだ側でまとめる)。
+  Rect? _eraseStep(StudyPage page, Offset p, double radius) {
     if (partialEraser) return _erasePartialStep(page, p, radius);
-    var changed = false;
+    Rect? damage;
     page.strokes.removeWhere((s) {
       if (s.shape == null &&
           !_boundsOf(s).inflate(radius + s.width / 2).contains(p)) {
         return false;
       }
       final hit = _strokeHit(s, p, radius);
-      if (hit) changed = true;
+      if (hit) {
+        final r = _boundsOf(s).inflate(s.width);
+        damage = damage == null ? r : damage!.expandToInclude(r);
+      }
       return hit;
     });
-    return changed;
+    return damage;
   }
 
   /// 触れた部分の点だけを取り除き、ストロークを分割する部分消しゴム。
   /// 図形(直線・円など)は部分削除の意味が薄いため、従来どおり全体を消す。
-  bool _erasePartialStep(StudyPage page, Offset p, double radius) {
+  Rect? _erasePartialStep(StudyPage page, Offset p, double radius) {
+    Rect? damage;
     var changed = false;
     final result = <Stroke>[];
     for (final s in page.strokes) {
       if (s.shape != null) {
         if (_strokeHit(s, p, radius)) {
           changed = true;
+          // 図形は線の元になった点より外へ広がることがあるので、大きめに見る。
+          final b = _boundsOf(s);
+          final r = b.inflate(s.width + math.max(b.width, b.height) * 0.5);
+          damage = damage == null ? r : damage.expandToInclude(r);
         } else {
           result.add(s);
         }
@@ -943,6 +990,8 @@ class DocumentController extends ChangeNotifier {
         continue;
       }
       changed = true;
+      final r = _boundsOf(s).inflate(s.width);
+      damage = damage == null ? r : damage.expandToInclude(r);
       // 残った点の連続区間ごとに新しいストロークへ分割する。
       var start = -1;
       void flush(int end) {
@@ -973,11 +1022,11 @@ class DocumentController extends ChangeNotifier {
       }
       flush(keep.length);
     }
-    if (!changed) return false;
+    if (!changed) return null;
     page.strokes
       ..clear()
       ..addAll(result);
-    return true;
+    return damage;
   }
 
   bool _strokeHit(Stroke s, Offset p, double radius) {

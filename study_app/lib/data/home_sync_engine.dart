@@ -305,6 +305,18 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     return meta;
   }
 
+  /// 保存済みの指紋が旧形式(SHA-1・40桁)なら、候補の内容の旧形式の指紋と比べ、
+  /// 一致した候補の新形式の指紋に置き換えて返す(一致しなければそのまま)。
+  /// 形式を変えた直後に、全ページが「変わった」と見えて送り直されないようにするため。
+  static Object? normalizeSynced(
+      Object? stored, List<(Object data, String hash)> candidates) {
+    if (stored is! String || stored.length != 40) return stored;
+    for (final (data, hash) in candidates) {
+      if (legacyJsonFingerprint(data) == stored) return hash;
+    }
+    return stored;
+  }
+
   /// 受け取ったページを、手元のページにどう取り込むか。
   /// [syncedHash] は、前回サーバーと合わせたときの内容の指紋。
   @visibleForTesting
@@ -380,7 +392,14 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       final pageId = page['id'] as String;
       pageIds.add(pageId);
       final hash = jsonFingerprint(page);
-      if (state.get('page:$pageId') == hash) continue;
+      final storedPage =
+          normalizeSynced(state.get('page:$pageId'), [(page, hash)]);
+      if (storedPage == hash) {
+        if (state.get('page:$pageId') != hash) {
+          await state.put('page:$pageId', hash);
+        }
+        continue;
+      }
       // サーバーに、まだ受け取っていない他の端末の変更があるなら、上書きしない。
       // 先に受信して合わせてから送る(古い内容で、他の端末の書き込みを消さないため)。
       final onServer =
@@ -390,7 +409,9 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
           onServer['deleted'] != true &&
           serverData is Map) {
         final serverHash = jsonFingerprint(serverData);
-        if (serverHash != hash && serverHash != state.get('page:$pageId')) {
+        final storedForServer = normalizeSynced(state.get('page:$pageId'),
+            [(serverData, serverHash), (page, hash)]);
+        if (serverHash != hash && serverHash != storedForServer) {
           unseenOnServer = true;
           continue;
         }
@@ -422,7 +443,8 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
 
     final meta = metaOf(json);
     final metaHash = jsonFingerprint(meta);
-    if (state.get('meta:$noteId') != metaHash) {
+    if (normalizeSynced(state.get('meta:$noteId'), [(meta, metaHash)]) !=
+        metaHash) {
       await api.upsert('notes', HomeSyncApi.recordId('n:$noteId'), {
         'note_id': noteId,
         'meta': meta,
@@ -613,7 +635,10 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         await state.put('page:$pageId', remoteHash);
         continue;
       }
-      final stateHash = state.get('page:$pageId');
+      final stateHash = normalizeSynced(state.get('page:$pageId'), [
+        (data, remoteHash),
+        if (localPage != null) (localPage, localHash!),
+      ]);
       final decision = decidePageMerge(
         remoteHash: remoteHash,
         localHash: localHash,
@@ -646,7 +671,11 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       final localMetaHash =
           localMeta == null ? null : jsonFingerprint(localMeta);
       final useRemote = localMeta == null ||
-          localMetaHash == state.get('meta:$noteId') ||
+          localMetaHash ==
+              normalizeSynced(state.get('meta:$noteId'), [
+                (meta, metaHash),
+                (localMeta, localMetaHash!),
+              ]) ||
           edited >= localUpdated;
       if (useRemote) {
         if (localMetaHash != metaHash) changed = true;

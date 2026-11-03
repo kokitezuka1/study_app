@@ -178,15 +178,97 @@ class HomeSyncApi {
 }
 
 /// キーの順番や数値の書き方の違いに左右されない、JSONの指紋。
+/// 内容の指紋(変わったかどうかの比較用)。キーの並び順と 1.0 / 1 の書き方の違いには影響されない。
+///
+/// 以前は文字列にしてSHA-1を取っていたため、点の多いページで1ページ数十ms、
+/// 10ページで200ms以上かかり、保存・同期のたびに画面が止まっていた。
+/// いまは値をそのまま64bitの値に混ぜるので、数ms。形式は `f1:` で始まる(旧形式は40桁)。
 String jsonFingerprint(Object? value) {
+  final hasher = _FingerprintHasher();
+  hasher.add(value);
+  return hasher.result();
+}
+
+class _FingerprintHasher {
+  static const _mul = 0x1F3D5B79; // 奇数(32bitに収まる定数で、64bitの積を安定させる)
+  static const _tagMap = 1, _tagList = 2, _tagInt = 3, _tagDouble = 4;
+  static const _tagString = 5, _tagBool = 6, _tagNull = 7, _tagOther = 8;
+
+  int _a = 0x2545F491;
+  int _b = 0x4F6CDD1D;
+  final ByteData _bytes = ByteData(8);
+
+  void _step(int v) {
+    _a = ((_a ^ v) * _mul + 0x9E3779B9) & 0xFFFFFFFFFFFFFFFF;
+    _a ^= _a >>> 29;
+    _b = ((_b + v) * 0x2C1B3C6D ^ (_b >>> 17)) & 0xFFFFFFFFFFFFFFFF;
+  }
+
+  void add(Object? value) {
+    if (value is Map) {
+      _step(_tagMap);
+      final keys = value.keys.map((k) => k.toString()).toList()..sort();
+      _step(keys.length);
+      for (final k in keys) {
+        _addString(k);
+        add(value[k]);
+      }
+    } else if (value is List) {
+      _step(_tagList);
+      _step(value.length);
+      for (var i = 0; i < value.length; i++) {
+        add(value[i]);
+      }
+    } else if (value is int) {
+      _step(_tagInt);
+      _step(value);
+    } else if (value is double) {
+      if (value == value.truncateToDouble() && value.abs() < 1e15) {
+        // 1.0 と 1 は同じ値として扱う。
+        _step(_tagInt);
+        _step(value.toInt());
+      } else {
+        _step(_tagDouble);
+        _bytes.setFloat64(0, value);
+        _step(_bytes.getInt64(0));
+      }
+    } else if (value is String) {
+      _step(_tagString);
+      _addString(value);
+    } else if (value is bool) {
+      _step(_tagBool);
+      _step(value ? 1 : 0);
+    } else if (value == null) {
+      _step(_tagNull);
+    } else {
+      _step(_tagOther);
+      _addString(value.toString());
+    }
+  }
+
+  void _addString(String s) {
+    _step(s.length);
+    for (var i = 0; i < s.length; i++) {
+      _step(s.codeUnitAt(i));
+    }
+  }
+
+  String result() {
+    String hex(int v) =>
+        (v & 0xFFFFFFFF).toRadixString(16).padLeft(8, '0') +
+        ((v >>> 32) & 0xFFFFFFFF).toRadixString(16).padLeft(8, '0');
+    return 'f1:${hex(_a)}${hex(_b)}';
+  }
+}
+
+String legacyJsonFingerprint(Object? value) {
   final out = StringBuffer();
   _writeCanonical(value, out);
   return sha1.convert(utf8.encode(out.toString())).toString();
 }
 
-/// 以前の実装(各値をjsonEncodeして文字列をつなぐ)と同じ文字列を、1つのバッファへ書く。
-/// 点の数が多いページで、以前は1ページあたり数十msかかっていた。
-/// 指紋は端末に保存済みの値と比べるので、出力は変えてはいけない。
+/// 旧形式(SHA-1・40桁)の指紋。端末に保存済みの旧形式の指紋と比べるためだけに残す。
+/// 点の多いページでは1ページ数十msかかるので、普段は使わない。
 void _writeCanonical(Object? value, StringBuffer out) {
   if (value is Map) {
     final keys = value.keys.map((k) => k.toString()).toList()..sort();

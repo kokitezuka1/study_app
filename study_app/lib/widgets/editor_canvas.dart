@@ -19,6 +19,7 @@ import '../ink/ink_geometry.dart';
 import '../ink/native_ink_bridge.dart';
 import '../models/models.dart';
 import '../state/document_controller.dart';
+import 'erase_bitmap.dart';
 import 'image_note_thumb.dart';
 import 'page_painter.dart';
 import 'selection_frame.dart';
@@ -375,6 +376,113 @@ class _EditorCanvasState extends State<EditorCanvas>
   /// 消しゴムの前回の位置(画像座標)。
   Offset? _eraseLast;
 
+  /// 消しゴムでなぞっている最中か(なぞり終わりに保存・更新をまとめる)。
+  bool _erasing = false;
+
+  /// なぞっている間、全体を作り直さず、線の層だけを描き直すための合図。
+  final ValueNotifier<int> _eraseRepaint = ValueNotifier(0);
+
+  void _endErase() {
+    if (!_erasing) return;
+    _erasing = false;
+    _eraseLast = null;
+    final hadBitmap = _eraseHolder.bitmap != null;
+    _eraseHolder.bitmap = null;
+    _ctrl.endErase(widget.page);
+    // 画像は消した内容に合わせてある。次のなぞりで、そのまま使い回せる。
+    if (hadBitmap && _eraseCached != null) {
+      _eraseCachedRevision = _ctrl.contentRevision;
+    }
+    // 線の層を、普通の描き方に戻す。
+    _eraseRepaint.value++;
+  }
+
+  // ---- 消しゴムでなぞる間の、線の層の画像 ----
+  // 線が多いページでだけ使う(少ないときは普通に描くほうが速く、始めの準備も要らない)。
+
+  static const _eraseBitmapMinStrokes = 80;
+  final EraseBitmapHolder _eraseHolder = EraseBitmapHolder();
+  EraseBitmap? _eraseCached;
+  int _eraseCachedRevision = -1;
+
+  void _disposeEraseBitmap() {
+    _eraseHolder.bitmap = null;
+    _eraseCached?.dispose();
+    _eraseCached = null;
+  }
+
+  /// なぞり始めに、線の層の画像を用意する(使えないときは何もせず、普通の描き方のまま)。
+  void _prepareEraseBitmap(DocumentController ctrl) {
+    _eraseHolder.bitmap = null;
+    final page = widget.page;
+    if (page.strokes.length < _eraseBitmapMinStrokes ||
+        _sel.strokes.isNotEmpty ||
+        ctrl.redoMode ||
+        !page.layerSettings.isVisible(PageLayer.handwriting)) {
+      return;
+    }
+    final box = _canvasKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final size = box.size;
+    final wanted =
+        MediaQuery.devicePixelRatioOf(context) * math.max(0.5, _visualZoom);
+    final ratio = EraseBitmap.ratioFor(size, wanted);
+    // 画面より粗くなってしまう(大きく拡大している)ときは、画像を使わない。
+    if (ratio < wanted * 0.9) return;
+    final cached = _eraseCached;
+    if (cached != null &&
+        _eraseCachedRevision == ctrl.contentRevision &&
+        cached.size == size &&
+        (cached.ratio - ratio).abs() < 1e-6) {
+      _eraseHolder.bitmap = cached;
+      return;
+    }
+    cached?.dispose();
+    _eraseCached = null;
+    try {
+      _eraseCached = EraseBitmap.build(
+        strokes: page.strokes,
+        size: size,
+        imageSize:
+            Size(page.imageWidth.toDouble(), page.imageHeight.toDouble()),
+        insets: _boardInsets,
+        ratio: ratio,
+        night: _night(ctrl),
+        multiplyHighlights: ctrl.multiplyHighlights,
+      );
+      _eraseCachedRevision = ctrl.contentRevision;
+      _eraseHolder.bitmap = _eraseCached;
+    } catch (error) {
+      debugPrint('Erase bitmap unavailable: $error');
+      _eraseCached = null;
+    }
+  }
+
+  /// 消えた範囲だけ、画像を描き直す。
+  void _patchEraseBitmap(DocumentController ctrl, Rect damage) {
+    final bitmap = _eraseHolder.bitmap;
+    if (bitmap == null) return;
+    final page = widget.page;
+    try {
+      final next = bitmap.patched(
+        strokes: page.strokes,
+        damage: damage,
+        boundsOf: ctrl.strokeBounds,
+        imageSize:
+            Size(page.imageWidth.toDouble(), page.imageHeight.toDouble()),
+        insets: _boardInsets,
+        night: _night(ctrl),
+        multiplyHighlights: ctrl.multiplyHighlights,
+      );
+      _eraseHolder.bitmap = next;
+      _eraseCached = next;
+    } catch (error) {
+      debugPrint('Erase bitmap patch failed: $error');
+      _eraseHolder.bitmap = null;
+      _eraseCached = null;
+    }
+  }
+
   void _followEraser(PointerEvent e, DocumentController ctrl) {
     if (ctrl.tool != EditorTool.eraser) return;
     // 指は、指でも書く設定のときだけ(手のひらの誤タッチで出さない)。
@@ -561,7 +669,10 @@ class _EditorCanvasState extends State<EditorCanvas>
     _ctrl.pageView.removeListener(_pullPageView);
     _ctrl.removeListener(_onCurrentPageChanged);
     _ownTransform.dispose();
+    _endErase();
+    _disposeEraseBitmap();
     _liveStrokeRepaint.dispose();
+    _eraseRepaint.dispose();
     _image?.dispose();
     super.dispose();
   }
@@ -1231,6 +1342,7 @@ class _EditorCanvasState extends State<EditorCanvas>
   }
 
   void _cancelInProgressPointerEdit() {
+    _endErase();
     _active = null;
     _rubberStart = null;
     _rubberEnd = null;
@@ -1588,7 +1700,15 @@ class _EditorCanvasState extends State<EditorCanvas>
         });
       case EditorTool.eraser:
         _eraseLast = p;
-        ctrl.eraseAt(widget.page, p, _eraserRadius(ctrl));
+        _erasing = true;
+        ctrl.beginErase(widget.page);
+        _prepareEraseBitmap(ctrl);
+        final firstDamage =
+            ctrl.eraseAlongQuiet(widget.page, p, p, _eraserRadius(ctrl));
+        if (firstDamage != null) {
+          _patchEraseBitmap(ctrl, firstDamage);
+          _eraseRepaint.value++;
+        }
       case EditorTool.lasso:
         final frame = _selFrame;
         final handle = frame == null
@@ -1979,7 +2099,14 @@ class _EditorCanvasState extends State<EditorCanvas>
         // 前の位置から今の位置までの間も消す(速く動かしても線を飛ばさない)。
         final last = _eraseLast ?? p;
         _eraseLast = p;
-        ctrl.eraseAlong(widget.page, last, p, _eraserRadius(ctrl));
+        if (_erasing) {
+          final damage =
+              ctrl.eraseAlongQuiet(widget.page, last, p, _eraserRadius(ctrl));
+          if (damage != null) {
+            _patchEraseBitmap(ctrl, damage);
+            _eraseRepaint.value++;
+          }
+        }
       case EditorTool.lasso:
         if (_draggingSelection) {
           final start = _selFrame;
@@ -2146,6 +2273,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     if (e.pointer != _activePointer) return;
     _activePointer = -1;
     _activePointerKind = null;
+    _endErase();
 
     final active = _active;
     if (active != null && revealedSticker) {
@@ -2605,25 +2733,29 @@ class _EditorCanvasState extends State<EditorCanvas>
                       Positioned.fill(
                         child: RepaintBoundary(
                           child: CustomPaint(
-                            painter: PagePainter(
-                              night: _night(ctrl),
-                              image: image,
-                              strokes: ctrl.redoMode ||
-                                      !widget.page.layerSettings
-                                          .isVisible(PageLayer.handwriting)
-                                  ? const []
-                                  : widget.page.strokes,
-                              drawImage: false,
-                              revision: ctrl.contentRevision,
-                              lassoPoints: _lasso,
-                              selected:
-                                  _sel.strokes.isEmpty ? null : _sel.strokes,
-                              selectionTransform: _selDragFrame == null
-                                  ? null
-                                  : FrameTransform(_selFrame!, _selDragFrame!)
-                                      .matrix,
-                              workspaceInsets: _boardInsets,
-                              multiplyHighlights: ctrl.multiplyHighlights,
+                            painter: EraseAwareStrokesPainter(
+                              holder: _eraseHolder,
+                              repaint: _eraseRepaint,
+                              normal: PagePainter(
+                                night: _night(ctrl),
+                                image: image,
+                                strokes: ctrl.redoMode ||
+                                        !widget.page.layerSettings
+                                            .isVisible(PageLayer.handwriting)
+                                    ? const []
+                                    : widget.page.strokes,
+                                drawImage: false,
+                                revision: ctrl.contentRevision,
+                                lassoPoints: _lasso,
+                                selected:
+                                    _sel.strokes.isEmpty ? null : _sel.strokes,
+                                selectionTransform: _selDragFrame == null
+                                    ? null
+                                    : FrameTransform(_selFrame!, _selDragFrame!)
+                                        .matrix,
+                                workspaceInsets: _boardInsets,
+                                multiplyHighlights: ctrl.multiplyHighlights,
+                              ),
                             ),
                             isComplex: true,
                           ),

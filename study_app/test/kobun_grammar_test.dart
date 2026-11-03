@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -63,7 +62,7 @@ void main() {
     final out = Directory(Platform.environment['KOBUN_OUT'] ?? '');
     for (final title in ['む(ん)', 'ず', 'に', 'べし', '尊敬語の動詞', '働きが2つある敬語']) {
       final entry = KobunGrammar.search(title).first;
-      final image = await tester_render(entry);
+      final image = await renderEntryForTest(entry);
       expect(image.png.length, greaterThan(1000));
       expect(image.width, 1520);
       expect(image.height, greaterThan(200));
@@ -74,5 +73,5 @@ void main() {
   });
 }
 
-Future<KobunImage> tester_render(KobunEntry e) =>
+Future<KobunImage> renderEntryForTest(KobunEntry e) =>
     renderKobunEntry(e, fontFamily: 'Preview');
