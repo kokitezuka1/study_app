@@ -8,6 +8,8 @@ import 'package:study_app/data/notebook_template.dart';
 import 'package:study_app/data/repository.dart';
 import 'package:study_app/models/models.dart';
 import 'package:study_app/state/document_controller.dart';
+import 'package:study_app/state/note_clipboard.dart';
+import 'package:study_app/widgets/selection_frame.dart';
 
 class _RecordingRepository extends StudyRepository {
   int saveCount = 0;
@@ -327,6 +329,96 @@ void main() {
     expect(repository.saveCount, 2);
     expect(repository.maxActiveSaves, 1);
     expect(repository.snapshots.last['pages'][0]['strokes'], hasLength(2));
+    controller.dispose();
+  });
+
+  test('別のページ・別のノートへ手書きと画像を貼れる(新しいid、元は残る、undoは1回)', () async {
+    NoteClipboard.instance.clear();
+    final repository = _RecordingRepository();
+    final document = _document();
+    final other = StudyPage(
+      id: 'other',
+      imageKey: 'image',
+      imageWidth: 1000,
+      imageHeight: 1400,
+    );
+    document.pages.add(other);
+    final controller = DocumentController(repository, document);
+    final page = document.pages.first;
+    final stroke = _stroke(1);
+    final note = ImageNote(
+      id: 'source-image',
+      rect: const Rect.fromLTWH(300, 300, 200, 100),
+      imageKey: 'shared-image-key',
+    );
+    page.strokes.add(stroke);
+    page.imageNotes.add(note);
+
+    controller.copySelection(
+        page, SelectionSet(strokes: [stroke], images: [note]));
+    final pasted = controller.pasteAt(other, const Offset(500, 700))!;
+
+    expect(other.strokes, hasLength(1));
+    expect(other.imageNotes, hasLength(1));
+    expect(other.strokes.single.id, isNot(stroke.id));
+    expect(other.imageNotes.single.id, isNot(note.id));
+    expect(other.imageNotes.single.imageKey, 'shared-image-key');
+    expect(pasted.bounds()!.center.dx, closeTo(500, 1));
+    expect(page.strokes, [stroke]);
+    expect(page.imageNotes, [note]);
+    expect(controller.takePendingSelection(other)!.images, hasLength(1));
+    expect(controller.takePendingSelection(other), isNull);
+
+    controller.undo();
+    expect(other.strokes, isEmpty);
+    expect(other.imageNotes, isEmpty);
+    expect(page.strokes, [stroke]);
+
+    await controller.flush();
+    controller.dispose();
+  });
+
+  test('前面へ・背面へは種類ごとの並びを変え、undo 1回で戻る', () async {
+    final repository = _RecordingRepository();
+    final document = _document();
+    final controller = DocumentController(repository, document);
+    final page = document.pages.single;
+    final a = _stroke(1), b = _stroke(2), c = _stroke(3);
+    page.strokes.addAll([a, b, c]);
+
+    controller.reorderSelection(page, SelectionSet(strokes: [a]),
+        toFront: true);
+    expect(page.strokes, [b, c, a]);
+    controller.reorderSelection(page, SelectionSet(strokes: [c, a]),
+        toFront: false);
+    expect(page.strokes, [c, a, b]);
+    // 変わらないときはundoを積まない。
+    controller.reorderSelection(page, SelectionSet(strokes: [b]),
+        toFront: true);
+    controller.undo();
+    expect(page.strokes, [b, c, a]);
+    controller.undo();
+    expect(page.strokes, [a, b, c]);
+
+    await controller.flush();
+    controller.dispose();
+  });
+
+  test('ロックされた層には貼らない', () async {
+    NoteClipboard.instance.clear();
+    final repository = _RecordingRepository();
+    final document = _document();
+    final controller = DocumentController(repository, document);
+    final page = document.pages.single;
+    final note = ImageNote(
+        id: 'i', rect: const Rect.fromLTWH(10, 10, 50, 50), imageKey: 'k');
+    page.imageNotes.add(note);
+    controller.copySelection(page, SelectionSet(images: [note]));
+    page.layerSettings.locked[PageLayer.images] = true;
+    expect(controller.pasteClipboard(page), isNull);
+    expect(page.imageNotes, hasLength(1));
+
+    await controller.flush();
     controller.dispose();
   });
 }

@@ -12,7 +12,9 @@ import '../data/marker_suggestion_service.dart';
 import '../data/pen_style_store.dart';
 import '../data/pencil_input_service.dart';
 import '../data/notebook_template.dart';
+import '../data/import_service.dart';
 import '../data/repository.dart';
+import '../data/selection_render.dart';
 import '../data/fsrs.dart';
 import '../data/srs.dart';
 import '../data/version_history.dart';
@@ -20,6 +22,7 @@ import '../ink/pen_case.dart';
 import '../ink/pen_style.dart';
 import '../models/models.dart';
 import '../widgets/selection_frame.dart';
+import 'note_clipboard.dart';
 
 enum EditorTool {
   view,
@@ -126,11 +129,18 @@ class DocumentController extends ChangeNotifier {
   Timer? _saveTimer;
   Future<void> _saveTail = Future.value();
   bool _savePending = false;
-  ({String imageKey, Rect rect, double rotation})? _copiedImageNote;
-  int _imagePasteCount = 0;
+
+  /// 貼り付けたばかりの選択。キャンバスが受け取って投げ縄の選択にする。
+  SelectionSet? _pendingSelection;
+  StudyPage? _pendingSelectionPage;
 
   bool get canUndo => _undoStack.isNotEmpty;
-  bool get hasCopiedImageNote => _copiedImageNote != null;
+
+  /// アプリ内クリップボードに(手書き・画像・テキストの)何かがあるか。
+  bool get hasClipboardContent => NoteClipboard.instance.hasContent;
+
+  /// 以前は画像だけのコピーだった名前。いまはアプリ内クリップボード全体を指す。
+  bool get hasCopiedImageNote => hasClipboardContent;
 
   /// 入れたばかりの画像メモ。キャンバスが受け取って選んだ状態にする(すぐ動かせるように)。
   ImageNote? _justAddedImage;
@@ -680,39 +690,15 @@ class DocumentController extends ChangeNotifier {
     final delta = Offset(page.imageWidth * 0.02, page.imageWidth * 0.02);
     final strokes = [
       for (final s in page.strokes)
-        if (selection.strokes.contains(s))
-          Stroke(
-            id: newId(),
-            color: s.color,
-            width: s.width,
-            isMarker: s.isMarker,
-            points: [for (final p in s.points) p + delta],
-            pressures: s.pressures == null ? null : List.of(s.pressures!),
-            shape: s.shape,
-            kind: s.kind,
-            ink: s.ink,
-          ),
+        if (selection.strokes.contains(s)) _copyStroke(s, delta),
     ];
     final images = [
       for (final i in page.imageNotes)
-        if (selection.images.contains(i))
-          ImageNote(
-            id: newId(),
-            rect: i.rect.shift(delta),
-            imageKey: i.imageKey,
-            rotation: i.rotation,
-          ),
+        if (selection.images.contains(i)) _copyImage(i, delta),
     ];
     final texts = [
       for (final t in page.textNotes)
-        if (selection.texts.contains(t))
-          TextNote(
-            id: newId(),
-            rect: t.rect.shift(delta),
-            text: t.text,
-            color: t.color,
-            fontSize: t.fontSize,
-          ),
+        if (selection.texts.contains(t)) _copyText(t, delta),
     ];
     if (strokes.isNotEmpty) page.handwrittenText = null;
     page.strokes.addAll(strokes);
@@ -1394,59 +1380,279 @@ class DocumentController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// アプリ内クリップボードへ画像メモをコピーする。画像本体は同じ保存キーを
-  /// 参照するため、画質劣化や不要な再保存なしで別ページにも貼り付けられる。
-  void copyImageNote(ImageNote note) {
-    _copiedImageNote =
-        (imageKey: note.imageKey, rect: note.rect, rotation: note.rotation);
-    _imagePasteCount = 0;
+  Stroke _copyStroke(Stroke s, Offset delta) => Stroke(
+        id: newId(),
+        color: s.color,
+        width: s.width,
+        isMarker: s.isMarker,
+        points: [for (final p in s.points) p + delta],
+        pressures: s.pressures == null ? null : List.of(s.pressures!),
+        shape: s.shape,
+        kind: s.kind,
+        ink: s.ink,
+      );
+
+  ImageNote _copyImage(ImageNote i, Offset delta) => ImageNote(
+        id: newId(),
+        rect: i.rect.shift(delta),
+        imageKey: i.imageKey,
+        rotation: i.rotation,
+      );
+
+  TextNote _copyText(TextNote t, Offset delta) => TextNote(
+        id: newId(),
+        rect: t.rect.shift(delta),
+        text: t.text,
+        color: t.color,
+        fontSize: t.fontSize,
+      );
+
+  /// 選んだものを、アプリ内クリップボードへ深いコピー(新しいid)で入れる。
+  /// 画像本体は同じ保存キーを参照するため、画質劣化や再保存なしで別ページ・別ノートにも貼れる。
+  /// iPad・Macでは、選んだ範囲のPNGをシステムのクリップボードにも入れる(ほかのアプリへ貼れる)。
+  void copySelection(StudyPage page, SelectionSet selection) {
+    final bounds = selection.bounds();
+    if (selection.isEmpty || bounds == null) return;
+    final content = ClipboardContent(
+      strokes: [
+        for (final s in page.strokes)
+          if (selection.strokes.contains(s)) _copyStroke(s, Offset.zero),
+      ],
+      images: [
+        for (final i in page.imageNotes)
+          if (selection.images.contains(i)) _copyImage(i, Offset.zero),
+      ],
+      texts: [
+        for (final t in page.textNotes)
+          if (selection.texts.contains(t)) _copyText(t, Offset.zero),
+      ],
+      bounds: bounds,
+    );
+    if (content.isEmpty) return;
+    NoteClipboard.instance.store(content);
+    if (!kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.macOS)) {
+      unawaited(_publishToSystemClipboard(content, page));
+    }
     notifyListeners();
   }
 
-  ImageNote? pasteImageNote(StudyPage page) {
-    final copied = _copiedImageNote;
-    if (copied == null ||
-        !page.layerSettings.isVisible(PageLayer.images) ||
-        page.layerSettings.isLocked(PageLayer.images)) {
+  Future<void> _publishToSystemClipboard(
+      ClipboardContent content, StudyPage page) async {
+    try {
+      final png = await renderSelectionPng(content, _repo,
+          pageSize: Size(page.imageWidth, page.imageHeight));
+      if (png != null) await ImportService.setClipboardImage(png);
+    } catch (error) {
+      debugPrint('System clipboard copy failed: $error');
+    }
+  }
+
+  /// 選んだものを画像(PNG)にする。「画像として保存」で使う。
+  Future<Uint8List?> renderSelectionImage(
+      StudyPage page, SelectionSet selection) async {
+    final bounds = selection.bounds();
+    if (selection.isEmpty || bounds == null) return null;
+    final content = ClipboardContent(
+      strokes: [
+        for (final s in page.strokes)
+          if (selection.strokes.contains(s)) s,
+      ],
+      images: [
+        for (final i in page.imageNotes)
+          if (selection.images.contains(i)) i,
+      ],
+      texts: [
+        for (final t in page.textNotes)
+          if (selection.texts.contains(t)) t,
+      ],
+      bounds: bounds,
+    );
+    return renderSelectionPng(content, _repo,
+        pageSize: Size(page.imageWidth, page.imageHeight));
+  }
+
+  /// 切り取り: コピーして消す。元に戻すは1回(消す前の並び順も戻る)。
+  void cutSelection(StudyPage page, SelectionSet selection) {
+    if (selection.isEmpty) return;
+    copySelection(page, selection);
+    deleteSelection(page, selection);
+  }
+
+  /// 画像1枚をアプリ内クリップボードへ(従来の呼び口)。
+  void copyImageNote(ImageNote note) =>
+      copySelection(currentPage, SelectionSet(images: [note]));
+
+  /// アプリ内クリップボードの中身を [page] に貼る。貼ったものは新しい投げ縄の選択になる
+  /// (投げ縄に切り替え、キャンバスが [takePendingSelection] で受け取る)。
+  /// [center] を指定するとそこが中心(長押しメニュー・⌘V用)。省略すると元の位置から少しずらす。
+  /// 同じ場所へ続けて貼ると少しずつずれる。元に戻すは1回。何も貼れなければ null。
+  SelectionSet? pasteClipboard(StudyPage page,
+      {Offset? center, bool select = true}) {
+    final content = NoteClipboard.instance.content;
+    if (content == null || content.isEmpty) return null;
+    final settings = page.layerSettings;
+    bool usable(PageLayer layer) =>
+        settings.isVisible(layer) && !settings.isLocked(layer);
+    final withStrokes = usable(PageLayer.handwriting);
+    final withImages = usable(PageLayer.images);
+    final withTexts = usable(PageLayer.text);
+    if (!(withStrokes && content.strokes.isNotEmpty) &&
+        !(withImages && content.images.isNotEmpty) &&
+        !(withTexts && content.texts.isNotEmpty)) {
       return null;
     }
-    final bounds = freeboardBounds(page);
-    var width = copied.rect.width;
-    var height = copied.rect.height;
-    if (width <= 0 || height <= 0) {
-      width = page.imageWidth * 0.3;
-      height = page.imageHeight * 0.2;
-    }
-    final fitScale = math.min(
+    final source = content.bounds;
+    final board = freeboardBounds(page);
+    // ボードより大きいものは、ボードに収まるよう縮める。
+    final fit = math.min(
       1.0,
       math.min(
-        bounds.width * 0.9 / width,
-        bounds.height * 0.9 / height,
+        source.width > 0 ? board.width * 0.9 / source.width : 1.0,
+        source.height > 0 ? board.height * 0.9 / source.height : 1.0,
       ),
     );
-    width *= fitScale;
-    height *= fitScale;
-    _imagePasteCount++;
-    final shift = page.imageWidth * 0.025 * _imagePasteCount;
-    final maxLeft = bounds.right - width;
-    final maxTop = bounds.bottom - height;
-    final rect = Rect.fromLTWH(
-      (copied.rect.left + shift).clamp(bounds.left, maxLeft).toDouble(),
-      (copied.rect.top + shift).clamp(bounds.top, maxTop).toDouble(),
-      width,
-      height,
+    final step = NoteClipboard.instance.nextPasteStep(
+        '${page.id}|${center?.dx.toStringAsFixed(1)}|${center?.dy.toStringAsFixed(1)}');
+    final shiftUnit = page.imageWidth * 0.025;
+    final shift = shiftUnit * (center == null ? step + 1 : step);
+    final target = (center ?? source.center) + Offset(shift, shift);
+    var placed = Rect.fromCenter(
+        center: target, width: source.width * fit, height: source.height * fit);
+    final nudge = Offset(
+      placed.left < board.left
+          ? board.left - placed.left
+          : placed.right > board.right
+              ? board.right - placed.right
+              : 0,
+      placed.top < board.top
+          ? board.top - placed.top
+          : placed.bottom > board.bottom
+              ? board.bottom - placed.bottom
+              : 0,
     );
-    final note = ImageNote(
-      id: newId(),
-      rect: rect,
-      imageKey: copied.imageKey,
-      rotation: copied.rotation,
-    );
-    page.imageNotes.add(note);
-    _pushUndo(() => page.imageNotes.remove(note));
+    placed = placed.shift(nudge);
+    Offset mapPoint(Offset p) => placed.center + (p - source.center) * fit;
+    Rect mapRect(Rect r) => Rect.fromCenter(
+        center: mapPoint(r.center),
+        width: r.width * fit,
+        height: r.height * fit);
+
+    final strokes = <Stroke>[];
+    final images = <ImageNote>[];
+    final texts = <TextNote>[];
+    if (withStrokes) {
+      for (final s in content.strokes) {
+        final c = _copyStroke(s, Offset.zero);
+        for (var i = 0; i < c.points.length; i++) {
+          c.points[i] = mapPoint(c.points[i]);
+        }
+        c.width *= fit;
+        strokes.add(c);
+      }
+    }
+    if (withImages) {
+      for (final i in content.images) {
+        final c = _copyImage(i, Offset.zero);
+        c.rect = mapRect(i.rect);
+        images.add(c);
+      }
+    }
+    if (withTexts) {
+      for (final t in content.texts) {
+        final c = _copyText(t, Offset.zero);
+        c.rect = mapRect(t.rect);
+        c.fontSize = t.fontSize * fit;
+        texts.add(c);
+      }
+    }
+    if (strokes.isNotEmpty) page.handwrittenText = null;
+    page.strokes.addAll(strokes);
+    page.imageNotes.addAll(images);
+    page.textNotes.addAll(texts);
+    _pushUndo(() {
+      page.strokes.removeWhere(strokes.contains);
+      page.imageNotes.removeWhere(images.contains);
+      page.textNotes.removeWhere(texts.contains);
+    });
+    final pasted = SelectionSet(strokes: strokes, images: images, texts: texts);
+    if (select) {
+      _pendingSelection = pasted;
+      _pendingSelectionPage = page;
+      if (tool != EditorTool.lasso) {
+        _previousTool = tool;
+        tool = EditorTool.lasso;
+      }
+    }
     _save();
     notifyListeners();
-    return note;
+    return pasted;
+  }
+
+  /// 長押しメニューなどから、[center](ページの画像座標)を中心に貼る。
+  SelectionSet? pasteAt(StudyPage page, Offset center) =>
+      pasteClipboard(page, center: center);
+
+  /// 画像だけを貼っていた従来の呼び口。ツールは変えない(貼った画像を返す)。
+  ImageNote? pasteImageNote(StudyPage page) {
+    final pasted = pasteClipboard(page, select: false);
+    if (pasted == null || pasted.images.isEmpty) return null;
+    return pasted.images.first;
+  }
+
+  /// [page] に貼り付けたばかりの選択を受け取る(一度だけ)。
+  SelectionSet? takePendingSelection(StudyPage page) {
+    final pending = _pendingSelection;
+    if (pending == null || !identical(_pendingSelectionPage, page)) return null;
+    _pendingSelection = null;
+    _pendingSelectionPage = null;
+    pending.retainOn(page);
+    return pending.isEmpty ? null : pending;
+  }
+
+  /// 前面へ / 背面へ。手書き・画像・テキストそれぞれの並びの中で、選んだものを一番前(後ろ)へ送る
+  /// (種類をまたいだ前後は無い)。元に戻すは1回。
+  void reorderSelection(StudyPage page, SelectionSet selection,
+      {required bool toFront}) {
+    if (selection.isEmpty) return;
+    final undo = <VoidCallback>[];
+    void reorder<T extends Object>(List<T> list, Set<T> chosen) {
+      final picked = [
+        for (final x in list)
+          if (chosen.contains(x)) x
+      ];
+      if (picked.isEmpty) return;
+      final rest = [
+        for (final x in list)
+          if (!chosen.contains(x)) x
+      ];
+      final next = toFront ? [...rest, ...picked] : [...picked, ...rest];
+      var same = true;
+      for (var i = 0; same && i < next.length; i++) {
+        same = identical(next[i], list[i]);
+      }
+      if (same) return;
+      final old = List<T>.of(list);
+      list
+        ..clear()
+        ..addAll(next);
+      undo.add(() => list
+        ..clear()
+        ..addAll(old));
+    }
+
+    reorder(page.strokes, selection.strokes);
+    reorder(page.imageNotes, selection.images);
+    reorder(page.textNotes, selection.texts);
+    if (undo.isEmpty) return;
+    _pushUndo(() {
+      for (final u in undo) {
+        u();
+      }
+    });
+    _save();
+    notifyListeners();
   }
 
   void deleteImageNote(StudyPage page, ImageNote note) {

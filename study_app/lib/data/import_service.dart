@@ -54,6 +54,13 @@ class ImportService {
     }
   }
 
+  /// 選んだ範囲の画像(PNG)をシステムのクリップボードへ入れる(ほかのアプリへ貼れる)。
+  static Future<void> setClipboardImage(Uint8List png) async {
+    try {
+      await _clipboard.invokeMethod<void>('setImage', png);
+    } catch (_) {}
+  }
+
   static const double _maxSide = 2200;
   static const int _quality = 88;
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -6,7 +7,9 @@ import 'package:flutter/gestures.dart'
     show DeviceGestureSettings, VelocityTracker;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../data/claude_service.dart';
 import '../data/freeboard_layout.dart';
@@ -94,6 +97,22 @@ class EditorCanvas extends StatefulWidget {
   /// 画面上の位置[global]が、ページ[pageId]の上ならその画像座標(ボードの外ならnull)。
   static Offset? imagePointAt(String pageId, Offset global) =>
       _live[pageId]?._imagePointAtGlobal(global);
+
+  /// ページ[pageId]で、いま何かを選んでいるか(⌘C・⌘X・⌘D・Deleteの対象があるか)。
+  static bool hasSelection(String pageId) =>
+      _live[pageId]?._activeSelection != null;
+
+  /// 選んでいるものをアプリ内クリップボードへコピーする([cut]なら切り取り)。選んでいなければ false。
+  static bool copySelection(String pageId, {bool cut = false}) =>
+      _live[pageId]?._copyActive(cut: cut) ?? false;
+
+  /// 選んでいるものを複製する(複製が新しい選択になる)。選んでいなければ false。
+  static bool duplicateSelection(String pageId) =>
+      _live[pageId]?._duplicateActive() ?? false;
+
+  /// 選んでいるものを削除する。選んでいなければ false。
+  static bool deleteSelection(String pageId) =>
+      _live[pageId]?._deleteActive() ?? false;
 }
 
 class _EditorCanvasState extends State<EditorCanvas>
@@ -2425,17 +2444,95 @@ class _EditorCanvasState extends State<EditorCanvas>
     return inside;
   }
 
-  void _duplicateSelection() {
-    final copies = _ctrl.duplicateSelection(widget.page, _sel);
+  /// いま選んでいるもの。投げ縄の選択、なければ写真ツールで選んだ画像。
+  SelectionSet? get _activeSelection {
+    if (_sel.isNotEmpty) return _sel;
+    final note = _selectedImageNote;
+    if (note != null && widget.page.imageNotes.contains(note)) {
+      return SelectionSet(images: [note]);
+    }
+    return null;
+  }
+
+  /// 選択を [next] に入れ替える(写真ツールなら画像1枚、投げ縄なら枠も合わせ直す)。
+  void _adoptSelection(SelectionSet next) {
     setState(() {
-      _sel = copies;
-      _resetSelectionFrame();
+      if (_ctrl.tool == EditorTool.image) {
+        _selectedImageNote = next.images.isEmpty ? null : next.images.first;
+      } else {
+        _sel = next;
+        _resetSelectionFrame();
+        if (next.isEmpty) _clearSelection();
+      }
     });
   }
 
-  void _deleteSelection() {
-    _ctrl.deleteSelection(widget.page, _sel);
-    setState(_clearSelection);
+  void _dropSelection() {
+    setState(() {
+      if (_ctrl.tool == EditorTool.image) {
+        _selectedImageNote = null;
+        _imageDragMode = null;
+        _imageDragStartRect = null;
+        _imageDragStartPoint = null;
+      } else {
+        _clearSelection();
+      }
+    });
+  }
+
+  bool _copyActive({bool cut = false}) {
+    final sel = _activeSelection;
+    if (sel == null) return false;
+    if (cut) {
+      _ctrl.cutSelection(widget.page, sel);
+      _dropSelection();
+    } else {
+      _ctrl.copySelection(widget.page, sel);
+    }
+    return true;
+  }
+
+  bool _duplicateActive() {
+    final sel = _activeSelection;
+    if (sel == null) return false;
+    _adoptSelection(_ctrl.duplicateSelection(widget.page, sel));
+    return true;
+  }
+
+  bool _deleteActive() {
+    final sel = _activeSelection;
+    if (sel == null) return false;
+    _ctrl.deleteSelection(widget.page, sel);
+    _dropSelection();
+    return true;
+  }
+
+  void _reorderActive({required bool toFront}) {
+    final sel = _activeSelection;
+    if (sel == null) return;
+    _ctrl.reorderSelection(widget.page, sel, toFront: toFront);
+    setState(() {});
+  }
+
+  /// 選んだ範囲を画像にして、共有シート(「画像を保存」など)に渡す。
+  Future<void> _saveActiveAsImage() async {
+    final sel = _activeSelection;
+    if (sel == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final png = await _ctrl.renderSelectionImage(widget.page, sel);
+      if (png == null) return;
+      final dir = await getTemporaryDirectory();
+      final file = File(
+          '${dir.path}/selection_${DateTime.now().millisecondsSinceEpoch}.png');
+      await file.writeAsBytes(png);
+      if (!mounted) return;
+      await SharePlus.instance.share(ShareParams(
+        files: [XFile(file.path, mimeType: 'image/png')],
+      ));
+    } catch (error) {
+      messenger.showSnackBar(SnackBar(content: Text('画像を作れませんでした: $error')));
+    }
   }
 
   void _recolorSelection(int color) {
@@ -2488,6 +2585,15 @@ class _EditorCanvasState extends State<EditorCanvas>
       final added = ctrl.takeJustAddedImage(widget.page);
       if (added != null) {
         _sel = SelectionSet(images: [added]);
+        _lasso = null;
+        _resetSelectionFrame();
+      }
+    }
+    if (ctrl.tool == EditorTool.lasso && _canEditWithTool(ctrl.tool)) {
+      // 貼り付けたものは投げ縄の選択になる。
+      final pasted = ctrl.takePendingSelection(widget.page);
+      if (pasted != null) {
+        _sel = pasted;
         _lasso = null;
         _resetSelectionFrame();
       }
@@ -3337,44 +3443,45 @@ class _EditorCanvasState extends State<EditorCanvas>
   Widget _imageSelectionToolbar(
       DocumentController ctrl, ImageNote note, double scale) {
     final r = _toCanvasRect(note.rect, scale);
-    return _objectMenu(
-      r,
-      _imageMenuItems(
-        ctrl,
-        note,
-        duplicate: () {
-          final copies = ctrl.duplicateSelection(
-              widget.page, SelectionSet(images: [note]));
-          if (copies.images.isNotEmpty) {
-            setState(() => _selectedImageNote = copies.images.first);
-          }
-        },
-        remove: () {
-          ctrl.deleteImageNote(widget.page, note);
-          setState(() => _selectedImageNote = null);
-        },
-        afterPaste: (pasted) => setState(() => _selectedImageNote = pasted),
-      ),
-    );
+    return _objectMenu(r, _objectMenuItems(SelectionSet(images: [note])));
   }
 
-  /// 画像1枚のメニュー: 切り抜き | 切り取り / 複製 / 削除 / …。
-  List<Widget> _imageMenuItems(
-    DocumentController ctrl,
-    ImageNote note, {
-    required VoidCallback duplicate,
-    required VoidCallback remove,
-    required void Function(ImageNote pasted) afterPaste,
-  }) {
+  /// オブジェクトメニューの中身。画像1枚: 切り抜き | 切り取り / コピー / 複製 / 削除 / …。
+  /// 手書き・テキストを含むときは先頭に 色。「…」の中は 前面へ / 背面へ / 画像として保存。
+  List<Widget> _objectMenuItems(SelectionSet sel) {
+    final single =
+        sel.strokes.isEmpty && sel.texts.isEmpty && sel.images.length == 1
+            ? sel.images.first
+            : null;
+    final hasInk = sel.strokes.isNotEmpty || sel.texts.isNotEmpty;
     return [
-      _menuText('切り抜き', () => widget.onImageNoteCrop(note)),
-      _menuDivider(),
-      _menuIcon('切り取り', Icons.content_cut, () {
-        ctrl.copyImageNote(note);
-        remove();
-      }),
-      _menuIcon('複製', Icons.copy_outlined, duplicate),
-      _menuIcon('削除', Icons.delete_outline, remove, color: _menuRed),
+      if (single != null) ...[
+        _menuText('切り抜き', () => widget.onImageNoteCrop(single)),
+        _menuDivider(),
+      ],
+      if (hasInk) ...[
+        _menuText('色', () => setState(() => _selColorsOpen = !_selColorsOpen)),
+        if (_selColorsOpen)
+          for (final color in penColors)
+            GestureDetector(
+              onTap: () => _recolorSelection(color),
+              child: Container(
+                width: 18,
+                height: 18,
+                margin: const EdgeInsets.symmetric(horizontal: 3),
+                decoration: BoxDecoration(
+                  color: Color(color),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white54),
+                ),
+              ),
+            ),
+        _menuDivider(),
+      ],
+      _menuIcon('切り取り', Icons.content_cut, () => _copyActive(cut: true)),
+      _menuIcon('コピー', Icons.copy_outlined, _copyActive),
+      _menuIcon('複製', Icons.control_point_duplicate, _duplicateActive),
+      _menuIcon('削除', Icons.delete_outline, _deleteActive, color: _menuRed),
       PopupMenuButton<String>(
         tooltip: 'その他',
         padding: EdgeInsets.zero,
@@ -3383,26 +3490,22 @@ class _EditorCanvasState extends State<EditorCanvas>
         icon: const Icon(Icons.more_horiz, color: Colors.white),
         onSelected: (v) {
           switch (v) {
-            case 'copy':
-              ctrl.copyImageNote(note);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('画像をコピーしました'),
-                  duration: Duration(seconds: 1),
-                ),
-              );
-            case 'paste':
-              final pasted = ctrl.pasteImageNote(widget.page);
-              if (pasted != null) afterPaste(pasted);
+            case 'front':
+              _reorderActive(toFront: true);
+            case 'back':
+              _reorderActive(toFront: false);
+            case 'save':
+              unawaited(_saveActiveAsImage());
             case 'info':
-              widget.onImageNoteTap(note);
+              if (single != null) widget.onImageNoteTap(single);
           }
         },
         itemBuilder: (_) => [
-          const PopupMenuItem(value: 'copy', child: Text('コピー')),
-          if (ctrl.hasCopiedImageNote)
-            const PopupMenuItem(value: 'paste', child: Text('ペースト')),
-          const PopupMenuItem(value: 'info', child: Text('画像のメニュー')),
+          const PopupMenuItem(value: 'front', child: Text('前面へ')),
+          const PopupMenuItem(value: 'back', child: Text('背面へ')),
+          const PopupMenuItem(value: 'save', child: Text('画像として保存')),
+          if (single != null)
+            const PopupMenuItem(value: 'info', child: Text('画像のメニュー')),
         ],
       ),
     ];
@@ -4074,58 +4177,11 @@ class _EditorCanvasState extends State<EditorCanvas>
     );
   }
 
-  /// 選択範囲の上に出す、黒い角丸のオブジェクトメニュー(色 / 複製 / 削除 / …)。
-  /// 画像1枚だけを選んでいるときは、画像のメニュー(切り抜き | 切り取り / 複製 / 削除 / …)。
+  /// 選択範囲の上に出す、黒い角丸のオブジェクトメニュー(投げ縄の選択。画像1枚なら画像のメニュー)。
   Widget _selectionToolbar(double scale) {
-    final ctrl = _ctrl;
     final screen = _toCanvasRect(_selectionRect!, scale);
-    final hasRotate = _sel.texts.isEmpty;
-    final single =
-        _sel.strokes.isEmpty && _sel.texts.isEmpty && _sel.images.length == 1
-            ? _sel.images.first
-            : null;
-    if (single != null) {
-      return _objectMenu(
-        screen,
-        _imageMenuItems(
-          ctrl,
-          single,
-          duplicate: _duplicateSelection,
-          remove: _deleteSelection,
-          afterPaste: (pasted) => setState(() {
-            _sel = SelectionSet(images: [pasted]);
-            _resetSelectionFrame();
-          }),
-        ),
-        hasRotate: hasRotate,
-      );
-    }
-    return _objectMenu(
-      screen,
-      [
-        _menuText('色', () => setState(() => _selColorsOpen = !_selColorsOpen)),
-        if (_selColorsOpen)
-          for (final color in penColors)
-            GestureDetector(
-              onTap: () => _recolorSelection(color),
-              child: Container(
-                width: 18,
-                height: 18,
-                margin: const EdgeInsets.symmetric(horizontal: 3),
-                decoration: BoxDecoration(
-                  color: Color(color),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white54),
-                ),
-              ),
-            ),
-        _menuDivider(),
-        _menuIcon('複製', Icons.copy_outlined, _duplicateSelection),
-        _menuIcon('削除', Icons.delete_outline, _deleteSelection,
-            color: _menuRed),
-      ],
-      hasRotate: hasRotate,
-    );
+    return _objectMenu(screen, _objectMenuItems(_sel),
+        hasRotate: _sel.texts.isEmpty);
   }
 
   Widget _rubberBand(DocumentController ctrl, double scale) {

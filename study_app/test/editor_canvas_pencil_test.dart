@@ -14,6 +14,7 @@ import 'package:study_app/data/pencil_input_service.dart';
 import 'package:study_app/data/repository.dart';
 import 'package:study_app/models/models.dart';
 import 'package:study_app/state/document_controller.dart';
+import 'package:study_app/state/note_clipboard.dart';
 import 'package:study_app/widgets/editor_canvas.dart';
 import 'package:study_app/widgets/selection_frame.dart';
 
@@ -854,10 +855,7 @@ void main() {
 
     await tester.tapAt(_imagePointOnScreen(tester, page, original.center));
     await tester.pump();
-    // 「…」の中の「コピー」。
-    await tester.tap(find.byTooltip('その他'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('コピー'));
+    await tester.tap(find.byTooltip('コピー'));
     await tester.pump();
     expect(controller.hasCopiedImageNote, isTrue);
     expect(find.byKey(const ValueKey('selection-frame')), findsOneWidget,
@@ -884,7 +882,7 @@ void main() {
     final menu = find.byKey(const ValueKey('object-menu'));
     expect(menu, findsOneWidget);
     expect(find.text('切り抜き'), findsOneWidget);
-    for (final t in ['切り取り', '複製', '削除', 'その他']) {
+    for (final t in ['切り取り', 'コピー', '複製', '削除', 'その他']) {
       expect(find.byTooltip(t), findsOneWidget, reason: t);
     }
     final frame = tester.getRect(find.byKey(const ValueKey('selection-frame')));
@@ -2088,6 +2086,180 @@ void main() {
     expect(controller.lassoPicksStrokes, isTrue);
     expect(controller.lassoPicksImages, isFalse);
     expect(controller.lassoPicksTexts, isFalse);
+  });
+  group('オブジェクトメニューとアプリ内クリップボード', () {
+    setUp(() => NoteClipboard.instance.clear());
+    tearDown(() => NoteClipboard.instance.clear());
+
+    Future<(DocumentController, StudyPage)> pumpMixed(
+        WidgetTester tester) async {
+      final repository = _CanvasRepository();
+      final document = _canvasDocument();
+      final page = document.pages.single;
+      final controller = DocumentController(repository, document);
+      page.imageNotes.add(ImageNote(
+          id: 'image',
+          rect: const Rect.fromLTWH(170, 55, 40, 30),
+          imageKey: 'missing'));
+      controller.addStroke(page, _selectionTestStroke());
+      controller.addTextNote(page, const Rect.fromLTWH(80, 120, 60, 20)).text =
+          'abc';
+      controller.setTool(EditorTool.lasso);
+      addTearDown(controller.dispose);
+      await _pumpCanvas(tester, repository, controller);
+      await _lassoAround(tester, page, const Rect.fromLTRB(70, 45, 230, 150));
+      return (controller, page);
+    }
+
+    testWidgets('コピーして貼ると新しいidで増え、元は残り、貼ったものが選ばれ、undoは1回', (tester) async {
+      final (controller, page) = await pumpMixed(tester);
+      final oldIds = {
+        for (final s in page.strokes) s.id,
+        for (final i in page.imageNotes) i.id,
+        for (final t in page.textNotes) t.id,
+      };
+
+      await tester.tap(find.byTooltip('コピー'));
+      await tester.pump();
+      expect(controller.hasClipboardContent, isTrue);
+      expect(page.strokes, hasLength(1));
+
+      // 長押しメニュー(P1-d)から呼ぶ入口。ページの別の場所へ貼る。
+      final pasted = controller.pasteAt(page, const Offset(100, 100))!;
+      await tester.pump();
+      expect(page.strokes, hasLength(2));
+      expect(page.imageNotes, hasLength(2));
+      expect(page.textNotes, hasLength(2));
+      for (final s in pasted.strokes) {
+        expect(oldIds, isNot(contains(s.id)));
+      }
+      for (final i in pasted.images) {
+        expect(oldIds, isNot(contains(i.id)));
+        expect(i.imageKey, 'missing');
+      }
+      final bounds = pasted.bounds()!;
+      expect(bounds.center.dx, closeTo(100, 1));
+      expect(bounds.center.dy, closeTo(100, 1));
+      // 貼ったものが投げ縄の選択になり、メニューが出る。
+      expect(controller.tool, EditorTool.lasso);
+      expect(find.byKey(const ValueKey('selection-frame')), findsOneWidget);
+      expect(find.byKey(const ValueKey('object-menu')), findsOneWidget);
+
+      controller.undo();
+      await tester.pump();
+      expect(page.strokes, hasLength(1));
+      expect(page.imageNotes, hasLength(1));
+      expect(page.textNotes, hasLength(1));
+      await controller.flush();
+    });
+
+    testWidgets('切り取りは消してクリップボードに入れ、undo 1回で戻り、貼り付けでも戻せる', (tester) async {
+      final (controller, page) = await pumpMixed(tester);
+
+      await tester.tap(find.byTooltip('切り取り'));
+      await tester.pump();
+      expect(page.strokes, isEmpty);
+      expect(page.imageNotes, isEmpty);
+      expect(page.textNotes, isEmpty);
+      expect(find.byKey(const ValueKey('selection-frame')), findsNothing);
+      expect(controller.hasClipboardContent, isTrue);
+
+      controller.undo();
+      await tester.pump();
+      expect(page.strokes, hasLength(1));
+      expect(page.imageNotes, hasLength(1));
+      expect(page.textNotes, hasLength(1));
+
+      // もう一度切って、貼り付けで戻す(元と同じ場所を少しずらして)。
+      await _lassoAround(tester, page, const Rect.fromLTRB(70, 45, 230, 150));
+      await tester.tap(find.byTooltip('切り取り'));
+      await tester.pump();
+      controller.pasteClipboard(page);
+      await tester.pump();
+      expect(page.strokes, hasLength(1));
+      expect(page.imageNotes, hasLength(1));
+      expect(page.textNotes, hasLength(1));
+      expect(find.byKey(const ValueKey('selection-frame')), findsOneWidget);
+      await controller.flush();
+    });
+
+    testWidgets('同じ場所へ続けて貼ると少しずつずれる', (tester) async {
+      final (controller, page) = await pumpMixed(tester);
+      await tester.tap(find.byTooltip('コピー'));
+      await tester.pump();
+      final first = controller.pasteAt(page, const Offset(100, 100))!;
+      final second = controller.pasteAt(page, const Offset(100, 100))!;
+      await tester.pump();
+      expect(second.bounds()!.left, greaterThan(first.bounds()!.left));
+      await controller.flush();
+    });
+
+    testWidgets('画像の「…」→背面へで並びが変わり、undoで戻る。前面へ・画像として保存も並ぶ', (tester) async {
+      final repository = _CanvasRepository();
+      final document = _canvasDocument();
+      final page = document.pages.single;
+      final controller = DocumentController(repository, document);
+      final back = ImageNote(
+          id: 'back',
+          rect: const Rect.fromLTWH(60, 50, 100, 60),
+          imageKey: 'missing');
+      final front = ImageNote(
+          id: 'front',
+          rect: const Rect.fromLTWH(90, 70, 100, 60),
+          imageKey: 'missing');
+      page.imageNotes.addAll([back, front]);
+      controller.setTool(EditorTool.image);
+      addTearDown(controller.dispose);
+      await _pumpCanvas(tester, repository, controller);
+
+      // 前にある画像(重なりの外側)を選ぶ。
+      await tester
+          .tapAt(_imagePointOnScreen(tester, page, const Offset(180, 120)));
+      await tester.pump();
+      await tester.tap(find.byTooltip('その他'));
+      await tester.pumpAndSettle();
+      expect(find.text('前面へ'), findsOneWidget);
+      expect(find.text('画像として保存'), findsOneWidget);
+      await tester.tap(find.text('背面へ'));
+      await tester.pump();
+      expect(page.imageNotes, [front, back]);
+
+      controller.undo();
+      await tester.pump();
+      expect(page.imageNotes, [back, front]);
+      await controller.flush();
+    });
+
+    testWidgets('キーボードの入口: コピー・複製・切り取り・削除は選んでいるものに効く', (tester) async {
+      final (controller, page) = await pumpMixed(tester);
+
+      expect(EditorCanvas.hasSelection(page.id), isTrue);
+      expect(EditorCanvas.copySelection(page.id), isTrue);
+      expect(controller.hasClipboardContent, isTrue);
+
+      expect(EditorCanvas.duplicateSelection(page.id), isTrue);
+      await tester.pump();
+      expect(page.strokes, hasLength(2));
+      expect(page.imageNotes, hasLength(2));
+
+      // 複製した方が選ばれているので、削除すると元だけが残る。
+      expect(EditorCanvas.deleteSelection(page.id), isTrue);
+      await tester.pump();
+      expect(page.strokes, hasLength(1));
+      expect(page.imageNotes, hasLength(1));
+      expect(page.imageNotes.single.id, 'image');
+      expect(EditorCanvas.hasSelection(page.id), isFalse);
+      expect(EditorCanvas.deleteSelection(page.id), isFalse);
+
+      await _lassoAround(tester, page, const Rect.fromLTRB(70, 45, 230, 150));
+      expect(EditorCanvas.copySelection(page.id, cut: true), isTrue);
+      await tester.pump();
+      expect(page.strokes, isEmpty);
+      controller.undo();
+      await tester.pump();
+      expect(page.strokes, hasLength(1));
+      await controller.flush();
+    });
   });
 }
 

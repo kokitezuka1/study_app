@@ -83,6 +83,16 @@ import VisionKit
         }()
         let data = hasAlpha ? image.pngData() : image.jpegData(compressionQuality: 0.9)
         result(data.map { FlutterStandardTypedData(bytes: $0) })
+      case "setImage":
+        // 選んだ範囲のPNGをシステムのクリップボードへ(ほかのアプリへ貼れる)。
+        guard let data = call.arguments as? FlutterStandardTypedData,
+          let image = UIImage(data: data.data)
+        else {
+          result(false)
+          return
+        }
+        UIPasteboard.general.image = image
+        result(true)
       default:
         result(FlutterMethodNotImplemented)
       }

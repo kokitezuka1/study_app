@@ -4353,6 +4353,73 @@ class _DocumentScreenState extends State<DocumentScreen>
     }
   }
 
+  /// いま画面に出ているページ(見開きなら2ページ)。
+  List<StudyPage> get _visiblePages {
+    final pages = _ctrl.doc.pages;
+    if (!_ctrl.spreadView) return [_ctrl.currentPage];
+    final start = _ctrl.spreadStart;
+    return [
+      for (var i = start; i < start + 2 && i < pages.length; i++) pages[i]
+    ];
+  }
+
+  /// ⌘C・⌘X・⌘D・⌘V と Delete/Backspace(選んだものへ)。当てはまらなければ null。
+  KeyEventResult? _handleSelectionShortcut(LogicalKeyboardKey key) {
+    final keyboard = HardwareKeyboard.instance;
+    final command = keyboard.isMetaPressed || keyboard.isControlPressed;
+    if (keyboard.isAltPressed) return null;
+    bool onSelected(bool Function(String pageId) action) {
+      for (final page in _visiblePages) {
+        if (action(page.id)) return true;
+      }
+      return false;
+    }
+
+    if (command && !keyboard.isShiftPressed) {
+      if (key == LogicalKeyboardKey.keyC) {
+        return onSelected((id) => EditorCanvas.copySelection(id))
+            ? KeyEventResult.handled
+            : null;
+      }
+      if (key == LogicalKeyboardKey.keyX) {
+        return onSelected((id) => EditorCanvas.copySelection(id, cut: true))
+            ? KeyEventResult.handled
+            : null;
+      }
+      if (key == LogicalKeyboardKey.keyD) {
+        return onSelected(EditorCanvas.duplicateSelection)
+            ? KeyEventResult.handled
+            : null;
+      }
+      if (key == LogicalKeyboardKey.keyV) {
+        unawaited(pasteFromClipboard());
+        return KeyEventResult.handled;
+      }
+      return null;
+    }
+    if (!command &&
+        (key == LogicalKeyboardKey.delete ||
+            key == LogicalKeyboardKey.backspace)) {
+      return onSelected(EditorCanvas.deleteSelection)
+          ? KeyEventResult.handled
+          : null;
+    }
+    return null;
+  }
+
+  /// 貼り付け(⌘V。長押しメニューの「ペースト」からも呼べる)。アプリ内でコピーしたものがあれば
+  /// [at](ページの画像座標。省略は見えている真ん中)に貼り、なければほかのアプリでコピーした画像を入れる。
+  Future<void> pasteFromClipboard({StudyPage? page, Offset? at}) async {
+    final target = page ?? _ctrl.currentPage;
+    if (_ctrl.hasClipboardContent) {
+      _ctrl.pasteAt(target, at ?? _viewCenterOn(target));
+      return;
+    }
+    if (await ImportService.hasClipboardImage() && mounted) {
+      await _insertImages(target, source: 'clipboard');
+    }
+  }
+
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     // 横の枠(チャット・検索)で文字を打っているときは、矢印キーでページを送らない。
@@ -4362,6 +4429,8 @@ class _DocumentScreenState extends State<DocumentScreen>
             focused.findAncestorWidgetOfExactType<EditableText>() != null)) {
       return KeyEventResult.ignored;
     }
+    final handled = _handleSelectionShortcut(event.logicalKey);
+    if (handled != null) return handled;
     // Goodnotesの「イメージ (I)」: 修飾キーなしの I で、写真・図の入れ方を開く。
     if (event.logicalKey == LogicalKeyboardKey.keyI &&
         !HardwareKeyboard.instance.isMetaPressed &&
