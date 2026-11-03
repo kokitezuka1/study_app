@@ -41,6 +41,7 @@ import '../ink/native_ink_bridge.dart';
 import '../ink/pen_case.dart';
 import '../models/models.dart';
 import '../state/document_controller.dart';
+import '../state/editor_shortcuts.dart';
 import '../state/library_provider.dart';
 import '../data/kobun_grammar.dart';
 import '../data/kobun_table_image.dart';
@@ -4433,6 +4434,8 @@ class _DocumentScreenState extends State<DocumentScreen>
     }
     final handled = _handleSelectionShortcut(event.logicalKey);
     if (handled != null) return handled;
+    final edit = handleEditShortcut(_ctrl, event.logicalKey);
+    if (edit != null) return edit;
     // Goodnotesの「イメージ (I)」: 修飾キーなしの I で、写真・図の入れ方を開く。
     if (event.logicalKey == LogicalKeyboardKey.keyI &&
         !HardwareKeyboard.instance.isMetaPressed &&

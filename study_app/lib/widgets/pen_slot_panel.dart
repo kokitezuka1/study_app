@@ -232,6 +232,14 @@ class _PenSlotPanelState extends State<PenSlotPanel> {
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             dense: true,
+            title: const Text('丸で囲んで選ぶ'),
+            subtitle: const Text('丸を書いたあと、その線を長押しすると中を投げ縄で選びます'),
+            value: ctrl.circleToLasso,
+            onChanged: (v) => ctrl.setWritingFlag('circleToLasso', v),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
             title: const Text('こすって消去'),
             subtitle: const Text('塗りつぶすように往復して書くと、その下の線を消します'),
             value: ctrl.scribbleToErase,

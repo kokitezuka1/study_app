@@ -12,6 +12,7 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../data/claude_service.dart';
+import '../data/closed_stroke.dart';
 import '../data/freeboard_layout.dart';
 import '../data/import_service.dart';
 import '../data/marker_suggestion_service.dart';
@@ -324,6 +325,96 @@ class _EditorCanvasState extends State<EditorCanvas>
   bool _textDragging = false;
   Offset? _textDownPoint;
   Timer? _textPressTimer; // 長押しの判定
+
+  // ---- 丸で囲んで選ぶ(Circle to Lasso): 閉じた線を書いて1.5秒以内に長押し ----
+  Stroke? _lastClosedStroke;
+  Timer? _closedExpiryTimer;
+  Timer? _circlePressTimer;
+  int _circlePressPointer = -1;
+  Offset? _circlePressStart; // localPosition
+  final Set<int> _circlePressFired = {};
+
+  /// 書き終えた線が閉じた丸なら覚える(1.5秒)。違えば前のものも忘れる。
+  void _rememberClosedStroke(DocumentController ctrl, Stroke stroke) {
+    _closedExpiryTimer?.cancel();
+    _closedExpiryTimer = null;
+    _lastClosedStroke = null;
+    if (!ctrl.circleToLasso || stroke.isMarker || stroke.shape != null) return;
+    if (!isClosedStroke(stroke.points,
+        minSize: widget.page.imageWidth * 0.02)) {
+      return;
+    }
+    _lastClosedStroke = stroke;
+    _closedExpiryTimer = Timer(const Duration(milliseconds: 1500), () {
+      _lastClosedStroke = null;
+      _closedExpiryTimer = null;
+    });
+  }
+
+  void _cancelCirclePress() {
+    _circlePressTimer?.cancel();
+    _circlePressTimer = null;
+    _circlePressPointer = -1;
+    _circlePressStart = null;
+  }
+
+  /// 押し始めが覚えている丸の線の近く(画面で16px)なら、0.4秒の長押しを待つ。
+  /// ページの長押しメニュー(0.5秒)より先に決まるので、丸の上の長押しが勝つ。
+  void _armCirclePress(
+      PointerDownEvent e, DocumentController ctrl, double scale) {
+    final stroke = _lastClosedStroke;
+    if (_fingerDowns.isNotEmpty || _circlePressPointer >= 0) {
+      _cancelCirclePress();
+      return;
+    }
+    if (stroke == null ||
+        !ctrl.circleToLasso ||
+        !isDrawingTool(ctrl.tool) ||
+        !widget.page.strokes.contains(stroke)) {
+      return;
+    }
+    final p = _toImagePoint(e.localPosition, scale);
+    if (distanceToPolyline(p, stroke.points) * _displayScale(scale) > 16) {
+      return;
+    }
+    _closedExpiryTimer?.cancel(); // 押している間に忘れない
+    _closedExpiryTimer = null;
+    _circlePressPointer = e.pointer;
+    _circlePressStart = e.localPosition;
+    _circlePressTimer = Timer(
+      const Duration(milliseconds: 400),
+      () => _fireCirclePress(ctrl),
+    );
+  }
+
+  void _trackCirclePress(PointerMoveEvent e) {
+    if (e.pointer != _circlePressPointer) return;
+    final start = _circlePressStart;
+    final zoom = _transformationController.value.getMaxScaleOnAxis();
+    if (start != null && (e.localPosition - start).distance * zoom > 10) {
+      _cancelCirclePress();
+    }
+  }
+
+  void _fireCirclePress(DocumentController ctrl) {
+    final pointer = _circlePressPointer;
+    final stroke = _lastClosedStroke;
+    _cancelCirclePress();
+    if (!mounted || pointer < 0 || stroke == null) return;
+    _lastClosedStroke = null;
+    if (!widget.page.strokes.contains(stroke)) return;
+    _cancelPagePress(); // 長押しメニューは出さない
+    _circlePressFired.add(pointer);
+    if (!_nativeInkPointers.contains(pointer)) _pagePressFired.add(pointer);
+    HapticFeedback.selectionClick();
+    final polygon = List<Offset>.of(stroke.points);
+    setState(_cancelInProgressPointerEdit);
+    ctrl.discardStroke(widget.page, stroke);
+    _commitEditingTextNote();
+    ctrl.setTool(EditorTool.lasso);
+    _selectedImageNote = null;
+    _selectIn(polygon);
+  }
 
   // ---- ページの長押しメニュー(指だけ。ペースト / ここに文字を入力 / 写真を入れる) ----
   Timer? _pagePressTimer;
@@ -699,6 +790,8 @@ class _EditorCanvasState extends State<EditorCanvas>
     _hoverTimer?.cancel();
     _textPressTimer?.cancel();
     _pagePressTimer?.cancel();
+    _circlePressTimer?.cancel();
+    _closedExpiryTimer?.cancel();
     _textMessageTimer?.cancel();
     _hoverPoint.dispose();
     _settleAnimation.dispose();
@@ -866,6 +959,7 @@ class _EditorCanvasState extends State<EditorCanvas>
       ctrl.addStickerHint(widget.page, sticker, stroke);
     } else {
       ctrl.addStroke(widget.page, stroke);
+      _rememberClosedStroke(ctrl, stroke);
     }
   }
 
@@ -1631,6 +1725,7 @@ class _EditorCanvasState extends State<EditorCanvas>
       PointerDownEvent e, DocumentController ctrl, double scale) {
     if (_overlayPointers.contains(e.pointer)) return;
     if (_pageMenuPoint != null) setState(_closePageMenu);
+    _armCirclePress(e, ctrl, scale);
     _armPagePress(e, scale);
     if (const bool.fromEnvironment('PERF_LOG') && _isPencil(e)) {
       PerfLog.add(
@@ -2127,6 +2222,7 @@ class _EditorCanvasState extends State<EditorCanvas>
       PointerMoveEvent e, DocumentController ctrl, double scale) {
     if (_overlayPointers.contains(e.pointer)) return;
     _trackPagePress(e);
+    _trackCirclePress(e);
     _fingerGestureMove(e);
     final tapStart = _tapCandidates[e.pointer];
     if (tapStart != null && (e.localPosition - tapStart.$1).distance > 12) {
@@ -2332,7 +2428,15 @@ class _EditorCanvasState extends State<EditorCanvas>
       _tapCandidates.remove(e.pointer);
       return;
     }
+    if (e.pointer == _circlePressPointer) _cancelCirclePress();
     _cancelPagePressIf(e.pointer);
+    if (_circlePressFired.remove(e.pointer) &&
+        _nativeInkPointers.remove(e.pointer)) {
+      // ネイティブで書いたPencilの長押し: 点の線は届いても、ツールが変わっているので捨てられる。
+      _fingerGestureEnd(e);
+      _tapCandidates.remove(e.pointer);
+      return;
+    }
     if (_pagePressFired.remove(e.pointer)) {
       // 長押しメニューを出した指: 離しても、描く・選ぶ・文字を作るなどはしない。
       _fingerGestureEnd(e);
