@@ -1277,58 +1277,60 @@ class _LibraryScreenState extends State<LibraryScreen>
                       ),
                   ],
                 ),
-                if (_page != _LibraryPage.trash && !compact) ...[
+                // iPhoneも、Apple純正アプリのように右上に新規作成ボタンを置く(ノートに重ならない)。
+                if (_page != _LibraryPage.trash &&
+                    (!compact || lib.documents.isNotEmpty)) ...[
                   const SizedBox(width: 8),
-                  _NewNoteButton(onPressed: _addDocument),
+                  _NewNoteButton(
+                      key: const ValueKey('compose-button'),
+                      onPressed: _addDocument),
                 ],
                 const SizedBox(width: 14),
               ],
       ),
       bottomNavigationBar: _selecting ? _selectionBar(context, lib) : null,
-      floatingActionButton: !_selecting &&
-              compact &&
-              lib.documents.isNotEmpty &&
-              _page != _LibraryPage.trash
-          ? _NewNoteButton(onPressed: _addDocument, large: true)
-          : null,
-      body: Column(
-        children: [
-          _librarySearchBar(context, compact: compact),
-          Expanded(
-            child: AnimatedBuilder(
-              animation: FolderStore.instance,
-              builder: (context, _) {
-                if (lib.loading) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (query.isNotEmpty) {
-                  return visibleDocuments.isEmpty
-                      ? _emptySearchState(context)
-                      : _groupedList(context, repo, lib, visibleDocuments,
-                          compact: compact);
-                }
-                switch (_page) {
-                  case _LibraryPage.trash:
-                    return _trashView(context, repo, lib, compact: compact);
-                  case _LibraryPage.unfiled:
-                    return _unfiledView(context, repo, lib, compact: compact);
-                  case _LibraryPage.folder:
-                    if (atHome &&
-                        lib.documents.isEmpty &&
-                        FolderStore.instance.allFolders(const []).isEmpty) {
-                      return _emptyState(context);
-                    }
-                    return _folderView(context, repo, lib,
-                        compact: compact,
-                        header: atHome
-                            ? _todayDashboard(context, todayTargets,
-                                compact: compact)
-                            : null);
-                }
-              },
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: Column(
+          children: [
+            _librarySearchBar(context, compact: compact),
+            Expanded(
+              child: AnimatedBuilder(
+                animation: FolderStore.instance,
+                builder: (context, _) {
+                  if (lib.loading) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  if (query.isNotEmpty) {
+                    return visibleDocuments.isEmpty
+                        ? _emptySearchState(context)
+                        : _groupedList(context, repo, lib, visibleDocuments,
+                            compact: compact);
+                  }
+                  switch (_page) {
+                    case _LibraryPage.trash:
+                      return _trashView(context, repo, lib, compact: compact);
+                    case _LibraryPage.unfiled:
+                      return _unfiledView(context, repo, lib, compact: compact);
+                    case _LibraryPage.folder:
+                      if (atHome &&
+                          lib.documents.isEmpty &&
+                          FolderStore.instance.allFolders(const []).isEmpty) {
+                        return _emptyState(context);
+                      }
+                      return _folderView(context, repo, lib,
+                          compact: compact,
+                          header: atHome
+                              ? _todayDashboard(context, todayTargets,
+                                  compact: compact)
+                              : null);
+                  }
+                },
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
     if (!showSidebar) return scaffold;
@@ -1947,7 +1949,10 @@ class _LibraryScreenState extends State<LibraryScreen>
         _docGrid(
             context, docs, (d) => _docCard(context, repo, d, compact: compact),
             compact: compact),
-        SliverToBoxAdapter(child: SizedBox(height: compact ? 88 : 24)),
+        SliverToBoxAdapter(
+            child: SizedBox(
+                height:
+                    compact ? 24 + MediaQuery.paddingOf(context).bottom : 24)),
       ],
     );
   }
@@ -2002,7 +2007,10 @@ class _LibraryScreenState extends State<LibraryScreen>
         _docGrid(context, docs,
             (d) => _trashCard(context, repo, lib, d, compact: compact),
             compact: compact),
-        SliverToBoxAdapter(child: SizedBox(height: compact ? 88 : 24)),
+        SliverToBoxAdapter(
+            child: SizedBox(
+                height:
+                    compact ? 24 + MediaQuery.paddingOf(context).bottom : 24)),
       ],
     );
   }
@@ -2196,9 +2204,11 @@ class _LibraryScreenState extends State<LibraryScreen>
 
         final now = DateTime.now();
         const weekdays = ['月', '火', '水', '木', '金', '土', '日'];
+        final dense = compact;
         final metrics = <Widget>[
           _DashMetric(
             key: const ValueKey('dash-agenda'),
+            dense: dense,
             label: '今日の予定',
             value: items.isEmpty ? '–' : '${items.length - left.length}',
             unit: items.isEmpty ? '' : '/${items.length}',
@@ -2214,6 +2224,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           ),
           _DashMetric(
             key: const ValueKey('dash-review'),
+            dense: dense,
             label: '暗記マーカー',
             value: '$reviewCount',
             unit: '問',
@@ -2228,6 +2239,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           ),
           _DashMetric(
             key: const ValueKey('dash-cards'),
+            dense: dense,
             label: 'カード',
             value: '${_cardsDue()}',
             unit: '枚',
@@ -2236,6 +2248,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           ),
           _DashMetric(
             key: const ValueKey('dash-problems'),
+            dense: dense,
             label: '問題',
             value: '$problems',
             unit: '件',
@@ -2321,6 +2334,25 @@ class _LibraryScreenState extends State<LibraryScreen>
             ],
           ),
         );
+        if (compact) {
+          return Entrance(
+            id: 'dash',
+            offset: 6,
+            child: _phoneHome(
+              context,
+              theme: theme,
+              hair: hair,
+              items: items,
+              left: left,
+              leftMinutes: leftMinutes,
+              metrics: metrics.sublist(1),
+              startOf: startOf,
+              progressCard: progressCard,
+              dateLabel:
+                  '${now.month}月${now.day}日(${weekdays[now.weekday - 1]})',
+            ),
+          );
+        }
         return Entrance(
           id: 'dash',
           offset: 6,
@@ -2420,6 +2452,115 @@ class _LibraryScreenState extends State<LibraryScreen>
   // ---- フォルダ ----
 
   /// フォルダの中(いちばん上ならライブラリ全体)。フォルダ、ノートの順に並べる。
+  /// iPhoneのホーム上部。上から「今日のタスク」→「復習(カード・暗記マーカー・問題)」→週の記録。
+  /// このあとにフォルダとノートが続く。
+  Widget _phoneHome(
+    BuildContext context, {
+    required ThemeData theme,
+    required Color hair,
+    required List<AgendaItem> items,
+    required List<AgendaItem> left,
+    required int leftMinutes,
+    required List<Widget> metrics,
+    required String Function(AgendaItem) startOf,
+    required Widget progressCard,
+    required String dateLabel,
+  }) {
+    final today = AgendaService.today;
+    final done = items.length - left.length;
+    final upcoming = left.take(3).toList();
+    // カード・暗記マーカー・問題の順。
+    final cards = [metrics[1], metrics[0], metrics[2]];
+    final summary = items.isEmpty
+        ? '今日の予定はまだありません'
+        : left.isEmpty
+            ? 'すべて完了しました'
+            : '$done/${items.length}完了・残り$leftMinutes分';
+    final tasks = AppSurface(
+      key: const ValueKey('dash-agenda'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _openAgenda,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 10),
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text('今日のタスク',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(dateLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall),
+                  ),
+                  const Spacer(),
+                  Icon(CupertinoIcons.chevron_right,
+                      size: 14, color: AppleDesign.tertiaryLabel(context)),
+                  const SizedBox(width: 6),
+                ],
+              ),
+            ),
+          ),
+          if (items.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: ThinProgress(value: done / items.length, height: 3),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: Text(summary,
+                style: theme.textTheme.labelMedium
+                    ?.copyWith(color: AppleDesign.secondaryLabel(context))),
+          ),
+          for (var i = 0; i < upcoming.length; i++) ...[
+            Divider(height: 1, thickness: 1, color: hair),
+            _DashAgendaRow(
+              key: ValueKey('dash-item-${upcoming[i].id}'),
+              item: upcoming[i],
+              time: startOf(upcoming[i]),
+              compact: true,
+              onCheck: () =>
+                  AgendaService.instance.toggle(today, upcoming[i].id),
+              onTap: _openAgenda,
+            ),
+          ],
+        ],
+      ),
+    );
+    final review = AppSurface(
+      key: const ValueKey('dash-review-row'),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < cards.length; i++) ...[
+              if (i > 0) VerticalDivider(width: 1, thickness: 1, color: hair),
+              Expanded(child: cards[i]),
+            ],
+          ],
+        ),
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        tasks,
+        const SectionLabel('復習', padding: EdgeInsets.fromLTRB(4, 14, 4, 8)),
+        review,
+        const SizedBox(height: 12),
+        progressCard,
+      ],
+    );
+  }
+
   Widget _folderView(
     BuildContext context,
     StudyRepository repo,
@@ -2547,7 +2688,10 @@ class _LibraryScreenState extends State<LibraryScreen>
               ),
             ),
           ),
-        SliverToBoxAdapter(child: SizedBox(height: compact ? 88 : 24)),
+        SliverToBoxAdapter(
+            child: SizedBox(
+                height:
+                    compact ? 24 + MediaQuery.paddingOf(context).bottom : 24)),
       ],
     );
   }
@@ -3073,7 +3217,10 @@ class _LibraryScreenState extends State<LibraryScreen>
             ),
           ),
         ],
-        SliverToBoxAdapter(child: SizedBox(height: compact ? 88 : 24)),
+        SliverToBoxAdapter(
+            child: SizedBox(
+                height:
+                    compact ? 24 + MediaQuery.paddingOf(context).bottom : 24)),
       ],
     );
   }
@@ -3365,8 +3512,10 @@ class _DashMetric extends StatefulWidget {
     this.detail = '',
     this.progress,
     this.onTap,
+    this.dense = false,
   });
 
+  final bool dense;
   final String label;
   final String value;
   final String unit;
@@ -3387,7 +3536,9 @@ class _DashMetricState extends State<_DashMetric> {
     final theme = Theme.of(context);
     final interactive = widget.onTap != null;
     final content = Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
+      padding: widget.dense
+          ? const EdgeInsets.fromLTRB(12, 10, 8, 10)
+          : const EdgeInsets.fromLTRB(16, 12, 14, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -3410,7 +3561,7 @@ class _DashMetricState extends State<_DashMetric> {
                   widget.value,
                   key: ValueKey(widget.value),
                   style: theme.textTheme.headlineMedium?.copyWith(
-                      fontSize: 24,
+                      fontSize: widget.dense ? 20 : 24,
                       height: 1.1,
                       fontWeight: FontWeight.w600,
                       fontFeatures: const [FontFeature.tabularFigures()]),
@@ -3639,14 +3790,16 @@ class _SidebarRowSurfaceState extends State<_SidebarRowSurface> {
 /// 新しいノートのボタン。強調の青を敷いたガラス(iOS 26 の目立たせたいボタン)。
 /// iPhone では右下に浮かぶ丸いボタン([large])。
 class _NewNoteButton extends StatelessWidget {
-  const _NewNoteButton({required this.onPressed, this.large = false});
+  const _NewNoteButton({
+    super.key,
+    required this.onPressed,
+  });
 
   final VoidCallback onPressed;
-  final bool large;
 
   @override
   Widget build(BuildContext context) {
-    final size = large ? 56.0 : 38.0;
+    final size = 38.0;
     return Tooltip(
       message: '新しいノート',
       // 長押しのしくみを外す(起動直後の同期中に画面が詰まると、1回目のタップが長押しに吸われる)。
@@ -3663,7 +3816,7 @@ class _NewNoteButton extends StatelessWidget {
               shadows: AppleDesign.shadowGlass(context),
             ),
             child: Icon(CupertinoIcons.square_pencil,
-                size: large ? 22 : 18, color: Colors.white),
+                size: 18, color: Colors.white),
           ),
         ),
       ),
