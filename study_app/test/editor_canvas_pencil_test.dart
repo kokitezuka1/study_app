@@ -2087,6 +2087,173 @@ void main() {
     expect(controller.lassoPicksImages, isFalse);
     expect(controller.lassoPicksTexts, isFalse);
   });
+  group('ページの長押しメニュー', () {
+    setUp(() => NoteClipboard.instance.clear());
+    tearDown(() => NoteClipboard.instance.clear());
+
+    const menuKey = ValueKey('page-long-press-menu');
+
+    Future<(DocumentController, StudyPage)> pumpEmpty(
+        WidgetTester tester) async {
+      final repository = _CanvasRepository();
+      final document = _canvasDocument();
+      final page = document.pages.single;
+      final controller = DocumentController(repository, document);
+      addTearDown(controller.dispose);
+      await _pumpCanvas(tester, repository, controller);
+      return (controller, page);
+    }
+
+    Future<TestGesture> press(WidgetTester tester, StudyPage page, Offset at,
+        ui.PointerDeviceKind kind,
+        {Offset? moveBy}) async {
+      final gesture = await tester.createGesture(kind: kind);
+      await gesture.down(_imagePointOnScreen(tester, page, at));
+      await tester.pump(const Duration(milliseconds: 200));
+      if (moveBy != null) {
+        await gesture.moveBy(moveBy);
+      }
+      await tester.pump(const Duration(milliseconds: 400));
+      return gesture;
+    }
+
+    testWidgets('指で長押し → ここに文字を入力 で、その点に1行の文字の箱ができ、キーボード用の入力欄が出る',
+        (tester) async {
+      final (controller, page) = await pumpEmpty(tester);
+      final gesture = await press(
+          tester, page, const Offset(100, 80), ui.PointerDeviceKind.touch);
+      expect(find.byKey(menuKey), findsOneWidget);
+      expect(find.text('ここに文字を入力'), findsOneWidget);
+      expect(find.text('写真を入れる'), findsOneWidget);
+      expect(find.text('ペースト'), findsNothing);
+      await gesture.up();
+      await tester.pump();
+      // 指を離してもメニューは残り、キャンバスには何も描かれない。
+      expect(find.byKey(menuKey), findsOneWidget);
+      expect(page.strokes, isEmpty);
+
+      await tester.tap(find.text('ここに文字を入力'));
+      await tester.pump();
+      expect(find.byKey(menuKey), findsNothing);
+      expect(page.textNotes, hasLength(1));
+      final note = page.textNotes.single;
+      expect(controller.tool, EditorTool.text);
+      expect(note.rect.left, closeTo(100, 0.5));
+      expect(note.rect.top, closeTo(80, 0.5));
+      expect(note.rect.height, lessThan(page.imageHeight * 0.06 + 1));
+      expect(find.byType(TextField), findsOneWidget);
+      // 空のまま閉じる(新しい箱は消える)。保存の待ちを残さない。
+      await tester.pumpWidget(const SizedBox());
+      await controller.flush();
+    });
+
+    testWidgets('Apple Pencilの長押しではメニューを出さない', (tester) async {
+      final (controller, page) = await pumpEmpty(tester);
+      final gesture = await press(
+          tester, page, const Offset(100, 80), ui.PointerDeviceKind.stylus);
+      expect(find.byKey(menuKey), findsNothing);
+      await gesture.up();
+      await tester.pump();
+      expect(find.byKey(menuKey), findsNothing);
+      await controller.flush();
+    });
+
+    testWidgets('長押しの途中で15px動かすとメニューは出ない', (tester) async {
+      final (controller, page) = await pumpEmpty(tester);
+      final gesture = await press(
+          tester, page, const Offset(100, 80), ui.PointerDeviceKind.touch,
+          moveBy: const Offset(15, 0));
+      expect(find.byKey(menuKey), findsNothing);
+      await gesture.up();
+      await tester.pump();
+      expect(find.byKey(menuKey), findsNothing);
+      await controller.flush();
+    });
+
+    testWidgets('2本目の指が触れると取り消される', (tester) async {
+      final (controller, page) = await pumpEmpty(tester);
+      final first =
+          await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+      await first
+          .down(_imagePointOnScreen(tester, page, const Offset(100, 80)));
+      await tester.pump(const Duration(milliseconds: 200));
+      final second =
+          await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+      await second
+          .down(_imagePointOnScreen(tester, page, const Offset(200, 120)));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byKey(menuKey), findsNothing);
+      await first.up();
+      await second.up();
+      await tester.pump();
+      await controller.flush();
+    });
+
+    testWidgets('指で描き始めていたら、メニューが出たときに書きかけの線を捨てる', (tester) async {
+      final (controller, page) = await pumpEmpty(tester);
+      final gesture = await press(
+          tester, page, const Offset(100, 80), ui.PointerDeviceKind.touch);
+      expect(find.byKey(menuKey), findsOneWidget);
+      await gesture.up();
+      await tester.pump();
+      expect(page.strokes, isEmpty);
+      await controller.flush();
+    });
+
+    testWidgets('テキストの箱の上を長押しすると、その箱を選んでオブジェクトメニューを出す', (tester) async {
+      final (controller, page) = await pumpEmpty(tester);
+      controller.addTextNote(page, const Rect.fromLTWH(80, 100, 80, 20)).text =
+          'abc';
+      await tester.pump();
+      final gesture = await press(
+          tester, page, const Offset(100, 110), ui.PointerDeviceKind.touch);
+      await gesture.up();
+      await tester.pump();
+      expect(find.byKey(menuKey), findsNothing);
+      expect(controller.tool, EditorTool.lasso);
+      expect(find.byKey(const ValueKey('selection-frame')), findsOneWidget);
+      expect(find.byKey(const ValueKey('object-menu')), findsOneWidget);
+      await controller.flush();
+    });
+
+    testWidgets('ペーストはクリップボードに中身があるときだけ出て、その点に貼る', (tester) async {
+      final (controller, page) = await pumpEmpty(tester);
+      controller.addStroke(page, _selectionTestStroke());
+      await tester.pump();
+
+      // 空のときは出ない。
+      var gesture = await press(
+          tester, page, const Offset(220, 160), ui.PointerDeviceKind.touch);
+      expect(find.byKey(menuKey), findsOneWidget);
+      expect(find.text('ペースト'), findsNothing);
+      await gesture.up();
+      await tester.pump();
+
+      // コピーしてからは出る。
+      controller.setTool(EditorTool.lasso);
+      await tester.pump();
+      await _lassoAround(tester, page, const Rect.fromLTRB(90, 70, 150, 120));
+      await tester.tap(find.byTooltip('コピー'));
+      await tester.pump();
+      expect(controller.hasClipboardContent, isTrue);
+
+      gesture = await press(
+          tester, page, const Offset(220, 160), ui.PointerDeviceKind.touch);
+      expect(find.text('ペースト'), findsOneWidget);
+      await gesture.up();
+      await tester.pump();
+      await tester.tap(find.text('ペースト'));
+      await tester.pump();
+      expect(find.byKey(menuKey), findsNothing);
+      expect(page.strokes, hasLength(2));
+      final pasted = controller.takePendingSelection(page) ??
+          SelectionSet(strokes: [page.strokes.last]);
+      expect(pasted.bounds()!.center.dx, closeTo(220, 1));
+      expect(pasted.bounds()!.center.dy, closeTo(160, 1));
+      await controller.flush();
+    });
+  });
+
   group('オブジェクトメニューとアプリ内クリップボード', () {
     setUp(() => NoteClipboard.instance.clear());
     tearDown(() => NoteClipboard.instance.clear());

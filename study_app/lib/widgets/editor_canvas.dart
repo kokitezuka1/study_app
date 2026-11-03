@@ -13,6 +13,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../data/claude_service.dart';
 import '../data/freeboard_layout.dart';
+import '../data/import_service.dart';
 import '../data/marker_suggestion_service.dart';
 import '../data/flashcards.dart';
 import '../data/page_text_layout.dart';
@@ -60,7 +61,16 @@ class EditorCanvas extends StatefulWidget {
     this.sharedZoom,
     this.onScrollBy,
     this.onScrollEnd,
+    this.onPasteAt,
+    this.onInsertPhotoAt,
   });
+
+  /// 長押しメニューの「ペースト」で、アプリ内クリップボードが空のとき(ほかのアプリでコピーした画像)の貼り付け。
+  /// 引数はページの画像座標。
+  final void Function(Offset pagePoint)? onPasteAt;
+
+  /// 長押しメニューの「写真を入れる」。ページの画像座標と、押した画面上の位置(メニューの出し先)。
+  final void Function(Offset pagePoint, Offset globalPoint)? onInsertPhotoAt;
 
   final StudyPage page;
 
@@ -313,6 +323,16 @@ class _EditorCanvasState extends State<EditorCanvas>
   bool _textDragging = false;
   Offset? _textDownPoint;
   Timer? _textPressTimer; // 長押しの判定
+
+  // ---- ページの長押しメニュー(指だけ。ペースト / ここに文字を入力 / 写真を入れる) ----
+  Timer? _pagePressTimer;
+  int _pagePressPointer = -1;
+  Offset? _pagePressStart; // 押し始めのlocalPosition
+  Offset? _pagePressGlobal;
+  final Set<int> _pagePressFired = {}; // メニューを出した指(離すまでキャンバスの操作にしない)
+  Offset? _pageMenuPoint; // メニューを出している点(画像座標)
+  Offset? _pageMenuGlobal;
+  bool _pageMenuHasSystemImage = false;
   int _textPressPointer = -1;
   Offset? _textPressStart;
   Offset? _textPressLast;
@@ -570,6 +590,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     _laserTimer?.cancel();
     _hoverTimer?.cancel();
     _textPressTimer?.cancel();
+    _pagePressTimer?.cancel();
     _textMessageTimer?.cancel();
     _hoverPoint.dispose();
     _settleAnimation.dispose();
@@ -1493,6 +1514,8 @@ class _EditorCanvasState extends State<EditorCanvas>
   void _onPointerDown(
       PointerDownEvent e, DocumentController ctrl, double scale) {
     if (_overlayPointers.contains(e.pointer)) return;
+    if (_pageMenuPoint != null) setState(_closePageMenu);
+    _armPagePress(e, scale);
     if (const bool.fromEnvironment('PERF_LOG') && _isPencil(e)) {
       PerfLog.add(
           'PERF pencil down tool=${ctrl.tool.name} native=${_nativeInkHandles(ctrl)}');
@@ -1944,6 +1967,7 @@ class _EditorCanvasState extends State<EditorCanvas>
   void _onPointerMove(
       PointerMoveEvent e, DocumentController ctrl, double scale) {
     if (_overlayPointers.contains(e.pointer)) return;
+    _trackPagePress(e);
     _fingerGestureMove(e);
     final tapStart = _tapCandidates[e.pointer];
     if (tapStart != null && (e.localPosition - tapStart.$1).distance > 12) {
@@ -2139,6 +2163,22 @@ class _EditorCanvasState extends State<EditorCanvas>
   void _onPointerEnd(PointerEvent e, DocumentController ctrl, double scale) {
     if (_overlayPointers.remove(e.pointer)) {
       _tapCandidates.remove(e.pointer);
+      return;
+    }
+    _cancelPagePressIf(e.pointer);
+    if (_pagePressFired.remove(e.pointer)) {
+      // 長押しメニューを出した指: 離しても、描く・選ぶ・文字を作るなどはしない。
+      _fingerGestureEnd(e);
+      _tapCandidates.remove(e.pointer);
+      if (_rejectedPalmPointers.remove(e.pointer)) {
+        _endTouchNavigation(e);
+      } else {
+        if (_pointerCount > 0) _pointerCount--;
+        if (e.pointer == _activePointer) {
+          _activePointer = -1;
+          _activePointerKind = null;
+        }
+      }
       return;
     }
     _fingerGestureEnd(e);
@@ -2821,6 +2861,8 @@ class _EditorCanvasState extends State<EditorCanvas>
                           _imageDragMode == null)
                         _imageSelectionToolbar(
                             ctrl, _selectedImageNote!, scale),
+                      if (_pageMenuPoint != null)
+                        _pageLongPressMenu(ctrl, scale),
                     ],
                   ),
                 )),
@@ -3544,7 +3586,7 @@ class _EditorCanvasState extends State<EditorCanvas>
   /// 枠の上に出す黒い角丸のメニュー。枠の下の回転つまみに重ならないよう、下に逃がすときはその分あける。
   /// 触れた指・ペンは、キャンバスの選択・描画には使わない。
   Widget _objectMenu(Rect canvasRect, List<Widget> children,
-      {bool hasRotate = true}) {
+      {bool hasRotate = true, Key menuKey = const ValueKey('object-menu')}) {
     final z = _transformationController.value.getMaxScaleOnAxis();
     final anchor = hasRotate
         ? Rect.fromLTRB(canvasRect.left, canvasRect.top, canvasRect.right,
@@ -3553,7 +3595,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     return _floatingBarAt(
       anchor,
       Listener(
-        key: const ValueKey('object-menu'),
+        key: menuKey,
         onPointerDown: (e) => _overlayPointers.add(e.pointer),
         child: Material(
           color: Colors.black,
@@ -3674,6 +3716,167 @@ class _EditorCanvasState extends State<EditorCanvas>
       () => _fireTextPress(scale),
     );
     return false;
+  }
+
+  // ---- ページの長押しメニュー ----
+
+  void _closePageMenu() {
+    _pageMenuPoint = null;
+    _pageMenuGlobal = null;
+    _pageMenuHasSystemImage = false;
+  }
+
+  /// 指1本の押し始めで0.5秒のタイマーを始める。Pencilは対象外(書いている途中の誤動作を防ぐ)。
+  void _armPagePress(PointerDownEvent e, double scale) {
+    if (e.kind != ui.PointerDeviceKind.touch) return;
+    if (_fingerDowns.isNotEmpty) {
+      // 2本目の指が触れたら取り消す。
+      _cancelPagePress();
+      return;
+    }
+    _cancelPagePress();
+    _pagePressPointer = e.pointer;
+    _pagePressStart = e.localPosition;
+    _pagePressGlobal = e.position;
+    _pagePressTimer = Timer(
+      const Duration(milliseconds: 500),
+      () => _firePagePress(scale),
+    );
+  }
+
+  void _trackPagePress(PointerMoveEvent e) {
+    if (e.pointer != _pagePressPointer) return;
+    final start = _pagePressStart;
+    // 拡大中でも、画面上で10pt動いたら長押しではない。
+    final zoom = _transformationController.value.getMaxScaleOnAxis();
+    if (start != null && (e.localPosition - start).distance * zoom > 10) {
+      _cancelPagePress();
+    }
+  }
+
+  void _cancelPagePressIf(int pointer) {
+    if (pointer == _pagePressPointer) _cancelPagePress();
+  }
+
+  void _cancelPagePress() {
+    _pagePressTimer?.cancel();
+    _pagePressTimer = null;
+    _pagePressPointer = -1;
+    _pagePressStart = null;
+    _pagePressGlobal = null;
+  }
+
+  void _firePagePress(double scale) {
+    final pointer = _pagePressPointer;
+    final local = _pagePressStart;
+    final global = _pagePressGlobal;
+    _cancelPagePress();
+    if (!mounted || pointer < 0 || local == null || global == null) return;
+    // 印刷の文字を選んでいる最中や、写真・文字のつまみを操作している最中は譲る。
+    if (_textSelection != null ||
+        _textPressWaiting ||
+        _textTouchPointer == pointer ||
+        _downVocabulary != null) {
+      return;
+    }
+    final ctrl = _ctrl;
+    final p = _toImagePoint(local, scale);
+    _pagePressFired.add(pointer);
+    // 指で描き始めていたら、その線は捨てる。
+    setState(_cancelInProgressPointerEdit);
+
+    final inSelection = ctrl.tool == EditorTool.lasso &&
+        _sel.isNotEmpty &&
+        (_selectionRect?.contains(p) ?? false);
+    if (inSelection) return; // すでに選んである: オブジェクトメニューがそのまま出ている
+
+    final text = _textNoteAt(p);
+    final image = text == null ? _imageNoteAt(p) : null;
+    if (text != null || image != null) {
+      _commitEditingTextNote();
+      setState(() {
+        if (image != null && ctrl.tool == EditorTool.image) {
+          _selectedImageNote = image;
+          return;
+        }
+        if (!_canEditWithTool(EditorTool.lasso)) return;
+        ctrl.setTool(EditorTool.lasso);
+        _selectedImageNote = null;
+        _sel = SelectionSet(
+          images: [if (image != null) image],
+          texts: [if (text != null) text],
+        );
+        _lasso = null;
+        _resetSelectionFrame();
+      });
+      return;
+    }
+
+    setState(() {
+      _pageMenuPoint = p;
+      _pageMenuGlobal = global;
+      _pageMenuHasSystemImage = false;
+    });
+    unawaited(ImportService.hasClipboardImage().then((has) {
+      if (mounted && has && _pageMenuPoint == p) {
+        setState(() => _pageMenuHasSystemImage = true);
+      }
+    }));
+  }
+
+  Widget _pageLongPressMenu(DocumentController ctrl, double scale) {
+    final p = _pageMenuPoint!;
+    final c = _toCanvasPoint(p, scale);
+    final canPaste = ctrl.hasClipboardContent || _pageMenuHasSystemImage;
+    return _objectMenu(
+      Rect.fromLTWH(c.dx - 110, c.dy - 20, 220, 40),
+      [
+        if (canPaste) ...[
+          _menuText('ペースト', () => _pageMenuPaste(ctrl, p)),
+          _menuDivider(),
+        ],
+        _menuText('ここに文字を入力', () => _pageMenuText(ctrl, p)),
+        _menuDivider(),
+        _menuText('写真を入れる', () => _pageMenuPhoto(p)),
+      ],
+      hasRotate: false,
+      menuKey: const ValueKey('page-long-press-menu'),
+    );
+  }
+
+  void _pageMenuPaste(DocumentController ctrl, Offset p) {
+    setState(_closePageMenu);
+    if (ctrl.hasClipboardContent) {
+      ctrl.pasteAt(widget.page, p);
+    } else {
+      widget.onPasteAt?.call(p);
+    }
+  }
+
+  void _pageMenuText(DocumentController ctrl, Offset p) {
+    setState(_closePageMenu);
+    if (!_canEditWithTool(EditorTool.text)) {
+      _showLayerBlockedMessage(EditorTool.text, ctrl);
+      return;
+    }
+    _commitEditingTextNote();
+    ctrl.setTool(EditorTool.text);
+    final rect = Rect.fromLTWH(
+      p.dx,
+      p.dy,
+      widget.page.imageWidth * 0.22,
+      widget.page.imageHeight * 0.06,
+    );
+    final note = ctrl.addTextNote(widget.page, _clampedMove(rect));
+    // 高さは1行ぶん(文字に合わせる)。
+    note.rect = _clampedMove(_fittedTextRect(note, note.rect, ''));
+    _startEditingTextNote(note, isNew: true);
+  }
+
+  void _pageMenuPhoto(Offset p) {
+    final global = _pageMenuGlobal ?? Offset.zero;
+    setState(_closePageMenu);
+    widget.onInsertPhotoAt?.call(p, global);
   }
 
   void _trackTextPress(PointerMoveEvent e) {
