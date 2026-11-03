@@ -2409,6 +2409,137 @@ void main() {
     expect(controller.lassoPicksImages, isFalse);
     expect(controller.lassoPicksTexts, isFalse);
   });
+  group('丸で囲んで選ぶ(Circle to Lasso)', () {
+    Offset onCircle(double deg) {
+      final r = deg * math.pi / 180;
+      return Offset(150 + 50 * math.cos(r), 110 + 50 * math.sin(r));
+    }
+
+    Future<(DocumentController, StudyPage)> pumpPen(WidgetTester tester,
+        {bool flag = true}) async {
+      final repository = _CanvasRepository();
+      final document = _canvasDocument();
+      final page = document.pages.single;
+      final controller = DocumentController(repository, document)
+        ..setTool(EditorTool.pen);
+      if (!flag) controller.setWritingFlag('circleToLasso', false);
+      addTearDown(controller.dispose);
+      controller.addStroke(
+        page,
+        Stroke(
+          id: 'inside',
+          color: 0xFF000000,
+          width: 2,
+          isMarker: false,
+          points: [for (var x = 130.0; x <= 170; x += 5) Offset(x, 110)],
+        ),
+      );
+      await _pumpCanvas(tester, repository, controller);
+      return (controller, page);
+    }
+
+    Future<void> drawCircle(WidgetTester tester, StudyPage page) async {
+      await _drawPath(tester, [
+        for (var d = 0; d <= 360; d += 15)
+          _imagePointOnScreen(tester, page, onCircle(d.toDouble())),
+      ]);
+    }
+
+    Future<TestGesture> hold(WidgetTester tester, StudyPage page, Offset at,
+        ui.PointerDeviceKind kind,
+        {int ms = 450}) async {
+      final gesture = await tester.createGesture(kind: kind);
+      await gesture.down(_imagePointOnScreen(tester, page, at));
+      await tester.pump(Duration(milliseconds: ms));
+      return gesture;
+    }
+
+    testWidgets('丸を書いて指で長押しすると、丸の線が消えて中が投げ縄で選ばれ、取り消しには残らない', (tester) async {
+      final (controller, page) = await pumpPen(tester);
+      await drawCircle(tester, page);
+      expect(page.strokes, hasLength(2));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final gesture =
+          await hold(tester, page, onCircle(90), ui.PointerDeviceKind.touch);
+      expect(controller.tool, EditorTool.lasso);
+      expect(page.strokes.map((s) => s.id), ['inside'], reason: '丸の線は消える');
+      expect(find.byKey(const ValueKey('page-long-press-menu')), findsNothing);
+      expect(find.byTooltip('削除'), findsOneWidget, reason: '選択のメニューが出る');
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.byKey(const ValueKey('page-long-press-menu')), findsNothing);
+
+      // 取り消しは「insideを書いた」まで戻る(丸の線は履歴にない)。
+      controller.undo();
+      expect(page.strokes, isEmpty);
+      await controller.flush();
+    });
+
+    testWidgets('Pencilの長押しでも同じ。丸から遠い所の長押しは選ばない', (tester) async {
+      final (controller, page) = await pumpPen(tester);
+      await drawCircle(tester, page);
+      final far = await hold(
+          tester, page, const Offset(150, 110), ui.PointerDeviceKind.touch);
+      expect(controller.tool, EditorTool.pen);
+      expect(page.strokes, hasLength(2));
+      await far.up();
+      await tester.pump(const Duration(milliseconds: 600));
+
+      final pencil = await tester.createGesture(
+        kind: ui.PointerDeviceKind.stylus,
+        pointer: 77,
+      );
+      await pencil.down(_imagePointOnScreen(tester, page, onCircle(0)));
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(controller.tool, EditorTool.lasso);
+      expect(page.strokes.map((s) => s.id), ['inside']);
+      await pencil.up();
+      await tester.pump();
+      expect(page.strokes.map((s) => s.id), ['inside'], reason: '点の線は残らない');
+      await controller.flush();
+    });
+
+    testWidgets('1.5秒たつと忘れる', (tester) async {
+      final (controller, page) = await pumpPen(tester);
+      await drawCircle(tester, page);
+      await tester.pump(const Duration(milliseconds: 1600));
+      final late =
+          await hold(tester, page, onCircle(90), ui.PointerDeviceKind.touch);
+      expect(controller.tool, EditorTool.pen);
+      expect(page.strokes, hasLength(2));
+      await late.up();
+      await tester.pump(const Duration(milliseconds: 600));
+      await controller.flush();
+    });
+
+    testWidgets('設定「丸で囲んで選ぶ」をオフにすると長押ししても選ばない', (tester) async {
+      final (controller, page) = await pumpPen(tester, flag: false);
+      await drawCircle(tester, page);
+      final g =
+          await hold(tester, page, onCircle(90), ui.PointerDeviceKind.touch);
+      expect(controller.tool, EditorTool.pen);
+      expect(page.strokes, hasLength(2));
+      await g.up();
+      await tester.pump(const Duration(milliseconds: 600));
+      await controller.flush();
+    });
+
+    testWidgets('開いた線(コの字)は覚えない', (tester) async {
+      final (controller, page) = await pumpPen(tester);
+      await _drawPath(tester, [
+        for (final d in [0, 30, 60, 90, 120, 150, 180, 210, 240])
+          _imagePointOnScreen(tester, page, onCircle(d.toDouble())),
+      ]);
+      final g =
+          await hold(tester, page, onCircle(90), ui.PointerDeviceKind.touch);
+      expect(controller.tool, EditorTool.pen);
+      await g.up();
+      await tester.pump(const Duration(milliseconds: 600));
+      await controller.flush();
+    });
+  });
+
   group('ページの長押しメニュー', () {
     setUp(() => NoteClipboard.instance.clear());
     tearDown(() => NoteClipboard.instance.clear());

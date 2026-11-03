@@ -394,6 +394,9 @@ class DocumentController extends ChangeNotifier {
   bool get lassoRect => writingFlag('lassoRect');
   bool get lassoPicksStrokes => writingFlag('lassoStrokes', fallback: true);
   bool get lassoPicksImages => writingFlag('lassoImages', fallback: true);
+
+  /// 閉じた丸を書いて1.5秒以内に長押しすると、その丸の中を投げ縄で選ぶ。
+  bool get circleToLasso => writingFlag('circleToLasso', fallback: true);
   bool get lassoPicksTexts => writingFlag('lassoTexts', fallback: true);
 
   /// 選ぶものの種類をオンオフする。全部オフにすると何も選べなくなるので、最後の1つは消さない。
@@ -599,6 +602,27 @@ class DocumentController extends ChangeNotifier {
     page.handwrittenText = null;
     page.strokes.add(stroke);
     _pushUndo(() => page.strokes.remove(stroke));
+    _lastAddedStroke = stroke;
+    _lastAddedUndoDepth = _undoStack.length;
+    _save();
+    notifyListeners();
+  }
+
+  Stroke? _lastAddedStroke;
+  int _lastAddedUndoDepth = 0;
+
+  /// 直前に書いた線 [stroke] を、取り消しの履歴に残さずに消す(丸で囲んで選ぶ: 丸の線は選択のためだけの線)。
+  /// その線を書いた直後(ほかの操作が挟まっていない)なら、書いた記録ごとなかったことにする。
+  void discardStroke(StudyPage page, Stroke stroke) {
+    if (!page.strokes.remove(stroke)) return;
+    if (identical(_lastAddedStroke, stroke) &&
+        _undoStack.length == _lastAddedUndoDepth &&
+        _undoStack.isNotEmpty) {
+      _undoStack.removeLast();
+    }
+    _lastAddedStroke = null;
+    page.handwrittenText = null;
+    contentRevision++;
     _save();
     notifyListeners();
   }
