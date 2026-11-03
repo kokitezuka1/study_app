@@ -55,8 +55,7 @@ class ToolbarLayout {
     ToolbarItem.ai,
   ];
 
-  static Box<dynamic>? get _box =>
-      AppBoxes.maybe('settings');
+  static Box<dynamic>? get _box => AppBoxes.maybe('settings');
 
   /// 表示するボタン(並び順どおり)。
   static List<ToolbarItem> load() {
@@ -77,8 +76,7 @@ class ToolbarLayout {
 class ToolbarCustomizeSheet extends StatefulWidget {
   const ToolbarCustomizeSheet({super.key});
 
-  static Future<bool?> show(BuildContext context) =>
-      showModalBottomSheet<bool>(
+  static Future<bool?> show(BuildContext context) => showModalBottomSheet<bool>(
         context: context,
         isScrollControlled: true,
         showDragHandle: true,
@@ -105,8 +103,10 @@ class _ToolbarCustomizeSheetState extends State<ToolbarCustomizeSheet> {
     ];
   }
 
-  void _save() => ToolbarLayout.save(
-      [for (final item in _order) if (_visible.contains(item)) item]);
+  void _save() => ToolbarLayout.save([
+        for (final item in _order)
+          if (_visible.contains(item)) item
+      ]);
 
   @override
   Widget build(BuildContext context) {
@@ -175,7 +175,8 @@ class _ToolbarCustomizeSheetState extends State<ToolbarCustomizeSheet> {
                             alpha: AppleDesign.isDark(context) ? 0.07 : 0.04),
                         borderRadius:
                             BorderRadius.circular(AppleDesign.radius2xl),
-                        border: Border.all(color: AppleDesign.hairline(context)),
+                        border:
+                            Border.all(color: AppleDesign.hairline(context)),
                       ),
                       child: Row(
                         children: [

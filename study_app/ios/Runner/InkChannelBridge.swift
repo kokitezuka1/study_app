@@ -37,6 +37,9 @@ final class InkChannelBridge {
       }
       configure(args)
       result(true)
+    case "perf":
+      InkPerf.enabled = args["enabled"] as? Bool ?? false
+      result(nil)
     case "commit":
       if let id = args["id"] as? String { controller.commit(id: id) }
       result(nil)

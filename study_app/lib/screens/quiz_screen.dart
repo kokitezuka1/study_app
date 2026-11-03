@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -412,9 +413,12 @@ class _QuizPageViewState extends State<_QuizPageView> {
     return Positioned.fromRect(
       rect: r,
       child: IgnorePointer(
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: ImageNoteThumb(imageKey: note.imageKey),
+        child: Transform.rotate(
+          angle: note.rotation * math.pi / 180,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: ImageNoteThumb(imageKey: note.imageKey),
+          ),
         ),
       ),
     );

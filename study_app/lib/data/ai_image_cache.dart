@@ -34,7 +34,10 @@ class AiImageCache {
     final results = await Future.wait([
       for (final page in pages) _one(page.imageKey, repo),
     ]);
-    return [for (final r in results) if (r != null) r];
+    return [
+      for (final r in results)
+        if (r != null) r
+    ];
   }
 
   /// 先に作っておく(チャットを開いたときなど)。

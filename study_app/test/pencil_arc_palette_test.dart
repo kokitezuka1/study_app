@@ -138,4 +138,26 @@ void main() {
     await tester.pump(PencilArcPalette.closeDelay);
     expect(calls.closed, 1);
   });
+
+  testWidgets('Pencilのタップで先が少し横にぶれても、スクロールせずにペンを選ぶ', (tester) async {
+    final ctrl = _controller();
+    addTearDown(ctrl.dispose);
+    final inks = [
+      for (var i = 0; i < ctrl.penCase.length; i++)
+        if (ctrl.penCase[i].type.isInk) i,
+    ];
+    ctrl.selectPenSlot(inks.first);
+    await _pump(tester, ctrl);
+    final target = ctrl.penCase[inks[1]];
+    final pen = find.byKey(ValueKey('arc-pen-${target.id}'));
+    final at = tester.getCenter(
+        find.descendant(of: pen, matching: find.byType(GestureDetector)).first);
+    final g = await tester.startGesture(at, kind: ui.PointerDeviceKind.stylus);
+    await g.moveBy(const Offset(12, 0));
+    await g.moveBy(const Offset(10, 2));
+    await g.up();
+    await tester.pump();
+    expect(ctrl.activeSlotIndex, inks[1]);
+    await tester.pump(PencilArcPalette.closeDelay);
+  });
 }

@@ -200,7 +200,8 @@ void main() {
           createdAt: DateTime.utc(2026, 9, day),
           updatedAt: DateTime.utc(2026, 9, day),
           pages: [
-            StudyPage(id: 'p$id', imageKey: 'k$id', imageWidth: 3, imageHeight: 4)
+            StudyPage(
+                id: 'p$id', imageKey: 'k$id', imageWidth: 3, imageHeight: 4)
           ],
         );
     final docs = [
@@ -233,7 +234,10 @@ void main() {
 
     List<String> order() {
       final cards = ['a', 'b', 'c']
-          .map((id) => (id, tester.getTopLeft(find.byKey(ValueKey('document-card-$id')))))
+          .map((id) => (
+                id,
+                tester.getTopLeft(find.byKey(ValueKey('document-card-$id')))
+              ))
           .toList()
         ..sort((x, y) => x.$2.dx.compareTo(y.$2.dx));
       return [for (final c in cards) c.$1];

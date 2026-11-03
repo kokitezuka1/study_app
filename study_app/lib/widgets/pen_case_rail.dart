@@ -12,10 +12,19 @@ import 'pen_slot_panel.dart';
 /// 上から、描画モード・図形・暗記マーカー・画像・テキスト・あとで質問・
 /// 単語帳・図形補正のアイコン、その下にペンケース、最下部にペンの追加。
 class PenCaseRail extends StatelessWidget {
-  const PenCaseRail({super.key, required this.ctrl, this.onOpenVocabulary});
+  const PenCaseRail({
+    super.key,
+    required this.ctrl,
+    this.onOpenVocabulary,
+    this.onPickImage,
+  });
 
   final DocumentController ctrl;
   final VoidCallback? onOpenVocabulary;
+
+  /// 「写真・図」を押した(選択中にもう一度押した)とき、ボタンの位置を渡して呼ぶ。
+  /// 入れ方のメニューを開くのは画面側。
+  final void Function(Rect anchor)? onPickImage;
 
   static const width = 62.0;
 
@@ -32,15 +41,13 @@ class PenCaseRail extends StatelessWidget {
             children: [
               const SizedBox(height: 8),
               _drawModeButton(context),
-              _toolButton(context, EditorTool.shape,
-                  LucideIcons.shapes300, '図形'),
+              _toolButton(
+                  context, EditorTool.shape, LucideIcons.shapes300, '図形'),
               _toolButton(context, EditorTool.sticker,
                   LucideIcons.stickyNote300, '暗記マーカー'),
-              _toolButton(context, EditorTool.image,
-                  LucideIcons.imagePlus300, '写真・図'),
-              _toolButton(context, EditorTool.text, LucideIcons.type300, 'テキスト'),
-              _toolButton(context, EditorTool.textSelect,
-                  LucideIcons.textCursor300, '文字を選択'),
+              _imageButton(context),
+              _toolButton(
+                  context, EditorTool.text, LucideIcons.type300, 'テキスト'),
               _toolButton(context, EditorTool.question,
                   LucideIcons.circleHelp300, 'あとで質問'),
               _RailIcon(
@@ -103,6 +110,18 @@ class PenCaseRail extends StatelessWidget {
         tooltip: tooltip,
         selected: ctrl.tool == tool,
         onTap: () => ctrl.setTool(tool),
+      );
+
+  Widget _imageButton(BuildContext context) => Builder(
+        builder: (buttonContext) => _RailIcon(
+          icon: LucideIcons.imagePlus300,
+          tooltip: '写真・図',
+          selected: ctrl.tool == EditorTool.image,
+          onTap: () {
+            ctrl.setTool(EditorTool.image);
+            onPickImage?.call(globalRectOf(buttonContext));
+          },
+        ),
       );
 
   Widget _penList(BuildContext context) {
@@ -408,8 +427,12 @@ class PenGlyphPainter extends CustomPainter {
           ..lineTo(7, cy - 1.6)
           ..close();
         canvas.drawPath(nib, metal);
-        canvas.drawLine(Offset(bodyStart - 2, cy), Offset(8, cy),
-            Paint()..color = const Color(0xFF6E6E73)..strokeWidth = 0.8);
+        canvas.drawLine(
+            Offset(bodyStart - 2, cy),
+            Offset(8, cy),
+            Paint()
+              ..color = const Color(0xFF6E6E73)
+              ..strokeWidth = 0.8);
         canvas.drawCircle(Offset(3.5, cy), 1.8, Paint()..color = ink);
       case PenType.ball:
       case PenType.line:

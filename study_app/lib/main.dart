@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -13,6 +14,10 @@ import 'package:provider/provider.dart';
 import 'widgets/activity_bar.dart';
 import 'widgets/liquid_glass_backdrop.dart';
 import 'data/agenda_service.dart';
+import 'data/assignment_service.dart';
+import 'data/class_questions.dart';
+import 'data/study_goals.dart';
+import 'data/study_log.dart';
 import 'data/app_boxes.dart';
 import 'data/app_windows.dart';
 import 'data/folder_store.dart';
@@ -30,6 +35,7 @@ import 'data/theme_service.dart';
 import 'firebase_options.dart';
 import 'screens/library_screen.dart';
 import 'state/library_provider.dart';
+import 'data/perf_log.dart';
 
 Future<void> main() async {
   final binding = WidgetsFlutterBinding.ensureInitialized();
@@ -50,6 +56,14 @@ Future<void> main() async {
   // iPadの複数ウィンドウ: 保存データを持つのは最初のウィンドウだけ。
   await AppWindows.init();
   AppBoxes.start();
+  // 複数ウィンドウ: ほかのウィンドウで変わった値(カード・予定のチェック・勉強時間など)を
+  // 読み直し、どのウィンドウとウィジェットでも同じ内容を出す。
+  AgendaService.instance.watchWindows();
+  StudyLog.instance.watchWindows();
+  StudyGoals.instance.watchWindows();
+  FolderStore.instance.watchWindows();
+  AssignmentService.instance.watchWindows();
+  ClassQuestions.instance.watchWindows();
   // Hive はどの Box を開くより前に一度だけ初期化する。
   await Hive.initFlutter('study_app');
   final sync = SyncIdentity();
@@ -81,6 +95,49 @@ Future<void> main() async {
     repository: repo,
     importService: ImportService(),
   );
+  // 計測用(--dart-define=PERF_LOG=true のときだけ): 遅れたコマの処理時間を出す。
+  if (const bool.fromEnvironment('PERF_LOG')) {
+    await PerfLog.start();
+    // 何もしていない間に画面を描き直していないか(電池)。10秒ごとに描いたコマ数を書く。
+    var frames = 0;
+    SchedulerBinding.instance.addPersistentFrameCallback((_) => frames++);
+    Timer.periodic(const Duration(seconds: 10), (_) {
+      if (frames > 0) {
+        // 何が描き直しを起こしているか: 動いている時計(Ticker)の数、ガラスの描き直し回数、
+        // 画面にある「くるくる」の読み込み表示とその親。
+        final spinners = <String>[];
+        void visit(Element e) {
+          final w = e.widget;
+          if (w is ProgressIndicator || w is CupertinoActivityIndicator) {
+            final chain = <String>[];
+            e.visitAncestorElements((a) {
+              final t = a.widget.runtimeType.toString();
+              if (!t.startsWith('_') && chain.length < 6) chain.add(t);
+              return chain.length < 6;
+            });
+            spinners.add('${w.runtimeType}<${chain.join('<')}');
+          }
+          e.visitChildren(visit);
+        }
+
+        WidgetsBinding.instance.rootElement?.visitChildren(visit);
+        PerfLog.add('PERF frames/10s=$frames tickers='
+            '${SchedulerBinding.instance.transientCallbackCount} '
+            'glassPaints=${RenderLiquidGlassBackdrop.debugPaints} '
+            'spinners=${spinners.length} ${spinners.take(3).join(' | ')}');
+        RenderLiquidGlassBackdrop.debugPaints = 0;
+      }
+      frames = 0;
+    });
+    SchedulerBinding.instance.addTimingsCallback((timings) {
+      for (final t in timings) {
+        if (t.totalSpan.inMilliseconds < 20) continue;
+        PerfLog.add('PERF build=${t.buildDuration.inMilliseconds}ms '
+            'raster=${t.rasterDuration.inMilliseconds}ms '
+            'total=${t.totalSpan.inMilliseconds}ms');
+      }
+    });
+  }
   runApp(StudyApp(
       repository: repo,
       sync: sync,

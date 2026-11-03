@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -9,10 +9,11 @@ import 'package:timezone/timezone.dart' as tz;
 
 import 'agenda_service.dart';
 import 'app_boxes.dart';
+import 'app_windows.dart';
 
 /// 「今日の復習」の毎日リマインダー通知を管理する。
 /// 端末ローカルの通知のみで、サーバー側の予約は行わない。
-class NotificationService extends ChangeNotifier {
+class NotificationService extends ChangeNotifier with WidgetsBindingObserver {
   static const _boxName = 'app_meta';
   static const _key = 'notification_settings';
   static const _reminderNotificationId = 1;
@@ -51,6 +52,18 @@ class NotificationService extends ChangeNotifier {
   /// 学習マネージャーの予定の、時間帯が始まるときの通知。
   bool agendaEnabled = false;
 
+  /// 予定の通知を、始まる何分前に出すか(0なら時間ちょうど)。
+  int agendaLead = 0;
+
+  /// 予定の通知をオンにするか、一度聞いたか(予定の画面で最初に聞く)。
+  bool agendaAsked = false;
+
+  /// 次に出す予定の通知(時刻と時間帯の名前)。なければnull。
+  (DateTime, String)? nextAgendaAlert;
+
+  /// 今日のタスクの方式で、最優先が残っているときに知らせる時刻。
+  static const _mustReminder = '20:00';
+
   /// 予定の通知に使うID(100〜199)。
   static const _agendaIdBase = 100;
   static const _agendaIdCount = 100;
@@ -63,6 +76,8 @@ class NotificationService extends ChangeNotifier {
       hour = raw['hour'] as int? ?? 20;
       minute = raw['minute'] as int? ?? 0;
       agendaEnabled = raw['agenda'] as bool? ?? false;
+      agendaLead = raw['agendaLead'] as int? ?? 0;
+      agendaAsked = raw['agendaAsked'] as bool? ?? false;
     }
 
     tzdata.initializeTimeZones();
@@ -91,6 +106,16 @@ class NotificationService extends ChangeNotifier {
 
     if (enabled) {
       await _schedule();
+    }
+    // 前面に戻ったら予定の通知を予約し直す(日付が変わった・ほかの端末で済ませた分)。
+    WidgetsBinding.instance.addObserver(this);
+    await syncAgenda(AgendaService.instance);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(syncAgenda(AgendaService.instance));
     }
   }
 
@@ -190,13 +215,17 @@ class NotificationService extends ChangeNotifier {
       'hour': hour,
       'minute': minute,
       'agenda': agendaEnabled,
+      'agendaLead': agendaLead,
+      'agendaAsked': agendaAsked,
     });
   }
 
   // ---- 学習マネージャーの予定 ----
 
   /// 予定の通知のON/OFF。ONにするときは通知の許可を求める。
-  Future<bool> setAgendaEnabled(bool value) async {
+  Future<bool> setAgendaEnabled(bool value, {int? lead}) async {
+    agendaAsked = true;
+    if (lead != null) agendaLead = lead;
     if (value && !await _requestPermission()) {
       agendaEnabled = false;
       _persist();
@@ -212,41 +241,71 @@ class NotificationService extends ChangeNotifier {
 
   String _lastAgendaSignature = '';
 
-  /// 今日の予定の、これから始まる時間帯ごとに通知を予約し直す。
-  /// 終わった(すべてチェックした)時間帯は通知しない。
+  /// 今日と、もう届いている明日・あさっての予定の、これから始まる時間帯ごとに
+  /// 通知を予約し直す。終わった(すべてチェックした)時間帯は通知しない。
   Future<void> syncAgenda(AgendaService service) async {
-    final today = AgendaService.today;
-    final agenda = service.agendaFor(today);
-    final plans = <(int, tz.TZDateTime, String, String)>[];
-    if (agendaEnabled && agenda != null) {
-      final now = tz.TZDateTime.now(tz.local);
+    // 予約はひとつのウィンドウ(ホスト)だけが受け持つ。
+    if (!AppWindows.isHost) return;
+    // (ID, 時刻, 題名, 本文, 押したときの目印「agenda:日付:時間帯ID」)
+    final plans = <(int, tz.TZDateTime, String, String, String)>[];
+    final now = tz.TZDateTime.now(tz.local);
+    if (agendaEnabled) {
       var i = 0;
-      for (final block in agenda.blocks) {
-        final at = _parseTime(block.start, now);
-        final left = [
-          for (final item in block.items)
-            if (!service.isChecked(today, item.id)) item,
-        ];
-        if (at == null || !at.isAfter(now) || left.isEmpty) continue;
-        if (i >= _agendaIdCount) break;
-        final body = left
-            .map((item) => [
-                  if (item.subject.isNotEmpty) item.subject,
-                  item.task,
-                  if (item.minutes > 0) '(${item.minutes}分)',
-                ].join(' '))
-            .join('\n');
-        plans.add((_agendaIdBase + i++, at, block.slot, body));
+      for (var d = 0; d < 3; d++) {
+        final day = DateTime(now.year, now.month, now.day + d);
+        final date = AgendaService.dateKey(day);
+        final agenda = service.agendaFor(date);
+        if (agenda == null) continue;
+        for (final block in agenda.blocks) {
+          // 今日のタスクの方式(時刻なし)では、最優先が残っていれば夜に一度だけ知らせる。
+          final remind = block.start.isEmpty && block.kind == 'must';
+          final start = _parseTime(remind ? _mustReminder : block.start, day);
+          if (start == null) continue;
+          final at =
+              remind ? start : start.subtract(Duration(minutes: agendaLead));
+          final left = [
+            for (final item in block.items)
+              if (!service.isChecked(date, item.id)) item,
+          ];
+          if (!at.isAfter(now) || left.isEmpty) continue;
+          if (i >= _agendaIdCount) break;
+          final body = left
+              .map((item) => [
+                    if (item.subject.isNotEmpty) item.subject,
+                    item.task,
+                    if (item.minutes > 0) '(${item.minutes}分)',
+                  ].join(' '))
+              .join('\n');
+          final title = remind
+              ? '今日の最優先のタスクがあと${left.length}個'
+              : agendaLead > 0
+                  ? '$agendaLead分後 ${block.start} ${block.slot}'
+                  : '${block.start} ${block.slot}';
+          plans.add((
+            _agendaIdBase + i++,
+            at,
+            title,
+            body,
+            'agenda:$date:${block.id}'
+          ));
+        }
       }
     }
+    plans.sort((a, b) => a.$2.compareTo(b.$2));
+    final next =
+        plans.isEmpty ? null : (plans.first.$2.toLocal(), plans.first.$3);
+    if (next?.$1 != nextAgendaAlert?.$1 || next?.$2 != nextAgendaAlert?.$2) {
+      nextAgendaAlert = next;
+      notifyListeners();
+    }
     final signature =
-        plans.map((p) => '${p.$1}|${p.$2}|${p.$3}|${p.$4}').join(';');
+        plans.map((p) => '${p.$1}|${p.$2}|${p.$3}|${p.$4}|${p.$5}').join(';');
     if (signature == _lastAgendaSignature) return;
     _lastAgendaSignature = signature;
     for (var id = _agendaIdBase; id < _agendaIdBase + _agendaIdCount; id++) {
       await _plugin.cancel(id: id);
     }
-    for (final (id, at, title, body) in plans) {
+    for (final (id, at, title, body, payload) in plans) {
       await _plugin.zonedSchedule(
         id: id,
         title: title,
@@ -263,13 +322,13 @@ class NotificationService extends ChangeNotifier {
           macOS: DarwinNotificationDetails(),
         ),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-        payload: 'agenda',
+        payload: payload,
       );
     }
   }
 
-  /// 「06:30」を今日のその時刻にする(読めなければnull)。
-  static tz.TZDateTime? _parseTime(String text, tz.TZDateTime now) {
+  /// 「06:30」を[now]の日のその時刻にする(読めなければnull)。
+  static tz.TZDateTime? _parseTime(String text, DateTime now) {
     final m = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch(text.trim());
     if (m == null) return null;
     final h = int.parse(m.group(1)!);

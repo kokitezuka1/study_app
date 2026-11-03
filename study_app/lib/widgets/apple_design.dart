@@ -856,8 +856,8 @@ class GlassSurface extends StatelessWidget {
             end: Alignment.bottomCenter,
             colors: [
               Color.alphaBlend(
-                  Colors.white.withValues(
-                      alpha: dark ? 0.06 : (liquid ? 0.16 : 0.30)),
+                  Colors.white
+                      .withValues(alpha: dark ? 0.06 : (liquid ? 0.16 : 0.30)),
                   fill),
               fill,
               Color.alphaBlend(
@@ -1019,6 +1019,9 @@ class _GlassIconButtonState extends State<GlassIconButton> {
     final badge = widget.badge ?? 0;
     return Tooltip(
       message: widget.tooltip,
+      // 長押しのしくみを外す: 起動直後など画面が詰まっているとき、指を離す処理より先に
+      // 長押し(0.5秒)が成立して、1回目のタップが吸われるのを防ぐ。マウスの乗せ表示は残る。
+      triggerMode: TooltipTriggerMode.manual,
       child: MouseRegion(
         onEnter: (_) => setState(() => _hover = true),
         onExit: (_) => setState(() => _hover = false),

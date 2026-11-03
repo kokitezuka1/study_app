@@ -157,6 +157,16 @@ class PageLayerSettings {
   }
 }
 
+/// 前の鮮やかな付箋の色を、今のビンテージ調の色に置き換える(それ以外はそのまま)。
+int vintageStickerColor(int color) => switch (color) {
+      0xFFFFC107 => 0xFFD4A84B,
+      0xFFFF8A65 => 0xFFC4704F,
+      0xFF4FC3F7 => 0xFF6E8FA6,
+      0xFF9CCC65 => 0xFF8E9B6A,
+      0xFFF48FB1 => 0xFFC98B8B,
+      _ => color,
+    };
+
 /// 暗記用の付箋。位置は元画像のピクセル座標系。
 ///
 /// 四角形の付箋と、暗記マーカーで自由な形になぞった付箋がある。
@@ -226,7 +236,9 @@ class Sticker {
     final local = p - rect.topLeft;
     final limit = width / 2 + tolerance;
     final limit2 = limit * limit;
-    if (points.length == 1) return (points.first - local).distanceSquared <= limit2;
+    if (points.length == 1) {
+      return (points.first - local).distanceSquared <= limit2;
+    }
     for (var i = 0; i + 1 < points.length; i++) {
       if (_segmentDistanceSquared(local, points[i], points[i + 1]) <= limit2) {
         return true;
@@ -270,7 +282,7 @@ class Sticker {
       id: j['id'] as String,
       rect: Rect.fromLTWH(
           r[0].toDouble(), r[1].toDouble(), r[2].toDouble(), r[3].toDouble()),
-      color: j['color'] as int,
+      color: vintageStickerColor(j['color'] as int),
       label: j['label'] as String? ?? '',
       correctCount: j['ok'] as int? ?? 0,
       wrongCount: j['ng'] as int? ?? 0,
@@ -283,7 +295,8 @@ class Sticker {
       maskPoints: switch (j['mask']) {
         final List raw => [
             for (var i = 0; i + 1 < raw.length; i += 2)
-              Offset((raw[i] as num).toDouble(), (raw[i + 1] as num).toDouble()),
+              Offset(
+                  (raw[i] as num).toDouble(), (raw[i + 1] as num).toDouble()),
           ],
         _ => null,
       },
@@ -366,11 +379,35 @@ class ImageNote {
     required this.id,
     required this.rect,
     required this.imageKey,
+    this.rotation = 0,
   });
 
   final String id;
+
+  /// 回転する前の枠(画像座標)。回転は枠の中心まわり。
   Rect rect;
   String imageKey;
+
+  /// 回転(度、時計回り)。
+  double rotation;
+
+  /// 画像座標の点[p]が、回転した画像の上にあるか。
+  bool contains(Offset p) => rect.contains(toLocal(p));
+
+  /// 回転した画像の上の点を、回転する前の枠の座標へ戻す。
+  Offset toLocal(Offset p) => rotateAround(p, rect.center, -rotation);
+
+  /// 回転する前の枠の座標の点を、ページ上の位置へ。
+  Offset toPage(Offset local) => rotateAround(local, rect.center, rotation);
+
+  static Offset rotateAround(Offset p, Offset c, double degrees) {
+    if (degrees == 0) return p;
+    final a = degrees * math.pi / 180;
+    final d = p - c;
+    return c +
+        Offset(d.dx * math.cos(a) - d.dy * math.sin(a),
+            d.dx * math.sin(a) + d.dy * math.cos(a));
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -381,6 +418,7 @@ class ImageNote {
           _r2(rect.height),
         ],
         'imageKey': imageKey,
+        if (rotation != 0) 'rotation': _r2(rotation),
       };
 
   factory ImageNote.fromJson(Map<String, dynamic> j) {
@@ -390,6 +428,7 @@ class ImageNote {
       rect: Rect.fromLTWH(
           r[0].toDouble(), r[1].toDouble(), r[2].toDouble(), r[3].toDouble()),
       imageKey: j['imageKey'] as String,
+      rotation: (j['rotation'] as num?)?.toDouble() ?? 0,
     );
   }
 }

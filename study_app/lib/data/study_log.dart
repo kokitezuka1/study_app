@@ -11,7 +11,7 @@ import 'app_boxes.dart';
 /// アプリでの勉強の記録(1日ごと)。家のサーバーへ送り、Study Record の隣に書き出される。
 ///
 /// - ノートごとの勉強時間: ノートを開いて、アプリが前面にある間。5分以上なにも
-///   操作しなければ数えない。
+///   操作しなければ数えない。学校の授業の時間(kv `schoolClasses`)も数えない。
 /// - 暗記マーカーの復習の正解・不正解。
 /// - 録音したもの。
 /// - フラッシュカードの枚数(思い出せた・もう一度)と、めくっていた時間。
@@ -35,14 +35,45 @@ class StudyLog extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _pushTimer;
   bool _foreground = true;
 
-  static Box<dynamic>? get _box =>
-      AppBoxes.maybe('settings');
+  static Box<dynamic>? get _box => AppBoxes.maybe('settings');
+
+  StreamSubscription<void>? _external;
+
+  /// ほかのウィンドウで増えた勉強時間・タイマーを、こちらの表示にも出す。
+  void watchWindows() {
+    _external ??= AppBoxes.watchExternal('settings', (key) {
+      if (key.startsWith('studyLog') || key == 'studyTimer') notifyListeners();
+    });
+  }
 
   void attach(HomeSyncEngine engine) {
     if (_engine != null) return;
     _engine = engine;
     WidgetsBinding.instance.addObserver(this);
     engine.onKv('studyLog:', _receiveRemote);
+    // 家のサーバーが学校のカレンダー(時間割)から置く、日ごとの授業の時間。
+    engine.onKv('schoolClasses', (_, value, __) async {
+      if (value != null) await _box?.put('schoolClasses', value);
+    });
+  }
+
+  /// [t] が学校の授業の時間か(その日の時間割がなければ false)。
+  bool inClass(DateTime t) {
+    final raw = _box?.get('schoolClasses');
+    final days = raw is Map ? raw['days'] : null;
+    final periods = days is Map ? days[AgendaService.dateKey(t)] : null;
+    if (periods is! List) return false;
+    String two(int v) => v.toString().padLeft(2, '0');
+    final hm = '${two(t.hour)}:${two(t.minute)}';
+    for (final p in periods) {
+      if (p is List && p.length >= 2 && p[0] is String && p[1] is String) {
+        if ((p[0] as String).compareTo(hm) <= 0 &&
+            hm.compareTo(p[1] as String) < 0) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /// ほかの端末の、その日の記録(`{日付}:{端末}`)。
@@ -140,6 +171,8 @@ class StudyLog extends ChangeNotifier with WidgetsBindingObserver {
     if (doc == null || last == null || !_foreground) return;
     // タイマーで測っている間は、二重に数えない。
     if (timerRunning) return;
+    // 授業中にノートを使っていても、自分の勉強時間には数えない。
+    if (inClass(last.add(now.difference(last) ~/ 2))) return;
     final idle = now.difference(_lastActivity ?? now);
     if (idle > _idleLimit) return;
     var seconds = now.difference(last).inMilliseconds / 1000;
@@ -285,7 +318,8 @@ class StudyLog extends ChangeNotifier with WidgetsBindingObserver {
     final merged = <String, StudyEntry>{};
     for (final e in out) {
       final prev = merged[e.id];
-      merged[e.id] = prev == null ? e : prev.copyWith(seconds: prev.seconds + e.seconds);
+      merged[e.id] =
+          prev == null ? e : prev.copyWith(seconds: prev.seconds + e.seconds);
     }
     final list = merged.values.toList()
       ..sort((a, b) {

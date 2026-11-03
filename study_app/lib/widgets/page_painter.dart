@@ -21,12 +21,13 @@ class PagePainter extends CustomPainter {
     this.lassoPoints,
     this.selected,
     this.selectionRect,
-    this.selectionOffset = Offset.zero,
+    this.selectionTransform,
     this.workspaceInsets = EdgeInsets.zero,
     this.boardColor,
     this.pageImageVisible = true,
     this.multiplyHighlights = true,
     this.seamlessBoard = false,
+    this.night = false,
     super.repaint,
   }) : assert(
           image != null || (!drawImage && imageSize != null),
@@ -55,9 +56,9 @@ class PagePainter extends CustomPainter {
   /// 選択範囲のバウンディングボックス(画像ピクセル座標)。
   final Rect? selectionRect;
 
-  /// 選択ストロークのドラッグ移動中のオフセット。データは動かさず
-  /// 描画だけずらし、指を離した時点でまとめて座標を確定する。
-  final Offset selectionOffset;
+  /// 選択ストロークのドラッグ中(移動・拡大縮小・回転)の変換。データは動かさず
+  /// 描画だけ変え、指を離した時点でまとめて座標を確定する。
+  final Matrix4? selectionTransform;
 
   /// ページ画像の周囲に追加する編集領域(画像ピクセル単位)。
   /// ストローク座標の原点は従来どおりページ画像の左上に保つ。
@@ -75,8 +76,25 @@ class PagePainter extends CustomPainter {
   /// ドット方眼を敷く。
   final bool seamlessBoard;
 
-  BlendMode get _highlightBlend =>
-      multiplyHighlights ? BlendMode.multiply : BlendMode.srcOver;
+  /// ダークモードのナイト表示: ページと書き込みの明るさを反転して描く(色相は保つ)。
+  /// 画面全体にColorFilterを掛けると、描き直すたびに画面大の下書きが要って
+  /// 書き込みが遅くなるので、色ごとに計算して描く。
+  final bool night;
+
+  Color _c(Color color) => night ? nightColor(color) : color;
+
+  Paint get _imagePaint {
+    final paint = Paint()..filterQuality = FilterQuality.medium;
+    if (night) paint.colorFilter = const ColorFilter.matrix(nightColorMatrix);
+    return paint;
+  }
+
+  // 反転した紙では、乗算の代わりにスクリーンで重ねると同じ見た目になる。
+  BlendMode get _highlightBlend => !multiplyHighlights
+      ? BlendMode.srcOver
+      : night
+          ? BlendMode.screen
+          : BlendMode.multiply;
 
   /// 画像座標のストロークを、拡大縮小せずにそのまま描く(付箋のヒントなど)。
   /// 呼び出し側でcanvasを画像座標に合わせておく。
@@ -112,7 +130,7 @@ class PagePainter extends CustomPainter {
       final renderedImage = image!;
       final background = boardColor;
       if (background != null) {
-        canvas.drawRect(Offset.zero & size, Paint()..color = background);
+        canvas.drawRect(Offset.zero & size, Paint()..color = _c(background));
       }
       final src = Rect.fromLTWH(
         0,
@@ -129,10 +147,9 @@ class PagePainter extends CustomPainter {
             )
           : Offset.zero & size;
       if (seamlessBoard) {
-        canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
+        canvas.drawRect(Offset.zero & size, Paint()..color = _c(Colors.white));
         if (pageImageVisible) {
-          canvas.drawImageRect(renderedImage, src, destination,
-              Paint()..filterQuality = FilterQuality.medium);
+          canvas.drawImageRect(renderedImage, src, destination, _imagePaint);
         }
         _paintDotGrid(canvas, size, scale);
       } else if (hasWorkspace) {
@@ -141,7 +158,7 @@ class PagePainter extends CustomPainter {
               RRect.fromRectAndRadius(destination, const Radius.circular(2)));
         canvas.drawShadow(
           shadowPath,
-          Colors.black.withValues(alpha: 0.28),
+          _c(Colors.black.withValues(alpha: 0.28)),
           10,
           false,
         );
@@ -153,10 +170,10 @@ class PagePainter extends CustomPainter {
           renderedImage,
           src,
           destination,
-          Paint()..filterQuality = FilterQuality.medium,
+          _imagePaint,
         );
       } else {
-        canvas.drawRect(destination, Paint()..color = Colors.white);
+        canvas.drawRect(destination, Paint()..color = _c(Colors.white));
       }
     }
 
@@ -183,9 +200,10 @@ class PagePainter extends CustomPainter {
   void _drawStroke(Canvas canvas, Stroke s) {
     if (s.points.isEmpty) return;
     final isSelected = selected?.contains(s) ?? false;
-    if (isSelected && selectionOffset != Offset.zero) {
+    final transform = selectionTransform;
+    if (isSelected && transform != null) {
       canvas.save();
-      canvas.translate(selectionOffset.dx, selectionOffset.dy);
+      canvas.transform(transform.storage);
       _drawStrokeBody(canvas, s, isSelected);
       canvas.restore();
     } else {
@@ -207,14 +225,15 @@ class PagePainter extends CustomPainter {
             ? Color(stroke.color).withValues(alpha: 0.72)
             : Color(stroke.color);
     final paint = Paint()
-      ..color = color
+      ..color = _c(color)
       ..style = PaintingStyle.stroke
       ..strokeCap = stroke.isMarker ? StrokeCap.square : StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..strokeWidth = width;
     if (stroke.isMarker) paint.blendMode = _highlightBlend;
     if (stroke.points.length == 1) {
-      canvas.drawCircle(stroke.points.first, width / 2, Paint()..color = color);
+      canvas.drawCircle(
+          stroke.points.first, width / 2, Paint()..color = _c(color));
     } else {
       canvas.drawPath(_smoothPath(stroke.points), paint);
     }
@@ -252,12 +271,13 @@ class PagePainter extends CustomPainter {
     }
 
     if (s.points.length == 1) {
-      canvas.drawCircle(s.points.first, s.width / 2, Paint()..color = color);
+      canvas.drawCircle(
+          s.points.first, s.width / 2, Paint()..color = _c(color));
       return;
     }
 
     final paint = Paint()
-      ..color = color
+      ..color = _c(color)
       ..style = PaintingStyle.stroke
       ..strokeCap = s.isMarker ? StrokeCap.square : StrokeCap.round
       ..strokeJoin = StrokeJoin.round
@@ -272,7 +292,7 @@ class PagePainter extends CustomPainter {
   void _drawInk(Canvas canvas, Stroke s, {required bool finished}) {
     final ink = s.ink!;
     final paint = Paint()
-      ..color = Color(s.color).withValues(alpha: ink.opacity)
+      ..color = _c(Color(s.color).withValues(alpha: ink.opacity))
       ..style = PaintingStyle.fill
       ..isAntiAlias = true;
     if (s.isMarker) paint.blendMode = _highlightBlend;
@@ -292,7 +312,7 @@ class PagePainter extends CustomPainter {
     final last = stroke.points.last;
     final rect = Rect.fromPoints(first, last);
     final paint = Paint()
-      ..color = color
+      ..color = _c(color)
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
@@ -359,7 +379,7 @@ class PagePainter extends CustomPainter {
     final color = const Color(0xFF54A9F8).withValues(alpha: 0.45);
     final width = s.width * 1.6 + _imageWidth * 0.004;
     if (s.points.length == 1) {
-      canvas.drawCircle(s.points.first, width / 2, Paint()..color = color);
+      canvas.drawCircle(s.points.first, width / 2, Paint()..color = _c(color));
       return;
     }
     var length = 0.0;
@@ -379,14 +399,14 @@ class PagePainter extends CustomPainter {
       ),
       finished: true,
     );
-    canvas.drawPath(inkPolygonsToPath(polygons), Paint()..color = color);
+    canvas.drawPath(inkPolygonsToPath(polygons), Paint()..color = _c(color));
   }
 
   /// 投げ縄ドラッグ中の破線プレビュー。
   void _drawLasso(Canvas canvas, List<Offset> points) {
     final dash = _imageWidth * 0.008;
     final paint = Paint()
-      ..color = const Color(0xFF1A73E8)
+      ..color = _c(const Color(0xFF1A73E8))
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeWidth = _imageWidth * 0.0018;
@@ -396,7 +416,7 @@ class PagePainter extends CustomPainter {
   void _drawSelectionRect(Canvas canvas, Rect rect) {
     final dash = _imageWidth * 0.008;
     final paint = Paint()
-      ..color = const Color(0xFF1A73E8)
+      ..color = _c(const Color(0xFF1A73E8))
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeWidth = _imageWidth * 0.0018;
@@ -457,7 +477,7 @@ class PagePainter extends CustomPainter {
       ui.PointMode.points,
       points,
       Paint()
-        ..color = const Color(0x33000000)
+        ..color = _c(const Color(0x33000000))
         ..strokeWidth = (spacing * 0.08).clamp(1.2, 3.0)
         ..strokeCap = StrokeCap.round,
     );
@@ -472,7 +492,8 @@ class PagePainter extends CustomPainter {
         workspaceInsets != oldDelegate.workspaceInsets ||
         boardColor != oldDelegate.boardColor ||
         pageImageVisible != oldDelegate.pageImageVisible ||
-        multiplyHighlights != oldDelegate.multiplyHighlights) {
+        multiplyHighlights != oldDelegate.multiplyHighlights ||
+        night != oldDelegate.night) {
       return true;
     }
     if (revision != oldDelegate.revision ||
@@ -484,11 +505,33 @@ class PagePainter extends CustomPainter {
         oldDelegate.lassoPoints != null) {
       return true;
     }
-    return lassoPoints != oldDelegate.lassoPoints ||
-        selected != oldDelegate.selected ||
+    // 選択中の線は、確定のたびに中身(点・太さ)が変わるので毎回描き直す。
+    return selected != null ||
+        oldDelegate.selected != null ||
         selectionRect != oldDelegate.selectionRect ||
-        selectionOffset != oldDelegate.selectionOffset;
+        selectionTransform != oldDelegate.selectionTransform;
   }
+}
+
+/// invert(1) と hue-rotate(180deg) を合わせた行列(ナイト表示)。
+const nightColorMatrix = <double>[
+  0.574, -1.430, -0.144, 0, 255, //
+  -0.426, -0.430, -0.144, 0, 255, //
+  -0.426, -1.430, 0.856, 0, 255, //
+  0, 0, 0, 1, 0, //
+];
+
+/// [nightColorMatrix] を1色に掛ける。
+Color nightColor(Color c) {
+  final r = c.r * 255, g = c.g * 255, b = c.b * 255;
+  const m = nightColorMatrix;
+  int ch(int row) => (m[row * 5] * r +
+          m[row * 5 + 1] * g +
+          m[row * 5 + 2] * b +
+          m[row * 5 + 4])
+      .round()
+      .clamp(0, 255);
+  return Color.fromARGB((c.a * 255).round(), ch(0), ch(1), ch(2));
 }
 
 Path _buildInkPath(Stroke s, {required bool finished}) {

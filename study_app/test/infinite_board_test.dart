@@ -137,7 +137,6 @@ void main() {
               onStickerTap: (_) {},
               onImageNoteTap: (_) {},
               onImageNoteCrop: (_) {},
-              onImageRectPicked: (_) {},
               onQuestionTap: (_) {},
               vocabulary: const [],
               onVocabularyTap: (_) {},
@@ -184,7 +183,7 @@ void main() {
     final width =
         screenOf(const Offset(300, 200)).dx - screenOf(Offset.zero).dx;
     expect(width, closeTo(900, 1), reason: '大きさも変わらない');
-    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(DocumentController.saveDelay);
   });
 
   test('無限フリーボードは、ページの縁を描かずボード全体にドットを敷く', () async {

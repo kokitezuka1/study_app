@@ -97,8 +97,7 @@ class PodcastService extends ChangeNotifier {
       StreamController<PodcastJob>.broadcast();
   Stream<PodcastJob> get completed => _completed.stream;
 
-  static Box<dynamic>? get _box =>
-      AppBoxes.maybe('settings');
+  static Box<dynamic>? get _box => AppBoxes.maybe('settings');
 
   /// 前回の起動で待っていたPodcastの続きを待つ。
   void resume() {

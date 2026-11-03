@@ -29,9 +29,17 @@ class AppBoxes {
   /// ほかのウィンドウが書き換えた(box, キー)。開いているノートの読み直しに使う。
   static Stream<(String, Object?)> get externalChanges => _external.stream;
 
+  /// ほかのウィンドウが[box]の値を書き換えたら[onChange]を呼ぶ(キーは文字列)。
+  /// 手元に読み込んで持っている値(カードの覚え具合・予定のチェックなど)を
+  /// 読み直し、どのウィンドウでも同じ内容を出すために使う。
+  static StreamSubscription<void> watchExternal(
+          String box, void Function(String key) onChange) =>
+      _external.stream
+          .where((c) => c.$1 == box)
+          .listen((c) => onChange('${c.$2}'));
+
   /// ホストが、ほかのウィンドウから受ける依頼(boxの読み書き以外)。
-  static final Map<String,
-          Future<Object?> Function(Map<dynamic, dynamic> args)>
+  static final Map<String, Future<Object?> Function(Map<dynamic, dynamic> args)>
       hostOps = {};
 
   static bool get _mirror => !AppWindows.isHost;
@@ -112,13 +120,13 @@ class AppBoxes {
       case 'put':
         _remember(name, key, from);
         await box.put(key, request['value']);
-        if (name == 'documents') _external.add((name, key));
+        _external.add((name, key));
         return null;
       case 'delete':
         if (!box.containsKey(key)) return null;
         _remember(name, key, from);
         await box.delete(key);
-        if (name == 'documents') _external.add((name, key));
+        _external.add((name, key));
         return null;
     }
     throw StateError('unknown box op: $op');

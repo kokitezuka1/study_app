@@ -33,9 +33,14 @@ class LibraryProvider extends ChangeNotifier {
     loading = true;
     notifyListeners();
     _docsSub = _repo.watchAll().listen((docs) {
-      documents = [for (final d in docs) if (!d.trashed) d];
-      trash = [for (final d in docs) if (d.trashed) d]
-        ..sort((a, b) => b.trashedAt!.compareTo(a.trashedAt!));
+      documents = [
+        for (final d in docs)
+          if (!d.trashed) d
+      ];
+      trash = [
+        for (final d in docs)
+          if (d.trashed) d
+      ]..sort((a, b) => b.trashedAt!.compareTo(a.trashedAt!));
       loading = false;
       notifyListeners();
       unawaited(_purgeOldTrash());

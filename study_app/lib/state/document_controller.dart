@@ -19,6 +19,7 @@ import '../data/version_history.dart';
 import '../ink/pen_case.dart';
 import '../ink/pen_style.dart';
 import '../models/models.dart';
+import '../widgets/selection_frame.dart';
 
 enum EditorTool {
   view,
@@ -37,9 +38,6 @@ enum EditorTool {
 
   /// 書いた跡が少し経つと消える、発表用のレーザーペン。
   laser,
-
-  /// プリントや手書きの文字を、Webの文章のようになぞって選択する。
-  textSelect,
 }
 
 /// 手書き系(ストロークを描く)ツールか。
@@ -71,16 +69,23 @@ const penColors = [0xFF202124, 0xFFD93025, 0xFF1A73E8, 0xFF188038];
 /// マーカーの色パレット(描画時に半透明で塗られる)
 const markerColors = [0xFFFFEB3B, 0xFFFF80AB, 0xFF80D8FF, 0xFFB2FF59];
 
-/// 付箋の色パレット
+/// 付箋の色パレット(くすんだビンテージ調: マスタード・テラコッタ・
+/// ダスティブルー・セージ・ダスティローズ)。前の鮮やかな色は
+/// [vintageStickerColor] で読み込み時にこの色へ置き換える。
 const stickerColors = [
-  0xFFFFC107,
-  0xFFFF8A65,
-  0xFF4FC3F7,
-  0xFF9CCC65,
-  0xFFF48FB1
+  0xFFD4A84B,
+  0xFFC4704F,
+  0xFF6E8FA6,
+  0xFF8E9B6A,
+  0xFFC98B8B
 ];
 
 class DocumentController extends ChangeNotifier {
+  /// アプリ内スプリットスクリーンで、Pencil のネイティブ描画を受け持つノート
+  /// (最後に触った側)。null ならどのノートでもよい。
+  static final ValueNotifier<DocumentController?> inkFocus =
+      ValueNotifier(null);
+
   DocumentController(
     this._repo,
     this.doc, {
@@ -121,11 +126,22 @@ class DocumentController extends ChangeNotifier {
   Timer? _saveTimer;
   Future<void> _saveTail = Future.value();
   bool _savePending = false;
-  ({String imageKey, Rect rect})? _copiedImageNote;
+  ({String imageKey, Rect rect, double rotation})? _copiedImageNote;
   int _imagePasteCount = 0;
 
   bool get canUndo => _undoStack.isNotEmpty;
   bool get hasCopiedImageNote => _copiedImageNote != null;
+
+  /// 入れたばかりの画像メモ。キャンバスが受け取って選んだ状態にする(すぐ動かせるように)。
+  ImageNote? _justAddedImage;
+
+  /// [page] に入れたばかりの画像メモを受け取る(一度だけ)。
+  ImageNote? takeJustAddedImage(StudyPage page) {
+    final note = _justAddedImage;
+    if (note == null || !page.imageNotes.contains(note)) return null;
+    _justAddedImage = null;
+    return note;
+  }
 
   bool get palmRejectionEnabled => _pencilInput.palmRejectionEnabled;
   bool get palmRejectionActive => _pencilInput.palmRejectionActive;
@@ -309,6 +325,25 @@ class DocumentController extends ChangeNotifier {
   bool get nightContent => writingFlag('nightContent');
   bool get freeCanvas => writingFlag('freeCanvas');
   bool get railOnLeft => writingFlag('railLeft');
+
+  /// 投げ縄の設定(端末ごと)。形は自由線/四角、選ぶものは手書き・画像・テキストのオンオフ。
+  bool get lassoRect => writingFlag('lassoRect');
+  bool get lassoPicksStrokes => writingFlag('lassoStrokes', fallback: true);
+  bool get lassoPicksImages => writingFlag('lassoImages', fallback: true);
+  bool get lassoPicksTexts => writingFlag('lassoTexts', fallback: true);
+
+  /// 選ぶものの種類をオンオフする。全部オフにすると何も選べなくなるので、最後の1つは消さない。
+  void setLassoPick(String key, bool value) {
+    if (!value) {
+      final others = {
+        'lassoStrokes': lassoPicksStrokes,
+        'lassoImages': lassoPicksImages,
+        'lassoTexts': lassoPicksTexts,
+      }..remove(key);
+      if (!others.values.any((v) => v)) return;
+    }
+    setWritingFlag(key, value);
+  }
 
   /// ノート内検索の語句。ページ上の一致した文字を光らせる。
   String searchQuery = '';
@@ -567,6 +602,193 @@ class DocumentController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 選んだものを、枠 [from] から枠 [to] へ写す(移動・拡大縮小・回転をまとめて)。
+  /// ドラッグが終わったときに1回だけ呼ぶので、元に戻すも1回で済む。
+  /// 手書きは点と太さを、画像は枠と向きを、テキストは枠と文字の大きさ(回転はまだ無い)を変える。
+  void transformSelection(
+    StudyPage page,
+    SelectionSet selection,
+    FrameGeometry from,
+    FrameGeometry to,
+  ) {
+    final t = FrameTransform(from, to);
+    if (selection.isEmpty || t.isIdentity) return;
+    if (selection.strokes.isNotEmpty) page.handwrittenText = null;
+    final oldPoints = {for (final s in selection.strokes) s: List.of(s.points)};
+    final oldWidths = {for (final s in selection.strokes) s: s.width};
+    final oldImages = {
+      for (final i in selection.images) i: (i.rect, i.rotation)
+    };
+    final oldTexts = {for (final n in selection.texts) n: (n.rect, n.fontSize)};
+    for (final s in selection.strokes) {
+      for (var i = 0; i < s.points.length; i++) {
+        s.points[i] = t.apply(s.points[i]);
+      }
+      s.width *= t.scale.abs();
+    }
+    for (final i in selection.images) {
+      final c = t.apply(i.rect.center);
+      final size = Size(i.rect.width * t.scale, i.rect.height * t.scale);
+      i.rect =
+          Rect.fromCenter(center: c, width: size.width, height: size.height);
+      i.rotation = (i.rotation + t.rotationDegrees) % 360;
+      if (i.rotation < 0) i.rotation += 360;
+    }
+    for (final n in selection.texts) {
+      // テキストはまだ回せないので、中心を写して比率どおり拡大縮小するだけ。
+      final c = t.apply(n.rect.center);
+      n.rect = Rect.fromCenter(
+          center: c,
+          width: n.rect.width * t.scale,
+          height: n.rect.height * t.scale);
+      n.fontSize *= t.scale.abs();
+    }
+    _pushUndo(() {
+      for (final s in selection.strokes) {
+        s.points
+          ..clear()
+          ..addAll(oldPoints[s]!);
+        s.width = oldWidths[s]!;
+      }
+      for (final i in selection.images) {
+        final (rect, rotation) = oldImages[i]!;
+        i.rect = rect;
+        i.rotation = rotation;
+      }
+      for (final n in selection.texts) {
+        final (rect, fontSize) = oldTexts[n]!;
+        n.rect = rect;
+        n.fontSize = fontSize;
+      }
+    });
+    _save();
+    notifyListeners();
+  }
+
+  /// 選んだものをまとめて [delta] だけ動かす(元に戻すは1回)。
+  void moveSelection(StudyPage page, SelectionSet selection, Offset delta) {
+    final bounds = selection.bounds();
+    if (bounds == null || delta == Offset.zero) return;
+    transformSelection(page, selection, FrameGeometry(bounds),
+        FrameGeometry(bounds.shift(delta)));
+  }
+
+  /// 選んだ手書き・画像・テキストを少しずらして複製する(元に戻すは1回)。
+  /// 戻り値のコピーを新しい選択にできるよう返す。
+  SelectionSet duplicateSelection(StudyPage page, SelectionSet selection) {
+    if (selection.isEmpty) return SelectionSet();
+    final delta = Offset(page.imageWidth * 0.02, page.imageWidth * 0.02);
+    final strokes = [
+      for (final s in page.strokes)
+        if (selection.strokes.contains(s))
+          Stroke(
+            id: newId(),
+            color: s.color,
+            width: s.width,
+            isMarker: s.isMarker,
+            points: [for (final p in s.points) p + delta],
+            pressures: s.pressures == null ? null : List.of(s.pressures!),
+            shape: s.shape,
+            kind: s.kind,
+            ink: s.ink,
+          ),
+    ];
+    final images = [
+      for (final i in page.imageNotes)
+        if (selection.images.contains(i))
+          ImageNote(
+            id: newId(),
+            rect: i.rect.shift(delta),
+            imageKey: i.imageKey,
+            rotation: i.rotation,
+          ),
+    ];
+    final texts = [
+      for (final t in page.textNotes)
+        if (selection.texts.contains(t))
+          TextNote(
+            id: newId(),
+            rect: t.rect.shift(delta),
+            text: t.text,
+            color: t.color,
+            fontSize: t.fontSize,
+          ),
+    ];
+    if (strokes.isNotEmpty) page.handwrittenText = null;
+    page.strokes.addAll(strokes);
+    page.imageNotes.addAll(images);
+    page.textNotes.addAll(texts);
+    _pushUndo(() {
+      page.strokes.removeWhere(strokes.contains);
+      page.imageNotes.removeWhere(images.contains);
+      page.textNotes.removeWhere(texts.contains);
+    });
+    _save();
+    notifyListeners();
+    return SelectionSet(strokes: strokes, images: images, texts: texts);
+  }
+
+  /// 選んだ手書き・画像・テキストをまとめて消す(元に戻すは1回。並び順も戻る)。
+  void deleteSelection(StudyPage page, SelectionSet selection) {
+    if (selection.isEmpty) return;
+    // 消す前の並び順を覚えておき、元に戻すときに同じ位置へ入れ直す。
+    List<(int, T)> take<T>(List<T> list, Set<T> chosen) {
+      final removed = <(int, T)>[
+        for (var i = 0; i < list.length; i++)
+          if (chosen.contains(list[i])) (i, list[i]),
+      ];
+      list.removeWhere(chosen.contains);
+      return removed;
+    }
+
+    void restore<T>(List<T> list, List<(int, T)> removed) {
+      for (final (index, item) in removed) {
+        list.insert(index.clamp(0, list.length), item);
+      }
+    }
+
+    if (selection.strokes.isNotEmpty) page.handwrittenText = null;
+    final strokes = take(page.strokes, selection.strokes);
+    final images = take(page.imageNotes, selection.images);
+    final texts = take(page.textNotes, selection.texts);
+    if (strokes.isEmpty && images.isEmpty && texts.isEmpty) return;
+    _pushUndo(() {
+      restore(page.strokes, strokes);
+      restore(page.imageNotes, images);
+      restore(page.textNotes, texts);
+    });
+    _save();
+    notifyListeners();
+  }
+
+  /// 選んだ手書きとテキストの色を変える(画像は変わらない。元に戻すは1回)。
+  void recolorSelection(StudyPage page, SelectionSet selection, int color) {
+    final strokes = [
+      for (final s in selection.strokes)
+        if (s.color != color) s,
+    ];
+    final texts = [
+      for (final t in selection.texts)
+        if (t.color != color) t,
+    ];
+    if (strokes.isEmpty && texts.isEmpty) return;
+    if (strokes.isNotEmpty) page.handwrittenText = null;
+    final oldStroke = {for (final s in strokes) s: s.color};
+    final oldText = {for (final t in texts) t: t.color};
+    for (final s in strokes) {
+      s.color = color;
+    }
+    for (final t in texts) {
+      t.color = color;
+    }
+    _pushUndo(() {
+      oldStroke.forEach((s, c) => s.color = c);
+      oldText.forEach((t, c) => t.color = c);
+    });
+    _save();
+    notifyListeners();
+  }
+
   void recolorStrokes(StudyPage page, List<Stroke> strokes, int color) {
     if (strokes.isEmpty || strokes.every((stroke) => stroke.color == color)) {
       return;
@@ -632,27 +854,72 @@ class DocumentController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void eraseAt(StudyPage page, Offset imagePoint, double radius) {
-    if (partialEraser) {
-      _erasePartialAt(page, imagePoint, radius);
-      return;
+  void eraseAt(StudyPage page, Offset imagePoint, double radius) =>
+      eraseAlong(page, imagePoint, imagePoint, radius);
+
+  /// [from] から [to] へ消しゴムを動かしたとき、その間の線も飛ばさず消す。
+  /// 位置は端末から飛び飛びにしか届かないので、間を消しゴムの半分の幅ごとに埋める。
+  /// 画面の更新・保存・元に戻すは、まとめて1回。
+  void eraseAlong(StudyPage page, Offset from, Offset to, double radius) {
+    if (page.strokes.isEmpty) return;
+    final distance = (to - from).distance;
+    final steps = math.max(1, (distance / math.max(1.0, radius * 0.5)).ceil());
+    final before = List<Stroke>.of(page.strokes);
+    var changed = false;
+    for (var i = 1; i <= steps; i++) {
+      final point = steps == 1 ? to : from + (to - from) * (i / steps);
+      if (_eraseStep(page, point, radius)) changed = true;
     }
-    final removed = <Stroke>[];
-    page.strokes.removeWhere((s) {
-      final hit = _strokeHit(s, imagePoint, radius);
-      if (hit) removed.add(s);
-      return hit;
-    });
-    if (removed.isEmpty) return;
+    if (!changed) return;
     page.handwrittenText = null;
-    _pushUndo(() => page.strokes.addAll(removed));
+    _pushUndo(() {
+      page.strokes
+        ..clear()
+        ..addAll(before);
+    });
     _save();
     notifyListeners();
   }
 
+  /// ストロークの外接する四角(点が増えたら作り直す)。消しゴムから遠いものを素早く除く。
+  final Expando<(int, Rect)> _strokeBounds = Expando();
+
+  Rect _boundsOf(Stroke s) {
+    final cached = _strokeBounds[s];
+    if (cached != null && cached.$1 == s.points.length) return cached.$2;
+    var left = double.infinity, top = double.infinity;
+    var right = -double.infinity, bottom = -double.infinity;
+    for (final p in s.points) {
+      if (p.dx < left) left = p.dx;
+      if (p.dx > right) right = p.dx;
+      if (p.dy < top) top = p.dy;
+      if (p.dy > bottom) bottom = p.dy;
+    }
+    final rect =
+        s.points.isEmpty ? Rect.zero : Rect.fromLTRB(left, top, right, bottom);
+    _strokeBounds[s] = (s.points.length, rect);
+    return rect;
+  }
+
+  /// 1点ぶん消す。何か変わったら true(画面の更新などは呼んだ側でまとめる)。
+  bool _eraseStep(StudyPage page, Offset p, double radius) {
+    if (partialEraser) return _erasePartialStep(page, p, radius);
+    var changed = false;
+    page.strokes.removeWhere((s) {
+      if (s.shape == null &&
+          !_boundsOf(s).inflate(radius + s.width / 2).contains(p)) {
+        return false;
+      }
+      final hit = _strokeHit(s, p, radius);
+      if (hit) changed = true;
+      return hit;
+    });
+    return changed;
+  }
+
   /// 触れた部分の点だけを取り除き、ストロークを分割する部分消しゴム。
   /// 図形(直線・円など)は部分削除の意味が薄いため、従来どおり全体を消す。
-  void _erasePartialAt(StudyPage page, Offset p, double radius) {
+  bool _erasePartialStep(StudyPage page, Offset p, double radius) {
     var changed = false;
     final result = <Stroke>[];
     for (final s in page.strokes) {
@@ -665,6 +932,10 @@ class DocumentController extends ChangeNotifier {
         continue;
       }
       final threshold = radius + s.width / 2;
+      if (!_boundsOf(s).inflate(threshold).contains(p)) {
+        result.add(s);
+        continue;
+      }
       final t2 = threshold * threshold;
       final keep = [for (final pt in s.points) (pt - p).distanceSquared > t2];
       if (!keep.contains(false)) {
@@ -702,19 +973,11 @@ class DocumentController extends ChangeNotifier {
       }
       flush(keep.length);
     }
-    if (!changed) return;
-    final before = List.of(page.strokes);
+    if (!changed) return false;
     page.strokes
       ..clear()
       ..addAll(result);
-    page.handwrittenText = null;
-    _pushUndo(() {
-      page.strokes
-        ..clear()
-        ..addAll(before);
-    });
-    _save();
-    notifyListeners();
+    return true;
   }
 
   bool _strokeHit(Stroke s, Offset p, double radius) {
@@ -1051,6 +1314,46 @@ class DocumentController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 文と枠をまとめて書き換える(元に戻せる。AIの編集など)。
+  void replaceTextNote(TextNote note,
+      {required String text, required Rect rect}) {
+    final oldText = note.text;
+    final oldRect = note.rect;
+    if (oldText == text && oldRect == rect) return;
+    note.text = text;
+    note.rect = rect;
+    _pushUndo(() {
+      note.text = oldText;
+      note.rect = oldRect;
+    });
+    _save();
+    notifyListeners();
+  }
+
+  /// テキストボックスの移動・大きさの変更を確定する(元に戻せる)。
+  void commitTextNoteRect(TextNote note, Rect oldRect) {
+    if (note.rect == oldRect) return;
+    _pushUndo(() => note.rect = oldRect);
+    _save();
+    notifyListeners();
+  }
+
+  /// 文字の大きさを変える(元に戻せる)。
+  /// [rect] を渡すと、枠(文字に合わせた高さ)も一緒に変える。
+  void setTextNoteFontSize(TextNote note, double fontSize, {Rect? rect}) {
+    final old = note.fontSize;
+    final oldRect = note.rect;
+    if (fontSize == old) return;
+    note.fontSize = fontSize;
+    if (rect != null) note.rect = rect;
+    _pushUndo(() {
+      note.fontSize = old;
+      note.rect = oldRect;
+    });
+    _save();
+    notifyListeners();
+  }
+
   void deleteTextNote(StudyPage page, TextNote note) {
     final index = page.textNotes.indexOf(note);
     if (index < 0) return;
@@ -1061,12 +1364,21 @@ class DocumentController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 画像を[rect]の中に、縦横比を保って収めて置く(枠の中央にそろえる)。
   Future<ImageNote> addImageNote(
       StudyPage page, Rect rect, Uint8List bytes) async {
     // ローカルには元の画質のまま保存する。クラウド同期の要否はこのプリントの設定に従う。
     final key = await _repo.saveImage(bytes, sync: doc.syncEnabled);
-    final note = ImageNote(id: newId(), rect: rect, imageKey: key);
+    final size = await imageSizeOf(bytes);
+    var fitted = rect;
+    if (size != null && size.width > 0 && size.height > 0) {
+      final s = math.min(rect.width / size.width, rect.height / size.height);
+      fitted = Rect.fromCenter(
+          center: rect.center, width: size.width * s, height: size.height * s);
+    }
+    final note = ImageNote(id: newId(), rect: fitted, imageKey: key);
     page.imageNotes.add(note);
+    _justAddedImage = note;
     _pushUndo(() => page.imageNotes.remove(note));
     _save();
     notifyListeners();
@@ -1085,7 +1397,8 @@ class DocumentController extends ChangeNotifier {
   /// アプリ内クリップボードへ画像メモをコピーする。画像本体は同じ保存キーを
   /// 参照するため、画質劣化や不要な再保存なしで別ページにも貼り付けられる。
   void copyImageNote(ImageNote note) {
-    _copiedImageNote = (imageKey: note.imageKey, rect: note.rect);
+    _copiedImageNote =
+        (imageKey: note.imageKey, rect: note.rect, rotation: note.rotation);
     _imagePasteCount = 0;
     notifyListeners();
   }
@@ -1127,6 +1440,7 @@ class DocumentController extends ChangeNotifier {
       id: newId(),
       rect: rect,
       imageKey: copied.imageKey,
+      rotation: copied.rotation,
     );
     page.imageNotes.add(note);
     _pushUndo(() => page.imageNotes.remove(note));
@@ -1145,6 +1459,23 @@ class DocumentController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 画像メモを[degrees]度回す(時計回り)。
+  void rotateImageNote(ImageNote note, double degrees) {
+    final old = note.rotation;
+    note.rotation = (old + degrees) % 360;
+    _pushUndo(() => note.rotation = old);
+    _save();
+    notifyListeners();
+  }
+
+  /// 回転のつまみで回し終えたときに確定する([oldRotation]は回し始めの角度)。
+  void commitImageNoteRotation(ImageNote note, double oldRotation) {
+    if (note.rotation == oldRotation) return;
+    _pushUndo(() => note.rotation = oldRotation);
+    _save();
+    notifyListeners();
+  }
+
   /// 画像メモの位置・サイズを確定する(ドラッグ/リサイズ操作の完了時に呼ぶ)。
   /// note.rectは呼び出し側(EditorCanvas)が既にドラッグ中に更新済みという前提で、
   /// ドラッグ開始時点の矩形[oldRect]をundo用に受け取る。
@@ -1159,6 +1490,20 @@ class DocumentController extends ChangeNotifier {
   void _pushUndo(VoidCallback revert) {
     _undoStack.add(revert);
     _redoStack.clear();
+  }
+
+  /// [body] の中の変更を、「元に戻す」1回でまとめて戻せるようにする(AIの編集など)。
+  void runAsOneUndo(void Function() body) {
+    final start = _undoStack.length;
+    body();
+    if (_undoStack.length - start < 2) return;
+    final reverts = _undoStack.sublist(start);
+    _undoStack.removeRange(start, _undoStack.length);
+    _pushUndo(() {
+      for (final revert in reverts.reversed) {
+        revert();
+      }
+    });
   }
 
   /// やり直し用: 取り消す直前の、編集中ページ(見開きなら2ページ)の内容。
@@ -1433,7 +1778,12 @@ class DocumentController extends ChangeNotifier {
       note.rect = turnRect(note.rect);
     }
     for (final note in rotated.imageNotes) {
-      note.rect = turnRect(note.rect);
+      // 画像そのものも一緒に回す(枠だけ回すと縦横が入れ替わって歪む)。
+      note.rect = Rect.fromCenter(
+          center: turn(note.rect.center),
+          width: note.rect.width,
+          height: note.rect.height);
+      note.rotation = (note.rotation + 90) % 360;
     }
     for (final marker in rotated.questionMarkers) {
       marker.rect = turnRect(marker.rect);
@@ -1713,6 +2063,9 @@ class DocumentController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 最後の変更から保存までの待ち時間。
+  static const saveDelay = Duration(milliseconds: 700);
+
   void _save() {
     // 無限フリーボードは、書いたものが端に近づいたらその向きへ広げる。
     final page = currentPage;
@@ -1724,8 +2077,10 @@ class DocumentController extends ChangeNotifier {
     contentRevision++;
     _savePending = true;
     _saveTimer?.cancel();
-    // 消しゴムの連続ヒットなどを1回にまとめ、保存同士の競合を避ける。
-    _saveTimer = Timer(const Duration(milliseconds: 80), _enqueueSave);
+    // 書く・消す手が止まってからまとめて1回保存する。ノート全体を書き出すので、
+    // 消しゴムでこすっている最中に何度も保存すると、そのたびに画面が止まる
+    // (0.08秒ごとに保存していたときは、1回100ms以上止まっていた)。
+    _saveTimer = Timer(saveDelay, _enqueueSave);
   }
 
   void _enqueueSave() {

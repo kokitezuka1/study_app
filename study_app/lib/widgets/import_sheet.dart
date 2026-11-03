@@ -13,6 +13,21 @@ Future<NotebookPageTemplate?> showNotebookTemplateSheet(
     style: NotebookPageStyle.blank,
   ),
 }) {
+  // iPadなど広い画面は、Goodnotesと同じ画面中央のフォームシート(左上×・右上✓)。
+  // スマホは今までどおり下からのシート。
+  if (MediaQuery.sizeOf(context).width >= 600) {
+    return showDialog<NotebookPageTemplate>(
+      context: context,
+      builder: (_) => Dialog(
+        clipBehavior: Clip.antiAlias,
+        insetPadding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: _NotebookTemplateSheet(initial: initial, form: true),
+        ),
+      ),
+    );
+  }
   return showModalBottomSheet<NotebookPageTemplate>(
     context: context,
     isScrollControlled: true,
@@ -196,8 +211,7 @@ Future<List<Uint8List>> _importPdfWithProgress(
         PdfImportPhase.reading => 'PDFを読み込んでいます',
         PdfImportPhase.rendering when total > 0 =>
           'PDFを変換しています ${next.completedPages} / $total ページ',
-        PdfImportPhase.rendering when next.completedPages == 0 =>
-          'PDFを変換しています',
+        PdfImportPhase.rendering when next.completedPages == 0 => 'PDFを変換しています',
         PdfImportPhase.rendering => '${next.completedPages}ページ変換しました',
       },
       progress: total > 0 ? next.completedPages / total : null,
@@ -212,9 +226,12 @@ Future<List<Uint8List>> _importPdfWithProgress(
 }
 
 class _NotebookTemplateSheet extends StatefulWidget {
-  const _NotebookTemplateSheet({required this.initial});
+  const _NotebookTemplateSheet({required this.initial, this.form = false});
 
   final NotebookPageTemplate initial;
+
+  /// 画面中央のフォームシート(上に × と ✓、下のボタンは無し)。
+  final bool form;
 
   @override
   State<_NotebookTemplateSheet> createState() => _NotebookTemplateSheetState();
@@ -237,89 +254,129 @@ class _NotebookTemplateSheetState extends State<_NotebookTemplateSheet> {
       style: _style,
       spacingMm: _spacingMm,
     );
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    // 見本は画面の高さに合わせる(小さい画面でもボタンが画面の外に出ない)。
+    final previewHeight = (screenHeight * 0.28).clamp(110.0, 250.0);
+    final previewWidth = previewHeight * 190 / 250;
     return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: screenHeight * 0.9),
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'ノートページを作成',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '新しいノートにも、今開いているノートへのページ追加にも使えます。',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 16),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final style in NotebookPageStyle.values)
-                  ChoiceChip(
-                    label: Text(style.label),
-                    selected: _style == style,
-                    onSelected: (_) => setState(() => _style = style),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Center(
-              child: Container(
-                width: 190,
-                height: 250,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.14),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
+            if (widget.form)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: '閉じる',
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: '作成',
+                      icon: const Icon(Icons.check),
+                      onPressed: () => Navigator.pop(context, template),
                     ),
                   ],
                 ),
-                clipBehavior: Clip.antiAlias,
-                child: CustomPaint(
-                  painter: _NotebookTemplatePreviewPainter(template),
+              ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'ノートページを作成',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '新しいノートにも、今開いているノートへのページ追加にも使えます。',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final style in NotebookPageStyle.values)
+                          ChoiceChip(
+                            label: Text(style.label),
+                            selected: _style == style,
+                            onSelected: (_) => setState(() => _style = style),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Center(
+                      child: Container(
+                        width: previewWidth,
+                        height: previewHeight,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(8),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.14),
+                              blurRadius: 12,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: CustomPaint(
+                          painter: _NotebookTemplatePreviewPainter(template),
+                        ),
+                      ),
+                    ),
+                    if (template.usesSpacing) ...[
+                      const SizedBox(height: 18),
+                      Row(
+                        children: [
+                          const Text('線の間隔'),
+                          const Spacer(),
+                          Text('${_spacingMm.round()} mm'),
+                        ],
+                      ),
+                      Slider(
+                        value: _spacingMm,
+                        min: 4,
+                        max: 20,
+                        divisions: 16,
+                        label: '${_spacingMm.round()} mm',
+                        onChanged: (value) =>
+                            setState(() => _spacingMm = value),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),
-            if (template.usesSpacing) ...[
-              const SizedBox(height: 18),
-              Row(
-                children: [
-                  const Text('線の間隔'),
-                  const Spacer(),
-                  Text('${_spacingMm.round()} mm'),
-                ],
-              ),
-              Slider(
-                value: _spacingMm,
-                min: 4,
-                max: 20,
-                divisions: 16,
-                label: '${_spacingMm.round()} mm',
-                onChanged: (value) => setState(() => _spacingMm = value),
-              ),
-            ],
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('キャンセル'),
+            // ボタンはスクロールの外に固定し、いつでも見えて押せる。
+            if (widget.form)
+              const SizedBox(height: 12)
+            else
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+                child: Row(
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('キャンセル'),
+                    ),
+                    const Spacer(),
+                    FilledButton.icon(
+                      onPressed: () => Navigator.pop(context, template),
+                      icon: const Icon(Icons.add),
+                      label: const Text('1ページ追加'),
+                    ),
+                  ],
                 ),
-                const Spacer(),
-                FilledButton.icon(
-                  onPressed: () => Navigator.pop(context, template),
-                  icon: const Icon(Icons.add),
-                  label: const Text('1ページ追加'),
-                ),
-              ],
-            ),
+              ),
           ],
         ),
       ),

@@ -32,6 +32,17 @@ class StreakService extends ChangeNotifier {
 
   Future<void> init() async {
     _box = await AppBoxes.open(_boxName);
+    _read();
+    // ほかのウィンドウで積んだ勉強時間を読み直し、こちらの書き込みで消さないようにする。
+    AppBoxes.watchExternal(_boxName, (key) {
+      if (key != _key) return;
+      _read();
+      notifyListeners();
+    });
+    _rolloverIfNeeded();
+  }
+
+  void _read() {
     final raw = _box.get(_key);
     if (raw is Map) {
       current = raw['current'] as int? ?? 0;
@@ -41,7 +52,6 @@ class StreakService extends ChangeNotifier {
       _todayDate = raw['todayDate'] as String? ?? '';
       _lastStudyDate = raw['lastStudyDate'] as String?;
     }
-    _rolloverIfNeeded();
   }
 
   /// 日付が変わっていたら、今日分の積算をリセットする。

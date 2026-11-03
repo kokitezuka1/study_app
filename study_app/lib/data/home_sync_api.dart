@@ -178,19 +178,53 @@ class HomeSyncApi {
 }
 
 /// キーの順番や数値の書き方の違いに左右されない、JSONの指紋。
-String jsonFingerprint(Object? value) =>
-    sha1.convert(utf8.encode(_canonical(value))).toString();
+String jsonFingerprint(Object? value) {
+  final out = StringBuffer();
+  _writeCanonical(value, out);
+  return sha1.convert(utf8.encode(out.toString())).toString();
+}
 
-String _canonical(Object? value) {
+/// 以前の実装(各値をjsonEncodeして文字列をつなぐ)と同じ文字列を、1つのバッファへ書く。
+/// 点の数が多いページで、以前は1ページあたり数十msかかっていた。
+/// 指紋は端末に保存済みの値と比べるので、出力は変えてはいけない。
+void _writeCanonical(Object? value, StringBuffer out) {
   if (value is Map) {
     final keys = value.keys.map((k) => k.toString()).toList()..sort();
-    return '{${keys.map((k) => '${jsonEncode(k)}:${_canonical(value[k])}').join(',')}}';
+    out.write('{');
+    var first = true;
+    for (final k in keys) {
+      if (!first) out.write(',');
+      first = false;
+      out.write(jsonEncode(k));
+      out.write(':');
+      _writeCanonical(value[k], out);
+    }
+    out.write('}');
+    return;
   }
-  if (value is List) return '[${value.map(_canonical).join(',')}]';
-  if (value is double &&
-      value == value.truncateToDouble() &&
-      value.abs() < 1e15) {
-    return value.toInt().toString();
+  if (value is List) {
+    out.write('[');
+    for (var i = 0; i < value.length; i++) {
+      if (i > 0) out.write(',');
+      _writeCanonical(value[i], out);
+    }
+    out.write(']');
+    return;
   }
-  return jsonEncode(value);
+  if (value is int) {
+    out.write(value);
+    return;
+  }
+  if (value is double) {
+    if (value == value.truncateToDouble() && value.abs() < 1e15) {
+      out.write(value.toInt());
+      return;
+    }
+    if (value.isFinite) {
+      // jsonEncode は有限の数を toString と同じ形で書く。
+      out.write(value);
+      return;
+    }
+  }
+  out.write(jsonEncode(value));
 }

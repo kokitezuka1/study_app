@@ -32,7 +32,7 @@ class ClaudeService {
   /// 全文検索のインデックス作成に使う。抽出できなければnull。
   Future<String?> extractPageText(Uint8List imageBytes) async {
     final text = await _ask(
-      fast: true,
+      light: true,
       'この画像に書かれている文字(印刷・手書きの両方)を、読む順に全て書き出してください。'
       '説明や前置きは不要で、書かれている文字だけを出力してください。',
       images: [imageBytes],
@@ -352,6 +352,8 @@ class ClaudeService {
           'followup': followup,
           'session': session,
           'stream': true,
+          // 短いシステム指示・道具なしで呼ぶ(毎回の前置き約2万トークンを読ませない)。
+          'lean': true,
           if (withImages) 'fresh': true,
           'images': [
             for (final jpeg in images)
@@ -413,7 +415,7 @@ class ClaudeService {
   /// 文章を翻訳する。[to] は「英語」「日本語」など。
   Future<String> translateText(String text, {required String to}) async {
     final answer = await _ask(
-      fast: true,
+      light: true,
       '次の文章を$toに翻訳してください。専門用語は正確に訳し、必要なら( )で原語を添えてください。'
       '訳文だけを出力してください。\n\n$text',
       timeout: const Duration(minutes: 3),
@@ -428,7 +430,7 @@ class ClaudeService {
     String ocrText = '',
   }) async {
     final answer = await _ask(
-      fast: true,
+      light: true,
       '添付のノート・プリントの内容(印刷と手書き)を$toに翻訳してください。'
       '見出しや箇条書きの構造はMarkdownで保ってください。前置きは不要です。'
       '${ocrText.isEmpty ? '' : '\n\n参考: 端末で読み取った文字(誤りを含むことがあります)\n$ocrText'}',
@@ -443,10 +445,12 @@ class ClaudeService {
   /// 1回の依頼で送る画像の上限(サーバー側も40枚まで)。
   static const _maxImages = 30;
 
-  /// [fast] のときは速いモデル(sonnet)を使う(問題づくり・学習ガイド・翻訳など)。
+  /// [fast] のときは速いモデル(sonnet)を使う(問題づくり・学習ガイドなど)。
+  /// [light] のときは軽いモデル(haiku)を使う(翻訳・文字の書き出しなど、考えることが少ない作業)。
   Future<String> _ask(
     String prompt, {
     bool fast = false,
+    bool light = false,
     List<Uint8List> images = const [],
     List<Map<String, String>> history = const [],
     bool json = false,
@@ -468,7 +472,7 @@ class ClaudeService {
         if (history.isNotEmpty) 'history': history,
         if (json) 'json': true,
         if (schema.isNotEmpty) 'schema': schema,
-        if (fast) 'model': 'sonnet',
+        if (light) 'model': 'haiku' else if (fast) 'model': 'sonnet',
         'timeout': timeout.inSeconds,
       },
       timeout: timeout + const Duration(seconds: 30),

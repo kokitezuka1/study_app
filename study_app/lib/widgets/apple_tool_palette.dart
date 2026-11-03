@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../state/document_controller.dart';
+import 'lasso_settings.dart';
+import 'liquid_glass.dart' show globalRectOf;
 import 'pen_style_settings.dart';
 import 'apple_design.dart';
 
@@ -24,6 +26,7 @@ class AppleToolPalette extends StatelessWidget {
     this.onSuggestStickers,
     this.aiStickerSuggesting = false,
     this.penCaseRail = false,
+    this.onPickImage,
   });
 
   /// ペン系のツールを右端のペンケース(PenCaseRail)に任せる場合はtrue。
@@ -38,6 +41,23 @@ class AppleToolPalette extends StatelessWidget {
   final VoidCallback? onSuggestStickers;
   final bool aiStickerSuggesting;
 
+  /// 「写真・図」を押した(もう一度押した)とき、ボタンの位置を渡して呼ぶ。
+  /// 入れ方のメニューを開くのは画面側。
+  final void Function(Rect anchor)? onPickImage;
+
+  /// ツールを選ぶ。「写真・図」は選ぶとすぐ入れ方のメニューを開く(押し直しでも開く)。
+  void _selectTool(BuildContext context, EditorTool tool) {
+    ctrl.setTool(tool);
+    if (tool == EditorTool.image) onPickImage?.call(_anchorOf(context));
+  }
+
+  Rect _anchorOf(BuildContext context) {
+    final box = context.findRenderObject();
+    return box is RenderBox && box.hasSize
+        ? box.localToGlobal(Offset.zero) & box.size
+        : Rect.zero;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -45,8 +65,7 @@ class AppleToolPalette extends StatelessWidget {
         ctrl.tool == EditorTool.eraser ||
         ctrl.tool == EditorTool.shape ||
         ctrl.tool == EditorTool.ruler ||
-        ctrl.tool == EditorTool.sticker ||
-        (ctrl.tool == EditorTool.image && ctrl.hasCopiedImageNote);
+        ctrl.tool == EditorTool.sticker;
     final settingsInRail = penCaseRail &&
         (isDrawingTool(ctrl.tool) ||
             ctrl.tool == EditorTool.eraser ||
@@ -163,7 +182,6 @@ class AppleToolPalette extends StatelessWidget {
       EditorTool.image,
       EditorTool.sticker,
       EditorTool.question,
-      EditorTool.textSelect,
     }.contains(ctrl.tool);
 
     return SizedBox(
@@ -412,25 +430,6 @@ class AppleToolPalette extends StatelessWidget {
                   icon: Icons.help_outline,
                   label: 'あとで質問',
                 ),
-                _phoneToolTile(
-                  sheetContext,
-                  tool: EditorTool.textSelect,
-                  icon: Icons.format_shapes_outlined,
-                  label: '文字を選択',
-                ),
-                if (ctrl.hasCopiedImageNote)
-                  ListTile(
-                    leading: const Icon(Icons.content_paste),
-                    title: const Text('コピーした画像を貼り付け'),
-                    enabled: ctrl.currentPage.layerSettings
-                            .isVisible(PageLayer.images) &&
-                        !ctrl.currentPage.layerSettings
-                            .isLocked(PageLayer.images),
-                    onTap: () => Navigator.pop(
-                      sheetContext,
-                      _PhonePaletteAction.pasteImage,
-                    ),
-                  ),
                 if (defaultTargetPlatform == TargetPlatform.iOS) ...[
                   const Divider(height: 28),
                   Text('Apple Pencil', style: theme.textTheme.titleMedium),
@@ -469,7 +468,7 @@ class AppleToolPalette extends StatelessWidget {
     );
     if (!context.mounted || selection == null) return;
     if (selection is EditorTool) {
-      ctrl.setTool(selection);
+      _selectTool(context, selection);
       return;
     }
     switch (selection) {
@@ -485,6 +484,8 @@ class AppleToolPalette extends StatelessWidget {
         onSuggestStickers?.call();
       case _PhonePaletteAction.pasteImage:
         ctrl.pasteImageNote(ctrl.currentPage);
+      case _PhonePaletteAction.lassoSettings:
+        await LassoSettings.show(context, ctrl: ctrl);
     }
   }
 
@@ -514,7 +515,12 @@ class AppleToolPalette extends StatelessWidget {
       title: Text(label),
       trailing: selected ? const Icon(Icons.check_rounded) : null,
       selected: selected,
-      onTap: () => Navigator.pop(context, tool),
+      // 選ばれている投げ縄をもう一度押すと、形と選ぶものの設定を出す。
+      onTap: () => Navigator.pop(
+          context,
+          selected && tool == EditorTool.lasso
+              ? _PhonePaletteAction.lassoSettings
+              : tool),
     );
   }
 
@@ -523,8 +529,7 @@ class AppleToolPalette extends StatelessWidget {
       tool == EditorTool.eraser ||
       tool == EditorTool.shape ||
       tool == EditorTool.ruler ||
-      tool == EditorTool.sticker ||
-      (tool == EditorTool.image && ctrl.hasCopiedImageNote);
+      tool == EditorTool.sticker;
 
   Future<void> _showPhoneToolSettings(BuildContext context) {
     return showModalBottomSheet<void>(
@@ -645,16 +650,6 @@ class AppleToolPalette extends StatelessWidget {
                       ],
                     ),
                   ],
-                  if (ctrl.tool == EditorTool.image && ctrl.hasCopiedImageNote)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.content_paste),
-                      title: const Text('コピーした画像を貼り付け'),
-                      onTap: () {
-                        ctrl.pasteImageNote(ctrl.currentPage);
-                        Navigator.pop(context);
-                      },
-                    ),
                   if (ctrl.tool == EditorTool.sticker &&
                       onSuggestStickers != null)
                     ListTile(
@@ -836,24 +831,30 @@ class AppleToolPalette extends StatelessWidget {
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 2),
-        child: IconButton(
-          tooltip: tooltip,
-          isSelected: selected,
-          selectedIcon: toolIcon(),
-          icon: toolIcon(),
-          style: IconButton.styleFrom(
-            minimumSize: const Size(46, 46),
-            backgroundColor: selected
-                ? theme.colorScheme.primaryContainer
-                : Colors.transparent,
-            foregroundColor: iconColor,
+        child: Builder(
+          builder: (context) => IconButton(
+            tooltip: tooltip,
+            isSelected: selected,
+            selectedIcon: toolIcon(),
+            icon: toolIcon(),
+            style: IconButton.styleFrom(
+              minimumSize: const Size(46, 46),
+              backgroundColor: selected
+                  ? theme.colorScheme.primaryContainer
+                  : Colors.transparent,
+              foregroundColor: iconColor,
+            ),
+            onPressed: selected && tool == EditorTool.lasso
+                // 選ばれている投げ縄をもう一度押すと、形と選ぶものの設定を出す。
+                ? () => LassoSettings.show(context,
+                    ctrl: ctrl, anchor: globalRectOf(context))
+                : () {
+                    if (defaultTargetPlatform == TargetPlatform.iOS) {
+                      HapticFeedback.selectionClick();
+                    }
+                    ctrl.setTool(tool);
+                  },
           ),
-          onPressed: () {
-            if (defaultTargetPlatform == TargetPlatform.iOS) {
-              HapticFeedback.selectionClick();
-            }
-            ctrl.setTool(tool);
-          },
         ),
       ),
     );
@@ -903,40 +904,43 @@ class AppleToolPalette extends StatelessWidget {
       EditorTool.sticker,
       EditorTool.question,
     }.contains(ctrl.tool);
-    return PopupMenuButton<EditorTool>(
-      tooltip: 'ページに挿入',
-      icon: Icon(
-        Icons.add_circle_outline,
-        color: selected
-            ? theme.colorScheme.primary
-            : theme.colorScheme.onSurfaceVariant,
-      ),
-      onSelected: ctrl.setTool,
-      itemBuilder: (context) => const [
-        PopupMenuItem(
-          value: EditorTool.text,
-          child: _PaletteMenuRow(icon: Icons.text_fields, label: 'テキスト'),
-        ),
-        PopupMenuItem(
-          value: EditorTool.image,
-          child: _PaletteMenuRow(
-            icon: Icons.add_photo_alternate_outlined,
-            label: '写真・図',
-          ),
-        ),
-        PopupMenuItem(
-          value: EditorTool.sticker,
-          child: _PaletteMenuRow(
-            icon: Icons.sticky_note_2_outlined,
-            label: '暗記付箋',
-          ),
-        ),
-        PopupMenuItem(
-          value: EditorTool.question,
-          child: _PaletteMenuRow(icon: Icons.help_outline, label: 'あとで質問'),
-        ),
-      ],
-    );
+    return Builder(
+        builder: (buttonContext) => PopupMenuButton<EditorTool>(
+              tooltip: 'ページに挿入',
+              icon: Icon(
+                Icons.add_circle_outline,
+                color: selected
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.onSurfaceVariant,
+              ),
+              onSelected: (tool) => _selectTool(buttonContext, tool),
+              itemBuilder: (context) => const [
+                PopupMenuItem(
+                  value: EditorTool.text,
+                  child:
+                      _PaletteMenuRow(icon: Icons.text_fields, label: 'テキスト'),
+                ),
+                PopupMenuItem(
+                  value: EditorTool.image,
+                  child: _PaletteMenuRow(
+                    icon: Icons.add_photo_alternate_outlined,
+                    label: '写真・図',
+                  ),
+                ),
+                PopupMenuItem(
+                  value: EditorTool.sticker,
+                  child: _PaletteMenuRow(
+                    icon: Icons.sticky_note_2_outlined,
+                    label: '暗記付箋',
+                  ),
+                ),
+                PopupMenuItem(
+                  value: EditorTool.question,
+                  child:
+                      _PaletteMenuRow(icon: Icons.help_outline, label: 'あとで質問'),
+                ),
+              ],
+            ));
   }
 
   Widget _contextControls(ThemeData theme) {
@@ -1011,16 +1015,6 @@ class AppleToolPalette extends StatelessWidget {
               ),
             ),
         ],
-        if (ctrl.tool == EditorTool.image && ctrl.hasCopiedImageNote)
-          FilledButton.tonalIcon(
-            icon: const Icon(Icons.content_paste),
-            label: const Text('コピーした画像を貼り付け'),
-            onPressed: ctrl.currentPage.layerSettings
-                        .isVisible(PageLayer.images) &&
-                    !ctrl.currentPage.layerSettings.isLocked(PageLayer.images)
-                ? () => ctrl.pasteImageNote(ctrl.currentPage)
-                : null,
-          ),
         if (ctrl.tool == EditorTool.sticker && onSuggestStickers != null) ...[
           _smallDivider(theme),
           FilledButton.tonalIcon(
@@ -1271,4 +1265,5 @@ enum _PhonePaletteAction {
   addPage,
   suggestStickers,
   pasteImage,
+  lassoSettings,
 }

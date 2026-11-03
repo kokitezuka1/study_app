@@ -33,7 +33,8 @@ void main() {
     ));
     final center = tester.getCenter(find.byKey(const ValueKey('answer-pad')));
 
-    final finger = await tester.startGesture(center, kind: PointerDeviceKind.touch);
+    final finger =
+        await tester.startGesture(center, kind: PointerDeviceKind.touch);
     await finger.moveBy(const Offset(30, 0));
     await finger.up();
     expect(pad.strokes.length, 1, reason: 'Pencilを使う前は指でも書ける');

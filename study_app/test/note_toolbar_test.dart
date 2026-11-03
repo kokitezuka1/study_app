@@ -159,7 +159,8 @@ void main() {
       ),
     ]);
     final rects = layout.findAll('光');
-    expect(rects, const [Rect.fromLTWH(0, 0, 10, 10), Rect.fromLTWH(40, 0, 10, 10)]);
+    expect(rects,
+        const [Rect.fromLTWH(0, 0, 10, 10), Rect.fromLTWH(40, 0, 10, 10)]);
     expect(layout.findAll('光合成'), const [Rect.fromLTWH(0, 0, 30, 10)]);
   });
 }

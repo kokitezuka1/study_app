@@ -127,6 +127,25 @@ void main() {
         'Vintage No.521–560');
   });
 
+  test('範囲をめくり直すとき、一度正解して次の復習日が先のカードは出さない', () async {
+    await _putVintage(store);
+    const range = CardRange(deck: 'vintage', by: 'page', from: 250, to: 250);
+    List<String> left() => [
+          for (final c in store.unfinished('vintage', store.select(range))) c.no
+        ];
+    expect(left(), ['563', '564', 'p250-1']);
+    store.answer('vintage', 'vintage:563', ReviewGrade.good);
+    store.answer('vintage', 'vintage:564', ReviewGrade.again);
+    // 正解した563は出さず、間違えた564と、まだの p250-1 は出す。
+    expect(left(), ['564', 'p250-1']);
+    // 復習の日が来たら、正解したカードもまた出る。
+    expect([
+      for (final c in store.unfinished('vintage', store.select(range),
+          now: DateTime.now().add(const Duration(days: 30))))
+        c.no
+    ], contains('563'));
+  });
+
   test('次のテストの範囲: 新しいカードは範囲から先に出し、テストの日が過ぎたら使わない', () async {
     await _putVintage(store);
     List<String> fresh() => [
@@ -181,7 +200,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('test-range-card')), findsOneWidget);
     expect(find.textContaining('No.563–565 ・ 覚えた 0/4枚'), findsOneWidget);
-    expect(find.text('範囲をめくる'), findsOneWidget);
+    expect(find.text('範囲をめくる 4枚'), findsOneWidget);
     expect(find.text('ページで選ぶ'), findsWidgets);
     await tester.runAsync(() => store.setTestRange('vintage', null));
   });
@@ -220,7 +239,7 @@ void main() {
     expect(AgendaItem.fromJson({'id': 'a'}, 'x').cards, isNull);
   });
 
-  testWidgets('答えを見て手ごたえを選ぶ。もう一度のカードは後でもう一度出る', (tester) async {
+  testWidgets('答えを見て手ごたえを選ぶ。もう一度のカードは全部終えてからやり直す', (tester) async {
     await tester.runAsync(() => _putVintage(store));
     final cards = [
       for (final c in store.select(
@@ -252,17 +271,66 @@ void main() {
     for (final expected in ['Q 564', 'Q p250-1']) {
       await answerGood(expected);
     }
-    // 「もう一度」のカードは、すぐには出ない(10分後まで待つ)。
-    expect(find.text('Q 563'), findsNothing);
-    expect(find.byKey(const ValueKey('waiting-clock')), findsOneWidget);
-    expect(find.textContaining('9:5'), findsOneWidget, reason: '残り10分弱');
-    await tester.tap(find.byKey(const ValueKey('waiting-now')));
-    await tester.pump(const Duration(milliseconds: 600));
+    // 「もう一度」のカードは途中に混ぜず、全部めくり終えてからやり直す。
+    expect(find.text('間違えたカード 1 / 1'), findsOneWidget);
     await answerGood('Q 563');
     expect(find.text('3枚 終わりました'), findsOneWidget);
     expect(find.text('間違えた 1枚をもう一度'), findsOneWidget);
     expect(store.stateOf('vintage', 'vintage:563').lapses, 1);
     await tester.pump(const Duration(seconds: 61));
+  });
+
+  testWidgets('途中で閉じたら、開き直したときに続きから始める', (tester) async {
+    await tester.runAsync(() => _putVintage(store));
+    final cards = [
+      for (final c in store.select(
+          const CardRange(deck: 'vintage', by: 'page', from: 250, to: 250)))
+        ('vintage', c),
+    ];
+    Future<void> open() async {
+      await tester.pumpWidget(
+          MaterialApp(home: FlashcardSessionScreen(title: '続き', cards: cards)));
+      await tester.pump();
+    }
+
+    Future<void> grade(String key) async {
+      await tester.tap(find.text('答えを見る'));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.byKey(ValueKey(key)));
+      await tester.pump(const Duration(milliseconds: 600));
+    }
+
+    await open();
+    expect(find.text('Q 563'), findsOneWidget);
+    await grade('grade-again');
+    expect(find.text('Q 564'), findsOneWidget);
+    // 閉じる(画面を外す)。
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+
+    // 開き直すと、まだの 564 から。間違えた 563 は最後のやり直しに回る。
+    await open();
+    expect(find.text('Q 564'), findsOneWidget);
+    expect(find.textContaining('続きから'), findsOneWidget);
+    await grade('grade-good');
+    await grade('grade-good');
+    expect(find.text('間違えたカード 1 / 1'), findsOneWidget);
+    expect(find.text('Q 563'), findsOneWidget);
+    await grade('grade-good');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 61));
+  });
+
+  test('調べた文字から、登録する英単語を取り出す', () {
+    expect(FlashcardStore.lookupWordOf(' Consider, '), 'consider');
+    expect(FlashcardStore.lookupWordOf('a man of few words.'),
+        'a man of few words');
+    expect(FlashcardStore.lookupWordOf('well-known'), 'well-known');
+    expect(FlashcardStore.lookupWordOf('口数'), isNull);
+    expect(
+        FlashcardStore.lookupWordOf(
+            'this is a much longer sentence than an idiom'),
+        isNull);
   });
 
   test('採点で×だった問題のカードは、めくる前から次の日の復習に入る', () async {

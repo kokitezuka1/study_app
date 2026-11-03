@@ -124,8 +124,8 @@ void main() {
     expect(restored.maskPoints, sticker.maskPoints);
     expect(restored.maskWidth, 20);
     expect(restored.hints.single.points.last, const Offset(15, 8));
-    expect(restored.memory!.stability,
-        closeTo(sticker.memory!.stability, 1e-3));
+    expect(
+        restored.memory!.stability, closeTo(sticker.memory!.stability, 1e-3));
     expect(restored.cardState, CardState.review);
     expect(restored.nextReviewAt, sticker.nextReviewAt);
   });

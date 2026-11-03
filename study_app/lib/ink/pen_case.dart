@@ -19,15 +19,15 @@ enum PenType {
   final String label;
 
   /// 線を書いて保存するペンか。
-  bool get isInk =>
-      this != eraser && this != lasso && this != laser;
+  bool get isInk => this != eraser && this != lasso && this != laser;
 
   /// 筆圧で太さが変わるペンか(感度の設定を出す)。
   bool get hasSensitivity =>
       this == flow || this == art || this == pen || this == pencil;
 
   /// 書き始め・終わりの細り(先端の設定を出す)。
-  bool get hasTip => this == flow || this == art || this == pen || this == pencil;
+  bool get hasTip =>
+      this == flow || this == art || this == pen || this == pencil;
 
   /// 安定性(手ぶれ補正)の設定を出す。
   bool get hasStability => isInk;
@@ -38,8 +38,10 @@ enum PenType {
   bool get hasColor => isInk || this == laser;
 
   /// 追加メニューなどで選べる種類。フローペンは使わない(普通のペンに統一)。
-  static List<PenType> get selectable =>
-      [for (final type in values) if (type != flow) type];
+  static List<PenType> get selectable => [
+        for (final type in values)
+          if (type != flow) type
+      ];
 
   bool get hasSize => this != lasso;
 
@@ -190,7 +192,8 @@ class PenSlot {
       size: ((j['size'] as num?)?.toDouble() ?? d.size)
           .clamp(minSize, maxSize)
           .toDouble(),
-      stability: ((j['stability'] as num?)?.round() ?? d.stability).clamp(0, 10),
+      stability:
+          ((j['stability'] as num?)?.round() ?? d.stability).clamp(0, 10),
       tip: unit('tip', d.tip),
       sensitivity: unit('sensitivity', d.sensitivity),
       opacity: ((j['opacity'] as num?)?.toDouble() ?? d.opacity)

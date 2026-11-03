@@ -28,6 +28,8 @@ class AgendaItem {
     this.range = '',
     this.problemError = '',
     this.cards,
+    this.when = '',
+    this.classQuestion = '',
   });
 
   final String id;
@@ -47,6 +49,12 @@ class AgendaItem {
   /// カードで覚える項目のとき、どの束のどこを出すか。
   final CardRange? cards;
 
+  /// 向いている時間(「すき間時間」「内職」「帰宅後」など。今日のタスクの方式で使う)。
+  final String when;
+
+  /// 授業でわからなかったこと(kv classQuestion:{id})を振り返る項目のとき、その id。
+  final String classQuestion;
+
   static AgendaItem fromJson(Map<String, dynamic> j, String fallbackId) {
     String str(String k) => j[k] is String ? j[k] as String : '';
     final problems = j['problems'];
@@ -63,11 +71,14 @@ class AgendaItem {
       range: problems is Map ? '${problems['range'] ?? ''}' : '',
       problemError: str('problemError'),
       cards: CardRange.fromJson(j['cards']),
+      when: str('when'),
+      classQuestion: str('class_question'),
     );
   }
 }
 
-/// 時間帯(朝・何限の内職・帰宅後など)。
+/// 予定のまとまり。今日のタスクの方式では優先度(最優先・できれば今日・余裕があれば)、
+/// 以前の予定では時間帯(朝・何限の内職・帰宅後など)。
 @immutable
 class AgendaBlock {
   const AgendaBlock({
@@ -89,6 +100,10 @@ class AgendaBlock {
   String get timeText => [start, end].where((t) => t.isNotEmpty).join('〜');
 
   int get minutes => items.fold(0, (sum, i) => sum + i.minutes);
+
+  /// 今日のタスクの優先度のまとまり(最優先 must / できれば should / 余裕があれば extra)か。
+  /// 2026-10-28 までの予定は時間帯(morning・class など)で、そのときは false。
+  bool get isPriority => kind == 'must' || kind == 'should' || kind == 'extra';
 }
 
 /// 1日の予定。
@@ -256,8 +271,23 @@ class AgendaService extends ChangeNotifier {
   /// 作り直しの進み具合(作っていなければnull)。
   String? generating;
 
-  static Box<dynamic>? get _box =>
-      AppBoxes.maybe('settings');
+  static Box<dynamic>? get _box => AppBoxes.maybe('settings');
+
+  StreamSubscription<void>? _external;
+
+  /// ほかのウィンドウで付けたチェック・届いた予定を読み直す(どのウィンドウでも同じに)。
+  void watchWindows() {
+    _external ??= AppBoxes.watchExternal('settings', (key) {
+      if (key.startsWith('agendaChecks:')) {
+        _checks.remove(key.substring('agendaChecks:'.length));
+      } else if (key.startsWith('agenda:')) {
+        _agendas.remove(key.substring('agenda:'.length));
+      } else if (key != 'diaryStatus') {
+        return;
+      }
+      notifyListeners();
+    });
+  }
 
   static String dateKey(DateTime d) {
     String two(int v) => v.toString().padLeft(2, '0');

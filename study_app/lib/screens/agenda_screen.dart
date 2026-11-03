@@ -1,23 +1,35 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../data/agenda_service.dart';
 import '../data/assignment_service.dart';
+import '../data/class_questions.dart';
 import '../data/flashcards.dart';
 import '../data/notification_service.dart';
 import '../data/repository.dart';
 import '../models/models.dart';
 import '../state/library_provider.dart';
 import '../widgets/apple_design.dart';
+import '../widgets/class_question_sheet.dart';
 import '../widgets/loading_dialog.dart';
 import 'document_screen.dart';
 import 'flashcards_screen.dart';
+import 'typed_answer_screen.dart';
 
 /// 学習マネージャーの「今日の予定」。時間帯ごとに、何を何分やるかを並べ、
 /// 終わったらチェックする。項目から、関係するノートや問題ノートを開ける。
 class AgendaScreen extends StatefulWidget {
-  const AgendaScreen({super.key});
+  const AgendaScreen({super.key, this.initialDate, this.focusBlock});
+
+  /// 開く日(nullなら今日)。
+  final String? initialDate;
+
+  /// 開いたときにその時間帯まで送って目立たせる(通知・ウィジェットから)。
+  /// 空文字なら、いま・次にやる時間帯。nullなら送らない。
+  final String? focusBlock;
 
   @override
   State<AgendaScreen> createState() => _AgendaScreenState();
@@ -25,12 +37,20 @@ class AgendaScreen extends StatefulWidget {
 
 class _AgendaScreenState extends State<AgendaScreen> {
   AgendaService get _service => AgendaService.instance;
-  late String _date = AgendaService.today;
+  late String _date = widget.initialDate ?? AgendaService.today;
+
+  /// 時間帯のカード(そこまで送るため)と、いま目立たせている時間帯。
+  final Map<String, GlobalKey> _blockKeys = {};
+  String? _highlight;
+  bool _focused = false;
 
   @override
   void initState() {
     super.initState();
     _refresh();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_askNotifyOnce());
+    });
   }
 
   Future<void> _refresh() async {
@@ -113,6 +133,112 @@ class _AgendaScreenState extends State<AgendaScreen> {
     }
   }
 
+  /// 項目のチェック。授業でわからなかったことの振り返りなら、わかった(解決)にもする。
+  void _toggleItem(AgendaItem item) {
+    _service.toggle(_date, item.id);
+    if (item.classQuestion.isNotEmpty) {
+      unawaited(ClassQuestions.instance
+          .setResolved(item.classQuestion, _service.isChecked(_date, item.id)));
+    }
+  }
+
+  /// 授業でわからなかったことを記録したノートの、そのページを開く。
+  Future<void> _openQuestion(ClassQuestion q) async {
+    final doc = context.read<StudyRepository>().documentById(q.noteId);
+    if (doc == null || doc.trashed) {
+      _message('ノートがこの端末にありません');
+      return;
+    }
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+          builder: (_) => DocumentScreen(doc: doc, initialPageIndex: q.page)),
+    );
+  }
+
+  /// 授業でわからなかったこと: まだ解決していないものと、記録するボタン。
+  Widget _questionsCard(BuildContext context) {
+    final theme = Theme.of(context);
+    final open = ClassQuestions.instance.open;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: AppSurface(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 8, 4),
+              child: Row(
+                children: [
+                  IconTile(CupertinoIcons.question_circle_fill,
+                      color: AppleDesign.orange, size: 28),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                        open.isEmpty
+                            ? '授業でわからなかったこと'
+                            : '授業でわからなかったこと（${open.length}）',
+                        style: theme.textTheme.titleMedium),
+                  ),
+                  TextButton.icon(
+                    key: const ValueKey('class-question-add'),
+                    onPressed: () async {
+                      if (await showClassQuestionSheet(context) && mounted) {
+                        _message('記録しました。明日の予定で振り返りのタスクになります');
+                      }
+                    },
+                    icon: const Icon(CupertinoIcons.add, size: 16),
+                    label: const Text('記録'),
+                  ),
+                ],
+              ),
+            ),
+            if (open.isEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(52, 0, 16, 12),
+                child: Text('授業でわからなかったことを記録すると、次の日の予定で振り返りのタスクになります。',
+                    style: theme.textTheme.bodySmall),
+              ),
+            for (final q in open)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(52, 2, 8, 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: InkWell(
+                        onTap: q.noteId.isEmpty ? null : () => _openQuestion(q),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(q.text, style: theme.textTheme.bodyMedium),
+                            const SizedBox(height: 2),
+                            Text(
+                                [
+                                  if (q.subject.isNotEmpty) q.subject,
+                                  if (q.date.length >= 10) _md(q.date),
+                                  if (q.noteId.isNotEmpty)
+                                    'ノート${q.page == null ? '' : ' ${q.page! + 1}ページ'}を開く',
+                                ].join(' ・ '),
+                                style: theme.textTheme.bodySmall),
+                          ],
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () =>
+                          ClassQuestions.instance.setResolved(q.id, true),
+                      child: const Text('わかった'),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _openDoc(StudyDocument doc) => Navigator.push(
         context,
         MaterialPageRoute(builder: (_) => DocumentScreen(doc: doc)),
@@ -126,10 +252,30 @@ class _AgendaScreenState extends State<AgendaScreen> {
       await withLoadingDialog(context, 'カードを読み込んでいます…', store.refresh);
     }
     if (!mounted) return;
-    final cards = store.select(range);
+    // ほかの端末で答えた分を受け取ってから選ぶ。
+    await store.catchUp();
+    if (!mounted) return;
+    final all = store.select(range);
+    // 一度正解して次の復習日が先のカードは出さない。全部済んでいれば、めくり直すか聞く。
+    final left = await unfinishedOrAsk(context, range.deck, all);
+    if (!mounted) return;
+    if (left == null) {
+      // 範囲は済んでいて、めくり直さなかった。項目は終わったことにする。
+      if (!_service.isChecked(_date, item.id)) _service.toggle(_date, item.id);
+      return;
+    }
+    final cards = left;
     if (cards.isEmpty) {
-      _message(
-          store.deck(range.deck) == null ? 'カードがまだサーバーにありません' : '出すカードがありません');
+      final deck = store.deck(range.deck);
+      final noPages = range.by == 'page' &&
+          deck != null &&
+          deck.parts.isNotEmpty &&
+          deck.parts.every((p) => p.by == 'no');
+      _message(deck == null
+          ? 'カードがまだサーバーにありません'
+          : noPages
+              ? '「${deck.title}」のカードには本のページが入っていないので、ページの範囲では出せません。束の画面から番号で選んでください'
+              : '出すカードがありません(${range.describe(deck)})');
       return;
     }
     final done = await openFlashcardSession(context,
@@ -143,7 +289,6 @@ class _AgendaScreenState extends State<AgendaScreen> {
   /// 項目に関係するノート(問題ノートなら取り込んでから)を開く。
   Future<void> _openItem(AgendaItem item) async {
     final repo = context.read<StudyRepository>();
-    final library = context.read<LibraryProvider>();
     if (item.assignmentId.isNotEmpty) {
       var a = _assignment(item.assignmentId);
       if (a == null) {
@@ -155,17 +300,12 @@ class _AgendaScreenState extends State<AgendaScreen> {
         return;
       }
       final assignment = a;
-      try {
-        final doc = await withLoadingDialog(
-          context,
-          '問題ノートを開いています…',
-          () => AssignmentService.instance
-              .open(assignment, repo: repo, library: library),
-        );
-        if (mounted) await _openDoc(doc);
-      } catch (error) {
-        _message('開けませんでした: $error');
+      // 英文和訳・構文など文章の問題はキーボードで答える(数学・理科は手書きのノート)。
+      if (await TypedAnswerScreen.openIfTyped(context, assignment,
+          onHandwrite: () => unawaited(_openAssignmentNote(assignment)))) {
+        return;
       }
+      await _openAssignmentNote(assignment);
       return;
     }
     final doc = item.noteId.isEmpty ? null : repo.documentById(item.noteId);
@@ -176,11 +316,103 @@ class _AgendaScreenState extends State<AgendaScreen> {
     await _openDoc(doc);
   }
 
+  /// 問題を、手書きで解く問題ノートとして開く(初めてなら取り込む)。
+  Future<void> _openAssignmentNote(Assignment assignment) async {
+    final repo = context.read<StudyRepository>();
+    final library = context.read<LibraryProvider>();
+    try {
+      final doc = await withLoadingDialog(
+        context,
+        '問題ノートを開いています…',
+        () => AssignmentService.instance
+            .open(assignment, repo: repo, library: library),
+      );
+      if (mounted) await _openDoc(doc);
+    } catch (error) {
+      _message('開けませんでした: $error');
+    }
+  }
+
   Assignment? _assignment(String id) {
     for (final a in AssignmentService.instance.items) {
       if (a.assignmentId == id) return a;
     }
     return null;
+  }
+
+  static String _leadLabel(int lead) => lead == 0 ? '時間ちょうどに通知' : '$lead分前に通知';
+
+  Future<void> _setNotify(NotificationService notifications, int lead) async {
+    final on = lead >= 0;
+    final ok = await notifications.setAgendaEnabled(on, lead: on ? lead : null);
+    _message(on
+        ? (ok
+            ? '予定の時間帯が始まる${lead == 0 ? 'とき' : '$lead分前'}に、やることを通知します'
+            : '通知が許可されていません。設定アプリで許可してください')
+        : '予定の通知をオフにしました');
+  }
+
+  /// 予定の通知をまだ決めていなければ、最初に一度だけ聞く。
+  Future<void> _askNotifyOnce() async {
+    final notifications = _notifications(context);
+    if (notifications == null ||
+        notifications.agendaEnabled ||
+        notifications.agendaAsked) {
+      return;
+    }
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('予定を通知しますか？'),
+        content: const Text('最優先のタスクが夜まで残っていたら20時に知らせます'
+            '(時間帯の予定のときは、時間帯が始まるときに知らせます)。'
+            'あとから右上のベルで、5分前・10分前やオフに変えられます。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('今はしない')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('通知する')),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (yes == true) {
+      await _setNotify(notifications, 0);
+    } else {
+      await notifications.setAgendaEnabled(false);
+    }
+  }
+
+  /// 次の通知(オンのとき)。予定の上に小さく出す。
+  Widget _nextAlert(BuildContext context) {
+    final notifications = _notifications(context);
+    final next = notifications?.nextAgendaAlert;
+    if (notifications == null || !notifications.agendaEnabled || next == null) {
+      return const SizedBox.shrink();
+    }
+    final theme = Theme.of(context);
+    final (at, title) = next;
+    String two(int v) => v.toString().padLeft(2, '0');
+    final today = DateTime.now();
+    final day = at.day == today.day ? '' : '${at.month}/${at.day} ';
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Row(
+        children: [
+          Icon(CupertinoIcons.bell_fill,
+              size: 13, color: theme.colorScheme.onSurfaceVariant),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text('次の通知 $day${two(at.hour)}:${two(at.minute)} ・ $title',
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                overflow: TextOverflow.ellipsis),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -192,21 +424,30 @@ class _AgendaScreenState extends State<AgendaScreen> {
           if (_notifications(context) case final notifications?)
             AnimatedBuilder(
               animation: notifications,
-              builder: (context, _) => IconButton(
-                tooltip:
-                    notifications.agendaEnabled ? '時間帯の通知: オン' : '時間帯の通知: オフ',
+              builder: (context, _) => PopupMenuButton<int>(
+                key: const ValueKey('agenda-notify'),
+                tooltip: notifications.agendaEnabled
+                    ? '予定の通知: ${_leadLabel(notifications.agendaLead)}'
+                    : '予定の通知: オフ',
                 icon: Icon(notifications.agendaEnabled
                     ? CupertinoIcons.bell_fill
                     : CupertinoIcons.bell_slash),
-                onPressed: () async {
-                  final turnOn = !notifications.agendaEnabled;
-                  final ok = await notifications.setAgendaEnabled(turnOn);
-                  _message(turnOn
-                      ? (ok
-                          ? '時間帯が始まるときに、やることを通知します'
-                          : '通知が許可されていません。設定アプリで許可してください')
-                      : '時間帯の通知をオフにしました');
-                },
+                // -1 はオフ、それ以外は始まる何分前に知らせるか。
+                onSelected: (lead) => _setNotify(notifications, lead),
+                itemBuilder: (context) => [
+                  for (final lead in const [0, 5, 10])
+                    CheckedPopupMenuItem(
+                      value: lead,
+                      checked: notifications.agendaEnabled &&
+                          notifications.agendaLead == lead,
+                      child: Text(_leadLabel(lead)),
+                    ),
+                  CheckedPopupMenuItem(
+                    value: -1,
+                    checked: !notifications.agendaEnabled,
+                    child: const Text('通知しない'),
+                  ),
+                ],
               ),
             ),
           IconButton(
@@ -218,9 +459,11 @@ class _AgendaScreenState extends State<AgendaScreen> {
         ],
       ),
       body: AnimatedBuilder(
-        animation: Listenable.merge([_service, AssignmentService.instance]),
+        animation: Listenable.merge(
+            [_service, AssignmentService.instance, ClassQuestions.instance]),
         builder: (context, _) {
           final agenda = _service.agendaFor(_date);
+          if (agenda != null) _focusBlockOnce(agenda);
           return RefreshIndicator(
             onRefresh: _refresh,
             child: ListView(
@@ -257,6 +500,11 @@ class _AgendaScreenState extends State<AgendaScreen> {
                     ),
                   ],
                 ),
+                if (_notifications(context) case final notifications?)
+                  AnimatedBuilder(
+                    animation: notifications,
+                    builder: (context, _) => _nextAlert(context),
+                  ),
                 AnimatedSize(
                   duration: Motion.medium,
                   curve: Motion.standard,
@@ -389,8 +637,9 @@ class _AgendaScreenState extends State<AgendaScreen> {
                         ),
                       ),
                       Expanded(
-                          child: Text(t, style: theme.textTheme.bodySmall
-                              ?.copyWith(color: AppleDesign.label(context)))),
+                          child: Text(t,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                  color: AppleDesign.label(context)))),
                     ],
                   ),
                 ),
@@ -587,11 +836,16 @@ class _AgendaScreenState extends State<AgendaScreen> {
         ),
       ],
       const SizedBox(height: 14),
+      _questionsCard(context),
       for (var i = 0; i < agenda.blocks.length; i++)
         Entrance(
           id: 'agenda-block-$_date-${agenda.blocks[i].id}',
           index: i + 1,
-          child: _blockCard(context, agenda.blocks[i]),
+          child: KeyedSubtree(
+            key: _blockKeys.putIfAbsent(
+                '$_date/${agenda.blocks[i].id}', GlobalKey.new),
+            child: _blockCard(context, agenda.blocks[i]),
+          ),
         ),
       if (agenda.deadlines.isNotEmpty) ...[
         _sectionTitle(context, '近い提出・テスト'),
@@ -702,57 +956,133 @@ class _AgendaScreenState extends State<AgendaScreen> {
         'after_school' => CupertinoIcons.music_note_2,
         'home' => CupertinoIcons.house_fill,
         'night' => CupertinoIcons.moon_fill,
+        // 今日のタスクの優先度。
+        'must' => CupertinoIcons.exclamationmark_circle_fill,
+        'should' => CupertinoIcons.circle_grid_hex_fill,
+        'extra' => CupertinoIcons.sparkles,
         _ => CupertinoIcons.clock_fill,
       };
+
+  /// 優先度のまとまりの色(最優先は赤、できれば今日は青、余裕があれば緑)。
+  static Color? _blockColor(BuildContext context, String kind) =>
+      switch (kind) {
+        'must' => AppleDesign.red,
+        'should' => AppleDesign.tint(context),
+        'extra' => AppleDesign.green,
+        _ => null,
+      };
+
+  /// 通知・ウィジェットから開いたとき、その時間帯まで送って少しのあいだ目立たせる。
+  void _focusBlockOnce(Agenda agenda) {
+    if (_focused || widget.focusBlock == null || agenda.blocks.isEmpty) return;
+    _focused = true;
+    var id = widget.focusBlock!;
+    if (id.isEmpty || !agenda.blocks.any((b) => b.id == id)) {
+      // いま・次にやる時間帯: まだ済んでいない項目がある時間帯のうち、終わりが過ぎていない最初のもの。
+      final now = TimeOfDay.now();
+      final minutes = now.hour * 60 + now.minute;
+      int? toMinutes(String t) {
+        final m = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch(t.trim());
+        return m == null ? null : int.parse(m[1]!) * 60 + int.parse(m[2]!);
+      }
+
+      final open = agenda.blocks
+          .where((b) => b.items.any((i) => !_service.isChecked(_date, i.id)));
+      id = (open
+                  .where((b) => (toMinutes(b.end) ?? 24 * 60) > minutes)
+                  .firstOrNull ??
+              open.firstOrNull ??
+              agenda.blocks.first)
+          .id;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      // カードが出てくる動きを待ってから送る。
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      final target = _blockKeys['$_date/$id']?.currentContext;
+      if (!mounted || target == null || !target.mounted) return;
+      setState(() => _highlight = id);
+      await Scrollable.ensureVisible(target,
+          duration: Motion.of(context, Motion.slow),
+          curve: Curves.easeOutCubic,
+          alignment: 0.08);
+      await Future<void>.delayed(const Duration(milliseconds: 2200));
+      if (mounted) setState(() => _highlight = null);
+    });
+  }
 
   Widget _blockCard(BuildContext context, AgendaBlock block) {
     final theme = Theme.of(context);
     final allDone = block.items.isNotEmpty &&
         block.items.every((i) => _service.isChecked(_date, i.id));
+    final highlighted = _highlight == block.id;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: AppSurface(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 14, 16, 6),
-              child: Row(
-                children: [
-                  AnimatedSwitcher(
-                    duration: Motion.medium,
-                    switchInCurve: Motion.settle,
-                    transitionBuilder: (c, a) =>
-                        ScaleTransition(scale: a, child: c),
-                    child: IconTile(
-                      allDone
-                          ? CupertinoIcons.checkmark_alt
-                          : _blockIcon(block.kind),
-                      key: ValueKey(allDone),
-                      color: allDone ? AppleDesign.tint(context) : null,
-                      size: 28,
+      child: AnimatedContainer(
+        duration: Motion.medium,
+        decoration: ShapeDecoration(
+          shape: AppleDesign.shape(18,
+              side: highlighted
+                  ? BorderSide(color: AppleDesign.tint(context), width: 2)
+                  : BorderSide.none),
+        ),
+        child: AppSurface(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 14, 16, 6),
+                child: Row(
+                  children: [
+                    AnimatedSwitcher(
+                      duration: Motion.medium,
+                      switchInCurve: Motion.settle,
+                      transitionBuilder: (c, a) =>
+                          ScaleTransition(scale: a, child: c),
+                      child: IconTile(
+                        allDone
+                            ? CupertinoIcons.checkmark_alt
+                            : _blockIcon(block.kind),
+                        key: ValueKey(allDone),
+                        color: allDone
+                            ? AppleDesign.tint(context)
+                            : _blockColor(context, block.kind),
+                        size: 28,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(block.slot, style: theme.textTheme.titleMedium),
-                  ),
-                  if (block.timeText.isNotEmpty)
-                    Text(block.timeText,
-                        style: theme.textTheme.labelMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                            fontFeatures: const [
-                              FontFeature.tabularFigures()
-                            ])),
-                ],
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child:
+                          Text(block.slot, style: theme.textTheme.titleMedium),
+                    ),
+                    // 今日のタスクの方式: 残りの数と分数。
+                    if (block.isPriority)
+                      Text(
+                          allDone
+                              ? '完了'
+                              : '残り ${block.items.where((i) => !_service.isChecked(_date, i.id)).length}/${block.items.length}'
+                                  '${block.minutes > 0 ? '・${block.minutes}分' : ''}',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures()
+                              ]))
+                    else if (block.timeText.isNotEmpty)
+                      Text(block.timeText,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures()
+                              ])),
+                  ],
+                ),
               ),
-            ),
-            for (var i = 0; i < block.items.length; i++) ...[
-              if (i > 0) const _InsetDivider(indent: 52),
-              _itemRow(context, block.items[i]),
+              for (var i = 0; i < block.items.length; i++) ...[
+                if (i > 0) const _InsetDivider(indent: 52),
+                _itemRow(context, block.items[i]),
+              ],
+              const SizedBox(height: 6),
             ],
-            const SizedBox(height: 6),
-          ],
+          ),
         ),
       ),
     );
@@ -766,7 +1096,16 @@ class _AgendaScreenState extends State<AgendaScreen> {
         (item.noteId.isNotEmpty && repo.documentById(item.noteId) != null);
     final muted = theme.colorScheme.onSurfaceVariant;
     Widget? action;
-    if (item.cards != null) {
+    final question = item.classQuestion.isEmpty
+        ? null
+        : ClassQuestions.instance.byId(item.classQuestion);
+    if (question != null &&
+        question.noteId.isNotEmpty &&
+        repo.documentById(question.noteId) != null) {
+      // 授業でわからなかったことの振り返り: 記録したノートのそのページを開く。
+      action = _actionPill(context, CupertinoIcons.arrow_turn_up_left, '振り返る',
+          AppleDesign.orange, () => _openQuestion(question));
+    } else if (item.cards != null) {
       action = _actionPill(context, CupertinoIcons.rectangle_stack_fill, 'カード',
           AppleDesign.indigo, () => _openCards(item));
     } else if (hasNote) {
@@ -783,7 +1122,7 @@ class _AgendaScreenState extends State<AgendaScreen> {
       type: MaterialType.transparency,
       child: InkWell(
         key: ValueKey('agenda-item-${item.id}'),
-        onTap: () => _service.toggle(_date, item.id),
+        onTap: () => _toggleItem(item),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(6, 4, 14, 8),
           child: Row(
@@ -791,7 +1130,7 @@ class _AgendaScreenState extends State<AgendaScreen> {
             children: [
               CheckCircle(
                 checked: checked,
-                onChanged: (_) => _service.toggle(_date, item.id),
+                onChanged: (_) => _toggleItem(item),
               ),
               const SizedBox(width: 6),
               Expanded(
@@ -822,6 +1161,9 @@ class _AgendaScreenState extends State<AgendaScreen> {
                           if (item.minutes > 0)
                             _meta(context, CupertinoIcons.timer,
                                 '${item.minutes}分', muted),
+                          if (item.when.isNotEmpty)
+                            _meta(context, CupertinoIcons.clock, item.when,
+                                muted),
                           if (item.due.isNotEmpty)
                             _meta(context, CupertinoIcons.flag_fill,
                                 '締切 ${_md(item.due)}', AppleDesign.red),

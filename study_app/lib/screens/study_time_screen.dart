@@ -39,7 +39,18 @@ List<String> studySubjects(BuildContext context) {
   for (final d in FlashcardStore.instance.decks) {
     add(d.subject);
   }
-  for (final s in const ['英語', '数学', '国語', '物理', '化学', '生物', '日本史', '世界史', '地理', '情報']) {
+  for (final s in const [
+    '英語',
+    '数学',
+    '国語',
+    '物理',
+    '化学',
+    '生物',
+    '日本史',
+    '世界史',
+    '地理',
+    '情報'
+  ]) {
     add(s);
   }
   return out;
@@ -357,8 +368,7 @@ class _TodayCard extends StatelessWidget {
               else
                 Pressable(
                   onTap: onGoal,
-                  child: const TagPill('目標の日を決める',
-                      icon: CupertinoIcons.flag),
+                  child: const TagPill('目標の日を決める', icon: CupertinoIcons.flag),
                 ),
             ],
           ),
@@ -711,8 +721,7 @@ class _EntryRow extends StatelessWidget {
         'cards' => 'カード',
         _ => '手入力',
       },
-      if (at != null)
-        '${at.hour}:${at.minute.toString().padLeft(2, '0')}',
+      if (at != null) '${at.hour}:${at.minute.toString().padLeft(2, '0')}',
       if (e.memo.isNotEmpty) e.memo,
     ].join(' ・ ');
     final row = Padding(
@@ -792,8 +801,7 @@ class _EntrySheet extends StatefulWidget {
 }
 
 class _EntrySheetState extends State<_EntrySheet> {
-  late String _subject =
-      widget.subjects.isEmpty ? '' : widget.subjects.first;
+  late String _subject = widget.subjects.isEmpty ? '' : widget.subjects.first;
   final _title = TextEditingController();
   final _memo = TextEditingController();
   final _newSubject = TextEditingController();
@@ -815,7 +823,8 @@ class _EntrySheetState extends State<_EntrySheet> {
 
   List<String> get _suggestions {
     final out = <String>[];
-    for (final t in StudyLog.instance.recentTitles(subject: _effectiveSubject)) {
+    for (final t
+        in StudyLog.instance.recentTitles(subject: _effectiveSubject)) {
       if (!out.contains(t)) out.add(t);
     }
     for (final d in FlashcardStore.instance.decks) {
@@ -833,8 +842,8 @@ class _EntrySheetState extends State<_EntrySheet> {
       title: _title.text.trim(),
       seconds: _duration.inSeconds,
       memo: _memo.text.trim(),
-      date: DateTime(now.year, now.month, now.day - _daysAgo, now.hour,
-          now.minute),
+      date: DateTime(
+          now.year, now.month, now.day - _daysAgo, now.hour, now.minute),
     ));
   }
 
@@ -970,7 +979,9 @@ class _EntrySheetState extends State<_EntrySheet> {
               key: const ValueKey('study-entry-save'),
               onPressed: canSave ? _save : null,
               icon: Icon(
-                  widget.timer ? CupertinoIcons.play_fill : CupertinoIcons.checkmark,
+                  widget.timer
+                      ? CupertinoIcons.play_fill
+                      : CupertinoIcons.checkmark,
                   size: 16),
               label: Text(widget.timer ? '始める' : '記録する'),
             ),

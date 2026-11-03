@@ -34,6 +34,26 @@ class PdfImportProgress {
 class ImportService {
   final ImagePicker _picker = ImagePicker();
 
+  static const _clipboard = MethodChannel('study_app/clipboard_image');
+
+  /// ほかのアプリでコピーした画像があるか(中身は読まないので、貼り付けの確認は出ない)。
+  static Future<bool> hasClipboardImage() async {
+    try {
+      return await _clipboard.invokeMethod<bool>('hasImage') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// ほかのアプリでコピーした画像(なければ null)。
+  static Future<Uint8List?> clipboardImage() async {
+    try {
+      return await _clipboard.invokeMethod<Uint8List>('image');
+    } catch (_) {
+      return null;
+    }
+  }
+
   static const double _maxSide = 2200;
   static const int _quality = 88;
 
@@ -95,6 +115,25 @@ class ImportService {
     final result = <Uint8List>[];
     for (final x in xs) {
       result.add(await x.readAsBytes());
+    }
+    return result;
+  }
+
+  /// 「ファイルから」画像ファイルを何枚でも選ぶ(写真・図の挿入用)。
+  Future<List<Uint8List>> fromImageFiles() async {
+    final picked = await FilePicker.pickFiles(
+      type: FileType.image,
+      allowMultiple: true,
+      withData: kIsWeb,
+    );
+    if (picked == null) return [];
+    final result = <Uint8List>[];
+    for (final file in picked.files) {
+      var bytes = file.bytes;
+      if (bytes == null && !kIsWeb && file.path != null) {
+        bytes = await File(file.path!).readAsBytes();
+      }
+      if (bytes != null) result.add(bytes);
     }
     return result;
   }
@@ -202,8 +241,8 @@ class ImportService {
     }
     final Map<Object?, Object?>? opened;
     try {
-      opened = await _pdfChannel.invokeMapMethod<Object?, Object?>(
-          'open', {'bytes': bytes});
+      opened = await _pdfChannel
+          .invokeMapMethod<Object?, Object?>('open', {'bytes': bytes});
     } on MissingPluginException {
       return null;
     } on PlatformException catch (error) {
@@ -250,9 +289,8 @@ class ImportService {
     } on MissingPluginException {
       return null;
     } finally {
-      unawaited(_pdfChannel
-          .invokeMethod<void>('close', {'token': token})
-          .catchError((Object _) {}));
+      unawaited(_pdfChannel.invokeMethod<void>(
+          'close', {'token': token}).catchError((Object _) {}));
     }
   }
 
@@ -271,7 +309,11 @@ class ImportService {
   }) async {
     final normalized = text.replaceAll('\r\n', '\n').trim();
     if (normalized.isEmpty) throw const FormatException('テキストが空です');
-    final chunks = _splitTextIntoPages(normalized);
+    // \f はページの区切り(英文和訳の問題ノートなど、1題1ページにしたいとき)。
+    final chunks = [
+      for (final section in normalized.split('\f'))
+        if (section.trim().isNotEmpty) ..._splitTextIntoPages(section.trim()),
+    ];
     final pageCount = chunks.length;
     final pages = <Uint8List>[];
     for (var pageIndex = 0; pageIndex < pageCount; pageIndex++) {

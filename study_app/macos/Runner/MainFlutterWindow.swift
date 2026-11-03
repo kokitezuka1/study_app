@@ -4,6 +4,7 @@ import FlutterMacOS
 class MainFlutterWindow: NSWindow {
   private var speechBridge: SpeechTranscriptionBridge?
   private var pdfRenderer: PdfPageRenderer?
+  private var clipboardChannel: FlutterMethodChannel?
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -18,6 +19,33 @@ class MainFlutterWindow: NSWindow {
     // PDFの取り込み(PdfPageRenderer.swift)。
     pdfRenderer = PdfPageRenderer(
       messenger: flutterViewController.engine.binaryMessenger)
+
+    // ほかのアプリでコピーした画像を、ノートに貼り付ける(画像メモ)。
+    let clipboard = FlutterMethodChannel(
+      name: "study_app/clipboard_image",
+      binaryMessenger: flutterViewController.engine.binaryMessenger)
+    clipboard.setMethodCallHandler { call, result in
+      let board = NSPasteboard.general
+      switch call.method {
+      case "hasImage":
+        result(board.canReadObject(forClasses: [NSImage.self], options: nil))
+      case "image":
+        guard
+          let image = board.readObjects(forClasses: [NSImage.self], options: nil)?.first
+            as? NSImage,
+          let tiff = image.tiffRepresentation,
+          let rep = NSBitmapImageRep(data: tiff),
+          let png = rep.representation(using: .png, properties: [:])
+        else {
+          result(nil)
+          return
+        }
+        result(FlutterStandardTypedData(bytes: png))
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    clipboardChannel = clipboard
 
     super.awakeFromNib()
   }

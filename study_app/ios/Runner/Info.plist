@@ -98,6 +98,14 @@
 			<key>UIApplicationShortcutItemType</key>
 			<string>com.kokitezuka.printnote.lastNote</string>
 		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>headphones</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>今朝の音声</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.kokitezuka.printnote.morningAudio</string>
+		</dict>
 	</array>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>

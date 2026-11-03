@@ -49,6 +49,18 @@ struct AddStudyTimeIntent: AppIntent {
   }
 }
 
+@available(iOS 16.0, *)
+struct PlayMorningAudioIntent: AppIntent {
+  static var title: LocalizedStringResource = "今朝の音声を聞く"
+  static var description = IntentDescription("今朝の学校連絡の音声を再生します。")
+  static var openAppWhenRun = true
+
+  func perform() async throws -> some IntentResult {
+    try PrintNoteSharedStore().setPendingQuickAction(.morningAudio)
+    return .result()
+  }
+}
+
 #if PRINTNOTE_MAIN_APP
 @available(iOS 16.0, *)
 struct PrintNoteAppShortcuts: AppShortcutsProvider {
@@ -88,6 +100,15 @@ struct PrintNoteAppShortcuts: AppShortcutsProvider {
       ],
       shortTitle: "勉強時間を記録",
       systemImageName: "timer"
+    )
+    AppShortcut(
+      intent: PlayMorningAudioIntent(),
+      phrases: [
+        "\(.applicationName)で今朝の音声を聞く",
+        "\(.applicationName)で学校連絡を聞く",
+      ],
+      shortTitle: "今朝の音声",
+      systemImageName: "headphones"
     )
   }
 }

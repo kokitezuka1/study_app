@@ -56,7 +56,8 @@ class AnswerPadController extends ChangeNotifier {
     var bounds = Rect.fromPoints(all.first.first, all.first.first);
     for (final s in all) {
       for (final p in s) {
-        bounds = bounds.expandToInclude(Rect.fromCenter(center: p, width: 1, height: 1));
+        bounds = bounds
+            .expandToInclude(Rect.fromCenter(center: p, width: 1, height: 1));
       }
     }
     bounds = bounds.inflate(24);
@@ -134,7 +135,8 @@ class _AnswerPadState extends State<AnswerPad> {
       _sawStylus = true;
       return true;
     }
-    if (e.kind == PointerDeviceKind.touch && (widget.pencilOnly || _sawStylus)) {
+    if (e.kind == PointerDeviceKind.touch &&
+        (widget.pencilOnly || _sawStylus)) {
       return false;
     }
     return true;
@@ -215,8 +217,8 @@ class _AnswerPadState extends State<AnswerPad> {
                                 ),
                                 IconButton(
                                   tooltip: '消す',
-                                  icon:
-                                      const Icon(CupertinoIcons.trash, size: 20),
+                                  icon: const Icon(CupertinoIcons.trash,
+                                      size: 20),
                                   onPressed: widget.controller.clear,
                                 ),
                               ],
@@ -330,7 +332,8 @@ double _similar(String a, String b) {
     final cur = List<int>.filled(m + 1, 0)..[0] = i;
     for (var j = 1; j <= m; j++) {
       final cost = a.codeUnitAt(i - 1) == b.codeUnitAt(j - 1) ? 0 : 1;
-      cur[j] = math.min(math.min(cur[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+      cur[j] =
+          math.min(math.min(cur[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
     }
     prev = cur;
   }

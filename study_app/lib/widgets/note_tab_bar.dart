@@ -16,8 +16,7 @@ class NoteTabs {
   static const _key = 'openNoteTabs';
   static const maxTabs = 12;
 
-  static Box<dynamic>? get _box =>
-      AppBoxes.maybe(_boxName);
+  static Box<dynamic>? get _box => AppBoxes.maybe(_boxName);
 
   static List<String> load() {
     final saved = _box?.get(_key);
@@ -89,9 +88,8 @@ class NoteTabBar extends StatelessWidget {
                 width: 180,
                 padding: const EdgeInsets.only(left: 4, right: 10),
                 decoration: BoxDecoration(
-                  color: active
-                      ? AppleDesign.glass(context)
-                      : Colors.transparent,
+                  color:
+                      active ? AppleDesign.glass(context) : Colors.transparent,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
                     color: active
@@ -124,7 +122,8 @@ class NoteTabBar extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 14,
-                          fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                          fontWeight:
+                              active ? FontWeight.w600 : FontWeight.w400,
                           letterSpacing: AppleDesign.tracking(14),
                           color: active
                               ? AppleDesign.label(context)

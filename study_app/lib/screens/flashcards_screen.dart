@@ -37,6 +37,8 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
   }
 
   Future<void> _startDue() async {
+    await _store.catchUp();
+    if (!mounted) return;
     final cards = <(String, Flashcard)>[
       for (final d in _store.decks)
         for (final c in _store.select(CardRange(deck: d.id, by: 'due')))
@@ -81,12 +83,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                             dimension: 18,
                             child: CircularProgressIndicator(strokeWidth: 2)),
                       )
-                    : IconButton(
-                        key: const ValueKey('refresh'),
-                        tooltip: 'サーバーから読み直す',
-                        icon: const Icon(CupertinoIcons.arrow_clockwise),
-                        onPressed: _store.refresh,
-                      ),
+                    : CardSyncButton(store: _store),
               ),
               const SizedBox(width: 4),
             ],
@@ -328,7 +325,16 @@ class _DeckScreenState extends State<DeckScreen> {
 
   Future<void> _start(CardRange range, String title,
       {bool shuffle = false}) async {
-    final cards = _store.select(range);
+    // ほかの端末で答えた分を受け取ってから選ぶ。
+    await _store.catchUp();
+    if (!mounted) return;
+    var cards = _store.select(range);
+    // 番号・ページ・部分で始めたときは、一度正解して次の復習日が先のカードを飛ばす。
+    if (const {'no', 'page', 'part'}.contains(range.by)) {
+      final left = await unfinishedOrAsk(context, range.deck, cards);
+      if (left == null || !mounted) return;
+      cards = left;
+    }
     if (shuffle) cards.shuffle();
     await _startCards(cards, title);
   }
@@ -580,6 +586,7 @@ class _DeckScreenState extends State<DeckScreen> {
       );
     }
     final stats = _store.testRangeStats(test);
+    final left = _store.testRangeLeft(test);
     final date = test.date;
     final when = date == null
         ? ''
@@ -632,14 +639,28 @@ class _DeckScreenState extends State<DeckScreen> {
               spacing: 8,
               runSpacing: 6,
               children: [
+                // 一度正解して次の復習日が先のカードは除いてめくる。
                 FilledButton.tonal(
-                  key: const ValueKey('test-range-all'),
-                  onPressed: stats.total == 0
+                  key: const ValueKey('test-range-left'),
+                  onPressed: left == 0
                       ? null
-                      : () => _startCards(_store.testRangeCards(test),
-                          '${info.title} ${test.rangeLabel}'),
-                  child: const Text('範囲をめくる'),
+                      : () async {
+                          await _store.catchUp();
+                          if (!mounted) return;
+                          await _startCards(
+                              _store.unfinished(
+                                  info.id, _store.testRangeCards(test)),
+                              '${info.title} ${test.rangeLabel}');
+                        },
+                  child: Text(left == 0 ? '範囲は済み' : '範囲をめくる $left枚'),
                 ),
+                if (left < stats.total)
+                  OutlinedButton(
+                    key: const ValueKey('test-range-all'),
+                    onPressed: () => _startCards(_store.testRangeCards(test),
+                        '${info.title} ${test.rangeLabel}(全部)'),
+                    child: Text('全部めくる ${stats.total}枚'),
+                  ),
                 if (stats.fresh > 0)
                   OutlinedButton(
                     onPressed: () => _start(CardRange(deck: info.id, by: 'new'),
@@ -801,6 +822,73 @@ class _DeckScreenState extends State<DeckScreen> {
   }
 }
 
+/// 束の一覧の右上: 同期の状態を出し、押すと送受信して読み直す。
+class CardSyncButton extends StatelessWidget {
+  const CardSyncButton({super.key, required this.store});
+
+  final FlashcardStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    final at = store.lastSyncAt;
+    final error = store.syncError;
+    String two(int v) => v.toString().padLeft(2, '0');
+    final when = at == null ? 'まだ' : '${two(at.hour)}:${two(at.minute)}';
+    final (icon, color, tip) = error != null
+        ? (
+            CupertinoIcons.exclamationmark_triangle,
+            AppleDesign.orange,
+            '家のサーバーにつながりません(押すと再試行)'
+          )
+        : store.hasUnsent
+            ? (
+                CupertinoIcons.cloud_upload,
+                AppleDesign.tint(context),
+                '送信待ちの答えがあります(押すと今すぐ送る)'
+              )
+            : (CupertinoIcons.arrow_clockwise, null, '同期済み $when ・ 押すと今すぐ同期');
+    return IconButton(
+      key: const ValueKey('refresh'),
+      tooltip: tip,
+      icon: Icon(icon, color: color),
+      onPressed: () async {
+        await store.syncNow();
+        if (!context.mounted) return;
+        final failed = store.syncError != null;
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+          content: Text(failed ? '同期できませんでした' : 'カードを同期しました'),
+          duration: const Duration(seconds: 2),
+        ));
+      },
+    );
+  }
+}
+
+/// 範囲のカードから、一度正解して次の復習日が先のものを除く。全部済んでいれば
+/// めくり直すか聞き、やめたら null。
+Future<List<Flashcard>?> unfinishedOrAsk(
+    BuildContext context, String deck, List<Flashcard> all) async {
+  final cards = FlashcardStore.instance.unfinished(deck, all);
+  if (cards.isNotEmpty || all.isEmpty) return cards;
+  final again = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('この範囲は済んでいます'),
+      content: Text('${all.length}枚とも正解済みで、次の復習日はまだ先です。'
+          'もう一度全部めくりますか？'),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('やめる')),
+        FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('全部めくる')),
+      ],
+    ),
+  );
+  return again == true ? all : null;
+}
+
 /// カードをめくる画面を開く。全部答え終えたら true を返す。
 Future<bool> openFlashcardSession(BuildContext context,
     {required String title, required List<(String, Flashcard)> cards}) async {
@@ -837,9 +925,15 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
   bool _revealed = false;
   Timer? _studyTimer;
 
-  /// 「もう一度」を押したカード。忘却曲線で決めた時刻(10分後)が来るまでは出さない。
-  final List<(String, Flashcard, DateTime)> _waiting = [];
-  Timer? _waitTimer;
+  /// 「もう一度」を押したカード。今のカードを全部めくり終えてから、まとめてやり直す。
+  final List<(String, Flashcard)> _waiting = [];
+
+  /// やり直しの回が始まった位置と枚数(最初の回のあいだは _roundSize = 0)。
+  int _roundStart = 0;
+  int _roundSize = 0;
+
+  /// 前回途中で閉じた続きから始めたか(1枚目を答えるまで「続きから」と出す)。
+  bool _resumed = false;
 
   /// 答えを手書きしてから見るか(設定に覚えておく)。
   bool _write = false;
@@ -849,37 +943,19 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
   bool? _verdict;
   bool _reading = false;
 
-  /// いまカードを見せているか(待ちのカードだけが残っているときは false)。
+  /// いまカードを見せているか。
   bool get _onCard => _index < _queue.length;
 
-  /// 全部終わったか(「もう一度」の待ちも無い)。
+  /// 全部終わったか(「もう一度」のやり直しも無い)。
   bool get _finished => !_onCard && _waiting.isEmpty;
 
-  /// 時刻が来た「もう一度」のカードを、次に出す(いまのカードの直後)。
-  void _pullDue({bool all = false}) {
-    final now = DateTime.now();
-    final due = [
-      for (final w in _waiting)
-        if (all || !w.$3.isAfter(now)) w,
-    ]..sort((a, b) => a.$3.compareTo(b.$3));
-    if (due.isEmpty) return;
-    _waiting.removeWhere(due.contains);
-    final at = _onCard ? _index + 1 : _queue.length;
-    _queue.insertAll(
-        at.clamp(0, _queue.length), [for (final d in due) (d.$1, d.$2)]);
-  }
-
-  void _syncWaitTimer() {
-    if (_waiting.isEmpty) {
-      _waitTimer?.cancel();
-      _waitTimer = null;
-      return;
-    }
-    _waitTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
-      setState(_pullDue);
-      _syncWaitTimer();
-    });
+  /// 今の回をめくり終えたら、「もう一度」のカードを次の回としてまとめて出す。
+  void _startRedoRound() {
+    if (_onCard || _waiting.isEmpty) return;
+    _roundStart = _queue.length;
+    _roundSize = _waiting.length;
+    _queue.addAll(_waiting);
+    _waiting.clear();
   }
 
   static const _writeKey = 'flashcardWrite';
@@ -905,6 +981,7 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
     final saved = _settings?.get(_writeKey);
     // はじめは、Apple Pencil を使っている端末なら手書きで答える。
     _write = saved is bool ? saved : (_pencil?.pencilDetected ?? false);
+    _resumed = _restore();
     _studyTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       try {
         context.read<StreakService>().addStudySeconds(15);
@@ -913,10 +990,85 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
     });
   }
 
+  /// 途中で閉じたときの続き(同じ題名の束を開き直したら、そこから始める)。
+  String get _resumeKey => 'cardSession:${widget.title}';
+  static String _keyOf((String, Flashcard) c) => '${c.$1}|${c.$2.id}';
+
+  /// まだめくっていないカードの順番と、やり直し待ちの間違えたカードを覚える。
+  void _saveResume() {
+    if (_finished) {
+      if (_settings?.get(_resumeKey) != null) {
+        unawaited(_settings?.delete(_resumeKey));
+        _store.shareSession(widget.title, null);
+      }
+      return;
+    }
+    final value = {
+      'left': [for (final c in _queue.skip(_index)) _keyOf(c)],
+      'redo': [for (final c in _waiting) _keyOf(c)],
+      'missed': _missed.toList(),
+      'at': DateTime.now().millisecondsSinceEpoch,
+    };
+    unawaited(_settings?.put(_resumeKey, value));
+    _sessionDirty = true;
+    _shareTimer?.cancel();
+    _shareTimer = Timer(const Duration(seconds: 5), _share);
+  }
+
+  /// 続きをほかの端末へ送る(答えるたびではなく、少しまとめて)。
+  bool _sessionDirty = false;
+  Timer? _shareTimer;
+  void _share() {
+    _shareTimer?.cancel();
+    _shareTimer = null;
+    if (!_sessionDirty || _finished) return;
+    _sessionDirty = false;
+    final value = _settings?.get(_resumeKey);
+    if (value is Map) {
+      _store.shareSession(widget.title, Map<String, dynamic>.from(value));
+    }
+  }
+
+  /// 前回途中で閉じていれば、その続きの順番に並べ直す。並べ直したら true。
+  bool _restore() {
+    final saved = _settings?.get(_resumeKey);
+    if (saved is! Map) return false;
+    final at = saved['at'] as int? ?? 0;
+    if (DateTime.now().millisecondsSinceEpoch - at >
+        const Duration(days: 7).inMilliseconds) {
+      unawaited(_settings?.delete(_resumeKey));
+      return false;
+    }
+    final left = [for (final k in saved['left'] as List? ?? const []) '$k'];
+    final redo = {for (final k in saved['redo'] as List? ?? const []) '$k'};
+    final byKey = {for (final c in widget.cards) _keyOf(c): c};
+    final order = {for (final (i, k) in left.indexed) k: i};
+    final known = {...left, ...redo};
+    final main = [
+      ...[for (final k in left) byKey[k]].whereType<(String, Flashcard)>(),
+      for (final c in widget.cards)
+        if (!known.contains(_keyOf(c))) c,
+    ];
+    final waiting = [
+      for (final c in widget.cards)
+        if (redo.contains(_keyOf(c)) && !order.containsKey(_keyOf(c))) c,
+    ];
+    if (main.isEmpty && waiting.isEmpty) return false;
+    _queue
+      ..clear()
+      ..addAll(main);
+    _waiting.addAll(waiting);
+    _missed
+        .addAll([for (final id in saved['missed'] as List? ?? const []) '$id']);
+    _startRedoRound();
+    return true;
+  }
+
   @override
   void dispose() {
+    _saveResume();
+    _share();
     _studyTimer?.cancel();
-    _waitTimer?.cancel();
     _focus.dispose();
     _pad.dispose();
     unawaited(_store.flush());
@@ -973,20 +1125,18 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
       _counts[grade] = (_counts[grade] ?? 0) + 1;
       if (grade == ReviewGrade.again) {
         _missed.add(card.id);
-        // 忘却曲線で決めた時刻(10分後)になってから、もう一度出す。
-        final due = DateTime.fromMillisecondsSinceEpoch(
-            _store.stateOf(deck, card.id).due);
-        _waiting.add((deck, card, due));
+        // 進行中の回には混ぜず、全部めくり終えてからまとめてやり直す。
+        _waiting.add((deck, card));
       }
       _index++;
-      _pullDue();
+      _startRedoRound();
       _revealed = false;
       _recognized = null;
       _verdict = null;
       _reading = false;
     });
     _pad.clear();
-    _syncWaitTimer();
+    _saveResume();
     if (!_onCard) unawaited(_store.flush());
   }
 
@@ -1036,7 +1186,10 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
               Text(
                 _finished
                     ? '完了'
-                    : '${(answered + 1).clamp(1, unique)} / $unique',
+                    : _roundSize > 0
+                        ? '間違えたカード ${_index - _roundStart + 1} / $_roundSize'
+                        : '${_resumed && _index == 0 ? '続きから ・ ' : ''}'
+                            '${(answered + 1).clamp(1, unique)} / $unique',
                 style: theme.textTheme.labelSmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                     fontFeatures: const [FontFeature.tabularFigures()]),
@@ -1076,12 +1229,8 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
             child: _finished
                 ? KeyedSubtree(
                     key: const ValueKey('summary'), child: _summary(theme))
-                : _onCard
-                    ? KeyedSubtree(
-                        key: const ValueKey('cards'), child: _cardView(theme))
-                    : KeyedSubtree(
-                        key: const ValueKey('waiting'),
-                        child: _waitingView(theme)),
+                : KeyedSubtree(
+                    key: const ValueKey('cards'), child: _cardView(theme)),
           ),
         ),
       ),
@@ -1531,80 +1680,6 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
               ),
             ],
           ],
-        ),
-      ),
-    );
-  }
-
-  /// ほかのカードが終わり、「もう一度」のカードの時刻を待っているとき。
-  Widget _waitingView(ThemeData theme) {
-    final next =
-        _waiting.map((w) => w.$3).reduce((a, b) => a.isBefore(b) ? a : b);
-    final left = next.difference(DateTime.now());
-    final secs = left.inSeconds.clamp(0, 1 << 30);
-    final clock = '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}';
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(28),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: AppSurface(
-            padding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(CupertinoIcons.timer,
-                    size: 30, color: AppleDesign.tint(context)),
-                const SizedBox(height: 12),
-                Text('「もう一度」のカードを待っています',
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.titleMedium),
-                const SizedBox(height: 6),
-                Text(
-                  '忘れかけた頃にもう一度見ると覚えやすいので、'
-                  '${_waiting.length}枚を少し時間をおいて出します。',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodySmall,
-                ),
-                const SizedBox(height: 16),
-                Text(clock,
-                    key: const ValueKey('waiting-clock'),
-                    style: theme.textTheme.headlineLarge?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -1,
-                        fontFeatures: const [FontFeature.tabularFigures()])),
-                Text('次のカードまで',
-                    style: theme.textTheme.labelSmall
-                        ?.copyWith(color: AppleDesign.secondaryLabel(context))),
-                const SizedBox(height: 18),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        key: const ValueKey('waiting-end'),
-                        onPressed: () => setState(() {
-                          _waiting.clear();
-                          _syncWaitTimer();
-                        }),
-                        child: const Text('ここで終える'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: FilledButton(
-                        key: const ValueKey('waiting-now'),
-                        onPressed: () => setState(() {
-                          _pullDue(all: true);
-                          _syncWaitTimer();
-                        }),
-                        child: const Text('今すぐ出す'),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
         ),
       ),
     );

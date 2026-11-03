@@ -110,8 +110,8 @@ void main() {
     final turned = rotated.stickers.single;
     expect(
       turned.rect,
-      Rect.fromLTWH(200 - rectBefore.bottom, rectBefore.left,
-          rectBefore.height, rectBefore.width),
+      Rect.fromLTWH(200 - rectBefore.bottom, rectBefore.left, rectBefore.height,
+          rectBefore.width),
     );
     final maskAfter = [
       for (final p in turned.maskPoints!) p + turned.rect.topLeft,

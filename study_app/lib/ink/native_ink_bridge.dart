@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'ink_geometry.dart';
 import 'pen_style.dart';
+import '../data/perf_log.dart';
 
 /// ネイティブ側で描き終えたストローク。座標は画像座標。
 class NativeInkStroke {
@@ -136,6 +137,7 @@ class NativeInkBridge {
   NativeInkConfig? _lastConfig;
   bool _enabled = false;
   bool _suspended = false;
+  bool _perfSent = false;
 
   /// ツールパレットなどの上でPencilを使う間、ネイティブ側の描画を止める
   /// (パレットをなぞってスクロールしても、ページに線が描かれないように)。
@@ -161,7 +163,8 @@ class NativeInkBridge {
       _enabled && identical(_owner, client);
 
   /// [client]の表示位置・ペン設定を送る。nullなら描画を止める。
-  Future<void> configure(NativeInkClient client, NativeInkConfig? config) async {
+  Future<void> configure(
+      NativeInkClient client, NativeInkConfig? config) async {
     if (!supported || _unavailable) return;
     if (config == null) {
       // 別のキャンバスが使用中なら、そちらの設定を消さない。
@@ -182,6 +185,13 @@ class NativeInkBridge {
     // 応答待ちの間に別の設定へ変わっていたら、そちらの結果を優先する。
     if (identical(_owner, client) && identical(_lastConfig, config)) {
       _enabled = ok == true;
+    }
+    if (const bool.fromEnvironment('PERF_LOG')) {
+      PerfLog.add('PERF native ink configure ok=$ok enabled=$_enabled');
+      if (!_perfSent) {
+        _perfSent = true;
+        await _invoke('perf', const {'enabled': true});
+      }
     }
   }
 

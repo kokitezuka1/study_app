@@ -9,9 +9,11 @@ import '../widgets/apple_design.dart';
 /// なめらかな角丸、0.5ptの区切り線、iOSに近い文字の大きさ(本文17・補足13)にそろえる。
 /// 色の自動生成(シード)で出る紫・ピンクの面は使わず、強調色を薄く敷いた面にする。
 class AppTheme {
-  static ThemeData light({String? fontFamily, List<String>? fontFamilyFallback}) =>
+  static ThemeData light(
+          {String? fontFamily, List<String>? fontFamilyFallback}) =>
       _build(Brightness.light, fontFamily, fontFamilyFallback);
-  static ThemeData dark({String? fontFamily, List<String>? fontFamilyFallback}) =>
+  static ThemeData dark(
+          {String? fontFamily, List<String>? fontFamilyFallback}) =>
       _build(Brightness.dark, fontFamily, fontFamilyFallback);
 
   static ThemeData _build(
@@ -20,7 +22,8 @@ class AppTheme {
     final primary = dark ? AppleDesign.accentDark : AppleDesign.accent;
     final scaffold = dark ? AppleDesign.groupedDark : AppleDesign.groupedLight;
     final surface = dark ? AppleDesign.surfaceDark : AppleDesign.surfaceLight;
-    final surface2 = dark ? AppleDesign.surface2Dark : AppleDesign.surface2Light;
+    final surface2 =
+        dark ? AppleDesign.surface2Dark : AppleDesign.surface2Light;
     final fill = dark
         ? Colors.white.withValues(alpha: 0.08)
         : AppleDesign.slate.withValues(alpha: 0.06);
@@ -28,8 +31,7 @@ class AppTheme {
         ? Colors.white.withValues(alpha: 0.09)
         : AppleDesign.slate.withValues(alpha: 0.10);
     final label = dark ? const Color(0xFFEFF3F2) : AppleDesign.slate;
-    final secondaryLabel =
-        dark ? const Color(0xFFA9B6B9) : AppleDesign.slate60;
+    final secondaryLabel = dark ? const Color(0xFFA9B6B9) : AppleDesign.slate60;
     final glassField = dark
         ? Colors.white.withValues(alpha: 0.07)
         : Colors.white.withValues(alpha: 0.55);
@@ -111,19 +113,35 @@ class AppTheme {
     final textTheme = t.copyWith(
       displayLarge: style(t.displayLarge, color: label),
       displayMedium: style(t.displayMedium, color: label),
-      displaySmall: style(t.displaySmall, size: 34, weight: FontWeight.w700, color: label, height: 1.1),
-      headlineLarge: style(t.headlineLarge, size: 30, weight: FontWeight.w700, color: label, height: 1.15),
-      headlineMedium: style(t.headlineMedium, size: 24, weight: FontWeight.w700, color: label, height: 1.2),
-      headlineSmall: style(t.headlineSmall, size: 20, weight: FontWeight.w700, color: label, height: 1.25),
-      titleLarge: style(t.titleLarge, size: 17, weight: FontWeight.w600, color: label, height: 1.35),
-      titleMedium: style(t.titleMedium, size: 15, weight: FontWeight.w600, color: label, height: 1.4),
-      titleSmall: style(t.titleSmall, size: 14, weight: FontWeight.w600, color: label, height: 1.4),
-      bodyLarge: style(t.bodyLarge, size: 15, weight: FontWeight.w400, color: label, height: 1.55),
-      bodyMedium: style(t.bodyMedium, size: 14, weight: FontWeight.w400, color: label, height: 1.55),
-      bodySmall: style(t.bodySmall, size: 12.5, weight: FontWeight.w400, color: secondaryLabel, height: 1.45),
-      labelLarge: style(t.labelLarge, size: 14, weight: FontWeight.w600, height: 1.3),
-      labelMedium: style(t.labelMedium, size: 12, weight: FontWeight.w500, height: 1.3),
-      labelSmall: style(t.labelSmall, size: 11, weight: FontWeight.w500, height: 1.3),
+      displaySmall: style(t.displaySmall,
+          size: 34, weight: FontWeight.w700, color: label, height: 1.1),
+      headlineLarge: style(t.headlineLarge,
+          size: 30, weight: FontWeight.w700, color: label, height: 1.15),
+      headlineMedium: style(t.headlineMedium,
+          size: 24, weight: FontWeight.w700, color: label, height: 1.2),
+      headlineSmall: style(t.headlineSmall,
+          size: 20, weight: FontWeight.w700, color: label, height: 1.25),
+      titleLarge: style(t.titleLarge,
+          size: 17, weight: FontWeight.w600, color: label, height: 1.35),
+      titleMedium: style(t.titleMedium,
+          size: 15, weight: FontWeight.w600, color: label, height: 1.4),
+      titleSmall: style(t.titleSmall,
+          size: 14, weight: FontWeight.w600, color: label, height: 1.4),
+      bodyLarge: style(t.bodyLarge,
+          size: 15, weight: FontWeight.w400, color: label, height: 1.55),
+      bodyMedium: style(t.bodyMedium,
+          size: 14, weight: FontWeight.w400, color: label, height: 1.55),
+      bodySmall: style(t.bodySmall,
+          size: 12.5,
+          weight: FontWeight.w400,
+          color: secondaryLabel,
+          height: 1.45),
+      labelLarge:
+          style(t.labelLarge, size: 14, weight: FontWeight.w600, height: 1.3),
+      labelMedium:
+          style(t.labelMedium, size: 12, weight: FontWeight.w500, height: 1.3),
+      labelSmall:
+          style(t.labelSmall, size: 11, weight: FontWeight.w500, height: 1.3),
     );
     final buttonText = textTheme.labelLarge;
 
@@ -151,7 +169,8 @@ class AppTheme {
         clipBehavior: Clip.antiAlias,
         shape: AppleDesign.shape(AppleDesign.radius2xl),
       ),
-      dividerTheme: DividerThemeData(color: hairline, thickness: 0.5, space: 0.5),
+      dividerTheme:
+          DividerThemeData(color: hairline, thickness: 0.5, space: 0.5),
       progressIndicatorTheme: ProgressIndicatorThemeData(
         color: primary,
         linearTrackColor: fill,
@@ -165,7 +184,8 @@ class AppTheme {
         fillColor: glassField,
         hintStyle: textTheme.bodyLarge?.copyWith(
             color: dark ? const Color(0xFF6E7E84) : AppleDesign.slate40),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide(color: glassEdge),
@@ -281,8 +301,8 @@ class AppTheme {
       ),
       switchTheme: SwitchThemeData(
         thumbColor: const WidgetStatePropertyAll(Colors.white),
-        trackColor: WidgetStateProperty.resolveWith((s) =>
-            s.contains(WidgetState.selected) ? primary : fill),
+        trackColor: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.selected) ? primary : fill),
         trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
         thumbIcon: const WidgetStatePropertyAll(null),
       ),
@@ -309,7 +329,8 @@ class AppTheme {
         shape: const CircleBorder(),
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: dark ? AppleDesign.surfaceDark : AppleDesign.groupedLight,
+        backgroundColor:
+            dark ? AppleDesign.surfaceDark : AppleDesign.groupedLight,
         surfaceTintColor: Colors.transparent,
         showDragHandle: true,
         dragHandleColor: dark
@@ -319,7 +340,8 @@ class AppTheme {
         modalElevation: 0,
         modalBarrierColor: Colors.black.withValues(alpha: dark ? 0.5 : 0.25),
         shape: const RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(AppleDesign.radiusXl)),
+          borderRadius:
+              BorderRadius.vertical(top: Radius.circular(AppleDesign.radiusXl)),
         ),
       ),
       dialogTheme: DialogThemeData(
@@ -343,7 +365,8 @@ class AppTheme {
       ),
       menuTheme: MenuThemeData(
         style: MenuStyle(
-          backgroundColor: WidgetStatePropertyAll(dark ? AppleDesign.surface2Dark : surface),
+          backgroundColor:
+              WidgetStatePropertyAll(dark ? AppleDesign.surface2Dark : surface),
           surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
           shape: WidgetStatePropertyAll(AppleDesign.shape(14)),
           elevation: const WidgetStatePropertyAll(10),
@@ -351,9 +374,11 @@ class AppTheme {
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: dark ? const Color(0xFF3A3A3C) : const Color(0xFF1D1D1F),
+        backgroundColor:
+            dark ? const Color(0xFF3A3A3C) : const Color(0xFF1D1D1F),
         contentTextStyle: textTheme.bodyMedium?.copyWith(color: Colors.white),
-        actionTextColor: dark ? AppleDesign.accentDark : const Color(0xFF64A8FF),
+        actionTextColor:
+            dark ? AppleDesign.accentDark : const Color(0xFF64A8FF),
         elevation: 0,
         insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         shape: AppleDesign.shape(16),
@@ -375,10 +400,12 @@ class AppTheme {
         shape: AppleDesign.shape(12),
       ),
       drawerTheme: DrawerThemeData(
-        backgroundColor: dark ? AppleDesign.surfaceDark : AppleDesign.groupedLight,
+        backgroundColor:
+            dark ? AppleDesign.surfaceDark : AppleDesign.groupedLight,
         surfaceTintColor: Colors.transparent,
         shape: const RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.horizontal(right: Radius.circular(AppleDesign.radius3xl)),
+          borderRadius: BorderRadius.horizontal(
+              right: Radius.circular(AppleDesign.radius3xl)),
         ),
       ),
       cupertinoOverrideTheme: CupertinoThemeData(

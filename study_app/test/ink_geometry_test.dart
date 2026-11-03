@@ -21,8 +21,14 @@ List<InkSample> _noisyCircle() {
   return [
     for (var i = 0; i <= n; i++)
       InkSample(
-        100 + 60 * math.cos(2 * math.pi * i / n) + random.nextDouble() * 2.4 - 1.2,
-        100 + 60 * math.sin(2 * math.pi * i / n) + random.nextDouble() * 2.4 - 1.2,
+        100 +
+            60 * math.cos(2 * math.pi * i / n) +
+            random.nextDouble() * 2.4 -
+            1.2,
+        100 +
+            60 * math.sin(2 * math.pi * i / n) +
+            random.nextDouble() * 2.4 -
+            1.2,
         0.5,
       ),
   ];
@@ -144,7 +150,8 @@ void main() {
     );
     expect(inkPressureFactor(0, ball), 1);
     expect(inkPressureFactor(1, ball), 1);
-    expect(inkPressureFactor(0, _style), lessThan(inkPressureFactor(1, _style)));
+    expect(
+        inkPressureFactor(0, _style), lessThan(inkPressureFactor(1, _style)));
     expect(inkPressureFactor(0.5, _style), closeTo(1, 1e-9));
   });
 

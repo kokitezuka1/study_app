@@ -98,6 +98,8 @@ struct EngineParts {
   let pdf: PdfPageRenderer
   let pencil: PencilInteractionBridge
   let integration: FlutterMethodChannel
+  /// ほかのアプリからドラッグした画像を受け取る(AppDelegate.swift の ImageDropBridge)。
+  let drop: ImageDropBridge
 }
 
 /// 開いているウィンドウ(Flutterの画面)をまとめ、ウィンドウ間の連絡を中継する。
@@ -174,6 +176,8 @@ final class WindowHub {
       parts.ink.hostController = controller
       entry.interaction.delegate = parts.pencil
       controller.view.addInteraction(entry.interaction)
+      parts.drop.view = controller.view
+      controller.view.addInteraction(UIDropInteraction(delegate: parts.drop))
     }
     notifyWindowCount()
     return controller

@@ -19,8 +19,7 @@ class NoteLock {
   /// このアプリを起動している間に解除したノート。
   static final Set<String> _unlocked = {};
 
-  static Box<dynamic>? get _box =>
-      AppBoxes.maybe(_boxName);
+  static Box<dynamic>? get _box => AppBoxes.maybe(_boxName);
 
   static Map<String, dynamic> _locks() {
     final saved = _box?.get(_key);

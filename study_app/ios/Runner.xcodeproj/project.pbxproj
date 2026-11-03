@@ -3,7 +3,7 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 54;
+	objectVersion = 60;
 	objects = {
 
 /* Begin PBXBuildFile section */
@@ -30,13 +30,13 @@
 		A1C0FFEE0000000000000012 /* InkOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000002 /* InkOverlay.swift */; };
 		A1C0FFEE0000000000000013 /* InkChannelBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000003 /* InkChannelBridge.swift */; };
 		A1C0FFEE0000000000000014 /* TextLayoutRecognizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000004 /* TextLayoutRecognizer.swift */; };
+		A1C0FFEE0000000000000032 /* SpeechTranscriptionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000031 /* SpeechTranscriptionBridge.swift */; };
+		A1C0FFEE0000000000000042 /* PdfPageRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000041 /* PdfPageRenderer.swift */; };
 		A5A4E721CD9151F812123F7D /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 62CEAFBE8156E7B94164ABB0 /* Pods_Runner.framework */; };
 		A6B0BF6A3AE0E751EB5137BB /* IOSIntegrationBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23C0D3B99B1E14D272E79775 /* IOSIntegrationBridge.swift */; };
 		D3CD44C20F823439A090E005 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1E033C60CE40C1227675589E /* Foundation.framework */; };
 		F8EBB1F253C6A0F25BE2FEEB /* PrintNoteAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF6F0941F825BC141BD3DCA4 /* PrintNoteAppIntents.swift */; };
 		FBE0E83EF1A6DB0CA3E549CE /* PrintNoteSharedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18DC2342BABD316D55CC2F9E /* PrintNoteSharedStore.swift */; };
-		A1C0FFEE0000000000000032 /* SpeechTranscriptionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000031 /* SpeechTranscriptionBridge.swift */; };
-		A1C0FFEE0000000000000042 /* PdfPageRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000041 /* PdfPageRenderer.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -127,13 +127,13 @@
 		A1C0FFEE0000000000000002 /* InkOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkOverlay.swift; sourceTree = "<group>"; };
 		A1C0FFEE0000000000000003 /* InkChannelBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkChannelBridge.swift; sourceTree = "<group>"; };
 		A1C0FFEE0000000000000004 /* TextLayoutRecognizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextLayoutRecognizer.swift; sourceTree = "<group>"; };
+		A1C0FFEE0000000000000031 /* SpeechTranscriptionBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechTranscriptionBridge.swift; sourceTree = "<group>"; };
+		A1C0FFEE0000000000000041 /* PdfPageRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PdfPageRenderer.swift; sourceTree = "<group>"; };
 		B530644DAD876420E3AE6AB5 /* ShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		CCC187D56E506EF84A191B16 /* Runner.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
 		D61D4D1BB577FBDABE676632 /* WidgetExtension.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = WidgetExtension.entitlements; sourceTree = "<group>"; };
 		DA95BB41BB710C0FE0AE17DB /* ShareExtension.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = ShareExtension.entitlements; sourceTree = "<group>"; };
 		EF6F0941F825BC141BD3DCA4 /* PrintNoteAppIntents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PrintNoteAppIntents.swift; sourceTree = "<group>"; };
-		A1C0FFEE0000000000000031 /* SpeechTranscriptionBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechTranscriptionBridge.swift; sourceTree = "<group>"; };
-		A1C0FFEE0000000000000041 /* PdfPageRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PdfPageRenderer.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -190,7 +190,6 @@
 				82BACD540B4A9BAF50D4B281 /* Info.plist */,
 				DA95BB41BB710C0FE0AE17DB /* ShareExtension.entitlements */,
 			);
-			name = ShareExtension;
 			path = ShareExtension;
 			sourceTree = "<group>";
 		};
@@ -207,7 +206,6 @@
 			children = (
 				18DC2342BABD316D55CC2F9E /* PrintNoteSharedStore.swift */,
 			);
-			name = Shared;
 			path = Shared;
 			sourceTree = "<group>";
 		};
@@ -218,7 +216,6 @@
 				59A433E331BD3CAAADCF9242 /* Info.plist */,
 				D61D4D1BB577FBDABE676632 /* WidgetExtension.entitlements */,
 			);
-			name = WidgetExtension;
 			path = WidgetExtension;
 			sourceTree = "<group>";
 		};
@@ -296,7 +293,6 @@
 				2D6278D5718A1A06977EA2E3 /* Pods-RunnerTests.release.xcconfig */,
 				86FDE8EF8CDEB2AEA168A7E2 /* Pods-RunnerTests.profile.xcconfig */,
 			);
-			name = Pods;
 			path = Pods;
 			sourceTree = "<group>";
 		};
@@ -445,7 +441,7 @@
 			);
 			mainGroup = 97C146E51CF9000F007C117D;
 			packageReferences = (
-				781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "FlutterGeneratedPluginSwiftPackage" */,
+				781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage" */,
 			);
 			productRefGroup = 97C146EF1CF9000F007C117D /* Products */;
 			projectDirPath = "";
@@ -1209,7 +1205,7 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "FlutterGeneratedPluginSwiftPackage" */ = {
+		781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage;
 		};

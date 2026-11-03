@@ -26,18 +26,25 @@ import VisionKit
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
 
+    let messenger = engineBridge.applicationRegistrar.messenger()
+    // このエンジンのウィンドウの画面(WindowHub が入れる)。複数ウィンドウのとき、
+    // 「調べる」などは押したウィンドウに出す(キーウィンドウとは限らない)。
+    let ink = InkChannelBridge(messenger: messenger)
+    let presenter = { Self.topViewController(from: ink.hostController) ?? Self.topViewController() }
     let channel = FlutterMethodChannel(
       name: "study_app/live_text",
-      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+      binaryMessenger: messenger
     )
     channel.setMethodCallHandler { [weak self] call, result in
       switch call.method {
       case "open":
-        self?.openLiveText(call: call, result: result)
+        self?.openLiveText(call: call, presenter: presenter(), result: result)
       case "locateText":
         self?.locateText(call: call, result: result)
       case "recognizeLayout":
         TextLayoutRecognizer.recognize(call: call, result: result)
+      case "lookUp":
+        LookUpPresenter.shared.lookUp(call: call, presenter: presenter(), result: result)
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -53,6 +60,32 @@ import VisionKit
         return
       }
       self?.recognizeHandwriting(call: call, result: result)
+    }
+
+    // ほかのアプリでコピーした画像を、ノートに貼り付ける(画像メモ)。
+    let clipboardChannel = FlutterMethodChannel(
+      name: "study_app/clipboard_image",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
+    clipboardChannel.setMethodCallHandler { call, result in
+      switch call.method {
+      case "hasImage":
+        // 中身は読まない(「ペーストを許可」の確認を出さない)。
+        result(UIPasteboard.general.hasImages)
+      case "image":
+        guard let image = UIPasteboard.general.image else {
+          result(nil)
+          return
+        }
+        let hasAlpha: Bool = {
+          guard let alpha = image.cgImage?.alphaInfo else { return false }
+          return ![.none, .noneSkipFirst, .noneSkipLast].contains(alpha)
+        }()
+        let data = hasAlpha ? image.pngData() : image.jpegData(compressionQuality: 0.9)
+        result(data.map { FlutterStandardTypedData(bytes: $0) })
+      default:
+        result(FlutterMethodNotImplemented)
+      }
     }
 
     let pencilChannel = FlutterMethodChannel(
@@ -71,18 +104,18 @@ import VisionKit
       }
     }
 
-    let messenger = engineBridge.applicationRegistrar.messenger()
     WindowHub.shared.engineInitialized(
       EngineParts(
         channels: [channel, handwritingChannel, pencilChannel],
         // Apple Pencilの低遅延インク描画(InkOverlay.swift)。
-        ink: InkChannelBridge(messenger: messenger),
+        ink: ink,
         // 録音の文字起こし(SpeechTranscriptionBridge.swift)。
         speech: SpeechTranscriptionBridge(messenger: messenger),
         // PDFの取り込み(PdfPageRenderer.swift)。
         pdf: PdfPageRenderer(messenger: messenger),
         pencil: PencilInteractionBridge(channel: pencilChannel),
-        integration: iosIntegrationBridge.makeChannel(messenger: messenger)
+        integration: iosIntegrationBridge.makeChannel(messenger: messenger),
+        drop: ImageDropBridge(messenger: messenger)
       ))
   }
 
@@ -111,7 +144,7 @@ import VisionKit
     )
   }
 
-  private func openLiveText(call: FlutterMethodCall, result: @escaping FlutterResult) {
+  private func openLiveText(call: FlutterMethodCall, presenter: UIViewController?, result: @escaping FlutterResult) {
     guard #available(iOS 16.0, *), ImageAnalyzer.isSupported else {
       result(FlutterError(
         code: "unsupported",
@@ -132,7 +165,7 @@ import VisionKit
       ))
       return
     }
-    guard let presenter = Self.topViewController() else {
+    guard let presenter else {
       result(FlutterError(
         code: "presentation_failed",
         message: "テキスト認識画面を開けませんでした。",
@@ -270,7 +303,7 @@ import VisionKit
     }
   }
 
-  private static func topViewController() -> UIViewController? {
+  static func topViewController() -> UIViewController? {
     let root = UIApplication.shared.connectedScenes
       .compactMap { $0 as? UIWindowScene }
       .flatMap(\.windows)
@@ -279,7 +312,7 @@ import VisionKit
     return topViewController(from: root)
   }
 
-  private static func topViewController(from controller: UIViewController?) -> UIViewController? {
+  static func topViewController(from controller: UIViewController?) -> UIViewController? {
     if let presented = controller?.presentedViewController {
       return topViewController(from: presented)
     }
@@ -290,6 +323,141 @@ import VisionKit
       return topViewController(from: tabs.selectedViewController)
     }
     return controller
+  }
+}
+
+/// ほかのアプリ(写真・ファイル・Safariなど)からページへドラッグした画像を受け取り、
+/// 落とした位置と一緒にFlutterへ渡す。Flutter側(document_screen.dart)がページに画像を置く。
+final class ImageDropBridge: NSObject, UIDropInteractionDelegate {
+  private let channel: FlutterMethodChannel
+  weak var view: UIView?
+
+  init(messenger: FlutterBinaryMessenger) {
+    channel = FlutterMethodChannel(name: "study_app/drop", binaryMessenger: messenger)
+  }
+
+  func dropInteraction(_ interaction: UIDropInteraction, canHandle session: UIDropSession) -> Bool {
+    session.canLoadObjects(ofClass: UIImage.self)
+  }
+
+  func dropInteraction(
+    _ interaction: UIDropInteraction, sessionDidUpdate session: UIDropSession
+  ) -> UIDropProposal {
+    UIDropProposal(operation: .copy)
+  }
+
+  func dropInteraction(_ interaction: UIDropInteraction, performDrop session: UIDropSession) {
+    let point = session.location(in: view ?? interaction.view ?? UIView())
+    let group = DispatchGroup()
+    var images: [Int: FlutterStandardTypedData] = [:]
+    for (i, item) in session.items.enumerated()
+    where item.itemProvider.canLoadObject(ofClass: UIImage.self) {
+      group.enter()
+      item.itemProvider.loadObject(ofClass: UIImage.self) { object, _ in
+        // HEICなども、Flutterで読めるJPEG(透過があればPNG)にして渡す。
+        if let image = object as? UIImage {
+          let hasAlpha: Bool = {
+            guard let alpha = image.cgImage?.alphaInfo else { return false }
+            return ![.none, .noneSkipFirst, .noneSkipLast].contains(alpha)
+          }()
+          let data = hasAlpha ? image.pngData() : image.jpegData(compressionQuality: 0.9)
+          DispatchQueue.main.async {
+            if let data { images[i] = FlutterStandardTypedData(bytes: data) }
+            group.leave()
+          }
+        } else {
+          DispatchQueue.main.async { group.leave() }
+        }
+      }
+    }
+    group.notify(queue: .main) { [weak self] in
+      let list = images.keys.sorted().compactMap { images[$0] }
+      guard !list.isEmpty else { return }
+      self?.channel.invokeMethod(
+        "dropImages", arguments: ["x": Double(point.x), "y": Double(point.y), "images": list])
+    }
+  }
+}
+
+/// 選んだ文字を、iOSの「調べる」(辞書・Siriの知識・Webサイト)で表示する。
+/// 選択範囲の位置に見えない文字欄を置き、その文字欄の「調べる」を呼ぶ。
+/// それができないiOSでは、辞書だけの画面を出す。
+final class LookUpPresenter {
+  static let shared = LookUpPresenter()
+  private var anchor: UITextView?
+
+  func lookUp(call: FlutterMethodCall, presenter: UIViewController?, result: @escaping FlutterResult) {
+    guard
+      let args = call.arguments as? [String: Any],
+      let text = args["text"] as? String,
+      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      let presenter,
+      let host = presenter.view
+    else {
+      result("unavailable")
+      return
+    }
+    let rect = CGRect(
+      x: args["x"] as? Double ?? 0, y: args["y"] as? Double ?? 0,
+      width: max(args["width"] as? Double ?? 1, 1), height: max(args["height"] as? Double ?? 1, 1))
+    let local = host.convert(rect, from: nil)
+
+    anchor?.resignFirstResponder()
+    anchor?.removeFromSuperview()
+    let field = UITextView(frame: local)
+    field.text = text
+    field.isEditable = false
+    field.isScrollEnabled = false
+    field.backgroundColor = .clear
+    field.textColor = .clear
+    field.tintColor = .clear
+    field.font = .systemFont(ofSize: max(8, min(local.height * 0.7, 40)))
+    field.textContainerInset = .zero
+    host.addSubview(field)
+    anchor = field
+    field.selectedRange = NSRange(location: 0, length: (text as NSString).length)
+
+    // 文字欄を選択中の状態にしてから「調べる」を呼ぶ(UITextViewでは _define: が「調べる」)。
+    // 複数ウィンドウでは、このウィンドウを先にキーにしないと選択状態にならない。
+    host.window?.makeKey()
+    _ = field.becomeFirstResponder()
+    field.selectedRange = NSRange(location: 0, length: (text as NSString).length)
+    let selector = NSSelectorFromString("_define:")
+    if field.responds(to: selector), field.canPerformAction(selector, withSender: nil) {
+      // 選択が反映されるのを1拍待ってから呼ぶ。
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+        field.perform(selector, with: nil)
+        // 出たあとは文字欄を隠す(選択のつまみを見せず、ページへのタッチも妨げない)。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+          field.isHidden = true
+          self?.removeWhenClosed(field, presenter: presenter)
+        }
+      }
+      result("system")
+      return
+    }
+    field.removeFromSuperview()
+    anchor = nil
+    let dictionary = UIReferenceLibraryViewController(term: text)
+    dictionary.modalPresentationStyle = .popover
+    dictionary.popoverPresentationController?.sourceView = host
+    dictionary.popoverPresentationController?.sourceRect = local
+    presenter.present(dictionary, animated: true)
+    result("dictionary")
+  }
+
+  /// 「調べる」が閉じたら、見えない文字欄を片付ける。
+  private func removeWhenClosed(_ field: UITextView, presenter: UIViewController) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+      guard self?.anchor === field else { return }
+      if presenter.presentedViewController != nil {
+        self?.removeWhenClosed(field, presenter: presenter)
+        return
+      }
+      field.resignFirstResponder()
+      field.removeFromSuperview()
+      self?.anchor = nil
+    }
   }
 }
 

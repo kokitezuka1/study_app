@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -67,8 +68,16 @@ class PdfExportService {
         final img = await decodeUiImage(bytes);
         final src =
             Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble());
+        canvas.save();
+        if (n.rotation != 0) {
+          final c = n.rect.center;
+          canvas.translate(c.dx, c.dy);
+          canvas.rotate(n.rotation * math.pi / 180);
+          canvas.translate(-c.dx, -c.dy);
+        }
         canvas.drawImageRect(
             img, src, n.rect, Paint()..filterQuality = FilterQuality.medium);
+        canvas.restore();
         img.dispose();
       }
     }

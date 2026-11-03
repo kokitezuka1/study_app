@@ -32,13 +32,44 @@ typedef KvHandler = Future<void> Function(
 ///   情報・画像だけを送る。ノート全体を1件にしないので、大きいノートも送れる。
 /// - 受信: 数秒ごとに、前回より後に更新された行だけを取り込む。
 /// - 同じページを両方の端末で直した場合は、後から直した方を採用する。
+/// 受け取ったページの取り込み方。
+enum PageMerge { same, keepLocal, union, takeRemote }
+
 class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   HomeSyncEngine(this.local);
 
   final HomeSyncLocal local;
 
   static const _stateBoxName = 'home_sync_v1';
-  static const _pullInterval = Duration(seconds: 4);
+
+  /// 受信の間隔。何かが変わった直後(この端末で書いた・ほかの端末から届いた)の
+  /// 1分間は短く、それ以外は長くする。4秒ごとに通信し続けると、無線が休めず
+  /// 電池を使うため(2026-10-16)。前面に戻った・ノートを開いたときはすぐ受信する。
+  static const _pullIntervalBusy = Duration(seconds: 4);
+  static const _pullIntervalIdle = Duration(seconds: 30);
+  static const _busyWindow = Duration(minutes: 1);
+  DateTime _lastSyncActivity = DateTime.fromMillisecondsSinceEpoch(0);
+
+  Duration get _nextPullDelay =>
+      DateTime.now().difference(_lastSyncActivity) < _busyWindow
+          ? _pullIntervalBusy
+          : _pullIntervalIdle;
+
+  void _armPullTimer() {
+    _pullTimer?.cancel();
+    _pullTimer = Timer(_nextPullDelay, () async {
+      if (_active) await pullNow();
+      _armPullTimer();
+    });
+  }
+
+  /// 何かが変わったので、しばらくは短い間隔で受信する。
+  void _markSyncActivity() {
+    final wasIdle = _nextPullDelay == _pullIntervalIdle;
+    _lastSyncActivity = DateTime.now();
+    if (wasIdle && _pullTimer != null) _armPullTimer();
+  }
+
   static const _pushDelay = Duration(milliseconds: 1200);
 
   Box<dynamic>? _state;
@@ -116,9 +147,7 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     AppBoxes.onOtherChange = _onHostChange;
     // このウィンドウを使っている間も、ホストに受信を続けてもらう。
-    _pullTimer = Timer.periodic(_pullInterval, (_) {
-      if (_active) unawaited(pullNow());
-    });
+    _armPullTimer();
   }
 
   /// ほかのウィンドウからの送受信の依頼を受ける(ホスト)。
@@ -194,10 +223,7 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       if (json != null && json['sync'] != false) _pushQueue.add(id);
     }
     await _flushPushes();
-    _pullTimer?.cancel();
-    _pullTimer = Timer.periodic(_pullInterval, (_) {
-      if (_active) unawaited(pullNow());
-    });
+    _armPullTimer();
   }
 
   /// 今すぐ送受信する(設定画面の「今すぐ同期」・前面復帰時)。
@@ -219,6 +245,7 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     _pushQueue.add(documentId);
+    _markSyncActivity();
     _pushTimer?.cancel();
     _pushTimer = Timer(_pushDelay, () => unawaited(_flushPushes()));
   }
@@ -228,12 +255,13 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     if (api == null || _pushing) return;
     _pushing = true;
     notifyListeners();
+    final retryAfterPull = <String>{};
     try {
       while (_pushQueue.isNotEmpty) {
         final id = _pushQueue.first;
         _pushQueue.remove(id);
         try {
-          await _push(api, id);
+          if (await _push(api, id)) retryAfterPull.add(id);
           lastError = null;
         } catch (error) {
           // 送れなかったノートは次の機会にもう一度送る。
@@ -247,6 +275,15 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     } finally {
       _pushing = false;
       notifyListeners();
+    }
+    if (retryAfterPull.isNotEmpty) {
+      // 他の端末の変更を先に受け取り、合わせてから、もう一度送る。
+      await pullNow();
+      _pushQueue.addAll(retryAfterPull);
+      _pushTimer?.cancel();
+      _pushTimer =
+          Timer(const Duration(seconds: 3), () => unawaited(_flushPushes()));
+      return;
     }
     if (_pushQueue.isNotEmpty) {
       _pushTimer?.cancel();
@@ -268,13 +305,63 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     return meta;
   }
 
+  /// 受け取ったページを、手元のページにどう取り込むか。
+  /// [syncedHash] は、前回サーバーと合わせたときの内容の指紋。
+  @visibleForTesting
+  static PageMerge decidePageMerge({
+    required String remoteHash,
+    required String? localHash,
+    required String? syncedHash,
+  }) {
+    if (localHash == remoteHash) return PageMerge.same;
+    if (localHash == null) return PageMerge.takeRemote;
+    // 受け取ったのが前回合わせた内容そのまま(自分が送ったものの返りなど)なら、
+    // 手元の違いは未送信の直し。新しい情報はないので手元を守る。
+    if (syncedHash == remoteHash) return PageMerge.keepLocal;
+    // 手元に未送信の直しがあり、受け取った内容も新しい → 両方を合わせる。
+    if (localHash != syncedHash) return PageMerge.union;
+    return PageMerge.takeRemote;
+  }
+
+  /// 2つの端末が同じページを(まだ送り合う前に)直したときの合わせ方。
+  /// 手書き・付箋・テキスト・画像・問題の印は、どちらかにあるものを全部残す
+  /// (片方を丸ごと捨てて、書いた内容が消えるのを防ぐ)。そのほかの設定は[remote]を使う。
+  /// どちらかで消したものは、このときだけ戻ってくることがある。
+  @visibleForTesting
+  static Map<String, dynamic> unionPages(
+      Map<String, dynamic> remote, Map<String, dynamic> local) {
+    final merged = Map<String, dynamic>.of(remote);
+    for (final key in const [
+      'strokes',
+      'stickers',
+      'textNotes',
+      'imageNotes',
+      'questions',
+    ]) {
+      final r = (remote[key] as List?) ?? const [];
+      final l = (local[key] as List?) ?? const [];
+      final ids = {
+        for (final item in r)
+          if (item is Map) item['id'],
+      };
+      final extra = [
+        for (final item in l)
+          if (item is Map && !ids.contains(item['id'])) item,
+      ];
+      if (extra.isEmpty) continue;
+      merged[key] = [...r, ...extra];
+    }
+    return merged;
+  }
+
   static int _ms(Object? iso) =>
       iso is String ? (DateTime.tryParse(iso)?.millisecondsSinceEpoch ?? 0) : 0;
 
-  Future<void> _push(HomeSyncApi api, String noteId) async {
+  /// ノートを送る。サーバーに未受信の変更があって送らなかったページがあれば true。
+  Future<bool> _push(HomeSyncApi api, String noteId) async {
     final state = _state!;
     final json = local.localDocumentJson(noteId);
-    if (json == null || json['sync'] == false) return;
+    if (json == null || json['sync'] == false) return false;
 
     // ページが参照する画像を先に置く(受け取った側で画像が欠けないように)。
     for (final key in local.imageKeysOfJson(json)) {
@@ -286,6 +373,7 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     final edited = _ms(json['updated']);
+    var unseenOnServer = false;
     final pageIds = <String>[];
     for (final page in json['pages'] as List? ?? const []) {
       if (page is! Map) continue;
@@ -293,6 +381,20 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       pageIds.add(pageId);
       final hash = jsonFingerprint(page);
       if (state.get('page:$pageId') == hash) continue;
+      // サーバーに、まだ受け取っていない他の端末の変更があるなら、上書きしない。
+      // 先に受信して合わせてから送る(古い内容で、他の端末の書き込みを消さないため)。
+      final onServer =
+          await api.get('pages', HomeSyncApi.recordId('p:$pageId'));
+      final serverData = onServer?['data'];
+      if (onServer != null &&
+          onServer['deleted'] != true &&
+          serverData is Map) {
+        final serverHash = jsonFingerprint(serverData);
+        if (serverHash != hash && serverHash != state.get('page:$pageId')) {
+          unseenOnServer = true;
+          continue;
+        }
+      }
       await api.upsert('pages', HomeSyncApi.recordId('p:$pageId'), {
         'note_id': noteId,
         'page_id': pageId,
@@ -330,6 +432,7 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       });
       await state.put('meta:$noteId', metaHash);
     }
+    return unseenOnServer;
   }
 
   /// ノートを消したとき、または同期をオフにしたとき。他の端末からも消える。
@@ -379,8 +482,9 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     _pulling = true;
-    notifyListeners();
     final state = _state!;
+    final hadError = lastError != null;
+    var changed = false;
     try {
       final notes = await api.listSince(
           'notes', state.get('cursor:notes') as String? ?? '');
@@ -434,6 +538,8 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       await advance('notes', notes);
       await advance('pages', pages);
       await advance('kv', kvs);
+      changed = notes.isNotEmpty || pages.isNotEmpty || kvs.isNotEmpty;
+      if (changed) _markSyncActivity();
       lastSyncAt = DateTime.now();
       lastError = null;
       if (state.keys.any((k) => '$k'.startsWith('pendingKv:'))) {
@@ -449,7 +555,8 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       debugPrint('Home sync pull failed: $error');
     } finally {
       _pulling = false;
-      notifyListeners();
+      // 何も届かなかった受信では画面を作り直さない(数秒ごとの再描画を避ける)。
+      if (changed || hadError != (lastError != null)) notifyListeners();
     }
   }
 
@@ -485,6 +592,7 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     };
     final localOrder = pages.keys.toList();
     var changed = false;
+    var mergedLocalEdits = false;
     var remoteEdited = 0;
 
     for (final record in pageRecords) {
@@ -505,11 +613,23 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         await state.put('page:$pageId', remoteHash);
         continue;
       }
-      // この端末で直していて、そちらの方が新しければ残す(あとで送る)。
-      final locallyEdited =
-          localPage != null && localHash != state.get('page:$pageId');
-      if (locallyEdited && edited < localUpdated) continue;
-      pages[pageId] = data.cast<String, dynamic>();
+      final stateHash = state.get('page:$pageId');
+      final decision = decidePageMerge(
+        remoteHash: remoteHash,
+        localHash: localHash,
+        syncedHash: stateHash is String ? stateHash : null,
+      );
+      // 受け取った内容が、この端末が前回送った(受け取った)ものと同じなら新しい情報はない。
+      // 手元の直し(消した線など)を、古い内容で戻さない。
+      if (decision == PageMerge.keepLocal) continue;
+      if (decision == PageMerge.union) {
+        // この端末でも直していた(まだ送っていない)なら、片方を捨てずに両方の内容を合わせる。
+        // 合わせた結果は、あとで送る(state は受け取った内容にしておくので、手元が「未送信」になる)。
+        pages[pageId] = unionPages(data.cast<String, dynamic>(), localPage!);
+        mergedLocalEdits = true;
+      } else {
+        pages[pageId] = data.cast<String, dynamic>();
+      }
       await state.put('page:$pageId', remoteHash);
       changed = true;
     }
@@ -571,6 +691,8 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     await state.put('pages:$noteId', order.where(pages.containsKey).toList());
     await local.putLocalDocumentJson(noteId, merged);
     _remoteChanges.add(noteId);
+    // 合わせた内容(この端末の未送信分を含む)をほかの端末へ送る。
+    if (mergedLocalEdits) schedulePush(noteId);
   }
 
   // ---- グループ問題などの小さなデータ ----
@@ -591,6 +713,15 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   bool _flushingKv = false;
+
+  /// まだ送れていない小さなデータ([test]に合うキー)があるか。
+  bool hasPendingKv(bool Function(String key) test) =>
+      _state?.keys.any((k) {
+        final s = '$k';
+        return s.startsWith('pendingKv:') &&
+            test(s.substring('pendingKv:'.length));
+      }) ??
+      false;
 
   Future<void> _flushPendingKv() async {
     final api = _api;

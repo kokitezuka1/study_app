@@ -30,7 +30,8 @@ void main() {
     ));
     final done = Completer<int>();
     final context = tester.element(find.text('ボタン'));
-    final result = withLoadingDialog(context, 'PDFを読み込んでいます', () => done.future);
+    final result =
+        withLoadingDialog(context, 'PDFを読み込んでいます', () => done.future);
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('PDFを読み込んでいます'), findsOneWidget);
     expect(find.byType(Dialog), findsNothing);

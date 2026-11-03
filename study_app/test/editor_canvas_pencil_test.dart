@@ -15,6 +15,7 @@ import 'package:study_app/data/repository.dart';
 import 'package:study_app/models/models.dart';
 import 'package:study_app/state/document_controller.dart';
 import 'package:study_app/widgets/editor_canvas.dart';
+import 'package:study_app/widgets/selection_frame.dart';
 
 class _CanvasRepository extends StudyRepository {
   _CanvasRepository()
@@ -29,6 +30,17 @@ class _CanvasRepository extends StudyRepository {
 
   @override
   Future<void> save(StudyDocument doc) async {}
+
+  // 画像メモの中身(Hiveを使わず、テスト用の画像を返す)。
+  @override
+  Uint8List? imageBytes(String key) => bytes;
+
+  @override
+  Future<String> saveImage(Uint8List bytes, {bool sync = true}) async =>
+      'saved-image';
+
+  @override
+  Future<Uint8List?> ensureImageBytes(String key) async => bytes;
 }
 
 StudyDocument _canvasDocument() {
@@ -77,7 +89,6 @@ Future<void> _pumpCanvas(
               onStickerTap: onStickerTap ?? (_) {},
               onImageNoteTap: (_) {},
               onImageNoteCrop: (_) {},
-              onImageRectPicked: (_) {},
               onQuestionTap: (_) {},
               vocabulary: vocabulary,
               onVocabularyTap: onVocabularyTap,
@@ -98,6 +109,17 @@ Future<void> _pumpCanvas(
   );
   await tester.pump();
   expect(find.byType(Listener), findsWidgets);
+}
+
+void _expectRect(Rect actual, Rect expected) {
+  for (final (a, e) in [
+    (actual.left, expected.left),
+    (actual.top, expected.top),
+    (actual.right, expected.right),
+    (actual.bottom, expected.bottom),
+  ]) {
+    expect(a, closeTo(e, 0.01), reason: '$actual != $expected');
+  }
 }
 
 Offset _imagePointOnScreen(
@@ -324,6 +346,118 @@ void main() {
     expect(controller.currentPage.strokes, isEmpty);
   });
 
+  testWidgets('無限フリーボード: Pencilを使っている間の指1本で、動かした分だけ画面がついてくる', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    document.pages.single.infiniteBoard = true;
+    final pencilInput = PencilInputService.inMemory(pencilDetected: true);
+    final controller = DocumentController(
+      repository,
+      document,
+      pencilInput: pencilInput,
+    );
+    addTearDown(controller.dispose);
+    await _pumpCanvas(tester, repository, controller);
+    final center = tester.getCenter(find.byType(EditorCanvas));
+    Offset shift() {
+      final m = tester
+          .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+          .transformationController!
+          .value;
+      return Offset(m.storage[12], m.storage[13]);
+    }
+
+    Future<Offset> drag(Offset by, {Offset? from}) async {
+      final before = shift();
+      final touch =
+          await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+      final start = from ?? center;
+      await touch.down(start);
+      for (var i = 1; i <= 10; i++) {
+        await touch.moveTo(start + by * (i / 10));
+        await tester.pump(const Duration(milliseconds: 8));
+      }
+      await touch.up();
+      await tester.pump();
+      return shift() - before;
+    }
+
+    // Pencilを使っている間の指(ふだんの書く道具のまま)。以前は全く動かなかった。
+    final withPencil = await drag(const Offset(60, 40));
+    expect(withPencil.dx, closeTo(60, 0.5), reason: '指と同じだけ動く(ページの端で止まらない)');
+    expect(withPencil.dy, closeTo(40, 0.5));
+    final back = await drag(const Offset(-200, -150));
+    expect(back.dx, closeTo(-200, 0.5));
+    expect(back.dy, closeTo(-150, 0.5));
+    expect(controller.currentPage.strokes, isEmpty);
+
+    // 縮尺を変えても、指と同じ量だけ動く(拡大でも縮小でも動きが変わらない)。
+    final viewer = tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+        .transformationController!;
+    for (final zoom in [0.4, 2.5]) {
+      viewer.value = Matrix4.identity()
+        ..scaleByDouble(zoom, zoom, 1, 1)
+        ..setTranslationRaw(30, 20, 0);
+      await tester.pump();
+      final moved = await drag(const Offset(50, 30),
+          from: tester.getTopLeft(find
+                  .descendant(
+                      of: find.byType(InteractiveViewer),
+                      matching: find.byType(MouseRegion))
+                  .first) +
+              const Offset(60, 60));
+      expect(moved.dx, closeTo(50, 0.5), reason: '縮尺$zoomでも1:1');
+      expect(moved.dy, closeTo(30, 0.5), reason: '縮尺$zoomでも1:1');
+    }
+
+    await controller.flush();
+  });
+
+  testWidgets('暗記付箋のツールでも、Pencil使用中の指スワイプはページ移動になる', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final pencilInput = PencilInputService.inMemory(pencilDetected: true);
+    final controller = DocumentController(
+      repository,
+      document,
+      pencilInput: pencilInput,
+    );
+    final page = document.pages.single;
+    const stickerRect = Rect.fromLTWH(20, 20, 60, 30);
+    final sticker = controller.addSticker(page, stickerRect);
+    controller.setTool(EditorTool.sticker);
+    addTearDown(controller.dispose);
+    var direction = 0;
+    await _pumpCanvas(
+      tester,
+      repository,
+      controller,
+      onPageSwipe: (value) => direction = value,
+    );
+    final center = tester.getCenter(find.byType(EditorCanvas));
+
+    final touch = await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+    await touch.down(center + const Offset(80, 0));
+    await touch.moveTo(center - const Offset(20, 0));
+    await touch.up();
+    await tester.pump();
+
+    expect(direction, 1);
+    expect(page.stickers, hasLength(1), reason: '指でなぞった跡で付箋を作らない');
+
+    // 付箋に触れた指は、今までどおり付箋を動かせる。
+    final from = _imagePointOnScreen(tester, page, stickerRect.center);
+    final drag = await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+    await drag.down(from);
+    await drag.moveTo(_imagePointOnScreen(
+        tester, page, stickerRect.center + const Offset(30, 10)));
+    await drag.up();
+    await tester.pump();
+    _expectRect(sticker.rect, stickerRect.shift(const Offset(30, 10)));
+    await controller.flush();
+  });
+
   testWidgets('単語マーカーはPencil専用描画中でも指タップで単語カードを開く', (tester) async {
     final repository = _CanvasRepository();
     final document = _canvasDocument();
@@ -435,6 +569,391 @@ void main() {
     await tester.tapAt(_imagePointOnScreen(tester, page, original.center));
     await tester.pump();
     expect(tapCount, 1, reason: 'タップ操作は従来どおり付箋編集を開く');
+    await controller.flush();
+  });
+
+  testWidgets('テキストボックスはGoogleスライドのように、高さは文字に合わせ、横幅をつまみで変え、そろえ線に吸い付く',
+      (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final page = document.pages.single;
+    final controller = DocumentController(repository, document);
+    const original = Rect.fromLTWH(60, 50, 100, 40);
+    final note = controller.addTextNote(page, original)..text = 'abc';
+    controller.setTool(EditorTool.text);
+    addTearDown(controller.dispose);
+    await _pumpCanvas(tester, repository, controller);
+
+    Future<void> drag(Offset from, Offset to) async {
+      final gesture =
+          await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+      await gesture.down(_imagePointOnScreen(tester, page, from));
+      await gesture.moveTo(_imagePointOnScreen(tester, page, (from + to) / 2));
+      await gesture.moveTo(_imagePointOnScreen(tester, page, to));
+      await gesture.up();
+      await tester.pump();
+    }
+
+    // 編集していない箱は、押したまま動かすと移動する(編集は始まらない)。
+    await drag(original.center, original.center + const Offset(20, 10));
+    _expectRect(note.rect, original.shift(const Offset(20, 10)));
+    expect(find.byType(TextField), findsNothing);
+    controller.undo();
+    await tester.pump();
+    _expectRect(note.rect, original);
+
+    // タップで編集を始めると、高さが1行ぶん(文字に合わせた高さ)になる。
+    await tester.tapAt(_imagePointOnScreen(tester, page, original.center));
+    await tester.pump();
+    expect(find.byType(TextField), findsOneWidget);
+    final h = note.rect.height;
+    expect(h, lessThan(original.height));
+    _expectRect(note.rect, Rect.fromLTWH(60, 50, 100, h));
+
+    // 右の辺: 横だけ広がる(1行に収まるので高さは同じ)。
+    await drag(Offset(160, 50 + h / 2), Offset(200, 50 + h / 2));
+    _expectRect(note.rect, Rect.fromLTWH(60, 50, 140, h));
+
+    // 改行すると、高さが1行ぶん伸びる。
+    await tester.enterText(find.byType(TextField), 'abc\ndef');
+    await tester.pump();
+    expect(note.rect.height, greaterThan(h * 1.5));
+    await tester.enterText(find.byType(TextField), 'abc');
+    await tester.pump();
+    _expectRect(note.rect, Rect.fromLTWH(60, 50, 140, h));
+
+    // 文字の大きさは1ポイントずつ。大きくすると高さも文字に合わせて伸びる。
+    expect(find.text('18'), findsOneWidget);
+    await tester.tap(find.byTooltip('文字を大きく'));
+    await tester.pump();
+    expect(find.text('19'), findsOneWidget);
+    expect(page.textNotes, [note], reason: '帯を押しても新しい箱を作らない');
+    expect(note.rect.height, greaterThan(h));
+    controller.undo();
+    await tester.pump();
+    _expectRect(note.rect, Rect.fromLTWH(60, 50, 140, h));
+    expect(find.text('18'), findsOneWidget);
+    await controller.flush();
+  });
+
+  testWidgets('「写真・図」で何もないところを押す・ドラッグしても写真は入らず、選びが外れるだけ', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final page = document.pages.single;
+    final controller = DocumentController(repository, document);
+    const original = Rect.fromLTWH(60, 80, 100, 60);
+    page.imageNotes
+        .add(ImageNote(id: 'image', rect: original, imageKey: 'missing'));
+    controller.setTool(EditorTool.image);
+    addTearDown(controller.dispose);
+    await _pumpCanvas(tester, repository, controller);
+
+    await tester.tapAt(_imagePointOnScreen(tester, page, original.center));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('selection-frame')), findsOneWidget);
+
+    await tester
+        .tapAt(_imagePointOnScreen(tester, page, const Offset(250, 160)));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('selection-frame')), findsNothing,
+        reason: '何もないところのタップは選びを外すだけ');
+    expect(find.byType(BottomSheet), findsNothing);
+
+    final gesture =
+        await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+    await gesture
+        .down(_imagePointOnScreen(tester, page, const Offset(200, 120)));
+    await gesture
+        .moveTo(_imagePointOnScreen(tester, page, const Offset(230, 140)));
+    await gesture
+        .moveTo(_imagePointOnScreen(tester, page, const Offset(260, 170)));
+    await tester.pump();
+    await gesture.up();
+    await tester.pump();
+    expect(page.imageNotes, hasLength(1), reason: 'ドラッグで枠を引いて入れる動きは無い');
+    await controller.flush();
+  });
+
+  testWidgets('入れたばかりの画像は、投げ縄に切り替わって選ばれた枠が出る', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final page = document.pages.single;
+    final controller = DocumentController(repository, document);
+    controller.setTool(EditorTool.view);
+    addTearDown(controller.dispose);
+    await _pumpCanvas(tester, repository, controller);
+
+    await tester.runAsync(() => controller.addImageNote(
+        page, const Rect.fromLTWH(60, 50, 100, 60), repository.bytes));
+    controller.setTool(EditorTool.lasso);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('selection-frame')), findsOneWidget);
+    await controller.flush();
+  });
+
+  testWidgets('テキストボックスを動かすと、ページの中央の線に吸い付く', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final page = document.pages.single;
+    final controller = DocumentController(repository, document);
+    const original = Rect.fromLTWH(60, 50, 100, 20);
+    final note = controller.addTextNote(page, original)..text = 'abc';
+    controller.setTool(EditorTool.text);
+    addTearDown(controller.dispose);
+    await _pumpCanvas(tester, repository, controller);
+
+    // 中心(110, 60)を、ページの中央(横150)の少し手前(149.5)まで動かす。
+    final gesture =
+        await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+    await gesture.down(_imagePointOnScreen(tester, page, original.center));
+    await gesture.moveTo(_imagePointOnScreen(
+        tester, page, original.center + const Offset(20, 3)));
+    await gesture.moveTo(_imagePointOnScreen(
+        tester, page, original.center + const Offset(39.5, 3)));
+    await tester.pump();
+    // 動かしている間は、中心がそろった点線のそろえ線が出る。
+    expect(_guideLines(tester),
+        contains(const GuideLine(vertical: true, at: 150, center: true)));
+    await gesture.up();
+    await tester.pump();
+    expect(note.rect.center.dx, closeTo(150, 0.01));
+    expect(note.rect.top, closeTo(53, 0.01));
+    expect(_guideLines(tester), isEmpty, reason: '離すとそろえ線は消える');
+    await controller.flush();
+  });
+
+  testWidgets('投げ縄で選ぶと枠が出て、右下のつまみを引くと左上が止まったまま比率を保って大きくなり、undo 1回で戻る',
+      (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final page = document.pages.single;
+    final controller = DocumentController(repository, document);
+    final stroke = _selectionTestStroke();
+    controller
+      ..addStroke(page, stroke)
+      ..setTool(EditorTool.lasso);
+    addTearDown(controller.dispose);
+    await _pumpCanvas(tester, repository, controller);
+    final original = List.of(stroke.points);
+
+    expect(find.byKey(const ValueKey('selection-frame')), findsNothing);
+    await _lassoAround(tester, page, const Rect.fromLTRB(70, 50, 180, 140));
+    expect(find.byKey(const ValueKey('selection-frame')), findsOneWidget);
+    // 縮小・拡大・15°回転のボタンは無くなり、色・複製・削除が残る。
+    expect(find.byTooltip('縮小'), findsNothing);
+    expect(find.byTooltip('拡大'), findsNothing);
+    expect(find.byTooltip('15°回転'), findsNothing);
+    expect(find.byTooltip('複製'), findsOneWidget);
+    expect(find.byTooltip('削除'), findsOneWidget);
+
+    // 枠は線の外接矩形(太さぶん広い): (98,78)-(142,112)。右下を 2 倍の大きさまで引く。
+    final gesture = await _dragImagePoints(
+        tester, page, const Offset(142, 112), const Offset(186, 146),
+        hold: true);
+    expect(stroke.points, original, reason: 'ドラッグ中はデータを変えない(見た目だけ)');
+    await gesture.up();
+    await tester.pump();
+    // 左上(98,78)が止まったまま 2 倍。
+    expect(stroke.points.first.dx, closeTo(102, 0.01));
+    expect(stroke.points.first.dy, closeTo(82, 0.01));
+    expect(stroke.points.last.dx, closeTo(182, 0.01));
+    expect(stroke.points.last.dy, closeTo(142, 0.01));
+    expect(stroke.width, closeTo(4, 0.001));
+
+    controller.undo();
+    await tester.pump();
+    expect(stroke.points, original);
+    expect(stroke.width, 2);
+    await controller.flush();
+  });
+
+  testWidgets('投げ縄の枠の下のつまみを回すと90°回り、枠の中のドラッグは移動で、そろえ線が出る', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final page = document.pages.single;
+    final controller = DocumentController(repository, document);
+    final stroke = _selectionTestStroke();
+    controller
+      ..addStroke(page, stroke)
+      ..setTool(EditorTool.lasso);
+    addTearDown(controller.dispose);
+    await _pumpCanvas(tester, repository, controller);
+    final original = List.of(stroke.points);
+    await _lassoAround(tester, page, const Rect.fromLTRB(70, 50, 180, 140));
+
+    // Goodnotesと同じく、黒いメニューは枠の上、回転つまみは枠の下。
+    final menuRect = tester.getRect(find.byKey(const ValueKey('object-menu')));
+    final frameRect =
+        tester.getRect(find.byKey(const ValueKey('selection-frame')));
+    expect(menuRect.bottom, lessThanOrEqualTo(frameRect.top + 1));
+
+    // 回転つまみ: 下辺の中央から画面で24px下。真下から真左へ回す(時計回りに90°)。
+    final center = _imagePointOnScreen(tester, page, const Offset(120, 95));
+    final bottom = _imagePointOnScreen(tester, page, const Offset(120, 112));
+    final knob = bottom + const Offset(0, 24);
+    final turn = await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+    await turn.down(knob);
+    // ドラッグ中はメニューとつまみが消えて、細い枠だけになる。
+    await turn.moveTo(center + const Offset(-60, 60));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('object-menu')), findsNothing);
+    expect(
+        tester
+            .widget<SelectionFrameOverlay>(
+                find.byKey(const ValueKey('selection-frame')))
+            .thin,
+        isTrue);
+    await turn.moveTo(center + const Offset(-120, 0));
+    await turn.up();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('object-menu')), findsOneWidget,
+        reason: '離すと戻る');
+    expect(
+        tester
+            .widget<SelectionFrameOverlay>(
+                find.byKey(const ValueKey('selection-frame')))
+            .thin,
+        isFalse);
+    await tester.pump();
+    // (100,80) は中心(120,95)まわりに 90° 回って (135,75) へ。
+    expect(stroke.points.first.dx, closeTo(135, 0.05));
+    expect(stroke.points.first.dy, closeTo(75, 0.05));
+    controller.undo();
+    await tester.pump();
+    expect(stroke.points, original);
+
+    // 枠の中をドラッグ = 移動。枠の中心(横120)が、ページの中央(150)の手前(149.5)まで来ると吸い付く。
+    final move = await _dragImagePoints(
+        tester, page, const Offset(120, 95), const Offset(149.5, 55),
+        hold: true);
+    expect(_guideLines(tester),
+        contains(const GuideLine(vertical: true, at: 150, center: true)),
+        reason: '中心がそろった線は点線');
+    await move.up();
+    await tester.pump();
+    expect(_guideLines(tester), isEmpty);
+    expect(stroke.points.first.dx, closeTo(130, 0.01));
+    expect(stroke.points.first.dy, closeTo(40, 0.01));
+    controller.undo();
+    await tester.pump();
+    expect(stroke.points, original);
+    await controller.flush();
+  });
+
+  testWidgets('画像の帯のボタンを押しても、選択は外れない', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final page = document.pages.single;
+    final controller = DocumentController(repository, document);
+    const original = Rect.fromLTWH(60, 80, 100, 60);
+    page.imageNotes
+        .add(ImageNote(id: 'image', rect: original, imageKey: 'missing'));
+    controller.setTool(EditorTool.image);
+    addTearDown(controller.dispose);
+    await _pumpCanvas(tester, repository, controller);
+
+    await tester.tapAt(_imagePointOnScreen(tester, page, original.center));
+    await tester.pump();
+    // 「…」の中の「コピー」。
+    await tester.tap(find.byTooltip('その他'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('コピー'));
+    await tester.pump();
+    expect(controller.hasCopiedImageNote, isTrue);
+    expect(find.byKey(const ValueKey('selection-frame')), findsOneWidget,
+        reason: '選択はそのまま');
+    await tester.pump(const Duration(seconds: 2));
+    await controller.flush();
+  });
+
+  testWidgets('画像のメニューは枠の上の黒い角丸で、切り抜き・切り取り・複製・削除が並び、ドラッグ中は細い枠だけ',
+      (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final page = document.pages.single;
+    final controller = DocumentController(repository, document);
+    const original = Rect.fromLTWH(60, 80, 100, 60);
+    final note = ImageNote(id: 'image', rect: original, imageKey: 'missing');
+    page.imageNotes.add(note);
+    controller.setTool(EditorTool.image);
+    addTearDown(controller.dispose);
+    await _pumpCanvas(tester, repository, controller);
+
+    await tester.tapAt(_imagePointOnScreen(tester, page, original.center));
+    await tester.pump();
+    final menu = find.byKey(const ValueKey('object-menu'));
+    expect(menu, findsOneWidget);
+    expect(find.text('切り抜き'), findsOneWidget);
+    for (final t in ['切り取り', '複製', '削除', 'その他']) {
+      expect(find.byTooltip(t), findsOneWidget, reason: t);
+    }
+    final frame = tester.getRect(find.byKey(const ValueKey('selection-frame')));
+    expect(tester.getRect(menu).bottom, lessThanOrEqualTo(frame.top + 1));
+
+    // ドラッグ中はメニューとつまみが消え、離すと戻る。
+    final drag = await _dragImagePoints(
+        tester, page, original.center, original.center + const Offset(20, 0),
+        hold: true);
+    expect(menu, findsNothing);
+    expect(
+        tester
+            .widget<SelectionFrameOverlay>(
+                find.byKey(const ValueKey('selection-frame')))
+            .thin,
+        isTrue);
+    await drag.up();
+    await tester.pump();
+    expect(menu, findsOneWidget);
+
+    // 複製は1枚増え、複製した方が選ばれる。切り取りは消してコピーに入る。
+    await tester.tap(find.byTooltip('複製'));
+    await tester.pump();
+    expect(page.imageNotes, hasLength(2));
+    await tester.tap(find.byTooltip('切り取り'));
+    await tester.pump();
+    expect(page.imageNotes, hasLength(1));
+    expect(controller.hasCopiedImageNote, isTrue);
+    expect(menu, findsNothing);
+    await tester.pump(const Duration(seconds: 2));
+    await controller.flush();
+  });
+
+  testWidgets('画像を選ぶと投げ縄と同じ枠が出て、角の拡大縮小は比率固定、端がそろうと実線のそろえ線が出る', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final page = document.pages.single;
+    final controller = DocumentController(repository, document);
+    const original = Rect.fromLTWH(60, 50, 100, 60);
+    final note = ImageNote(id: 'image', rect: original, imageKey: 'missing');
+    page.imageNotes.add(note);
+    controller.setTool(EditorTool.image);
+    addTearDown(controller.dispose);
+    await _pumpCanvas(tester, repository, controller);
+
+    await tester.tapAt(_imagePointOnScreen(tester, page, original.center));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('selection-frame')), findsOneWidget);
+
+    // 右下を 1.5 倍の位置へ。左上は動かない。
+    await _dragImagePoints(
+        tester, page, original.bottomRight, const Offset(210, 140));
+    _expectRect(note.rect, const Rect.fromLTRB(60, 50, 210, 140));
+    controller.undo();
+    await tester.pump();
+    _expectRect(note.rect, original);
+
+    // 動かして右の端がページの右端(300)の近くに来ると、実線で吸い付く。
+    final move = await _dragImagePoints(
+        tester, page, original.center, original.center + const Offset(139, 3),
+        hold: true);
+    expect(_guideLines(tester),
+        contains(const GuideLine(vertical: true, at: 300, center: false)));
+    await move.up();
+    await tester.pump();
+    expect(note.rect.right, closeTo(300, 0.01));
+    controller.undo();
+    await tester.pump();
+    _expectRect(note.rect, original);
     await controller.flush();
   });
 
@@ -694,7 +1213,7 @@ void main() {
     await controller.flush();
   });
 
-  testWidgets('文字選択: なぞった範囲の文字をコピーし、暗記マーカーにできる', (tester) async {
+  testWidgets('文字選択: Pencil使用中は指の長押しで文字を選び、コピー・暗記マーカーにできる', (tester) async {
     final repository = _CanvasRepository();
     final document = _canvasDocument();
     final page = document.pages.single;
@@ -727,17 +1246,42 @@ void main() {
         return null;
       },
     );
-    controller.setTool(EditorTool.textSelect);
+    controller.setTool(EditorTool.pen);
     await _pumpCanvas(tester, repository, controller);
     await tester.pump();
 
-    // 「鎌」から「府」までなぞる。
-    await _drawPath(tester, [
-      for (final x in const [55.0, 80.0, 105.0, 125.0])
-        _imagePointOnScreen(tester, page, Offset(x, 90)),
-    ]);
+    // 指でさっと動かすだけ(スクロール)では選ばない。
+    final scroll = await tester.startGesture(
+        _imagePointOnScreen(tester, page, const Offset(55, 90)),
+        kind: ui.PointerDeviceKind.touch);
+    await tester.pump(const Duration(milliseconds: 50));
+    await scroll.moveBy(const Offset(0, 40));
+    await tester.pump(const Duration(milliseconds: 600));
+    await scroll.up();
+    await tester.pump();
+    expect(find.text('コピー'), findsNothing);
+
+    // 「鎌」を長押しして、「府」まで指でなぞる。
+    final finger = await tester.startGesture(
+        _imagePointOnScreen(tester, page, const Offset(55, 90)),
+        kind: ui.PointerDeviceKind.touch);
+    await tester.pump(const Duration(milliseconds: 500));
+    for (final x in const [80.0, 105.0, 125.0]) {
+      await finger.moveTo(_imagePointOnScreen(tester, page, Offset(x, 90)));
+      await tester.pump();
+    }
+    await finger.up();
     await tester.pump();
     expect(find.text('コピー'), findsOneWidget);
+    // メニューの板は文字の大きさだけ。ページ全体を覆わない。
+    final pill = tester.getRect(find
+        .ancestor(
+            of: find.text('コピー'),
+            matching: find.byWidgetPredicate(
+                (w) => w.runtimeType.toString() == '_GlassPill'))
+        .first);
+    expect(pill.height, lessThan(80));
+    expect(pill.width, lessThan(500));
 
     await tester.tap(find.text('コピー'));
     await tester.pump();
@@ -752,6 +1296,47 @@ void main() {
     expect(controller.isStickerHidden(page, sticker), isTrue);
     expect(sticker.rect.left, lessThanOrEqualTo(50));
     expect(sticker.rect.right, greaterThanOrEqualTo(130));
+    await tester.pump(const Duration(seconds: 2));
+    await controller.flush();
+  });
+
+  testWidgets('Pencilで書いた直後の手のひらの長押しでは、文字を選ばない', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final page = document.pages.single;
+    final controller = DocumentController(
+      repository,
+      document,
+      pencilInput: PencilInputService.inMemory(pencilDetected: true),
+    );
+    addTearDown(controller.dispose);
+    PageTextLayoutService.instance.debugSetLayout(
+      page,
+      PageTextLayout([
+        OcrLine(
+          text: '鎌倉幕府',
+          bounds: const Rect.fromLTWH(50, 80, 80, 20),
+          chars: [
+            for (var i = 0; i < 4; i++)
+              Rect.fromLTWH(50 + i * 20.0, 80, 20, 20),
+          ],
+        ),
+      ]),
+    );
+    controller.setTool(EditorTool.pen);
+    await _pumpCanvas(tester, repository, controller);
+    await _drawPath(tester, [
+      _imagePointOnScreen(tester, page, const Offset(150, 150)),
+      _imagePointOnScreen(tester, page, const Offset(190, 160)),
+    ]);
+    await tester.pump();
+    final palm = await tester.startGesture(
+        _imagePointOnScreen(tester, page, const Offset(55, 90)),
+        kind: ui.PointerDeviceKind.touch);
+    await tester.pump(const Duration(milliseconds: 600));
+    await palm.up();
+    await tester.pump();
+    expect(find.text('コピー'), findsNothing);
     await tester.pump(const Duration(seconds: 2));
     await controller.flush();
   });
@@ -803,7 +1388,7 @@ void main() {
     await controller.flush();
   });
 
-  testWidgets('Pencilを浮かせると、ペン先の太さの円が出て、離れると消える', (tester) async {
+  testWidgets('消しゴムでPencilを浮かせると円が出て、離れると消える', (tester) async {
     final repository = _CanvasRepository();
     final document = _canvasDocument();
     final page = document.pages.single;
@@ -813,7 +1398,7 @@ void main() {
       pencilInput: PencilInputService.inMemory(pencilDetected: true),
     );
     addTearDown(controller.dispose);
-    controller.setTool(EditorTool.pen);
+    controller.setTool(EditorTool.eraser);
     await _pumpCanvas(tester, repository, controller);
     final tip = find.byWidgetPredicate((w) =>
         w is CustomPaint &&
@@ -940,7 +1525,7 @@ void main() {
     expect(page.strokes, isEmpty);
   });
 
-  testWidgets('ペンケースのどのツールでも、浮かせるとペン先の円が出る', (tester) async {
+  testWidgets('浮かせたときの円は消しゴムだけで、ほかのツールでは出ない', (tester) async {
     final repository = _CanvasRepository();
     final document = _canvasDocument();
     final page = document.pages.single;
@@ -979,7 +1564,8 @@ void main() {
         kind: ui.PointerDeviceKind.stylus,
       ));
       await tester.pump();
-      expect(tip, findsOneWidget, reason: '${tool.name}で円が出る');
+      expect(tip, tool == EditorTool.eraser ? findsOneWidget : findsNothing,
+          reason: tool.name);
     }
     await tester.pump(const Duration(milliseconds: 400));
   });
@@ -1110,7 +1696,6 @@ void main() {
                         onStickerTap: (_) {},
                         onImageNoteTap: (_) {},
                         onImageNoteCrop: (_) {},
-                        onImageRectPicked: (_) {},
                         onQuestionTap: (_) {},
                       ),
                     ),
@@ -1199,7 +1784,6 @@ void main() {
                         onStickerTap: (_) {},
                         onImageNoteTap: (_) {},
                         onImageNoteCrop: (_) {},
-                        onImageRectPicked: (_) {},
                         onQuestionTap: (_) {},
                       ),
                     ),
@@ -1239,8 +1823,8 @@ void main() {
         (Offset.lerp(start, end, i / 40)! - leftOrigin) / leftScale,
     ];
     zoom.inkDowns.add(const Duration(seconds: 5));
-    final left = tester.state(find.byKey(const ValueKey('page')))
-        as NativeInkClient;
+    final left =
+        tester.state(find.byKey(const ValueKey('page'))) as NativeInkClient;
     left.onNativeStrokeEnded(NativeInkStroke(
       id: 'cross',
       began: const Duration(seconds: 5),
@@ -1263,7 +1847,8 @@ void main() {
     expect(rightStrokes.single.points.first.dx, greaterThanOrEqualTo(0));
     expect(rightStrokes.single.points.last.dx, closeTo(150, 0.01));
     expect(rightStrokes.single.points.last.dy, closeTo(100, 0.01));
-    expect(rightStrokes.single.width, closeTo(2 * leftScale / rightScale, 1e-6));
+    expect(
+        rightStrokes.single.width, closeTo(2 * leftScale / rightScale, 1e-6));
     // 書き終えた右のページが今のページになる。
     expect(controller.pageIndex, 1);
     for (var i = 0; i < 10; i++) {
@@ -1324,7 +1909,8 @@ void main() {
     );
     addTearDown(controller.dispose);
     await _pumpCanvas(tester, repository, controller);
-    final zoomed = Matrix4.diagonal3Values(2, 2, 1)..setTranslationRaw(-100, -50, 0);
+    final zoomed = Matrix4.diagonal3Values(2, 2, 1)
+      ..setTranslationRaw(-100, -50, 0);
     tester
         .widget<InteractiveViewer>(find.byType(InteractiveViewer).first)
         .transformationController!
@@ -1339,9 +1925,169 @@ void main() {
         .widget<InteractiveViewer>(find.byType(InteractiveViewer).first)
         .transformationController!
         .value;
-    expect(tester.widget<EditorCanvas>(find.byType(EditorCanvas)).page.id, 'page2');
+    expect(tester.widget<EditorCanvas>(find.byType(EditorCanvas)).page.id,
+        'page2');
     expect(next, zoomed);
     await tester.pump(const Duration(milliseconds: 400));
+  });
+
+  testWidgets('投げ縄で手書き・画像・テキストを囲むと3つとも選ばれ、一緒に動き、undo 1回で戻る', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final page = document.pages.single;
+    final controller = DocumentController(repository, document);
+    final stroke = _selectionTestStroke();
+    const imageRect = Rect.fromLTWH(170, 55, 40, 30);
+    const textRect = Rect.fromLTWH(80, 120, 60, 20);
+    final image = ImageNote(id: 'image', rect: imageRect, imageKey: 'missing');
+    page.imageNotes.add(image);
+    controller.addStroke(page, stroke);
+    final text = controller.addTextNote(page, textRect)..text = 'abc';
+    controller.setTool(EditorTool.lasso);
+    addTearDown(controller.dispose);
+    await _pumpCanvas(tester, repository, controller);
+    final original = List.of(stroke.points);
+
+    await _lassoAround(tester, page, const Rect.fromLTRB(70, 45, 230, 150));
+    // 枠は3つをまとめて囲む。テキストを含むので回転のつまみは出ない。
+    final frame = tester.widget<SelectionFrameOverlay>(
+        find.byKey(const ValueKey('selection-frame')));
+    expect(frame.showRotate, isFalse);
+
+    // 枠の中をドラッグ(30, 12)。ドラッグ中はデータを変えない。
+    final gesture = await _dragImagePoints(
+        tester, page, const Offset(120, 100), const Offset(150, 112),
+        hold: true);
+    expect(stroke.points, original);
+    expect(image.rect, imageRect);
+    expect(text.rect, textRect);
+    await gesture.up();
+    await tester.pump();
+    expect(stroke.points.first.dx, closeTo(130, 0.01));
+    expect(stroke.points.first.dy, closeTo(92, 0.01));
+    _expectRect(image.rect, imageRect.shift(const Offset(30, 12)));
+    _expectRect(text.rect, textRect.shift(const Offset(30, 12)));
+
+    controller.undo();
+    await tester.pump();
+    expect(stroke.points, original);
+    expect(image.rect, imageRect);
+    expect(text.rect, textRect);
+    await controller.flush();
+  });
+
+  testWidgets('投げ縄の「選ぶもの」で画像をオフにすると、画像は選ばれない', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final page = document.pages.single;
+    final controller = DocumentController(repository, document);
+    const imageRect = Rect.fromLTWH(170, 55, 40, 30);
+    final image = ImageNote(id: 'image', rect: imageRect, imageKey: 'missing');
+    page.imageNotes.add(image);
+    controller
+      ..addStroke(page, _selectionTestStroke())
+      ..setWritingFlag('lassoImages', false)
+      ..setTool(EditorTool.lasso);
+    addTearDown(controller.dispose);
+    await _pumpCanvas(tester, repository, controller);
+
+    await _lassoAround(tester, page, const Rect.fromLTRB(70, 45, 230, 150));
+    // 枠は手書きだけを囲む(画像は枠の外)。動かしても画像は動かない。
+    await _dragImagePoints(
+        tester, page, const Offset(120, 95), const Offset(150, 107));
+    expect(image.rect, imageRect);
+    expect(page.strokes.single.points.first.dx, closeTo(130, 0.01));
+    await controller.flush();
+  });
+
+  testWidgets('四角の投げ縄は、四角に入ったものだけを選ぶ', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final page = document.pages.single;
+    final controller = DocumentController(repository, document);
+    final stroke = _selectionTestStroke();
+    const inside = Rect.fromLTWH(60, 120, 40, 30);
+    const outside = Rect.fromLTWH(200, 120, 40, 30);
+    final imageIn = ImageNote(id: 'in', rect: inside, imageKey: 'missing');
+    final imageOut = ImageNote(id: 'out', rect: outside, imageKey: 'missing');
+    page.imageNotes.addAll([imageIn, imageOut]);
+    controller
+      ..addStroke(page, stroke)
+      ..setWritingFlag('lassoRect', true)
+      ..setTool(EditorTool.lasso);
+    addTearDown(controller.dispose);
+    await _pumpCanvas(tester, repository, controller);
+
+    // 対角にドラッグするだけで四角を引く(手書き・左下の画像は入り、右の画像は入らない)。
+    await _dragImagePoints(
+        tester, page, const Offset(50, 60), const Offset(180, 160));
+    expect(find.byKey(const ValueKey('selection-frame')), findsOneWidget);
+    // 枠の中をドラッグして、選ばれたものだけが動くことを確かめる。
+    await _dragImagePoints(
+        tester, page, const Offset(120, 95), const Offset(150, 107));
+    expect(stroke.points.first.dx, closeTo(130, 0.01));
+    _expectRect(imageIn.rect, inside.shift(const Offset(30, 12)));
+    expect(imageOut.rect, outside);
+    controller.undo();
+    await tester.pump();
+    expect(imageIn.rect, inside);
+    await controller.flush();
+  });
+
+  testWidgets('投げ縄の複製・削除は手書き・画像・テキストにまとめて効き、undo 1回で戻る', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final page = document.pages.single;
+    final controller = DocumentController(repository, document);
+    final image = ImageNote(
+        id: 'image',
+        rect: const Rect.fromLTWH(170, 55, 40, 30),
+        imageKey: 'missing');
+    page.imageNotes.add(image);
+    controller.addStroke(page, _selectionTestStroke());
+    controller.addTextNote(page, const Rect.fromLTWH(80, 120, 60, 20)).text =
+        'abc';
+    controller.setTool(EditorTool.lasso);
+    addTearDown(controller.dispose);
+    await _pumpCanvas(tester, repository, controller);
+    await _lassoAround(tester, page, const Rect.fromLTRB(70, 45, 230, 150));
+
+    await tester.tap(find.byTooltip('複製'));
+    await tester.pump();
+    expect(page.strokes, hasLength(2));
+    expect(page.imageNotes, hasLength(2));
+    expect(page.textNotes, hasLength(2));
+    controller.undo();
+    await tester.pump();
+    expect(page.strokes, hasLength(1));
+    expect(page.imageNotes, hasLength(1));
+    expect(page.textNotes, hasLength(1));
+
+    await _lassoAround(tester, page, const Rect.fromLTRB(70, 45, 230, 150));
+    await tester.tap(find.byTooltip('削除'));
+    await tester.pump();
+    expect(page.strokes, isEmpty);
+    expect(page.imageNotes, isEmpty);
+    expect(page.textNotes, isEmpty);
+    controller.undo();
+    await tester.pump();
+    expect(page.strokes, hasLength(1));
+    expect(page.imageNotes, [image]);
+    expect(page.textNotes, hasLength(1));
+    await controller.flush();
+  });
+
+  test('投げ縄の「選ぶもの」は最後の1つをオフにできない', () {
+    final controller =
+        DocumentController(_CanvasRepository(), _canvasDocument());
+    addTearDown(controller.dispose);
+    controller
+      ..setLassoPick('lassoImages', false)
+      ..setLassoPick('lassoTexts', false)
+      ..setLassoPick('lassoStrokes', false);
+    expect(controller.lassoPicksStrokes, isTrue);
+    expect(controller.lassoPicksImages, isFalse);
+    expect(controller.lassoPicksTexts, isFalse);
   });
 }
 
@@ -1380,3 +2126,55 @@ Future<void> _drawPath(WidgetTester tester, List<Offset> points) async {
   ));
   await tester.pump();
 }
+
+/// いま出ているそろえ線(出ていなければ空)。
+List<GuideLine> _guideLines(WidgetTester tester) {
+  final found = find.byType(SelectionGuideLines);
+  if (found.evaluate().isEmpty) return const [];
+  return tester.widget<SelectionGuideLines>(found).lines;
+}
+
+/// 投げ縄で、四角い囲みを指でなぞって選ぶ。
+Future<void> _lassoAround(
+    WidgetTester tester, StudyPage page, Rect area) async {
+  final gesture = await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+  await gesture.down(_imagePointOnScreen(tester, page, area.topLeft));
+  for (final p in [
+    area.topRight,
+    area.bottomRight,
+    area.bottomLeft,
+    area.topLeft + const Offset(0, 4),
+  ]) {
+    await gesture.moveTo(_imagePointOnScreen(tester, page, p));
+  }
+  await gesture.up();
+  await tester.pump();
+}
+
+/// 指で [from] から [to] へなぞる(途中を1回はさむ)。[hold] なら離さずに返す。
+Future<TestGesture> _dragImagePoints(
+  WidgetTester tester,
+  StudyPage page,
+  Offset from,
+  Offset to, {
+  bool hold = false,
+}) async {
+  final gesture = await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+  await gesture.down(_imagePointOnScreen(tester, page, from));
+  await gesture.moveTo(_imagePointOnScreen(tester, page, (from + to) / 2));
+  await gesture.moveTo(_imagePointOnScreen(tester, page, to));
+  await tester.pump();
+  if (!hold) {
+    await gesture.up();
+    await tester.pump();
+  }
+  return gesture;
+}
+
+Stroke _selectionTestStroke() => Stroke(
+      id: 'selected-stroke',
+      color: 0xFF000000,
+      width: 2,
+      isMarker: false,
+      points: const [Offset(100, 80), Offset(140, 80), Offset(140, 110)],
+    );

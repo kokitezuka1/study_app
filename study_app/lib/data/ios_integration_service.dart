@@ -265,7 +265,8 @@ enum IosQuickAction {
   agenda,
   studyTime,
   addStudy,
-  goals;
+  goals,
+  morningAudio;
 
   static IosQuickAction? tryParse(dynamic value) {
     final raw = switch (value) {
@@ -425,7 +426,8 @@ class IosStudySnapshot {
         'subjects': [
           for (final e in subjects) {'name': e.key, 'minutes': e.value},
         ],
-        if (timerBase != null) 'timerBase': timerBase!.toUtc().toIso8601String(),
+        if (timerBase != null)
+          'timerBase': timerBase!.toUtc().toIso8601String(),
         if (timerElapsedMinutes != null) 'timerMinutes': timerElapsedMinutes,
         if (timerSubject != null) 'timerSubject': timerSubject,
       };

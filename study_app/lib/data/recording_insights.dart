@@ -194,8 +194,7 @@ class RecordingInsights extends ChangeNotifier {
     return _box = await AppBoxes.open(_boxName);
   }
 
-  static Box<dynamic>? get _settings =>
-      AppBoxes.maybe('settings');
+  static Box<dynamic>? get _settings => AppBoxes.maybe('settings');
 
   /// 録音を止めたら自動で文字起こし・要約するか。
   bool get auto => _settings?.get(_autoKey) as bool? ?? true;

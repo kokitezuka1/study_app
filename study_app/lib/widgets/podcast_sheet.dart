@@ -118,7 +118,9 @@ class _PodcastSheetState extends State<PodcastSheet> {
                 Text('形式', style: AppleDesign.caption(context)),
                 const SizedBox(height: 6),
                 GlassSegmented<PodcastFormat>(
-                  segments: [for (final f in PodcastFormat.values) (f, f.label)],
+                  segments: [
+                    for (final f in PodcastFormat.values) (f, f.label)
+                  ],
                   selected: _format,
                   onChanged: (f) => setState(() => _format = f),
                 ),
@@ -126,7 +128,9 @@ class _PodcastSheetState extends State<PodcastSheet> {
                 Text('長さ', style: AppleDesign.caption(context)),
                 const SizedBox(height: 6),
                 GlassSegmented<PodcastLength>(
-                  segments: [for (final l in PodcastLength.values) (l, l.label)],
+                  segments: [
+                    for (final l in PodcastLength.values) (l, l.label)
+                  ],
                   selected: _length,
                   onChanged: (l) => setState(() => _length = l),
                 ),

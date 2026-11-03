@@ -50,7 +50,9 @@ void main() {
         text: 'ああああ。いいいい？うううう！',
       ),
       TranscriptSegment(
-          start: Duration(seconds: 25), end: Duration(seconds: 27), text: '一文だけ'),
+          start: Duration(seconds: 25),
+          end: Duration(seconds: 27),
+          text: '一文だけ'),
     ]);
     expect(split.map((s) => s.text), ['ああああ。', 'いいいい？', 'うううう！', '一文だけ']);
     expect([for (final s in split) s.start.inSeconds], [10, 15, 20, 25]);

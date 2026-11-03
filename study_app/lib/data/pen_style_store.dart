@@ -43,8 +43,7 @@ class PenStyleStore {
   static const _customColorsKey = 'penCustomColors';
   static const _writingKey = 'writingSettings';
 
-  static Box<dynamic>? get _box =>
-      AppBoxes.maybe(_boxName);
+  static Box<dynamic>? get _box => AppBoxes.maybe(_boxName);
 
   static void _put(String key, Object value) {
     final box = _box;

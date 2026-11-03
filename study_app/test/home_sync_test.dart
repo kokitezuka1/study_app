@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:study_app/data/home_sync_api.dart';
 import 'package:study_app/data/home_sync_engine.dart';
@@ -5,8 +8,20 @@ import 'package:study_app/data/home_sync_engine.dart';
 void main() {
   test('JSONの指紋は、キーの順番と 1.0 / 1 の書き方の違いに左右されない', () {
     expect(
-      jsonFingerprint({'b': 1.0, 'a': [2, {'y': 3.5, 'x': 0}]}),
-      jsonFingerprint({'a': [2.0, {'x': 0.0, 'y': 3.5}], 'b': 1}),
+      jsonFingerprint({
+        'b': 1.0,
+        'a': [
+          2,
+          {'y': 3.5, 'x': 0}
+        ]
+      }),
+      jsonFingerprint({
+        'a': [
+          2.0,
+          {'x': 0.0, 'y': 3.5}
+        ],
+        'b': 1
+      }),
     );
     expect(jsonFingerprint({'a': 1}), isNot(jsonFingerprint({'a': 2})));
   });
@@ -33,5 +48,100 @@ void main() {
     expect(meta.containsKey('pages'), isFalse);
     expect(meta.containsKey('updated'), isFalse);
     expect(meta['title'], 't');
+  });
+
+  test('2台が同じページを直したときは、書いた内容を片方も捨てずに合わせる', () {
+    final remote = {
+      'id': 'p1',
+      'strokes': [
+        {'id': 's1'},
+        {'id': 's2'},
+      ],
+      'textNotes': [
+        {'id': 't1', 'text': 'Macで直した'}
+      ],
+      'infiniteBoard': true,
+    };
+    final local = {
+      'id': 'p1',
+      'strokes': [
+        {'id': 's1'},
+        {'id': 's3'},
+      ],
+      'textNotes': [
+        {'id': 't1', 'text': 'iPadで直した'}
+      ],
+      'stickers': [
+        {'id': 'k1'}
+      ],
+      'infiniteBoard': false,
+    };
+    final merged = HomeSyncEngine.unionPages(remote, local);
+    expect((merged['strokes'] as List).map((s) => (s as Map)['id']),
+        ['s1', 's2', 's3']);
+    // 同じ ID のものは受け取った側(remote)の内容。
+    expect((merged['textNotes'] as List).single['text'], 'Macで直した');
+    expect((merged['stickers'] as List).single['id'], 'k1');
+    // 設定などの値は受け取った側。
+    expect(merged['infiniteBoard'], true);
+    // 元のデータは書き換えない。
+    expect((remote['strokes'] as List).length, 2);
+  });
+
+  test('自分が送った内容の返りで、手元の直し(消した線)を戻さない', () {
+    // 送ったのは hashA。そのあと手元で線を消して hashB。サーバーからは自分の hashA が返ってくる。
+    expect(
+      HomeSyncEngine.decidePageMerge(
+          remoteHash: 'A', localHash: 'B', syncedHash: 'A'),
+      PageMerge.keepLocal,
+    );
+    // 他の端末が直した新しい内容(hashC)が届き、手元にも未送信の直しがある → 合わせる。
+    expect(
+      HomeSyncEngine.decidePageMerge(
+          remoteHash: 'C', localHash: 'B', syncedHash: 'A'),
+      PageMerge.union,
+    );
+    // 手元に直しがなく、新しい内容が届いた → 受け取る。
+    expect(
+      HomeSyncEngine.decidePageMerge(
+          remoteHash: 'C', localHash: 'A', syncedHash: 'A'),
+      PageMerge.takeRemote,
+    );
+    expect(
+      HomeSyncEngine.decidePageMerge(
+          remoteHash: 'A', localHash: 'A', syncedHash: 'A'),
+      PageMerge.same,
+    );
+    expect(
+      HomeSyncEngine.decidePageMerge(
+          remoteHash: 'C', localHash: null, syncedHash: null),
+      PageMerge.takeRemote,
+    );
+  });
+
+  test('指紋は、速くした実装でも以前と同じ値になる(保存済みの指紋と比べるため)', () {
+    String oldCanonical(Object? value) {
+      if (value is Map) {
+        final keys = value.keys.map((k) => k.toString()).toList()..sort();
+        return '{${keys.map((k) => '${jsonEncode(k)}:${oldCanonical(value[k])}').join(',')}}';
+      }
+      if (value is List) return '[${value.map(oldCanonical).join(',')}]';
+      if (value is double &&
+          value == value.truncateToDouble() &&
+          value.abs() < 1e15) {
+        return value.toInt().toString();
+      }
+      return jsonEncode(value);
+    }
+
+    final sample = {
+      'z': [1, 2.5, -0.0, 3.0, 1e21, 1e-7, 123456789.123456789, -4.25],
+      'a': {'b': null, 'c': true, 'd': 'あい"う\n', 'e': <Object>[]},
+      'n': 1e15,
+      'm': 999999999999999.0,
+      'i': 9007199254740993,
+    };
+    expect(jsonFingerprint(sample),
+        sha1.convert(utf8.encode(oldCanonical(sample))).toString());
   });
 }

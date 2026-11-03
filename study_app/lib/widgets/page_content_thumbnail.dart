@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -228,19 +229,23 @@ class _PageContentThumbnailState extends State<PageContentThumbnail> {
     );
   }
 
-  Rect _onBoard(Rect rect, EdgeInsets insets) => rect.shift(Offset(insets.left, insets.top));
+  Rect _onBoard(Rect rect, EdgeInsets insets) =>
+      rect.shift(Offset(insets.left, insets.top));
 
   Widget _imageNote(ImageNote note, EdgeInsets insets) {
     return Positioned.fromRect(
       key: ValueKey('thumbnail-image-note-${note.id}:${note.imageKey}'),
       rect: _onBoard(note.rect, insets),
       child: IgnorePointer(
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: ImageNoteThumb(
-            imageKey: note.imageKey,
-            repository: widget.repository,
-            cacheWidth: _imageNoteDecodeWidth,
+        child: Transform.rotate(
+          angle: note.rotation * math.pi / 180,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: ImageNoteThumb(
+              imageKey: note.imageKey,
+              repository: widget.repository,
+              cacheWidth: _imageNoteDecodeWidth,
+            ),
           ),
         ),
       ),

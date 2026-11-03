@@ -1,6 +1,5 @@
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
@@ -164,8 +163,12 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
     ];
   }
 
+  /// 計測用: 描き直した回数(PERF_LOG のときだけ main.dart が読む)。
+  static int debugPaints = 0;
+
   @override
   void paint(PaintingContext context, Offset offset) {
+    debugPaints++;
     final blur = ui.ImageFilter.compose(
       outer: ui.ColorFilter.matrix(_saturate(_saturation)),
       inner: ui.ImageFilter.blur(

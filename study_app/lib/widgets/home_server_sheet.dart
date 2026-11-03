@@ -10,8 +10,7 @@ import 'apple_design.dart';
 class HomeServerSheet extends StatefulWidget {
   const HomeServerSheet({super.key});
 
-  static Future<bool?> show(BuildContext context) =>
-      showModalBottomSheet<bool>(
+  static Future<bool?> show(BuildContext context) => showModalBottomSheet<bool>(
         context: context,
         isScrollControlled: true,
         showDragHandle: true,
@@ -171,7 +170,8 @@ class _HomeServerSheetState extends State<HomeServerSheet> {
               enableSuggestions: false,
               decoration: InputDecoration(
                 labelText: 'AIの合言葉',
-                helperText: 'サーバーの ~/.config/printnote-ai.env の AI_BRIDGE_TOKEN',
+                helperText:
+                    'サーバーの ~/.config/printnote-ai.env の AI_BRIDGE_TOKEN',
                 suffixIcon: IconButton(
                   tooltip: _showToken ? '隠す' : '表示',
                   icon: Icon(_showToken

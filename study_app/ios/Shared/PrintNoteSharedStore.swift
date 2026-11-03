@@ -171,6 +171,7 @@ enum PrintNoteQuickAction: String, Codable, CaseIterable {
   case studyTime
   case addStudy
   case goals
+  case morningAudio
 }
 
 /// Runner、Share Extension、WidgetKit が共有するファイルベースの受信箱。

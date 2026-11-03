@@ -2,6 +2,69 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:study_app/data/assignment_service.dart';
 
 void main() {
+  group('キーボードで答える問題', () {
+    Assignment make(String kind, String subject, String md,
+            {String problemKey = '', Map<String, dynamic>? content}) =>
+        Assignment(
+          recordId: 'r',
+          assignmentId: 'a',
+          kind: kind,
+          subject: subject,
+          title: '$subject の問題',
+          problemKey: problemKey,
+          content: content ?? {'problems_markdown': md},
+        );
+
+    test('構文の問題は「## 」の見出しごとに入力欄を分ける', () {
+      final a = make('daily', '英語',
+          '# 構文150\n\nやり方の説明\n\n## 問1 【051】空所補充\nI had ___.\n\n## 問2 【052】英作文\n日本語: 私は…');
+      expect(a.keyboardSuited, isTrue);
+      expect([for (final i in a.typedItems) i.no],
+          ['問1 【051】空所補充', '問2 【052】英作文']);
+      expect(a.typedItems.first.prompt, contains('I had'));
+      expect(a.typedIntro, contains('やり方の説明'));
+    });
+
+    test('解答に無い見出し(長文の本文)は題にせず、下の問題の前に付ける', () {
+      final a = make('diagnostic', '英語', '', content: {
+        'problems_markdown':
+            '## 問1 【語彙】\nA ( ).\n\n## 長文1 【内容一致】\nLong passage.\n\n## 問2 【内容一致】\nWhy?',
+        'answers_markdown': '## 問1 【語彙】\n正解: 2\n\n## 問2 【内容一致】\n正解: 3',
+      });
+      expect([for (final i in a.typedItems) i.no], ['問1 【語彙】', '問2 【内容一致】']);
+      expect(a.typedItems[1].prompt, contains('Long passage.'));
+      expect(a.kindLabel, '実力診断');
+    });
+
+    test('見出しが無い問題は全体で1つの入力欄', () {
+      final a = make('daily', '世界史', '1. ローマ帝国を東西に分けた皇帝は？\n2. …');
+      expect(a.typedItems.length, 1);
+      expect(a.typedItems.first.no, '答え');
+    });
+
+    test('数学・理科・本のPDF・数学を含む復習ノートは手書きのまま', () {
+      expect(make('daily', '数学', '## (1) 解け').typedItems, isEmpty);
+      expect(make('daily', '化学', '## 問1 計算').typedItems, isEmpty);
+      expect(
+          make('quiz_prep', '英語', '', problemKey: 'p.pdf').typedItems, isEmpty);
+      expect(
+          make('review', '復習', '## 1.（数学・三角関数）\n解け\n## 2.（英語・語法）\n選べ')
+              .typedItems,
+          isEmpty);
+      expect(make('review', '復習', '## 1.（英語・語法）\n選べ').typedItems.length, 1);
+    });
+
+    test('英文和訳は英文が題になる', () {
+      final a = make('translation', '英語', '', content: {
+        'problems_markdown': '## (1)\nI like it.',
+        'items': [
+          {'no': '(1)', 'en': 'I like it.'}
+        ],
+      });
+      expect(a.typedItems.single.prompt, 'I like it.');
+    });
+  });
+
   test('PocketBaseの行を問題として読む(契約 SERVER.md 3.1)', () {
     final a = Assignment.fromRecord({
       'id': 'abc123def456ghi',
@@ -47,7 +110,8 @@ void main() {
   });
 
   test('消された行・IDのない行は読まない。空の結果は未採点扱い', () {
-    expect(Assignment.fromRecord({'assignment_id': 'x', 'deleted': true}), isNull);
+    expect(
+        Assignment.fromRecord({'assignment_id': 'x', 'deleted': true}), isNull);
     expect(Assignment.fromRecord({'title': 'idなし'}), isNull);
     final a = Assignment.fromRecord(
         {'id': 'r', 'assignment_id': 'x', 'result': {}, 'status': ''})!;
@@ -65,5 +129,24 @@ void main() {
       AssignmentService.submissionKey('a', 1701, 11),
       'assignments/a/submit-1701/p12.png',
     );
+  });
+
+  test('自分で採点する問題(コネクト)は self_grade を読み、確認後は「解答確認済み」', () {
+    final a = Assignment.fromRecord({
+      'id': 'r1',
+      'assignment_id': 'connect_2026-10-15_II_280-305_1of1',
+      'kind': 'quiz_prep',
+      'status': 'graded',
+      'problem_key': 'assignments/x/problems.pdf',
+      'answer_key': 'assignments/x/answers.pdf',
+      'content': {'self_grade': true},
+    })!;
+    expect(a.selfGrade, isTrue);
+    expect(a.hasAnswers, isTrue);
+    expect(a.statusLabel, '解答確認済み');
+    final b =
+        Assignment.fromRecord({'assignment_id': 'x', 'status': 'graded'})!;
+    expect(b.selfGrade, isFalse);
+    expect(b.statusLabel, '採点済み');
   });
 }

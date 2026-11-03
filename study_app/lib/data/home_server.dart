@@ -246,7 +246,8 @@ class HomeServerClient {
         });
         return HomeResponse(response.statusCode, Uint8List(0));
       } on HandshakeException {
-        throw HomeServerException('サーバーの証明書を確認できません。ルート証明書を端末に入れるか、設定に貼り付けてください');
+        throw HomeServerException(
+            'サーバーの証明書を確認できません。ルート証明書を端末に入れるか、設定に貼り付けてください');
       } on _Unreachable catch (error) {
         if (i == bases.length - 1) {
           throw HomeServerException('サーバーにつながりません(${error.message})。'

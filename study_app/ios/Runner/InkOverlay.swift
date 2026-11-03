@@ -38,6 +38,27 @@ struct InkViewport {
 /// - 筆圧は最初に届いた値で確定させる。後から届く確定値で太さを描き直すと、
 ///   描いたばかりの線の太さが変わって見えるため。
 /// - 確定したストロークはDartへ渡し、Dartが同じ形で描き終えるまで表示を残す。
+/// 書き味の計測(PERF_LOG付きのビルドでだけ有効)。Documents/ink-perf.log に1ストローク1行で追記する。
+enum InkPerf {
+  static var enabled = false
+  private static var handle: FileHandle?
+
+  static func log(_ line: String) {
+    guard enabled else { return }
+    if handle == nil {
+      let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      let url = dir.appendingPathComponent("ink-perf.log")
+      if !FileManager.default.fileExists(atPath: url.path) {
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+      }
+      handle = try? FileHandle(forWritingTo: url)
+      _ = try? handle?.seekToEnd()
+    }
+    let t = ISO8601DateFormatter().string(from: Date())
+    handle?.write(Data("\(t) \(line)\n".utf8))
+  }
+}
+
 final class InkOverlayController: NSObject, UIGestureRecognizerDelegate {
   /// Apple Pencilの最大筆圧の半分を「強く押した」とみなす。
   /// 普段の筆記は最大筆圧のかなり手前に収まるため。
@@ -45,8 +66,11 @@ final class InkOverlayController: NSObject, UIGestureRecognizerDelegate {
   static let holdDelay: TimeInterval = 0.35
   /// 予測点を使い始めるまでの入力点数(240Hzで約30ms)。
   static let minSamplesBeforePrediction = 8
-  /// 予測点までの距離をどれだけ使うか。
-  static let predictionDamping = 0.55
+  /// 予測点までの距離をどれだけ使うか。小さいと線がペン先から遅れて見える
+  /// (0.55・2点だけのときは、遅れが目立った)。
+  static let predictionDamping = 0.9
+  /// 使う予測点の数(先の点ほど外れやすいので、上限を設ける)。
+  static let maxPredictedPoints = 4
   /// この距離(pt)以上動いたら、静止判定をやり直す。
   static let holdTolerance: CGFloat = 2.5
 
@@ -170,10 +194,23 @@ final class InkOverlayController: NSObject, UIGestureRecognizerDelegate {
       stroke.lastStill = location
       scheduleHold(stroke)
     }
+    let renderStart = CACurrentMediaTime()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     render(stroke, viewport: viewport)
     CATransaction.commit()
+    if InkPerf.enabled {
+      let now = CACurrentMediaTime()
+      let renderMs = (now - renderStart) * 1000
+      // 指が動いた時刻から、描き終えるまで(同じ時計)。
+      let latencyMs = (ProcessInfo.processInfo.systemUptime - touch.timestamp) * 1000
+      stroke.perfMoves += 1
+      stroke.perfRenderSum += renderMs
+      stroke.perfRenderMax = max(stroke.perfRenderMax, renderMs)
+      stroke.perfLatencySum += latencyMs
+      stroke.perfLatencyMax = max(stroke.perfLatencyMax, latencyMs)
+      stroke.perfPoints = stroke.stabilizer.raw.count
+    }
   }
 
   fileprivate func touchEnded(_ touch: UITouch, event: UIEvent) {
@@ -183,6 +220,7 @@ final class InkOverlayController: NSObject, UIGestureRecognizerDelegate {
     }
     stroke.predicted = []
     stroke.finished = true
+    stroke.endedAt = ProcessInfo.processInfo.systemUptime
     stroke.holdWork?.cancel()
     active = nil
 
@@ -197,7 +235,7 @@ final class InkOverlayController: NSObject, UIGestureRecognizerDelegate {
     pending[stroke.id] = pendingStroke
     // Dartから応答がない場合でも、表示が残り続けないようにする。
     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-      self?.removePending(id: stroke.id)
+      self?.removePending(id: stroke.id, timedOut: true)
     }
     onStrokeEnded?(
       InkStrokeResult(
@@ -214,15 +252,14 @@ final class InkOverlayController: NSObject, UIGestureRecognizerDelegate {
     cancelActive()
   }
 
-  /// 書き始めの予測は当たりにくいので、ある程度描いてから、
-  /// 最初の2点だけを半分ほどの距離に抑えて使う。
+  /// 書き始めの予測は当たりにくいので、ある程度描いてから使う。
   private func dampedPrediction(
     _ touches: [UITouch], stroke: ActiveInkStroke, viewport: InkViewport
   ) -> [InkSample] {
     guard let last = stroke.stabilizer.raw.last,
       stroke.stabilizer.raw.count >= Self.minSamplesBeforePrediction
     else { return [] }
-    return touches.prefix(2).map { touch in
+    return touches.prefix(Self.maxPredictedPoints).map { touch in
       let p = sample(from: touch, viewport: viewport)
       return InkSample(
         x: last.x + (p.x - last.x) * Self.predictionDamping,
@@ -268,8 +305,19 @@ final class InkOverlayController: NSObject, UIGestureRecognizerDelegate {
     active = nil
   }
 
-  private func removePending(id: String) {
+  private func removePending(id: String, timedOut: Bool = false) {
     guard let stroke = pending.removeValue(forKey: id) else { return }
+    if InkPerf.enabled, stroke.stroke.perfMoves > 0 {
+      let s = stroke.stroke
+      let handoff = (ProcessInfo.processInfo.systemUptime - s.endedAt) * 1000
+      InkPerf.log(
+        String(
+          format:
+            "INK stroke pts=%d moves=%d render avg=%.2fms max=%.2fms | input->screen latency avg=%.1fms max=%.1fms | handoff(end->Dart drawn)=%@",
+          s.perfPoints, s.perfMoves, s.perfRenderSum / Double(s.perfMoves), s.perfRenderMax,
+          s.perfLatencySum / Double(s.perfMoves), s.perfLatencyMax,
+          timedOut ? "TIMEOUT(2s)" : String(format: "%.0fms", handoff)))
+    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     stroke.layer.removeFromSuperlayer()
@@ -317,6 +365,14 @@ final class ActiveInkStroke {
   var snappedShape: (points: [InkPoint], closed: Bool)?
   var finished = false
   var finalCenterline: [InkSample]?
+  // 計測用。
+  var perfMoves = 0
+  var perfRenderSum = 0.0
+  var perfRenderMax = 0.0
+  var perfLatencySum = 0.0
+  var perfLatencyMax = 0.0
+  var perfPoints = 0
+  var endedAt = 0.0
 
   init(
     id: String, touch: UITouch, began: TimeInterval, pen: InkPenConfig,

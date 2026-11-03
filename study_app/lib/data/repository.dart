@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../models/models.dart';
 import 'fsrs.dart';
@@ -18,7 +20,9 @@ import 'home_sync_engine.dart';
 import 'image_sync.dart';
 import 'srs.dart';
 import 'app_boxes.dart';
+import 'class_questions.dart';
 import 'app_windows.dart';
+import 'image_files.dart';
 
 Future<ui.Image> decodeUiImage(Uint8List bytes) async {
   final codec = await ui.instantiateImageCodec(bytes);
@@ -27,6 +31,21 @@ Future<ui.Image> decodeUiImage(Uint8List bytes) async {
     return frame.image;
   } finally {
     codec.dispose();
+  }
+}
+
+/// 画像の縦横の大きさ(画素)。デコードせずにヘッダーから読む。読めなければ null。
+Future<ui.Size?> imageSizeOf(Uint8List bytes) async {
+  try {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    final descriptor = await ui.ImageDescriptor.encoded(buffer);
+    final size =
+        ui.Size(descriptor.width.toDouble(), descriptor.height.toDouble());
+    descriptor.dispose();
+    buffer.dispose();
+    return size;
+  } catch (_) {
+    return null;
   }
 }
 
@@ -50,12 +69,12 @@ class StudyRepository implements HomeSyncLocal {
   late Box<dynamic> _groupQuizzes;
   bool _homeSyncStarted = false;
 
-  static const _imagesBoxName = 'images';
   static const _documentsBoxName = 'documents';
   static const _imageSyncBoxName = 'image_sync_v2';
   static const _imageCacheCapacity = 4;
 
-  late Box<dynamic> _images;
+  /// ページ画像(1枚ずつのファイル)。
+  late ImageFiles _images;
   late Box<dynamic> _documents;
   late Box<dynamic> _imageSync;
   final Map<String, ui.Image> _imageCache = {};
@@ -66,7 +85,17 @@ class StudyRepository implements HomeSyncLocal {
 
   /// Hive は呼び出し側(main)で initFlutter 済みである前提。
   Future<void> init() async {
-    _images = await AppBoxes.open(_imagesBoxName);
+    final docs = await getApplicationDocumentsDirectory();
+    _images = ImageFiles(Directory('${docs.path}/study_app/images'));
+    await _images.init();
+    if (AppWindows.isHost) {
+      // ほかのウィンドウは、まだ古いboxにある画像をホストに頼んで受け取る。
+      AppBoxes.hostOps['images.get'] =
+          (args) async => await ensureImageBytes(args['key'] as String? ?? '');
+      // 古いbox(全部をメモリに読むため2GBで起動できなくなった)からファイルへ移す。
+      // 起動を待たせないよう、裏で少しずつ進める。
+      unawaited(_images.migrateLegacy());
+    }
     _documents = await AppBoxes.open(_documentsBoxName);
     _imageSync = await AppBoxes.open(_imageSyncBoxName);
     _groupQuizzes = await AppBoxes.open(_groupQuizzesBoxName);
@@ -112,6 +141,7 @@ class StudyRepository implements HomeSyncLocal {
       AgendaService.instance.attach(homeSync);
       StudyLog.instance.attach(homeSync);
       StudyGoals.instance.attach(homeSync);
+      ClassQuestions.instance.attach(homeSync);
       await FlashcardStore.instance.load();
       FlashcardStore.instance.attach(homeSync);
       return;
@@ -123,6 +153,8 @@ class StudyRepository implements HomeSyncLocal {
     AgendaService.instance.attach(homeSync);
     StudyLog.instance.attach(homeSync);
     StudyGoals.instance.attach(homeSync);
+    // 授業でわからなかったこと(予定づくりで振り返りのタスクになる)。
+    ClassQuestions.instance.attach(homeSync);
     // 教材から作ったフラッシュカードと、その覚え具合。
     await FlashcardStore.instance.load();
     FlashcardStore.instance.attach(homeSync);
@@ -445,7 +477,7 @@ class StudyRepository implements HomeSyncLocal {
   Future<void> saveImageWithKey(String key, Uint8List bytes,
       {bool sync = true}) async {
     // 自宅サーバーへは、この画像を使うノートを送るときに一緒に置く。
-    await _images.put(key, bytes);
+    await _images.write(key, bytes);
   }
 
   Future<void> deleteImage(String key) async {
@@ -454,21 +486,25 @@ class StudyRepository implements HomeSyncLocal {
   }
 
   @override
-  Uint8List? imageBytes(String key) {
-    final v = _images.get(key);
-    if (v is Uint8List) return v;
-    if (v is List) return Uint8List.fromList(v.cast<int>());
-    return null;
-  }
+  Uint8List? imageBytes(String key) => _images.read(key);
 
   /// ローカルキャッシュに無ければStorage、Firestore分割画像、旧単一Blobの
   /// 順で取得して補う。送信直後の一時的な未反映を短い再試行で吸収する。
   Future<Uint8List?> ensureImageBytes(String key) async {
-    final images = _images;
-    // ほかのウィンドウでは、画像はホストから必要な分だけ取ってくる。
-    if (images is MirrorBox) await images.ensure(key);
     final cached = imageBytes(key);
     if (cached != null) return cached;
+    if (AppWindows.isHost) {
+      // まだ古いboxに残っている画像なら、ファイルにしてから返す。
+      final legacy = await _images.legacyBytes(key);
+      if (legacy != null) {
+        await _images.write(key, legacy);
+        return legacy;
+      }
+    } else {
+      // ほかのウィンドウでは、ホストに頼む(古いboxやサーバーから取ってくる)。
+      final fromHost = await AppBoxes.askHost('images.get', {'key': key});
+      if (fromHost is Uint8List) return fromHost;
+    }
     const retryDelays = [
       Duration.zero,
       Duration(milliseconds: 600),
@@ -478,13 +514,13 @@ class StudyRepository implements HomeSyncLocal {
       if (delay > Duration.zero) await Future<void>.delayed(delay);
       final fromHome = await homeSync.downloadImage(key);
       if (fromHome != null) {
-        await _images.put(key, fromHome);
+        await _images.write(key, fromHome);
         return fromHome;
       }
       // 自宅サーバーへ移す前にFirebaseへ送った画像は、Firebaseから読んで移す。
       final legacy = await _downloadImage(key);
       if (legacy != null) {
-        await _images.put(key, legacy);
+        await _images.write(key, legacy);
         unawaited(homeSync.uploadImage(key, legacy));
         return legacy;
       }

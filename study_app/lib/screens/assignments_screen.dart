@@ -11,6 +11,7 @@ import '../widgets/apple_design.dart';
 import '../widgets/glass_controls.dart';
 import '../widgets/loading_dialog.dart';
 import 'document_screen.dart';
+import 'typed_answer_screen.dart';
 
 /// 学習支援の「問題」一覧。家のサーバーが作った問題PDFを開いて手書きで解き、
 /// ノートの「提出」で採点に回す。採点が終わると点数とコメントが見られる。
@@ -93,12 +94,18 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
     }
   }
 
-  void _onTap(Assignment a) {
+  Future<void> _onTap(Assignment a) async {
     if (a.status == 'graded') {
-      _showResult(a);
-    } else {
-      _open(a);
+      await _showResult(a);
+      return;
     }
+    // 英文和訳・構文など文章の問題はキーボードで答える(右上から手書きのノートにも切り替えられる)。
+    if (await TypedAnswerScreen.openIfTyped(context, a,
+        onHandwrite: () => _open(a))) {
+      if (mounted) await _service.refresh(context.read<StudyRepository>());
+      return;
+    }
+    await _open(a);
   }
 
   @override

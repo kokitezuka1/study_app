@@ -13,8 +13,7 @@ class NotificationSettingsSheet extends StatefulWidget {
       _NotificationSettingsSheetState();
 }
 
-class _NotificationSettingsSheetState
-    extends State<NotificationSettingsSheet> {
+class _NotificationSettingsSheetState extends State<NotificationSettingsSheet> {
   late bool _enabled;
   late TimeOfDay _time;
   bool _saving = false;

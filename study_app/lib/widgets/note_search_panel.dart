@@ -160,8 +160,8 @@ class _NoteSearchPanelState extends State<NoteSearchPanel> {
                         prefixIcon: const Icon(LucideIcons.search300, size: 20),
                         isDense: true,
                         filled: true,
-                        fillColor: AppleDesign.label(context)
-                            .withValues(alpha: 0.06),
+                        fillColor:
+                            AppleDesign.label(context).withValues(alpha: 0.06),
                         border: OutlineInputBorder(
                           borderRadius:
                               BorderRadius.circular(AppleDesign.radius2xl),

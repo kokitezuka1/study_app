@@ -105,7 +105,9 @@ class AiSidebar extends StatelessWidget {
               isScrollable: true,
               labelStyle: theme.textTheme.labelMedium,
               tabs: const [
-                Tab(icon: Icon(CupertinoIcons.list_bullet, size: 18), text: '4択'),
+                Tab(
+                    icon: Icon(CupertinoIcons.list_bullet, size: 18),
+                    text: '4択'),
                 Tab(icon: Icon(Icons.edit_note, size: 18), text: '記述'),
                 Tab(
                     icon: Icon(Icons.menu_book_outlined, size: 18),

@@ -1,7 +1,7 @@
 name: study_app
 description: 学習プリントアプリ — プリント撮影・書き込み・付箋暗記
 publish_to: 'none'
-version: 0.5.7+23
+version: 0.5.50+66
 
 environment:
   sdk: ^3.5.0
@@ -33,6 +33,7 @@ dependencies:
   crypto: ^3.0.7
   record: ^7.1.1
   just_audio: ^0.10.6
+  audio_session: ^0.2.4
 
 dev_dependencies:
   flutter_test:

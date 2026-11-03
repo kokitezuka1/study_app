@@ -40,6 +40,7 @@ void main() {
 
   test('ウィジェットを押すと、今日の予定を開く', () {
     expect(IosQuickAction.tryParse('agenda'), IosQuickAction.agenda);
-    expect(IosQuickAction.tryParse({'action': 'agenda'}), IosQuickAction.agenda);
+    expect(
+        IosQuickAction.tryParse({'action': 'agenda'}), IosQuickAction.agenda);
   });
 }

@@ -1,8 +1,10 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import '../data/assignment_service.dart';
 import '../data/study_goals.dart';
 import '../widgets/apple_design.dart';
+import 'typed_answer_screen.dart';
 
 const _weekdays = ['月', '火', '水', '木', '金', '土', '日'];
 
@@ -34,13 +36,15 @@ class GoalsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: StudyGoals.instance,
+      animation:
+          Listenable.merge([StudyGoals.instance, AssignmentService.instance]),
       builder: (context, _) {
         final theme = Theme.of(context);
         final goals = StudyGoals.instance.goals;
         final main = StudyGoals.instance.main;
         final upcoming = goals.where((g) => g.daysLeft() >= 0).toList();
-        final past = goals.where((g) => g.daysLeft() < 0).toList().reversed.toList();
+        final past =
+            goals.where((g) => g.daysLeft() < 0).toList().reversed.toList();
         Widget list(List<StudyGoal> items) => AppSurface(
               child: Column(
                 children: [
@@ -83,8 +87,7 @@ class GoalsScreen extends StatelessWidget {
                       children: [
                         const IconTile(CupertinoIcons.flag, size: 52),
                         const SizedBox(height: 16),
-                        Text('目標の日がありません',
-                            style: theme.textTheme.titleMedium),
+                        Text('目標の日がありません', style: theme.textTheme.titleMedium),
                         const SizedBox(height: 6),
                         Text('試験日などを入れると、ウィジェットに「あと何日」が出ます。',
                             textAlign: TextAlign.center,
@@ -115,6 +118,13 @@ class GoalsScreen extends StatelessWidget {
                         ),
                       ),
                     ],
+                    for (final (i, g) in upcoming.indexed)
+                      if (g.daysLeft() <= 180)
+                        Entrance(
+                          id: 'goal-coach-${g.id}',
+                          index: i + 1,
+                          child: _CoachCard(goal: g),
+                        ),
                     if (past.isNotEmpty) ...[
                       const SectionLabel('終わった目標'),
                       Entrance(id: 'goals-past', index: 1, child: list(past)),
@@ -123,6 +133,121 @@ class GoalsScreen extends StatelessWidget {
                 ),
         );
       },
+    );
+  }
+}
+
+/// 家庭教師のメモ(サーバーの goal_coach.py の分析): 実力の見立て・弱点・1日のめやすと、
+/// まだ解いていない実力診断・練習を開くボタン。
+class _CoachCard extends StatelessWidget {
+  const _CoachCard({required this.goal});
+
+  final StudyGoal goal;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final coach = StudyGoals.instance.coachFor(goal.id) ?? const {};
+    final exam = (coach['exam'] as String?)?.isNotEmpty == true
+        ? coach['exam'] as String
+        : goal.title;
+    List<String> list(String key) => [
+          for (final v in coach[key] is List ? coach[key] as List : const [])
+            '$v',
+        ];
+    final weak = list('weak');
+    final menu = list('daily_menu');
+    final sections = coach['sections'] is Map
+        ? (coach['sections'] as Map)
+            .entries
+            .map((e) => '${e.key} ${e.value}')
+            .join('　')
+        : '';
+    final todo = [
+      for (final a in AssignmentService.instance.items)
+        if (a.todo && a.content['goal_id'] == goal.id) a,
+    ];
+    Widget line(IconData icon, String label, String text) => Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, size: 15, color: AppleDesign.secondaryLabel(context)),
+              const SizedBox(width: 8),
+              SizedBox(
+                  width: 72,
+                  child: Text(label,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                          color: AppleDesign.secondaryLabel(context)))),
+              Expanded(child: Text(text, style: theme.textTheme.bodyMedium)),
+            ],
+          ),
+        );
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: AppSurface(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                IconTile(CupertinoIcons.person_crop_circle_badge_checkmark,
+                    color: AppleDesign.indigo, size: 28),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text('家庭教師のメモ ・ $exam',
+                      style: theme.textTheme.titleMedium),
+                ),
+                Text('あと${goal.daysLeft()}日',
+                    style: theme.textTheme.labelLarge
+                        ?.copyWith(color: AppleDesign.tint(context))),
+              ],
+            ),
+            if ((coach['summary'] as String?)?.isNotEmpty == true) ...[
+              const SizedBox(height: 8),
+              Text(coach['summary'] as String,
+                  style: theme.textTheme.bodyMedium),
+            ],
+            if ((coach['level'] as String?)?.isNotEmpty == true)
+              line(CupertinoIcons.chart_bar_alt_fill, '実力',
+                  coach['level'] as String)
+            else
+              line(CupertinoIcons.hourglass, '実力',
+                  '実力診断の結果を待っています。診断を解いて提出すると、弱点と1日の勉強時間のめやすを出します。'),
+            if (sections.isNotEmpty)
+              line(CupertinoIcons.list_number, '分野', sections),
+            if (weak.isNotEmpty)
+              line(CupertinoIcons.exclamationmark_triangle, '弱点',
+                  weak.join('\n')),
+            if (coach['daily_minutes'] != null)
+              line(CupertinoIcons.timer, '1日のめやす',
+                  '${coach['daily_minutes']}分${menu.isEmpty ? '' : '\n${menu.join('\n')}'}'),
+            if ((coach['week_focus'] as String?)?.isNotEmpty == true)
+              line(CupertinoIcons.scope, '今週', coach['week_focus'] as String),
+            if (todo.isNotEmpty) const SizedBox(height: 12),
+            for (final a in todo)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: FilledButton.tonalIcon(
+                  key: ValueKey('goal-assignment-${a.assignmentId}'),
+                  onPressed: () => TypedAnswerScreen.openIfTyped(context, a),
+                  icon: Icon(
+                      a.kind == 'diagnostic'
+                          ? CupertinoIcons.gauge
+                          : CupertinoIcons.pencil_outline,
+                      size: 16),
+                  label: Text(a.kind == 'diagnostic'
+                      ? '実力診断を受ける（${a.displayTitle}）'
+                      : '練習問題を解く（${a.displayTitle}）'),
+                ),
+              ),
+            const SizedBox(height: 4),
+            Text('毎朝の予定づくりが、このメモに合わせて目標の勉強を今日のタスクに入れます。',
+                style: theme.textTheme.bodySmall),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -201,7 +326,9 @@ class _GoalRow extends StatelessWidget {
                   tooltip: goal.pinned ? 'ウィジェットに出すのをやめる' : 'ウィジェットに出す',
                   onPressed: onPin,
                   icon: Icon(
-                    goal.pinned ? CupertinoIcons.star_fill : CupertinoIcons.star,
+                    goal.pinned
+                        ? CupertinoIcons.star_fill
+                        : CupertinoIcons.star,
                     size: 18,
                     color: goal.pinned || shown
                         ? AppleDesign.tint(context)
@@ -231,8 +358,8 @@ class _GoalSheet extends StatefulWidget {
 
 class _GoalSheetState extends State<_GoalSheet> {
   late final _title = TextEditingController(text: widget.goal?.title ?? '');
-  late DateTime _date = widget.goal?.date ??
-      DateTime.now().add(const Duration(days: 30));
+  late DateTime _date =
+      widget.goal?.date ?? DateTime.now().add(const Duration(days: 30));
 
   @override
   void dispose() {
@@ -278,7 +405,12 @@ class _GoalSheetState extends State<_GoalSheet> {
             children: [
               Text('日付', style: theme.textTheme.labelMedium),
               const Spacer(),
-              Text(_date.difference(DateTime(now.year, now.month, now.day)).inDays >= 0
+              Text(
+                  _date
+                              .difference(
+                                  DateTime(now.year, now.month, now.day))
+                              .inDays >=
+                          0
                       ? 'あと ${StudyGoal(id: '', title: '', date: _date).daysLeft()} 日'
                       : '',
                   style: theme.textTheme.titleSmall
@@ -308,8 +440,8 @@ class _GoalSheetState extends State<_GoalSheet> {
           if (widget.goal != null) ...[
             const SizedBox(height: 6),
             TextButton(
-              onPressed: () => Navigator.pop<_GoalEdit>(context,
-                  (title: '', date: _date, delete: true)),
+              onPressed: () => Navigator.pop<_GoalEdit>(
+                  context, (title: '', date: _date, delete: true)),
               style: TextButton.styleFrom(foregroundColor: AppleDesign.red),
               child: const Text('この目標を消す'),
             ),

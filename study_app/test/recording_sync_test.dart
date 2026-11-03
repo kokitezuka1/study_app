@@ -165,7 +165,8 @@ void main() {
     await engine.deliver('recording:r-ipad', null);
     expect(await NoteRecorder.recordings('doc1'), isEmpty);
     expect(File(path).existsSync(), isFalse);
-    expect((await RecordingInsights.instance.load('r-ipad')).hasTranscript, isFalse);
+    expect((await RecordingInsights.instance.load('r-ipad')).hasTranscript,
+        isFalse);
   });
 
   test('前からあった録音と文字起こしも、最初に一度だけ送る', () async {
@@ -180,7 +181,8 @@ void main() {
       old.id,
       RecordingInsight(
         segments: const [
-          TranscriptSegment(start: Duration.zero, end: Duration(seconds: 1), text: 'あ'),
+          TranscriptSegment(
+              start: Duration.zero, end: Duration(seconds: 1), text: 'あ'),
         ],
         transcribedAt: DateTime(2026, 10, 1),
       ),

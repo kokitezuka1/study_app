@@ -14,6 +14,7 @@ import '../data/notebook_template.dart';
 import '../data/note_lock.dart';
 import '../data/import_service.dart';
 import '../data/ios_integration_service.dart';
+import '../data/morning_audio.dart';
 import '../data/notification_service.dart';
 import '../data/raw_import_service.dart';
 import '../data/repository.dart';
@@ -28,6 +29,7 @@ import '../models/models.dart';
 import '../state/library_provider.dart';
 import '../widgets/apple_design.dart';
 import '../widgets/ai_study_sheet.dart';
+import '../widgets/morning_audio_sheet.dart';
 import '../widgets/import_sheet.dart';
 import '../widgets/loading_dialog.dart';
 import '../widgets/notification_settings_sheet.dart';
@@ -221,6 +223,8 @@ class _LibraryScreenState extends State<LibraryScreen>
     AgendaService.instance.addListener(_onAgendaChanged);
     StudyLog.instance.addListener(_onStudyChanged);
     StudyGoals.instance.addListener(_onStudyChanged);
+    // カードを答えたら、ウィジェットの「復習」の数も書き直す。
+    FlashcardStore.instance.addListener(_onStudyChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _bindIosIntegration();
       _bindNotificationTaps();
@@ -238,13 +242,50 @@ class _LibraryScreenState extends State<LibraryScreen>
     await Future.wait([
       AssignmentService.instance.refresh(repo),
       AgendaService.instance.refresh(repo, AgendaService.today),
+      _offerMorningAudio(repo),
     ]);
   }
 
-  Future<void> _openAgenda() => Navigator.push(
+  bool _morningPrompting = false;
+
+  /// 朝はじめて開いたとき、今朝の学校連絡の音声を流すか聞く(複数ウィンドウでは最初のウィンドウだけ)。
+  Future<void> _offerMorningAudio(StudyRepository repo) async {
+    final api = repo.homeSync.api;
+    if (api == null || !AppWindows.isHost || _morningPrompting) return;
+    _morningPrompting = true;
+    try {
+      final audio = MorningAudio.instance;
+      await audio.refresh(api);
+      if (!mounted || !audio.shouldPrompt()) return;
+      // ほかの画面(ノートなど)を開いているときは、ホームに戻ってきたときに出す。
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      await showMorningAudioPrompt(context, api);
+    } catch (e) {
+      debugPrint('morning audio prompt failed: $e');
+    } finally {
+      _morningPrompting = false;
+    }
+  }
+
+  void _openMorningAudio() => showMorningAudioSheet(
+      context, context.read<StudyRepository>().homeSync.api);
+
+  /// 予定の画面を開く。[focusBlock] を渡すとその時間帯まで送る(空ならいま・次の時間帯)。
+  Future<void> _openAgenda({String? date, String? focusBlock}) =>
+      Navigator.push(
         context,
-        MaterialPageRoute(builder: (_) => const AgendaScreen()),
+        MaterialPageRoute(
+            builder: (_) =>
+                AgendaScreen(initialDate: date, focusBlock: focusBlock)),
       );
+
+  /// 予定の通知の目印「agenda:日付:時間帯ID」から、その時間帯を開く。
+  void _openAgendaFromPayload(String payload) {
+    final parts = payload.split(':');
+    _openAgenda(
+        date: parts.length > 1 && parts[1].isNotEmpty ? parts[1] : null,
+        focusBlock: parts.length > 2 ? parts.sublist(2).join(':') : '');
+  }
 
   /// ウィジェットに出す「次にやること」(予定が無ければnull)。
   IosAgendaSnapshot? _agendaSnapshot() {
@@ -490,13 +531,20 @@ class _LibraryScreenState extends State<LibraryScreen>
         );
         if (created != null && mounted) await _openDocument(created);
       case IosQuickAction.agenda:
-        await _openAgenda();
+        // ウィジェットの「次にやること」から: いま・次の時間帯まで送る。
+        await _openAgenda(focusBlock: '');
       case IosQuickAction.studyTime:
         await _openStudyTime();
       case IosQuickAction.addStudy:
         await _openStudyTime(openEntry: true);
       case IosQuickAction.goals:
         await _openGoals();
+      case IosQuickAction.morningAudio:
+        // ショートカットから: すぐ今朝の分を流す(まだ今日の分がなければ、いちばん新しい日)。
+        final api = context.read<StudyRepository>().homeSync.api;
+        if (api != null) await MorningAudio.instance.refresh(api);
+        if (!mounted) return;
+        await showMorningAudioSheet(context, api);
       case IosQuickAction.scan:
         if (!_import.scannerAvailable) {
           _showMessage('この端末では書類スキャンを使えません');
@@ -542,11 +590,14 @@ class _LibraryScreenState extends State<LibraryScreen>
       return;
     }
     _notificationTaps = notifications.taps.listen((payload) {
-      if (payload == 'agenda' && mounted) _openAgenda();
+      if (payload.startsWith('agenda') && mounted) {
+        _openAgendaFromPayload(payload);
+      }
     });
-    if (notifications.launchPayload == 'agenda') {
+    final launch = notifications.launchPayload;
+    if (launch != null && launch.startsWith('agenda')) {
       notifications.launchPayload = null;
-      _openAgenda();
+      _openAgendaFromPayload(launch);
     }
   }
 
@@ -571,6 +622,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     AgendaService.instance.removeListener(_onAgendaChanged);
     StudyLog.instance.removeListener(_onStudyChanged);
     StudyGoals.instance.removeListener(_onStudyChanged);
+    FlashcardStore.instance.removeListener(_onStudyChanged);
     unawaited(_notificationTaps?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_sharedItemsSubscription?.cancel());
@@ -943,17 +995,13 @@ class _LibraryScreenState extends State<LibraryScreen>
     return (earliest, count);
   }
 
-  int _dueReviewCount(List<StudyDocument> docs) {
-    final now = DateTime.now();
-    var count = 0;
-    for (final document in docs) {
-      for (final page in document.pages) {
-        for (final sticker in page.stickers) {
-          if (isDue(sticker, now)) count++;
-        }
-      }
-    }
-    return count;
+  /// ウィジェットの「復習」: ホームの「暗記マーカー」と「カード」の今日の復習の合計
+  /// (アプリの表示と同じ数え方。暗記マーカーは今日の分を済ませたら0)。
+  int _reviewCountForWidget(List<StudyDocument> docs) {
+    final markers = context.read<StreakService>().todayReviewDone
+        ? 0
+        : _dueTargets(docs).length;
+    return markers + _cardsDue();
   }
 
   void _scheduleWidgetSnapshot(
@@ -993,7 +1041,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       ),
       totalNotes: documents.length,
       totalPages: totalPages,
-      dueReviews: _dueReviewCount(documents),
+      dueReviews: _reviewCountForWidget(documents),
       streakDays: streakDays,
       lastNoteId: lastNote?.id,
       lastNoteTitle: lastNote?.title,
@@ -1421,6 +1469,17 @@ class _LibraryScreenState extends State<LibraryScreen>
                   _openFlashcards();
                 },
               ),
+            ),
+            _sidebarRow(
+              context,
+              icon: CupertinoIcons.headphones,
+              label: '今朝の音声',
+              count: 0,
+              selected: false,
+              onTap: () {
+                if (inDrawer) Navigator.maybePop(context);
+                _openMorningAudio();
+              },
             ),
             _sidebarRow(
               context,
@@ -3269,8 +3328,7 @@ enum _LibrarySort {
   static const _key = 'librarySort';
 
   static _LibrarySort load() {
-    final box =
-        AppBoxes.maybe('settings');
+    final box = AppBoxes.maybe('settings');
     final name = box?.get(_key);
     return _LibrarySort.values.firstWhere((s) => s.name == name,
         orElse: () => _LibrarySort.updatedDesc);
@@ -3591,6 +3649,8 @@ class _NewNoteButton extends StatelessWidget {
     final size = large ? 56.0 : 38.0;
     return Tooltip(
       message: '新しいノート',
+      // 長押しのしくみを外す(起動直後の同期中に画面が詰まると、1回目のタップが長押しに吸われる)。
+      triggerMode: TooltipTriggerMode.manual,
       child: Pressable(
         onTap: onPressed,
         pressScale: 0.9,

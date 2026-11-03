@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import 'agenda_service.dart';
@@ -440,7 +440,7 @@ class TestRange {
 /// - 束: kv `decks`(目次)と `deck:{デッキ}:{部分}`(カード)。サーバーが書く。
 /// - 覚え具合: kv `cardProgress:{デッキ}:{端末}`。端末ごとに書き、読むときに
 ///   カードごとに新しいほうを使う(書き込みがぶつからないように)。
-class FlashcardStore extends ChangeNotifier {
+class FlashcardStore extends ChangeNotifier with WidgetsBindingObserver {
   FlashcardStore._();
 
   static final instance = FlashcardStore._();
@@ -481,6 +481,7 @@ class FlashcardStore extends ChangeNotifier {
   Future<void> load() async {
     if (_box != null) return;
     _box = await AppBoxes.open(_boxName);
+    _external ??= AppBoxes.watchExternal(_boxName, _onExternal);
     final index = _box!.get('decks');
     if (index is String) _applyIndex(jsonDecode(index) as Map);
     final ranges = _box!.get('testRanges');
@@ -502,6 +503,8 @@ class FlashcardStore extends ChangeNotifier {
   void attach(HomeSyncEngine engine) {
     if (!engine.enabled || _engine != null) return;
     _engine = engine;
+    // 裏に回る・閉じる前に、答えた分を送り切る(すぐ別の端末で続けられるように)。
+    WidgetsBinding.instance.addObserver(this);
     engine.onKv('decks', (_, value, __) async {
       if (value == null) return;
       await _storeIndex(value);
@@ -510,6 +513,19 @@ class FlashcardStore extends ChangeNotifier {
       final i = rest.lastIndexOf(':');
       if (i <= 0) return;
       await _storePart(rest.substring(0, i), rest.substring(i + 1), value);
+    });
+    // 途中で閉じたカードの続き(ほかの端末で閉じた分)。新しいほうを残す。
+    engine.onKv('cardSession:', (title, value, __) async {
+      final settings = AppBoxes.maybe('settings');
+      if (settings == null) return;
+      final key = 'cardSession:$title';
+      if (value == null || value['left'] == null) {
+        await settings.delete(key);
+        return;
+      }
+      final mine = settings.get(key);
+      final mineAt = mine is Map ? mine['at'] as int? ?? 0 : 0;
+      if ((value['at'] as int? ?? 0) > mineAt) await settings.put(key, value);
     });
     engine.onKv('testRanges', (_, value, __) async {
       _applyTestRanges(value ?? const {});
@@ -565,6 +581,25 @@ class FlashcardStore extends ChangeNotifier {
     ];
   }
 
+  /// まだ答えていないカード・間違えて学び直し中のカード・復習の時期が来ているカードだけ
+  /// (並びはそのまま)。一度正解して次に出す日がまだ先のカードは、範囲をめくり直しても出さない。
+  List<Flashcard> unfinished(String deck, List<Flashcard> cards,
+      {DateTime? now}) {
+    final day = now ?? DateTime.now();
+    bool left(Flashcard c) {
+      final s = stateOf(deck, c.id);
+      return s.isNew ||
+          s.phase == CardState.learning ||
+          s.phase == CardState.relearning ||
+          isDueCard(deck, c, day);
+    }
+
+    return [
+      for (final c in cards)
+        if (left(c)) c
+    ];
+  }
+
   /// テスト範囲の中の、覚えた枚数と全体の枚数。
   ({int learned, int total, int fresh}) testRangeStats(TestRange range,
       {DateTime? now}) {
@@ -578,6 +613,10 @@ class FlashcardStore extends ChangeNotifier {
     }
     return (learned: learned, total: cards.length, fresh: fresh);
   }
+
+  /// テスト範囲の中で、今めくるカード(まだのものと今日の復習)の枚数。
+  int testRangeLeft(TestRange range, {DateTime? now}) =>
+      unfinished(range.deck, testRangeCards(range, now: now), now: now).length;
 
   void _applyIndex(Map<dynamic, dynamic> raw) {
     _decks.clear();
@@ -604,6 +643,43 @@ class FlashcardStore extends ChangeNotifier {
     }
     _cards.remove(deck);
     notifyListeners();
+  }
+
+  StreamSubscription<void>? _external;
+
+  /// ほかのウィンドウが書き換えた値を読み直す(答えたカード・届いた束など)。
+  void _onExternal(String key) {
+    final raw = _box?.get(key);
+    if (key == 'decks') {
+      if (raw is String) _applyIndex(jsonDecode(raw) as Map);
+      _cards.clear();
+    } else if (key.startsWith('deck:')) {
+      _cards.remove(key.split(':')[1]);
+    } else if (key == 'testRanges') {
+      _applyTestRanges(raw is String ? jsonDecode(raw) as Map : const {});
+    } else if (key.startsWith('progress:')) {
+      final parts = key.split(':');
+      if (parts.length < 3 || raw is! String) return;
+      _mergeProgress(
+          parts[1], parts.sublist(2).join(':'), jsonDecode(raw) as Map);
+    } else {
+      return;
+    }
+    notifyListeners();
+  }
+
+  /// 覚え具合を、カードごとに新しいほう(touched)で合わせる。同じ端末の
+  /// 別のウィンドウで答えた分を、こちらの書き込みで消さないため。
+  void _mergeProgress(String deck, String device, Map<dynamic, dynamic> value) {
+    final cards = value['cards'];
+    if (cards is! Map) return;
+    final mine = (_progress[deck] ??= {})[device] ??= {};
+    for (final e in cards.entries) {
+      if (e.value is! Map) continue;
+      final next = CardProgress.fromJson(e.value as Map);
+      final old = mine['${e.key}'];
+      if (old == null || next.touched >= old.touched) mine['${e.key}'] = next;
+    }
   }
 
   void _setProgress(String deck, String device, Map<dynamic, dynamic> value) {
@@ -803,9 +879,92 @@ class FlashcardStore extends ChangeNotifier {
     _dirty.add(deck);
     unawaited(
         _box?.put('progress:$deck:$_device', jsonEncode(_progressJson(deck))));
-    _pushTimer ??= Timer(const Duration(seconds: 20), flush);
+    _pushTimer ??= Timer(_pushDelay, flush);
     notifyListeners();
     return next;
+  }
+
+  /// 答えてから送るまでの待ち(続けて答えた分をまとめて送る)。
+  static const _pushDelay = Duration(seconds: 5);
+
+  /// まだ家のサーバーへ送っていない答えがあるか。
+  bool get hasUnsent =>
+      _dirty.isNotEmpty ||
+      (_engine?.hasPendingKv((k) => k.startsWith('cardProgress:')) ?? false);
+
+  /// 最後に家のサーバーとやり取りできた時刻と、失敗していればその理由。
+  DateTime? get lastSyncAt => _engine?.lastSyncAt;
+  String? get syncError => _engine?.lastError;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && _dirty.isNotEmpty) {
+      unawaited(flush());
+    }
+  }
+
+  /// カードを始める前に、ほかの端末で答えた分を受け取る(つながらなければ待たない)。
+  /// 自分の送信待ちも先に送る。
+  Future<void> catchUp(
+      {Duration timeout = const Duration(milliseconds: 2500)}) async {
+    final engine = _engine;
+    if (engine == null) return;
+    try {
+      await Future.wait([flush(), engine.pullNow()]).timeout(timeout);
+    } catch (_) {}
+  }
+
+  /// 調べた英単語・熟語(1〜6語の英語)を「わからない単語」として記録する。家のサーバー
+  /// (lookup_deck.py)が文脈での意味を付けて、束 `lookup`(調べた英単語)のカードにし、
+  /// 調べた次の日から今日の復習に出す。英語でなければ何もせず null、記録したら語を返す。
+  String? recordLookup(String text, {String context = ''}) {
+    final word = lookupWordOf(text);
+    if (word == null) return null;
+    final settings = AppBoxes.maybe('settings');
+    final seen = settings?.get('lookupWords');
+    final counts =
+        seen is Map ? Map<String, dynamic>.from(seen) : <String, dynamic>{};
+    final count = ((counts[word] as int?) ?? 0) + 1;
+    counts[word] = count;
+    unawaited(settings?.put('lookupWords', counts));
+    unawaited(_engine?.putKv('lookupWord:$word', {
+      'word': word,
+      'context': context
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim()
+          .characters
+          .take(300)
+          .toString(),
+      'at': DateTime.now().millisecondsSinceEpoch,
+      'date': AgendaService.dateKey(DateTime.now()),
+      'count': count,
+    }));
+    return word;
+  }
+
+  /// 選んだ文字から、登録する英単語(小文字、前後の記号を除く)。英語でなければ null。
+  static String? lookupWordOf(String text) {
+    final t = text
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim()
+        .replaceAll(RegExp(r"^[^A-Za-z]+|[^A-Za-z]+$"), '');
+    if (!RegExp(r"^[A-Za-z][A-Za-z'\-]*( [A-Za-z][A-Za-z'\-]*){0,5}$")
+        .hasMatch(t)) {
+      return null;
+    }
+    return t.toLowerCase();
+  }
+
+  /// 途中で閉じたカードの続きを、ほかの端末にも伝える(nullなら終わった)。
+  void shareSession(String title, Map<String, dynamic>? value) {
+    unawaited(_engine?.putKv('cardSession:$title',
+        value ?? {'at': DateTime.now().millisecondsSinceEpoch}));
+  }
+
+  /// 送って受け取り、束の目次と部分も読み直す(更新ボタン)。
+  Future<void> syncNow() async {
+    await catchUp(timeout: const Duration(seconds: 8));
+    await refresh();
   }
 
   Map<String, dynamic> _progressJson(String deck) => {
@@ -851,6 +1010,8 @@ class FlashcardStore extends ChangeNotifier {
     _dirty.clear();
     _pushTimer?.cancel();
     _pushTimer = null;
+    await _external?.cancel();
+    _external = null;
     _box = null;
   }
 }

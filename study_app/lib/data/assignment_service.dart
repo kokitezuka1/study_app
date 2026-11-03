@@ -68,6 +68,9 @@ class Assignment {
       : '';
 
   bool get hasProblems => problemKey.isNotEmpty || problemsText.isNotEmpty;
+
+  /// 自分で採点する問題(コネクトなど)。提出の代わりに、いつでも解答を見られる。
+  bool get selfGrade => content['self_grade'] == true;
   bool get hasAnswers => answerKey.isNotEmpty || answersText.isNotEmpty;
 
   static Assignment? fromRecord(Map<String, dynamic> r) {
@@ -130,6 +133,9 @@ class Assignment {
         'quiz_prep' => '小テスト対策',
         'daily' => '今日の問題',
         'review' => '復習',
+        'translation' => '英文和訳',
+        'diagnostic' => '実力診断',
+        'goal_practice' => '目標の練習',
         _ => '問題',
       };
 
@@ -137,8 +143,106 @@ class Assignment {
         'new' => '未着手',
         'in_progress' => '取り組み中',
         'submitted' => '採点待ち',
-        'graded' => '採点済み',
+        'graded' => selfGrade ? '解答確認済み' : '採点済み',
         _ => status,
+      };
+
+  /// 英文和訳の題(番号と英文)。キーボードで訳を入力して答えられる。
+  List<({String no, String en})> get translationItems => [
+        if (kind == 'translation')
+          for (final i
+              in content['items'] is List ? content['items'] as List : const [])
+            if (i is Map && i['en'] is String)
+              (no: '${i['no'] ?? ''}', en: i['en'] as String),
+      ];
+
+  /// キーボードで答える題(番号と問題文)。英文和訳は英文、文章の問題は「## 」の見出しごと
+  /// (見出しが無ければ全体で1題)。キーボードに向かない問題([keyboardSuited] でない)は空。
+  List<({String no, String prompt})> get typedItems {
+    final t = translationItems;
+    if (t.isNotEmpty) return [for (final i in t) (no: i.no, prompt: i.en)];
+    if (!keyboardSuited) return const [];
+    return splitProblems(problemsText, answers: answersText).items;
+  }
+
+  /// 文章の問題で、最初の見出しより前の説明(題名・やり方など)。
+  String get typedIntro =>
+      translationItems.isNotEmpty ? '' : splitProblems(problemsText).intro;
+
+  /// キーボードで答えるほうが便利な問題か。英語・国語・社会・情報などの文章の問題。
+  /// 数学・理科(式や図を書く)、本のPDFの問題、自己採点の問題、数学・理科を含む
+  /// 復習ノートは手書きにする。
+  bool get keyboardSuited {
+    if (translationItems.isNotEmpty) return true;
+    if (problemKey.isNotEmpty || problemsText.isEmpty || selfGrade) {
+      return false;
+    }
+    final science = RegExp('数学|数Ⅰ|数Ⅱ|数Ⅲ|数A|数B|数C|算数|化学|物理|生物|地学|理科');
+    if (kind == 'review') {
+      // 復習ノートは見出しに元の教科が書いてある(「## 1.（数学・…」)。
+      return !RegExp(r'^##.*', multiLine: true)
+          .allMatches(problemsText)
+          .any((m) => science.hasMatch(m.group(0)!));
+    }
+    return !science.hasMatch('$subject $title');
+  }
+
+  /// 「## 」の見出しで題に分ける(見出しが無ければ全体で1題)。[answers] があれば、
+  /// 解答に無い見出し(長文の本文など)は題にせず、すぐ下の題の問題文の前に付ける。
+  static ({String intro, List<({String no, String prompt})> items})
+      splitProblems(String markdown, {String answers = ''}) {
+    final heads = RegExp(r'^##(?!#)\s*(.+)$', multiLine: true)
+        .allMatches(markdown)
+        .toList();
+    if (heads.isEmpty) {
+      return (
+        intro: '',
+        items: markdown.trim().isEmpty
+            ? const []
+            : [(no: '答え', prompt: plainFromMarkdown(markdown).trim())],
+      );
+    }
+    final answerKeys = {
+      for (final m
+          in RegExp(r'^##(?!#)\s*(.+)$', multiLine: true).allMatches(answers))
+        _questionKey(m.group(1)!),
+    };
+    final items = <({String no, String prompt})>[];
+    var carry = '';
+    for (final (i, h) in heads.indexed) {
+      final head = h.group(1)!.trim();
+      final body = plainFromMarkdown(markdown.substring(h.end,
+              i + 1 < heads.length ? heads[i + 1].start : markdown.length))
+          .trim();
+      if (answerKeys.isNotEmpty && !answerKeys.contains(_questionKey(head))) {
+        carry =
+            [carry, '【$head】', body].where((t) => t.isNotEmpty).join('\n\n');
+        continue;
+      }
+      items.add((
+        no: head,
+        prompt: [carry, body].where((t) => t.isNotEmpty).join('\n\n'),
+      ));
+      carry = '';
+    }
+    return (
+      intro: plainFromMarkdown(markdown.substring(0, heads.first.start)).trim(),
+      items: items,
+    );
+  }
+
+  /// 見出しの問題番号(「問12 【長文の空所】」→「問12」)。番号が無ければ見出しのまま。
+  static String _questionKey(String head) {
+    final m = RegExp(r'^(問\s*\d+)').firstMatch(head.trim());
+    return m == null ? head.trim() : m.group(1)!.replaceAll(' ', '');
+  }
+
+  /// キーボードで入力して提出した訳(題の番号 → 訳)。
+  Map<String, String> get typedAnswers => {
+        for (final t in content['typed_answers'] is List
+            ? content['typed_answers'] as List
+            : const [])
+          if (t is Map) '${t['no']}': '${t['text'] ?? ''}',
       };
 
   /// まだ自分がやること(未着手・取り組み中)。
@@ -175,8 +279,20 @@ class AssignmentService extends ChangeNotifier {
   bool loading = false;
   String? lastError;
 
-  static Box<dynamic>? get _box =>
-      AppBoxes.maybe('settings');
+  static Box<dynamic>? get _box => AppBoxes.maybe('settings');
+
+  StreamSubscription<void>? _external;
+
+  /// ほかのウィンドウで変えた問題の一覧(済み・答えの追加)を読み直す。
+  void watchWindows() {
+    _external ??= AppBoxes.watchExternal('settings', (key) {
+      if (key == _cacheKey) {
+        loadCache();
+      } else if (key == _answersAddedKey) {
+        notifyListeners();
+      }
+    });
+  }
 
   /// 前回取得した一覧(サーバーに届かないときも表示できるように)。
   void loadCache() {
@@ -329,6 +445,35 @@ class AssignmentService extends ChangeNotifier {
     return submitted;
   }
 
+  /// キーボードで入力した答え(英文和訳の訳・構文などの答え)で提出する(手書きのページの代わり)。
+  /// サーバーの grade_job.py が content.typed_answers を読んで採点する。
+  Future<Assignment> submitTyped(Assignment a, Map<String, String> answers,
+      {required StudyRepository repo}) async {
+    final submitted = await _patch(repo, a, {
+      'status': 'submitted',
+      'answer_keys': const <String>[],
+      'content': {
+        ...a.content,
+        'typed_answers': [
+          for (final i in a.typedItems)
+            {'no': i.no, 'text': (answers[i.no] ?? '').trim()},
+        ],
+      },
+      'submitted_at': DateTime.now().toUtc().toIso8601String(),
+    });
+    unawaited(_requestGrading());
+    return submitted;
+  }
+
+  /// 取り組み始めた(未着手なら取り組み中にする)。
+  Future<void> markStarted(Assignment a,
+      {required StudyRepository repo}) async {
+    if (a.status != 'new') return;
+    try {
+      await _patch(repo, a, {'status': 'in_progress'});
+    } catch (_) {}
+  }
+
   /// 家のサーバーに、すぐ採点してもらう(届かなくても、10分ごとの見回りで採点される)。
   Future<void> _requestGrading() async {
     try {
@@ -361,6 +506,42 @@ class AssignmentService extends ChangeNotifier {
   }
 
   static const _answersAddedKey = 'assignmentAnswersAdded';
+  static const _answersAtKey = 'assignmentAnswersAt';
+
+  /// 解答のページがノートの何ページ目から始まるか(加えていなければ null)。
+  int? answersStartPage(Assignment a) {
+    final at = _box?.get(_answersAtKey);
+    return at is Map && at[a.assignmentId] is int
+        ? at[a.assignmentId] as int
+        : null;
+  }
+
+  /// 自分で採点する問題: 解答をノートの最後に加え、「解答確認済み」にする。
+  /// 解答が始まるページ(0から)を返す。
+  Future<int> showAnswersForSelfGrade(
+    Assignment a, {
+    required StudyRepository repo,
+    ImportService? importService,
+    StudyDocument? into,
+  }) async {
+    final doc = into ?? (a.noteId.isEmpty ? null : repo.documentById(a.noteId));
+    if (doc == null) throw HomeServerException('問題のノートがこの端末にありません');
+    var start = answersStartPage(a);
+    if (start == null || !answersAdded(a)) {
+      start = doc.pages.length;
+      await appendAnswers(a,
+          repo: repo, importService: importService, into: doc);
+      final at = _box?.get(_answersAtKey);
+      await _box?.put(_answersAtKey, {
+        if (at is Map) ...at,
+        a.assignmentId: start,
+      });
+    }
+    if (a.status != 'graded') {
+      await _patch(repo, a, {'status': 'graded'});
+    }
+    return start.clamp(0, doc.pages.length - 1);
+  }
 
   /// 解答をもうノートに加えたか(同じ解答を二重に入れないため)。
   bool answersAdded(Assignment a) {
@@ -369,12 +550,14 @@ class AssignmentService extends ChangeNotifier {
   }
 
   /// 採点後に、解答のPDFを問題のノートの最後に加える。
+  /// [into] は開いているノート(画面が持っているもの)。渡せばそこへ加える。
   Future<StudyDocument> appendAnswers(
     Assignment a, {
     required StudyRepository repo,
     ImportService? importService,
+    StudyDocument? into,
   }) async {
-    final doc = a.noteId.isEmpty ? null : repo.documentById(a.noteId);
+    final doc = into ?? (a.noteId.isEmpty ? null : repo.documentById(a.noteId));
     if (doc == null) throw HomeServerException('問題のノートがこの端末にありません');
     if (answersAdded(a)) return doc;
     final images =

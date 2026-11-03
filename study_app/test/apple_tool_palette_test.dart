@@ -196,6 +196,53 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('iPadで選択中の投げ縄をもう一度押すと、形と選ぶものの設定が開く', (tester) async {
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1024, 768);
+    final controller = DocumentController(
+      _PaletteRepository(),
+      _phoneTestDocument(),
+    )..setTool(EditorTool.view);
+    addTearDown(controller.dispose);
+
+    await _pumpPalette(tester, controller);
+    await tester.tap(find.byTooltip('投げ縄選択'));
+    await tester.pumpAndSettle();
+    expect(controller.tool, EditorTool.lasso);
+    expect(find.text('選ぶもの'), findsNothing);
+
+    await tester.tap(find.byTooltip('投げ縄選択'));
+    await tester.pumpAndSettle();
+    expect(find.text('選ぶもの'), findsOneWidget);
+    await tester.tap(find.text('テキスト'));
+    await tester.pump();
+    expect(controller.lassoPicksTexts, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('iPhoneのその他シートで、選択中の投げ縄をもう一度押すと設定のシートが開く', (tester) async {
+    _useIPhoneSize(tester);
+    final controller = DocumentController(
+      _PaletteRepository(),
+      _phoneTestDocument(),
+    )..setTool(EditorTool.lasso);
+    addTearDown(controller.dispose);
+
+    await _pumpPalette(tester, controller);
+    await tester.tap(find.byTooltip('その他のツールと操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('投げ縄選択'));
+    await tester.pumpAndSettle();
+
+    expect(controller.tool, EditorTool.lasso);
+    expect(find.text('選ぶもの'), findsOneWidget);
+    await tester.tap(find.text('四角'));
+    await tester.pump();
+    expect(controller.lassoRect, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('その他シートを最終項目までスクロールして選択できる', (tester) async {
     _useIPhoneSize(tester);
     final controller = DocumentController(

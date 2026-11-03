@@ -8,6 +8,7 @@ import '../ink/pen_case.dart';
 import '../state/document_controller.dart';
 import 'apple_design.dart';
 import 'color_picker_sheet.dart';
+import 'lasso_settings.dart';
 import 'liquid_glass.dart';
 
 /// ペンケースの1本の設定パネル(自由ノートのペン設定と同じ並び)。
@@ -115,11 +116,8 @@ class _PenSlotPanelState extends State<PenSlotPanel> {
               ],
               if (type == PenType.lasso)
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Text(
-                    '線を囲むと選択でき、移動・拡大縮小・色の変更ができます。',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
+                  padding: const EdgeInsets.only(top: 12),
+                  child: LassoSettings(ctrl: ctrl, showTitle: false),
                 ),
               if (type.hasColor) ...[
                 const Divider(height: 28),

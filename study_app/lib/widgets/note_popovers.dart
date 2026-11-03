@@ -97,7 +97,8 @@ class AddPagePopover extends StatelessWidget {
               itemBuilder: (context, index) {
                 final (label, template) = templates[index];
                 return Pressable(
-                  onTap: () => Navigator.pop(context, AddTemplatePage(template)),
+                  onTap: () =>
+                      Navigator.pop(context, AddTemplatePage(template)),
                   child: Column(
                     children: [
                       Container(

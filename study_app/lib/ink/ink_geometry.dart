@@ -391,7 +391,8 @@ List<List<Offset>> inkOutline(
   final arc = List<double>.filled(n, 0);
   for (var i = 1; i < n; i++) {
     arc[i] = arc[i - 1] +
-        _hypot(samples[i].x - samples[i - 1].x, samples[i].y - samples[i - 1].y);
+        _hypot(
+            samples[i].x - samples[i - 1].x, samples[i].y - samples[i - 1].y);
   }
   final total = arc[n - 1];
 
@@ -493,8 +494,8 @@ void _appendPiece(
 
   final polygon = <Offset>[...left];
   // 終端キャップ: 左→前方→右へ、角度が減る向きに半円を描く。
-  _appendArc(polygon, c[b], radii[b],
-      math.atan2(tx[count - 1], -ty[count - 1]), spacing);
+  _appendArc(polygon, c[b], radii[b], math.atan2(tx[count - 1], -ty[count - 1]),
+      spacing);
   polygon.addAll(right.reversed);
   // 始端キャップ: 右→後方→左へ。
   _appendArc(polygon, c[a], radii[a], math.atan2(-tx[0], ty[0]), spacing);
@@ -516,7 +517,8 @@ void _appendPiece(
     if (leftBack || rightBack || reversal) {
       for (final idx in [k, k + 1]) {
         if (idx <= lastCircle) continue;
-        polygons.add(inkCircle(Offset(c[idx].x, c[idx].y), radii[idx], spacing));
+        polygons
+            .add(inkCircle(Offset(c[idx].x, c[idx].y), radii[idx], spacing));
         lastCircle = idx;
       }
     }

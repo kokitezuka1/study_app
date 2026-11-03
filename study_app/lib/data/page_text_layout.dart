@@ -329,6 +329,23 @@ class PageTextLayoutService {
         ]),
       );
 
+  /// 選んだ文字をiOSの「調べる」で表示する。[globalRect]は画面上の選択範囲。
+  static Future<void> lookUp(String text, Rect globalRect) async {
+    if (!isAvailablePlatform) return;
+    try {
+      final how = await _channel.invokeMethod<String>('lookUp', {
+        'text': text,
+        'x': globalRect.left,
+        'y': globalRect.top,
+        'width': globalRect.width,
+        'height': globalRect.height,
+      });
+      debugPrint('Look Up: $how');
+    } on PlatformException catch (error) {
+      debugPrint('Look Up failed: $error');
+    }
+  }
+
   @visibleForTesting
   void debugSetLayout(StudyPage page, PageTextLayout layout) =>
       _cache[page.id] = (signatureOf(page), layout);

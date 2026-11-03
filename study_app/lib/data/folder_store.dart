@@ -39,8 +39,16 @@ class FolderStore extends ChangeNotifier {
   Map<String, int> _folders = {};
   HomeSyncEngine? _engine;
 
-  static Box<dynamic>? get _box =>
-      AppBoxes.maybe('settings');
+  static Box<dynamic>? get _box => AppBoxes.maybe('settings');
+
+  StreamSubscription<void>? _external;
+
+  /// ほかのウィンドウで変えたフォルダを読み直す。
+  void watchWindows() {
+    _external ??= AppBoxes.watchExternal('settings', (key) {
+      if (key == _key) load();
+    });
+  }
 
   void load() {
     final raw = _box?.get(_key);
@@ -80,7 +88,8 @@ class FolderStore extends ChangeNotifier {
     final edited = DateTime.now().millisecondsSinceEpoch;
     unawaited(_box?.put(_key, Map<String, int>.of(_folders)));
     unawaited(_box?.put(_editedKey, edited));
-    unawaited(_engine?.putKv(_kvKey, {'folders': Map<String, int>.of(_folders)}));
+    unawaited(
+        _engine?.putKv(_kvKey, {'folders': Map<String, int>.of(_folders)}));
     notifyListeners();
   }
 
@@ -99,9 +108,7 @@ class FolderStore extends ChangeNotifier {
 
   /// pathの中(pathそのもの、またはその下のフォルダ)にあるか。
   static bool isWithin(String path, String folder) =>
-      folder.isEmpty ||
-      path == folder ||
-      path.startsWith('$folder$separator');
+      folder.isEmpty || path == folder || path.startsWith('$folder$separator');
 
   /// フォルダ名に使えない文字を除く。
   static String cleanName(String name) =>

@@ -153,7 +153,17 @@ void main() {
 
     await tester.tap(find.bySemanticsLabel(RegExp('^ペン')).first);
     await tester.pumpAndSettle();
-    for (final label in ['リセット', '高度な設定', '安定性', '先端', '感度', 'サイズ', '濃度', '色', '取り除く']) {
+    for (final label in [
+      'リセット',
+      '高度な設定',
+      '安定性',
+      '先端',
+      '感度',
+      'サイズ',
+      '濃度',
+      '色',
+      '取り除く'
+    ]) {
       expect(find.text(label), findsOneWidget, reason: label);
     }
 
@@ -192,5 +202,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(ctrl.penCase, hasLength(before + 1));
     expect(ctrl.activeSlot!.type, PenType.art);
+  });
+
+  testWidgets('レールで選択中の投げ縄をもう一度タップすると、形と選ぶものの設定が開く', (tester) async {
+    final ctrl = _controller();
+    addTearDown(ctrl.dispose);
+    tester.view.physicalSize = const Size(1180, 820);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Align(
+          alignment: Alignment.centerRight,
+          child: PenCaseRail(ctrl: ctrl),
+        ),
+      ),
+    ));
+
+    // 1回目は選ぶだけ。
+    await tester.tap(find.bySemanticsLabel(RegExp('^なげなわ')).first);
+    await tester.pump();
+    expect(ctrl.tool, EditorTool.lasso);
+    expect(find.text('選ぶもの'), findsNothing);
+
+    // 2回目で設定が開く。初期は自由線、手書き・画像・テキストが全部オン。
+    await tester.tap(find.bySemanticsLabel(RegExp('^なげなわ')).first);
+    await tester.pumpAndSettle();
+    expect(find.text('選ぶもの'), findsOneWidget);
+    expect(ctrl.lassoRect, isFalse);
+    expect(ctrl.lassoPicksImages, isTrue);
+
+    await tester.tap(find.text('四角'));
+    await tester.tap(find.text('画像'));
+    await tester.pump();
+    expect(ctrl.lassoRect, isTrue);
+    expect(ctrl.lassoPicksImages, isFalse);
+    expect(ctrl.lassoPicksStrokes, isTrue);
+    expect(tester.takeException(), isNull);
   });
 }

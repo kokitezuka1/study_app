@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart' show DeviceGestureSettings;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -39,6 +40,10 @@ class PencilArcPalette extends StatefulWidget {
 
   /// 円弧の中心から帯の中心までの半径と、帯の太さ。
   static const radius = 185.0;
+
+  /// なぞってスクロールが始まるまでの動きの幅(pt)。Pencilのタップで先がぶれても
+  /// ボタンが押せるよう、ふつう(約18pt)より広くする。
+  static const dragSlop = 56.0;
   static const band = 54.0;
 
   /// 内側の色の列の半径と太さ。
@@ -127,63 +132,74 @@ class _PencilArcPaletteState extends State<PencilArcPalette> {
       animation: ctrl,
       builder: (context, _) => SizedBox.fromSize(
         size: PencilArcPalette.size,
-        child: GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onHorizontalDragStart: (d) {
-            // スクロールしている間は閉じない。
-            if (_closeTimer?.isActive ?? false) _scheduleClose();
-            final r = (d.localPosition - PencilArcPalette.center).distance;
-            _draggingColors = _colorSlot != null &&
-                r <
-                    (PencilArcPalette.radius + PencilArcPalette.colorRadius) /
-                        2;
-          },
-          onHorizontalDragUpdate: (d) => setState(() {
-            if (_draggingColors) {
-              _colorScroll = (_colorScroll -
-                      d.delta.dx / PencilArcPalette.colorRadius * 180 / math.pi)
-                  .clamp(0.0, _maxColorScroll);
-            } else {
-              _scroll = (_scroll -
-                      d.delta.dx / PencilArcPalette.radius * 180 / math.pi)
-                  .clamp(0.0, _maxScroll);
-            }
-          }),
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Positioned.fill(child: _background(context)),
-              if (_colorSlot != null) ..._colorRow(context, _colorSlot!),
-              _iconAt(context, 159.5, LucideIcons.undo2300, '元に戻す',
-                  ctrl.canUndo ? ctrl.undo : null),
-              _iconAt(context, 148.5, LucideIcons.redo2300, 'やり直す',
-                  ctrl.canRedo ? ctrl.redo : null),
-              // ペンは帯の形で切り抜き、はみ出さないようにする。
-              Positioned.fill(
-                child: ClipPath(
-                  clipper: _PathClipper(_bandPath()),
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      for (var i = 0; i < ctrl.penCase.length; i++)
-                        ..._penAt(i),
-                    ],
+        // Pencilでタップしたときに先が少し横に動いただけでスクロールにならないよう、
+        // このメニューの中だけ、なぞりと見なすまでの幅を広げる(ふつうは約18pt)。
+        child: MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            gestureSettings: const DeviceGestureSettings(
+                touchSlop: PencilArcPalette.dragSlop),
+          ),
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onHorizontalDragStart: (d) {
+              // スクロールしている間は閉じない。
+              if (_closeTimer?.isActive ?? false) _scheduleClose();
+              final r = (d.localPosition - PencilArcPalette.center).distance;
+              _draggingColors = _colorSlot != null &&
+                  r <
+                      (PencilArcPalette.radius + PencilArcPalette.colorRadius) /
+                          2;
+            },
+            onHorizontalDragUpdate: (d) => setState(() {
+              if (_draggingColors) {
+                _colorScroll = (_colorScroll -
+                        d.delta.dx /
+                            PencilArcPalette.colorRadius *
+                            180 /
+                            math.pi)
+                    .clamp(0.0, _maxColorScroll);
+              } else {
+                _scroll = (_scroll -
+                        d.delta.dx / PencilArcPalette.radius * 180 / math.pi)
+                    .clamp(0.0, _maxScroll);
+              }
+            }),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned.fill(child: _background(context)),
+                if (_colorSlot != null) ..._colorRow(context, _colorSlot!),
+                _iconAt(context, 159.5, LucideIcons.undo2300, '元に戻す',
+                    ctrl.canUndo ? ctrl.undo : null),
+                _iconAt(context, 148.5, LucideIcons.redo2300, 'やり直す',
+                    ctrl.canRedo ? ctrl.redo : null),
+                // ペンは帯の形で切り抜き、はみ出さないようにする。
+                Positioned.fill(
+                  child: ClipPath(
+                    clipper: _PathClipper(_bandPath()),
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        for (var i = 0; i < ctrl.penCase.length; i++)
+                          ..._penAt(i),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              _iconAt(
-                context,
-                78,
-                LucideIcons.stickyNote300,
-                '暗記マーカー',
-                () {
-                  ctrl.setTool(EditorTool.sticker);
-                  widget.onClose();
-                },
-                selected: ctrl.tool == EditorTool.sticker,
-              ),
-              _moreButton(context),
-            ],
+                _iconAt(
+                  context,
+                  78,
+                  LucideIcons.stickyNote300,
+                  '暗記マーカー',
+                  () {
+                    ctrl.setTool(EditorTool.sticker);
+                    widget.onClose();
+                  },
+                  selected: ctrl.tool == EditorTool.sticker,
+                ),
+                _moreButton(context),
+              ],
+            ),
           ),
         ),
       ),
@@ -525,7 +541,6 @@ class _BandShadowPainter extends CustomPainter {
 const pencilPaletteMoreTools = [
   (EditorTool.shape, LucideIcons.shapes300, '図形'),
   (EditorTool.text, LucideIcons.type300, 'テキスト'),
-  (EditorTool.textSelect, LucideIcons.textCursor300, '文字を選択'),
   (EditorTool.image, LucideIcons.imagePlus300, '写真・図'),
   (EditorTool.question, LucideIcons.circleHelp300, 'あとで質問'),
 ];

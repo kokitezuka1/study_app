@@ -222,4 +222,12 @@ void main() {
       throwsA(isA<FormatException>()),
     );
   });
+
+  test('\\f でページを分ける(英文和訳の1題1ページ)', () async {
+    final pages = await ImportService().textPages(
+      '# (1)\nFirst sentence.\n訳：\n\f\n# (2)\nSecond sentence.\n訳：\n\f\n',
+      title: '英文和訳',
+    );
+    expect(pages, hasLength(2));
+  });
 }

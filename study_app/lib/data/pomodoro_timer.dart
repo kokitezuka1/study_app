@@ -27,8 +27,7 @@ class PomodoroTimer extends ChangeNotifier {
   static final instance = PomodoroTimer._();
 
   static const _key = 'pomodoro';
-  static Box<dynamic>? get _box =>
-      AppBoxes.maybe('settings');
+  static Box<dynamic>? get _box => AppBoxes.maybe('settings');
 
   int focusMinutes = 25;
   int restMinutes = 5;

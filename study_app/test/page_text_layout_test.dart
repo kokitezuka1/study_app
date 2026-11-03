@@ -26,8 +26,7 @@ void main() {
   ]);
 
   test('行を上から下、同じ高さなら左から右の順に並べる', () {
-    expect(layout.lines.map((l) => l.text),
-        ['1192年 源頼朝が', '右の列', '鎌倉幕府を開いた']);
+    expect(layout.lines.map((l) => l.text), ['1192年 源頼朝が', '右の列', '鎌倉幕府を開いた']);
   });
 
   test('タップした文字と、なぞった先の最寄りの文字を求める', () {
@@ -73,7 +72,11 @@ void main() {
         {'line': 0, 'text': '源頼朝', 'reason': '人物', 'priority': 1},
         {'line': 0, 'text': '源頼朝', 'reason': '重複', 'priority': 1},
         {'line': 2, 'text': '鎌倉幕府', 'reason': '既存と重複'},
-        {'line': null, 'box': [0.5, 0.5, 0.1, 0.05], 'reason': '数式'},
+        {
+          'line': null,
+          'box': [0.5, 0.5, 0.1, 0.05],
+          'reason': '数式'
+        },
         {'line': 0, 'text': 'ない語'},
       ],
     }, page: page, layout: layout);

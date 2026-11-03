@@ -41,6 +41,9 @@ class NoteSettingsActions {
     this.customizeToolbar,
     this.duplicateReading,
     this.duplicateReadingOn = false,
+    this.splitScreen,
+    this.splitScreenOn = false,
+    this.classQuestion,
     this.gestures,
     this.podcast,
   });
@@ -73,6 +76,13 @@ class NoteSettingsActions {
   final ValueChanged<bool>? setTabsVisible;
   final VoidCallback? addOutline;
   final VoidCallback? customizeToolbar;
+
+  /// アプリ内スプリットスクリーン(別のノートを右に並べる)。狭い画面ではnull。
+  final VoidCallback? splitScreen;
+  final bool splitScreenOn;
+
+  /// このページを付けて「授業でわからなかったこと」を記録する(予定の振り返りになる)。
+  final VoidCallback? classQuestion;
   final VoidCallback? duplicateReading;
   final bool duplicateReadingOn;
   final VoidCallback? gestures;
@@ -305,6 +315,13 @@ class _NoteSettingsPopoverState extends State<NoteSettingsPopover> {
               label: 'あとで質問 (${ctrl.doc.unresolvedQuestionCount})',
               onTap: _close(actions.questions),
             ),
+          if (actions.classQuestion != null)
+            GlassRow(
+              icon: LucideIcons.circleHelp300,
+              label: '授業でわからなかったことを記録',
+              subtitle: 'このページを付けて、明日の予定で振り返る',
+              onTap: _close(actions.classQuestion),
+            ),
           GlassRow(
             icon: LucideIcons.eyeOff300,
             label: '解き直しモード',
@@ -336,12 +353,20 @@ class _NoteSettingsPopoverState extends State<NoteSettingsPopover> {
           ),
           GlassRow(
             icon: LucideIcons.columns2300,
-            label: 'アプリ内スプリットスクリーン',
-            subtitle: '左右に2ページを並べて表示',
+            label: '2ページ表示（見開き）',
+            subtitle: 'このノートの2ページを左右に並べて表示',
             toggle: ctrl.spreadView,
             onToggle: (value) => ctrl.setNotePageTurn(
                 value ? PageTurnMode.twoPage : PageTurnMode.horizontal),
           ),
+          if (actions.splitScreen != null)
+            GlassRow(
+              icon: LucideIcons.layoutPanelLeft300,
+              label: 'アプリ内スプリットスクリーン',
+              subtitle: '別のノートを選んで右に並べて開く',
+              toggle: actions.splitScreenOn,
+              onToggle: (_) => _close(actions.splitScreen)!(),
+            ),
           if (actions.duplicateReading != null)
             GlassRow(
               icon: LucideIcons.bookCopy300,

@@ -52,8 +52,8 @@ void main() {
   });
 
   test('2ページ表示の左ページは、今のページを含む見開きの奇数ページ', () {
-    final ctrl = DocumentController(
-        _Repository(), _doc(pageTurn: PageTurnMode.twoPage));
+    final ctrl =
+        DocumentController(_Repository(), _doc(pageTurn: PageTurnMode.twoPage));
     addTearDown(ctrl.dispose);
     ctrl.setPageIndex(3);
     expect(ctrl.spreadStart, 2);

@@ -7,6 +7,8 @@ import 'package:hive/hive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:study_app/data/app_boxes.dart';
 import 'package:study_app/data/app_windows.dart';
+import 'package:study_app/data/flashcards.dart';
+import 'package:study_app/data/fsrs.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -206,5 +208,51 @@ void main() {
       },
     ]);
     await sub.cancel();
+  });
+
+  test('ほかのウィンドウで答えたカードを読み直し、こちらの答えと合わせる', () async {
+    final dir = await Directory.systemTemp.createTemp('app_windows_cards');
+    Hive.init(dir.path);
+    addTearDown(() async {
+      await Hive.close();
+      await dir.delete(recursive: true);
+    });
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async => null);
+    AppWindows.isHost = true;
+    AppWindows.supported = true;
+    AppWindows.otherWindows = 1;
+    AppWindows.listenForTest();
+    AppBoxes.start();
+    final store = FlashcardStore.instance;
+    await store.debugReset();
+    await store.load();
+    // こちら(ホスト)で1枚答える。
+    store.answer('vintage', 'vintage:1', ReviewGrade.good);
+    final mine = store.stateOf('vintage', 'vintage:1');
+
+    // ほかのウィンドウが、同じ端末の覚え具合として別のカードを書いた。
+    final later = DateTime.now().millisecondsSinceEpoch + 1000;
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .handlePlatformMessage(
+      'study_app/windows',
+      const StandardMethodCodec().encodeMethodCall(MethodCall('request', {
+        'from': 2,
+        'payload': encode({
+          'op': 'put',
+          'box': 'flashcards',
+          'key': 'progress:vintage:local',
+          'value':
+              '{"cards":{"vintage:2":{"st":3.0,"df":5.0,"ph":2,"due":$later,"last":$later,"t":$later,"n":1,"w":0}}}',
+        }),
+      })),
+      (_) {},
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(store.stateOf('vintage', 'vintage:2').isNew, isFalse,
+        reason: 'ほかのウィンドウで答えたカード');
+    expect(store.stateOf('vintage', 'vintage:1').touched, mine.touched,
+        reason: 'こちらで答えたカードは消えない');
+    await store.debugReset();
   });
 }
