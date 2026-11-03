@@ -1064,7 +1064,8 @@ class _DocumentScreenState extends State<DocumentScreen>
     ));
   }
 
-  Future<void> _insertImages(StudyPage page, {required String source}) async {
+  Future<void> _insertImages(StudyPage page,
+      {required String source, Offset? at}) async {
     final List<Uint8List> images;
     switch (source) {
       case 'camera':
@@ -1087,7 +1088,8 @@ class _DocumentScreenState extends State<DocumentScreen>
     }
     if (images.isEmpty || !mounted) return;
     final bounds = freeboardBounds(page);
-    final center = EditorCanvas.imagePointAt(
+    final center = at ??
+        EditorCanvas.imagePointAt(
             page.id, MediaQuery.sizeOf(context).center(Offset.zero)) ??
         Offset(page.imageWidth / 2, page.imageHeight / 2);
     try {
@@ -4353,6 +4355,73 @@ class _DocumentScreenState extends State<DocumentScreen>
     }
   }
 
+  /// いま画面に出ているページ(見開きなら2ページ)。
+  List<StudyPage> get _visiblePages {
+    final pages = _ctrl.doc.pages;
+    if (!_ctrl.spreadView) return [_ctrl.currentPage];
+    final start = _ctrl.spreadStart;
+    return [
+      for (var i = start; i < start + 2 && i < pages.length; i++) pages[i]
+    ];
+  }
+
+  /// ⌘C・⌘X・⌘D・⌘V と Delete/Backspace(選んだものへ)。当てはまらなければ null。
+  KeyEventResult? _handleSelectionShortcut(LogicalKeyboardKey key) {
+    final keyboard = HardwareKeyboard.instance;
+    final command = keyboard.isMetaPressed || keyboard.isControlPressed;
+    if (keyboard.isAltPressed) return null;
+    bool onSelected(bool Function(String pageId) action) {
+      for (final page in _visiblePages) {
+        if (action(page.id)) return true;
+      }
+      return false;
+    }
+
+    if (command && !keyboard.isShiftPressed) {
+      if (key == LogicalKeyboardKey.keyC) {
+        return onSelected((id) => EditorCanvas.copySelection(id))
+            ? KeyEventResult.handled
+            : null;
+      }
+      if (key == LogicalKeyboardKey.keyX) {
+        return onSelected((id) => EditorCanvas.copySelection(id, cut: true))
+            ? KeyEventResult.handled
+            : null;
+      }
+      if (key == LogicalKeyboardKey.keyD) {
+        return onSelected(EditorCanvas.duplicateSelection)
+            ? KeyEventResult.handled
+            : null;
+      }
+      if (key == LogicalKeyboardKey.keyV) {
+        unawaited(pasteFromClipboard());
+        return KeyEventResult.handled;
+      }
+      return null;
+    }
+    if (!command &&
+        (key == LogicalKeyboardKey.delete ||
+            key == LogicalKeyboardKey.backspace)) {
+      return onSelected(EditorCanvas.deleteSelection)
+          ? KeyEventResult.handled
+          : null;
+    }
+    return null;
+  }
+
+  /// 貼り付け(⌘V。長押しメニューの「ペースト」からも呼べる)。アプリ内でコピーしたものがあれば
+  /// [at](ページの画像座標。省略は見えている真ん中)に貼り、なければほかのアプリでコピーした画像を入れる。
+  Future<void> pasteFromClipboard({StudyPage? page, Offset? at}) async {
+    final target = page ?? _ctrl.currentPage;
+    if (_ctrl.hasClipboardContent) {
+      _ctrl.pasteAt(target, at ?? _viewCenterOn(target));
+      return;
+    }
+    if (await ImportService.hasClipboardImage() && mounted) {
+      await _insertImages(target, source: 'clipboard', at: at);
+    }
+  }
+
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     // 横の枠(チャット・検索)で文字を打っているときは、矢印キーでページを送らない。
@@ -4362,6 +4431,8 @@ class _DocumentScreenState extends State<DocumentScreen>
             focused.findAncestorWidgetOfExactType<EditableText>() != null)) {
       return KeyEventResult.ignored;
     }
+    final handled = _handleSelectionShortcut(event.logicalKey);
+    if (handled != null) return handled;
     // Goodnotesの「イメージ (I)」: 修飾キーなしの I で、写真・図の入れ方を開く。
     if (event.logicalKey == LogicalKeyboardKey.keyI &&
         !HardwareKeyboard.instance.isMetaPressed &&
@@ -4465,7 +4536,29 @@ class _DocumentScreenState extends State<DocumentScreen>
       sharedZoom: sharedZoom,
       onScrollBy: onScrollBy,
       onScrollEnd: onScrollEnd,
+      onPasteAt: (p) => unawaited(pasteFromClipboard(page: page, at: p)),
+      onInsertPhotoAt: (p, global) =>
+          unawaited(_insertPhotoAt(page, p, global)),
     );
+  }
+
+  /// ページの長押しメニューの「写真を入れる」: 押した点に写真を入れる。
+  Future<void> _insertPhotoAt(StudyPage page, Offset at, Offset global) async {
+    final hasClipboard = await ImportService.hasClipboardImage();
+    if (!mounted) return;
+    final source = await ImageSourceMenu.show(
+      context,
+      anchor: Rect.fromCenter(center: global, width: 44, height: 44),
+      cameraAvailable: _import.cameraAvailable,
+      hasClipboardImage: hasClipboard,
+      hasCopiedNote: _ctrl.hasCopiedImageNote,
+    );
+    if (source == null || !mounted) return;
+    if (source == 'note') {
+      _ctrl.pasteAt(page, at);
+      return;
+    }
+    await _insertImages(page, source: source, at: at);
   }
 
   /// 縦スクロール: 指でなぞった分だけページ全体を動かす。

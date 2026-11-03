@@ -41,6 +41,15 @@ class MainFlutterWindow: NSWindow {
           return
         }
         result(FlutterStandardTypedData(bytes: png))
+      case "setImage":
+        guard let data = call.arguments as? FlutterStandardTypedData,
+          let image = NSImage(data: data.data)
+        else {
+          result(false)
+          return
+        }
+        board.clearContents()
+        result(board.writeObjects([image]))
       default:
         result(FlutterMethodNotImplemented)
       }
