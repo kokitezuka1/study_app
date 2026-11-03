@@ -1064,7 +1064,8 @@ class _DocumentScreenState extends State<DocumentScreen>
     ));
   }
 
-  Future<void> _insertImages(StudyPage page, {required String source}) async {
+  Future<void> _insertImages(StudyPage page,
+      {required String source, Offset? at}) async {
     final List<Uint8List> images;
     switch (source) {
       case 'camera':
@@ -1087,7 +1088,8 @@ class _DocumentScreenState extends State<DocumentScreen>
     }
     if (images.isEmpty || !mounted) return;
     final bounds = freeboardBounds(page);
-    final center = EditorCanvas.imagePointAt(
+    final center = at ??
+        EditorCanvas.imagePointAt(
             page.id, MediaQuery.sizeOf(context).center(Offset.zero)) ??
         Offset(page.imageWidth / 2, page.imageHeight / 2);
     try {
@@ -4416,7 +4418,7 @@ class _DocumentScreenState extends State<DocumentScreen>
       return;
     }
     if (await ImportService.hasClipboardImage() && mounted) {
-      await _insertImages(target, source: 'clipboard');
+      await _insertImages(target, source: 'clipboard', at: at);
     }
   }
 
@@ -4534,7 +4536,29 @@ class _DocumentScreenState extends State<DocumentScreen>
       sharedZoom: sharedZoom,
       onScrollBy: onScrollBy,
       onScrollEnd: onScrollEnd,
+      onPasteAt: (p) => unawaited(pasteFromClipboard(page: page, at: p)),
+      onInsertPhotoAt: (p, global) =>
+          unawaited(_insertPhotoAt(page, p, global)),
     );
+  }
+
+  /// ページの長押しメニューの「写真を入れる」: 押した点に写真を入れる。
+  Future<void> _insertPhotoAt(StudyPage page, Offset at, Offset global) async {
+    final hasClipboard = await ImportService.hasClipboardImage();
+    if (!mounted) return;
+    final source = await ImageSourceMenu.show(
+      context,
+      anchor: Rect.fromCenter(center: global, width: 44, height: 44),
+      cameraAvailable: _import.cameraAvailable,
+      hasClipboardImage: hasClipboard,
+      hasCopiedNote: _ctrl.hasCopiedImageNote,
+    );
+    if (source == null || !mounted) return;
+    if (source == 'note') {
+      _ctrl.pasteAt(page, at);
+      return;
+    }
+    await _insertImages(page, source: source, at: at);
   }
 
   /// 縦スクロール: 指でなぞった分だけページ全体を動かす。
