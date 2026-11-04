@@ -13,6 +13,7 @@ import '../data/repository.dart';
 import '../models/models.dart';
 import '../state/library_provider.dart';
 import '../widgets/apple_design.dart';
+import '../widgets/brief_card.dart';
 import '../widgets/class_question_sheet.dart';
 import '../widgets/loading_dialog.dart';
 import 'document_screen.dart';
@@ -22,7 +23,15 @@ import 'typed_answer_screen.dart';
 /// 学習マネージャーの「今日の予定」。時間帯ごとに、何を何分やるかを並べ、
 /// 終わったらチェックする。項目から、関係するノートや問題ノートを開ける。
 class AgendaScreen extends StatefulWidget {
-  const AgendaScreen({super.key, this.initialDate, this.focusBlock});
+  const AgendaScreen({
+    super.key,
+    this.initialDate,
+    this.focusBlock,
+    this.rebuildOnOpen = false,
+  });
+
+  /// 開いてすぐ「予定を作り直す」の入力を出す(ホームの知らせから)。
+  final bool rebuildOnOpen;
 
   /// 開く日(nullなら今日)。
   final String? initialDate;
@@ -49,7 +58,12 @@ class _AgendaScreenState extends State<AgendaScreen> {
     super.initState();
     _refresh();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_askNotifyOnce());
+      if (!mounted) return;
+      if (widget.rebuildOnOpen) {
+        unawaited(_regenerate());
+      } else {
+        unawaited(_askNotifyOnce());
+      }
     });
   }
 
@@ -500,6 +514,11 @@ class _AgendaScreenState extends State<AgendaScreen> {
                     ),
                   ],
                 ),
+                if (_date == AgendaService.today)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: BriefChangeBanner(onRebuild: _regenerate),
+                  ),
                 if (_notifications(context) case final notifications?)
                   AnimatedBuilder(
                     animation: notifications,
