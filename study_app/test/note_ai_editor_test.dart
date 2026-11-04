@@ -77,7 +77,7 @@ void main() {
         '{"op":"add_text","page":1,"after":"L1","text":"征夷大将軍に任命"},'
         '{"op":"marker","page":1,"line":"L1","text":"1192"},'
         '{"op":"edit_text","id":"T1","text":"新しい"}]}');
-    final count = await ctx.apply(ctrl, proposal, addPage: (_, __) async {});
+    final count = await ctx.apply(ctrl, proposal, insertPage: (_, __, ___, ____) async {});
     expect(count, 3);
     final added = page.textNotes.last;
     expect(added.text, '征夷大将軍に任命');

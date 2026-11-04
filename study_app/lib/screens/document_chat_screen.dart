@@ -3,17 +3,47 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../widgets/apple_design.dart';
 
+/// 変更案の1件(一覧の1行)。チェックを外すと適用されない。
+class ChatChange {
+  ChatChange({required this.title, this.details = const []});
+
+  final String title;
+
+  /// タップで開いて見られる中身(カードや問題の一覧など)。
+  final List<String> details;
+  bool selected = true;
+}
+
+/// 変更を入れた結果。[undoNote] と [undoCreated] は、その変更が無ければ null。
+class ChatApplyReport {
+  ChatApplyReport({required this.message, this.undoNote, this.undoCreated});
+
+  final String message;
+
+  /// ノートの中の変更を元に戻す。その後に編集したなどで戻せなければ false。
+  final bool Function()? undoNote;
+
+  /// 作ったカード・問題を消す。
+  final Future<void> Function()? undoCreated;
+}
+
 /// AIが考えたノートの変更案(説明・変更の一覧・適用する処理)。
 class ChatEditResult {
   ChatEditResult(
       {required this.reply, required this.changes, required this.apply});
 
   final String reply;
-  final List<String> changes;
+  final List<ChatChange> changes;
 
-  /// ノートに入れる。入れた数を返す。
-  final Future<int> Function() apply;
+  /// 選んだ変更([changes] の位置)だけを入れる。
+  final Future<ChatApplyReport> Function(Set<int> picked) apply;
   bool applied = false;
+  ChatApplyReport? report;
+  bool noteUndone = false;
+  bool createdUndone = false;
+
+  /// 開いている中身(一覧の位置)。
+  final Set<int> expanded = {};
 }
 
 /// プリントの内容についてAIに質問できるチャット画面(出典付き)。
@@ -184,15 +214,119 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
 
   Future<void> _apply(ChatEditResult result) async {
     if (result.applied) return;
+    final picked = {
+      for (final (i, c) in result.changes.indexed)
+        if (c.selected) i,
+    };
+    if (picked.isEmpty) return;
     setState(() => result.applied = true);
-    final count = await result.apply();
-    if (!mounted) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('$count件をノートに入れました(「元に戻す」でまとめて戻せます)')));
+    try {
+      final report = await result.apply(picked);
+      if (!mounted) return;
+      setState(() => result.report = report);
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(report.message)));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => result.applied = false);
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text('適用できませんでした: $e')));
+    }
+  }
+
+  void _undoNote(ChatEditResult result) {
+    final undo = result.report?.undoNote;
+    if (undo == null) return;
+    final ok = undo();
+    setState(() => result.noteUndone = ok);
+    if (!ok) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
+          content: Text('そのあとにノートを編集したので、まとめては戻せません(ノートの「元に戻す」を使ってください)')));
+    }
+  }
+
+  Future<void> _undoCreated(ChatEditResult result) async {
+    final undo = result.report?.undoCreated;
+    if (undo == null) return;
+    try {
+      await undo();
+      if (!mounted) return;
+      setState(() => result.createdUndone = true);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text('取り消せませんでした: $e')));
+    }
+  }
+
+  Widget _changeRow(BuildContext context, ChatEditResult result, int i) {
+    final theme = Theme.of(context);
+    final change = result.changes[i];
+    final open = result.expanded.contains(i);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 32,
+              height: 32,
+              child: Checkbox(
+                key: ValueKey('chat-change-$i'),
+                visualDensity: VisualDensity.compact,
+                value: change.selected,
+                onChanged: result.applied
+                    ? null
+                    : (v) => setState(() => change.selected = v ?? false),
+              ),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(change.title, style: theme.textTheme.bodySmall),
+              ),
+            ),
+            if (change.details.isNotEmpty)
+              SizedBox(
+                width: 32,
+                height: 32,
+                child: IconButton(
+                  key: ValueKey('chat-change-expand-$i'),
+                  padding: EdgeInsets.zero,
+                  tooltip: open ? '閉じる' : '中身を見る',
+                  icon: Icon(open ? Icons.expand_less : Icons.expand_more,
+                      size: 20),
+                  onPressed: () => setState(() =>
+                      open ? result.expanded.remove(i) : result.expanded.add(i)),
+                ),
+              ),
+          ],
+        ),
+        if (open)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(32, 0, 8, 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final d in change.details)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 1),
+                    child: Text('・$d',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant)),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
   }
 
   Widget _editCard(BuildContext context, ChatEditResult result) {
     final theme = Theme.of(context);
+    final report = result.report;
+    final pickedCount = result.changes.where((c) => c.selected).length;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
@@ -203,28 +337,63 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('ノートへの変更', style: theme.textTheme.labelLarge),
+          Text('変更案(入れたいものにチェック)', style: theme.textTheme.labelLarge),
           const SizedBox(height: 4),
-          for (final c in result.changes)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 2),
-              child: Text('・$c', style: theme.textTheme.bodySmall),
+          for (var i = 0; i < result.changes.length; i++)
+            _changeRow(context, result, i),
+          const SizedBox(height: 4),
+          if (!result.applied)
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.tonal(
+                key: const ValueKey('chat-edit-apply'),
+                onPressed: pickedCount == 0 ? null : () => _apply(result),
+                child: Text(pickedCount == result.changes.length
+                    ? '適用'
+                    : '選んだ$pickedCount件を適用'),
+              ),
+            )
+          else if (report != null)
+            Wrap(
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 4,
+              children: [
+                Text('適用しました',
+                    style: theme.textTheme.labelMedium
+                        ?.copyWith(color: theme.colorScheme.outline)),
+                if (report.undoNote != null)
+                  result.noteUndone
+                      ? Text('(ノートを戻しました)',
+                          style: theme.textTheme.labelMedium
+                              ?.copyWith(color: theme.colorScheme.outline))
+                      : TextButton(
+                          key: const ValueKey('chat-edit-undo'),
+                          onPressed: () => _undoNote(result),
+                          child: const Text('元に戻す'),
+                        ),
+                if (report.undoCreated != null)
+                  result.createdUndone
+                      ? Text('(カード・問題を取り消しました)',
+                          style: theme.textTheme.labelMedium
+                              ?.copyWith(color: theme.colorScheme.outline))
+                      : TextButton(
+                          key: const ValueKey('chat-edit-cancel-created'),
+                          onPressed: () => _undoCreated(result),
+                          child: const Text('取り消す'),
+                        ),
+              ],
+            )
+          else
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 10),
+              child: Align(
+                  alignment: Alignment.centerRight,
+                  child: SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2))),
             ),
-          Align(
-            alignment: Alignment.centerRight,
-            child: result.applied
-                ? Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Text('適用しました',
-                        style: theme.textTheme.labelMedium
-                            ?.copyWith(color: theme.colorScheme.outline)),
-                  )
-                : FilledButton.tonal(
-                    key: const ValueKey('chat-edit-apply'),
-                    onPressed: () => _apply(result),
-                    child: const Text('適用'),
-                  ),
-          ),
         ],
       ),
     );
@@ -314,9 +483,9 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
                     padding: const EdgeInsets.all(24),
                     child: Text(
                       _editMode
-                          ? 'ノートを直す・書き足すことを頼めます。\n'
-                              '例:「このページの要点を下に書き足して」「重要語に暗記マーカーを付けて」\n'
-                              '変更は一覧を見てから「適用」で入ります。'
+                          ? 'ノートの書き換え・ページの追加/削除/並べ替え・カードや問題の追加を頼めます。\n'
+                              '例:「このページの要点を下に書き足して」「重要語のカードを10枚作って」\n'
+                              '変更は確認してから入ります。'
                           : 'このプリントの内容について質問できます。\n答えは根拠にしたページ番号つきで返ってきます。',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(

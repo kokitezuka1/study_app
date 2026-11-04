@@ -190,6 +190,9 @@ class DocumentController extends ChangeNotifier {
 
   bool get canUndo => _undoStack.isNotEmpty;
 
+  /// 「元に戻す」で戻せる操作の数(AIの変更を入れた直後と比べて、その後に編集したかを調べる)。
+  int get undoDepth => _undoStack.length;
+
   /// アプリ内クリップボードに(手書き・画像・テキストの)何かがあるか。
   bool get hasClipboardContent => NoteClipboard.instance.hasContent;
 
@@ -421,7 +424,12 @@ class DocumentController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setDocumentInfo({String? title, String? subject}) {
+  /// [undoable] なら、ノート名を変えたことを「元に戻す」で戻せる(AIの編集用)。
+  void setDocumentInfo({String? title, String? subject, bool undoable = false}) {
+    if (undoable && title != null && title.trim().isNotEmpty) {
+      final old = doc.title;
+      _pushUndo(() => doc.title = old);
+    }
     if (title != null && title.trim().isNotEmpty) doc.title = title.trim();
     if (subject != null) doc.subject = subject.trim();
     _save();
@@ -1954,6 +1962,17 @@ class DocumentController extends ChangeNotifier {
   void runAsOneUndo(void Function() body) {
     final start = _undoStack.length;
     body();
+    _collapseUndo(start);
+  }
+
+  /// [runAsOneUndo] の、ページの追加など時間のかかる操作を含められる版。
+  Future<void> runAsOneUndoAsync(Future<void> Function() body) async {
+    final start = _undoStack.length;
+    await body();
+    _collapseUndo(start);
+  }
+
+  void _collapseUndo(int start) {
     if (_undoStack.length - start < 2) return;
     final reverts = _undoStack.sublist(start);
     _undoStack.removeRange(start, _undoStack.length);
@@ -2129,12 +2148,20 @@ class DocumentController extends ChangeNotifier {
   }
 
   /// 画像をページとして追加する。[afterCurrent]なら表示中のページの直後に入れる。
+  /// [at] を渡すと、その位置(0から)に入れる。[undoable] なら「元に戻す」で消せる(AIの編集用)。
   Future<void> addPages(
     List<Uint8List> images, {
     bool afterCurrent = false,
     NotebookPageTemplate? template,
+    int? at,
+    bool undoable = false,
   }) async {
-    var insertAt = afterCurrent ? pageIndex + 1 : doc.pages.length;
+    var insertAt = at != null
+        ? at.clamp(0, doc.pages.length)
+        : afterCurrent
+            ? pageIndex + 1
+            : doc.pages.length;
+    final added = <StudyPage>[];
     for (final bytes in images) {
       final img = await decodeUiImage(bytes);
       final key = await _repo.saveImage(bytes, sync: doc.syncEnabled);
@@ -2149,9 +2176,29 @@ class DocumentController extends ChangeNotifier {
         page.backgroundSpacingMm = template.spacingMm;
       }
       doc.pages.insert(insertAt++, page);
+      added.add(page);
       img.dispose();
     }
     pageIndex = insertAt - 1;
+    if (undoable && added.isNotEmpty) _pushPagesAddedUndo(added);
+    _save();
+    notifyListeners();
+  }
+
+  void _pushPagesAddedUndo(List<StudyPage> added) {
+    _pushUndo(() {
+      for (final p in added) {
+        if (doc.pages.length > 1) doc.pages.remove(p);
+      }
+      pageIndex = pageIndex.clamp(0, doc.pages.length - 1);
+    });
+  }
+
+  /// 出来上がったページを[at]の位置(0から)に入れ、「元に戻す」で消せるようにする。
+  void insertPageAt(int at, StudyPage page) {
+    doc.pages.insert(at.clamp(0, doc.pages.length), page);
+    pageIndex = doc.pages.indexOf(page);
+    _pushPagesAddedUndo([page]);
     _save();
     notifyListeners();
   }
@@ -2273,7 +2320,8 @@ class DocumentController extends ChangeNotifier {
 
   /// ページを[from]から[to]の位置へ移動する(ページ一覧での並べ替え用)。
   /// 表示中のページは移動後も同じページを指し続ける。
-  void movePage(int from, int to) {
+  /// [undoable] なら「元に戻す」で元の位置に戻せる(AIの編集用)。
+  void movePage(int from, int to, {bool undoable = false}) {
     if (from == to ||
         from < 0 ||
         to < 0 ||
@@ -2285,8 +2333,31 @@ class DocumentController extends ChangeNotifier {
     final page = doc.pages.removeAt(from);
     doc.pages.insert(to, page);
     pageIndex = doc.pages.indexWhere((p) => p.id == currentId);
+    if (undoable) {
+      _pushUndo(() {
+        if (!doc.pages.remove(page)) return;
+        doc.pages.insert(from.clamp(0, doc.pages.length), page);
+        pageIndex = pageIndex.clamp(0, doc.pages.length - 1);
+      });
+    }
     _save();
     notifyListeners();
+  }
+
+  /// [page] を削除し、「元に戻す」で戻せるようにする(AIの編集用。画像は残す)。
+  /// 最後の1ページは消さない。消したら true。
+  bool removePageUndoable(StudyPage page) {
+    final index = doc.pages.indexOf(page);
+    if (index < 0 || doc.pages.length <= 1) return false;
+    doc.pages.removeAt(index);
+    pageIndex = pageIndex.clamp(0, doc.pages.length - 1);
+    _pushUndo(() {
+      doc.pages.insert(index.clamp(0, doc.pages.length), page);
+      pageIndex = doc.pages.indexOf(page);
+    });
+    _save();
+    notifyListeners();
+    return true;
   }
 
   Future<void> deleteCurrentPage() async {

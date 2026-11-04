@@ -32,6 +32,7 @@ import '../data/note_recorder.dart';
 import '../data/note_lock.dart';
 import '../data/version_history.dart';
 import '../data/page_text_layout.dart';
+import '../data/chat_edit_tools.dart';
 import '../data/note_ai_editor.dart';
 import '../data/pdf_export_service.dart';
 import '../data/pencil_input_service.dart';
@@ -2138,13 +2139,67 @@ class _DocumentScreenState extends State<DocumentScreen>
           history: history,
           question: question,
         );
+        final applier = ChatEditApplier(
+          ctx: ctx,
+          ctrl: _ctrl,
+          insertPage: _insertAiPage,
+          backend: HomeChatEditBackend(repo),
+        );
         return ChatEditResult(
           reply: proposal.reply,
-          changes: [for (final op in proposal.ops) op.describe(ctx)],
-          apply: () => ctx.apply(_ctrl, proposal, addPage: _addTextPages),
+          changes: [
+            for (final op in proposal.ops)
+              ChatChange(title: op.describe(ctx), details: op.details()),
+          ],
+          apply: (picked) async {
+            final out = await applier.apply([
+              for (final (i, op) in proposal.ops.indexed)
+                if (picked.contains(i)) op,
+            ]);
+            if (mounted) _syncPageView();
+            return ChatApplyReport(
+              message: [
+                '${out.count}件を入れました'
+                    '${out.noteUndoable ? '(ノートの変更は「元に戻す」でまとめて戻せます)' : ''}',
+                ...out.errors,
+              ].join('\n'),
+              undoNote: out.noteUndoable
+                  ? () {
+                      final ok = applier.undoNote(out);
+                      if (ok && mounted) _syncPageView();
+                      return ok;
+                    }
+                  : null,
+              undoCreated: out.cards != null || out.problems.isNotEmpty
+                  ? () => applier.undoCreated(out)
+                  : null,
+            );
+          },
         );
       },
     );
+  }
+
+  /// チャットのAIが頼んだページを、[at](0から)の位置に入れる(「元に戻す」で消せる)。
+  /// 文章があれば文字のページ、無ければ[template](白紙・罫線など)のページ。
+  Future<void> _insertAiPage(int at, String title, String text,
+      NotebookPageTemplate? template) async {
+    if (text.isNotEmpty) {
+      final images = await _import.textPages(plainFromMarkdown(text),
+          title: title.isEmpty ? _ctrl.doc.title : title);
+      await _ctrl.addPages(images, at: at, undoable: true);
+      return;
+    }
+    final t = template ??
+        const NotebookPageTemplate(style: NotebookPageStyle.blank);
+    final page = _ctrl.currentPage;
+    final sameSize = page.backgroundTemplateStyle != null;
+    final bytes = await _import.notebookPageBytes(
+      t,
+      width: sameSize ? page.imageWidth : 1600,
+      height: sameSize ? page.imageHeight : 2100,
+    );
+    await _ctrl.addPages([bytes], at: at, template: t, undoable: true);
   }
 
   Future<void> _editSticker(StudyPage page, Sticker sticker) {

@@ -7,6 +7,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import '../models/models.dart';
 import '../state/library_provider.dart';
+import 'chat_edit_tools.dart';
 import 'home_server.dart';
 import 'home_sync_api.dart';
 import 'import_service.dart';
@@ -472,6 +473,90 @@ class AssignmentService extends ChangeNotifier {
     try {
       await _patch(repo, a, {'status': 'in_progress'});
     } catch (_) {}
+  }
+
+  // ---- ノートのAIチャットが作る問題 ----
+
+  /// 問題の本文(「## 問N」の見出しごと)と、同じ見出しの解答。
+  /// kind は既存の `daily`(今日の問題)にする。grade_job.py は kind が translation 以外なら
+  /// content.problems_markdown / answers_markdown とキーボードの答え(typed_answers)で採点する。
+  static ({String problems, String answers}) chatMarkdown(
+      String title, List<ChatProblemDraft> problems) {
+    final p = StringBuffer('# $title\n\n'
+        'ノートのAIが作った問題です。答えをキーボードで入力して提出すると採点されます。\n');
+    final a = StringBuffer('# $title 解答\n');
+    for (final (i, q) in problems.indexed) {
+      p.write('\n## 問${i + 1}\n${q.q}\n');
+      a.write('\n## 問${i + 1}\n正解: ${q.answer}\n');
+      if (q.explanation.isNotEmpty) a.write('解説: ${q.explanation}\n');
+    }
+    return (problems: p.toString(), answers: a.toString());
+  }
+
+  /// チャットで頼んだ問題を、今日の問題として1件作る(一覧・キーボードで答える画面にそのまま出る)。
+  Future<ChatProblemsResult> addChatProblems({
+    required String title,
+    required String subject,
+    required String noteId,
+    required String noteTitle,
+    required List<ChatProblemDraft> problems,
+    required ChatEditBackend backend,
+    DateTime? now,
+  }) async {
+    final at = now ?? DateTime.now();
+    final aid = '${_dateOf(at)}_chat_${at.millisecondsSinceEpoch}';
+    final recordId = HomeSyncApi.recordId('a:$aid');
+    final md = chatMarkdown(title, problems);
+    final record = <String, Object?>{
+      'assignment_id': aid,
+      'kind': 'daily',
+      'subject': subject,
+      'title': title,
+      'for_date': _dateOf(at),
+      'due': '',
+      'source': {
+        'chat': true,
+        'note': noteId,
+        'ranges': [noteTitle],
+      },
+      'status': 'new',
+      'problem_key': '',
+      'answer_key': '',
+      'content': {
+        'problems_markdown': md.problems,
+        'answers_markdown': md.answers,
+      },
+      'deleted': false,
+    };
+    await backend.upsertAssignment(recordId, record);
+    final local = Assignment.fromRecord({'id': recordId, ...record});
+    if (local != null) {
+      items = [local, ...items];
+      unawaited(_box?.put(_cacheKey, [for (final a in items) a.toRecord()]));
+      notifyListeners();
+    }
+    return ChatProblemsResult(
+        assignmentId: aid,
+        recordId: recordId,
+        title: title,
+        count: problems.length);
+  }
+
+  /// [addChatProblems] で作った問題を取り消す(一覧から消す)。
+  Future<void> removeChatProblems(ChatProblemsResult result,
+      {required ChatEditBackend backend}) async {
+    await backend.upsertAssignment(result.recordId, {'deleted': true});
+    items = [
+      for (final a in items)
+        if (a.assignmentId != result.assignmentId) a,
+    ];
+    unawaited(_box?.put(_cacheKey, [for (final a in items) a.toRecord()]));
+    notifyListeners();
+  }
+
+  static String _dateOf(DateTime d) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${d.year}-${two(d.month)}-${two(d.day)}';
   }
 
   /// 家のサーバーに、すぐ採点してもらう(届かなくても、10分ごとの見回りで採点される)。

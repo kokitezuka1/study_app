@@ -7,6 +7,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'agenda_service.dart';
 import 'fsrs.dart';
 import 'home_sync_api.dart';
+import 'chat_edit_tools.dart';
 import 'home_sync_engine.dart';
 import 'app_boxes.dart';
 
@@ -736,6 +737,160 @@ class FlashcardStore extends ChangeNotifier with WidgetsBindingObserver {
       loading = false;
       notifyListeners();
     }
+  }
+
+  // ---- ノートのAIチャットが作るカード ----
+
+  /// ノートごとの束の名前(`chat-ノートid`。覚え具合のキーが「:」で区切られるので、束の名前に「:」は入れない)。
+  static String chatDeckId(String noteId) => 'chat-$noteId';
+
+  static const _chatPart = 'main';
+
+  /// 目次(サーバーの最新があればそれ、無ければ手元)。他の束はそのまま残す。
+  Future<Map<String, dynamic>> _currentIndex(ChatEditBackend backend) async {
+    final remote = await backend.readKv('decks');
+    if (remote != null) return Map<String, dynamic>.of(remote);
+    final raw = _box?.get('decks');
+    if (raw is String) {
+      return Map<String, dynamic>.of(
+          (jsonDecode(raw) as Map).cast<String, dynamic>());
+    }
+    return {};
+  }
+
+  /// その束の「ノートのAI」部分のカード(サーバーの最新があればそれ、無ければ手元)。
+  Future<List<Map<String, dynamic>>> _currentChatCards(
+      ChatEditBackend backend, String deckId) async {
+    final key = 'deck:$deckId:$_chatPart';
+    Object? cards = (await backend.readKv(key))?['cards'];
+    if (cards == null) {
+      final raw = _box?.get(key);
+      if (raw is String) cards = (jsonDecode(raw) as Map)['cards'];
+    }
+    return [
+      for (final c in cards is List ? cards : const [])
+        if (c is Map) c.cast<String, dynamic>(),
+    ];
+  }
+
+  Future<void> _writeChatDeck(
+    ChatEditBackend backend, {
+    required String deckId,
+    required Map<String, dynamic> index,
+    required List<Map<String, dynamic>> cards,
+  }) async {
+    final key = 'deck:$deckId:$_chatPart';
+    if (cards.isEmpty) {
+      index.remove(deckId);
+      await backend.writeKv(key, null);
+      await backend.writeKv('decks', index);
+      await _storePart(deckId, _chatPart, null);
+    } else {
+      final part = <String, dynamic>{'cards': cards};
+      await backend.writeKv(key, part);
+      await backend.writeKv('decks', index);
+      await _storePart(deckId, _chatPart, part);
+    }
+    await _storeIndex(index);
+  }
+
+  static Map<String, dynamic> _chatPartInfo(int count) => {
+        _chatPart: {
+          'from': 0,
+          'to': count - 1,
+          'by': 'part',
+          'count': count,
+          'label': 'ノートのAIで追加',
+        },
+      };
+
+  /// チャットで頼んだカードを、そのノートの束「(ノート名)のカード」に足す。
+  /// 目次の他の束は触らない。同じ表面のカードは入れない。
+  Future<ChatCardsResult> addChatCards({
+    required String noteId,
+    required String noteTitle,
+    String subject = '',
+    required List<ChatCardDraft> cards,
+    required ChatEditBackend backend,
+    DateTime? now,
+  }) async {
+    await load();
+    final deckId = chatDeckId(noteId);
+    final existing = await _currentChatCards(backend, deckId);
+    final seen = {for (final c in existing) '${c['front']}'.trim()};
+    var serial = 0;
+    for (final c in existing) {
+      final n = int.tryParse('${c['no']}') ?? 0;
+      if (n > serial) serial = n;
+    }
+    final at = now ?? DateTime.now();
+    final today = AgendaService.dateKey(at);
+    final added = <Map<String, dynamic>>[];
+    var skipped = 0;
+    for (final draft in cards) {
+      if (!seen.add(draft.front)) {
+        skipped++;
+        continue;
+      }
+      serial++;
+      added.add({
+        'id': '$deckId:$serial',
+        'no': '$serial',
+        'page': 0,
+        'section': '',
+        'kind': draft.kind,
+        'front': draft.front,
+        'choices': draft.choices,
+        'answer': draft.back,
+        'point': draft.point,
+        'ja': '',
+        'dueFrom': today,
+      });
+    }
+    final title = '$noteTitleのカード';
+    if (added.isNotEmpty) {
+      final all = [...existing, ...added];
+      final index = await _currentIndex(backend);
+      index[deckId] = {
+        'title': title,
+        'subject': subject,
+        'style': 'qa',
+        'source': 'chat',
+        'fingerprint': '',
+        'count': all.length,
+        'parts': _chatPartInfo(all.length),
+        'updated': at.toIso8601String(),
+      };
+      await _writeChatDeck(backend, deckId: deckId, index: index, cards: all);
+    }
+    return ChatCardsResult(
+        deckId: deckId,
+        deckTitle: title,
+        ids: [for (final c in added) c['id'] as String],
+        skipped: skipped);
+  }
+
+  /// [addChatCards] で入れたカードを取り消す(束が空になれば束ごと外す)。
+  Future<void> removeChatCards(ChatCardsResult result,
+      {required ChatEditBackend backend}) async {
+    await load();
+    final existing = await _currentChatCards(backend, result.deckId);
+    final left = [
+      for (final c in existing)
+        if (!result.ids.contains(c['id'])) c,
+    ];
+    if (left.length == existing.length) return;
+    final index = await _currentIndex(backend);
+    final entry = index[result.deckId];
+    if (left.isNotEmpty && entry is Map) {
+      index[result.deckId] = {
+        ...entry.cast<String, dynamic>(),
+        'count': left.length,
+        'parts': _chatPartInfo(left.length),
+      };
+    }
+    await _writeChatDeck(backend,
+        deckId: result.deckId, index: index, cards: left);
   }
 
   /// その束のカード全部(本の順)。
