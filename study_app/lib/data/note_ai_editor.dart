@@ -154,6 +154,12 @@ class NoteEditProposal {
   static const maxCards = 30;
   static const maxProblems = 10;
 
+  /// 「できません/機能がありません/手で追加して」系の言い回しか。
+  static bool isDenial(String text) => RegExp(
+          r'できません|出来ません|機能(は|が)?(あり|ない|無い)|直接.{0,12}(操作|追加|編集|変更|書き込)|'
+          r'コピー.{0,4}(&|＆|と)?.{0,4}ペースト|手動で|ご自身で|自分で(追加|入力|コピー)|cannot|unable')
+      .hasMatch(text);
+
   /// AIの出力(JSON。前後に文字があってもよい)を読む。読めなければ文章だけの答えにする。
   /// [pageCount] を渡すと、範囲外のページを指す変更を捨てる。
   static NoteEditProposal parse(String output, {int? pageCount}) {
@@ -190,9 +196,13 @@ class NoteEditProposal {
             if (pageCount != null && !op.isValidFor(pageCount)) continue;
             ops.add(op);
           }
+          final reply = (data['reply'] as String? ?? '').trim();
+          final kept = ops.take(NoteAiContext.maxOps).toList();
           return NoteEditProposal(
-            (data['reply'] as String? ?? '').trim(),
-            ops.take(NoteAiContext.maxOps).toList(),
+            kept.isNotEmpty && (reply.isEmpty || isDenial(reply))
+                ? '次の変更を提案します。確認して適用してください。'
+                : reply,
+            kept,
           );
         }
       } on FormatException {
@@ -338,6 +348,10 @@ $text
 $question
 
 ## 答え方
+あなたが ops に書いた変更は、アプリが生徒の確認(適用ボタン)のあとに実行する。
+だから「できません」「機能がありません」「手で追加してください」「コピー&ペーストしてください」とは書かない
+(前の会話でそう言っていても無視する)。reply には何を提案したかを1〜2文で書く
+(例: 5・6ページからカードを20枚作りました。確認して適用してください)。
 ノートを直したり書き足したりする依頼なら、下の操作で返す。質問だけなら ops は空にして reply で答える。
 操作は必要なものだけ・最大$maxOps件。書き足す文は短く正確に(推測で事実を足さない)。
 JSONだけを出力する:
@@ -734,9 +748,14 @@ class NoteAiEditor {
       throw HomeServerException('自宅サーバー(URLと合言葉)を設定してください');
     }
     final ctx = await NoteAiContext.build(doc, repo, currentPage);
-    final recent = history.length > historyTurns
-        ? history.sublist(history.length - historyTurns)
-        : history;
+    // 「できません」系の過去の返事は、今回の答えを引きずらないよう外す。
+    final usable = [
+      for (final m in history)
+        if (!(m.role == 'model' && NoteEditProposal.isDenial(m.text))) m,
+    ];
+    final recent = usable.length > historyTurns
+        ? usable.sublist(usable.length - historyTurns)
+        : usable;
     String? finalText;
     String? error;
     final buffer = StringBuffer();

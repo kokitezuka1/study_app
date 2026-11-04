@@ -97,6 +97,23 @@ void main() {
       ]);
     });
 
+    test('変更案があるのに「できません」と書いた返事は、定型の説明に置き換える', () {
+      const ops = '[{"op":"add_cards","cards":[{"front":"Q","back":"A"}]}]';
+      final denied = NoteEditProposal.parse(
+          '{"reply":"私にはカードを直接追加する機能はありません。コピー&ペーストで追加してください","ops":$ops}',
+          pageCount: 1);
+      expect(denied.ops.length, 1);
+      expect(denied.reply, '次の変更を提案します。確認して適用してください。');
+      final ok = NoteEditProposal.parse(
+          '{"reply":"カードを1枚作りました。","ops":$ops}',
+          pageCount: 1);
+      expect(ok.reply, 'カードを1枚作りました。');
+      // 変更が無い断りの返事はそのまま。
+      expect(
+          NoteEditProposal.parse('{"reply":"それはできません","ops":[]}').reply,
+          'それはできません');
+    });
+
     test('カードは30枚・問題は10問で切り、中身の無いものは捨てる', () {
       String cards(int n) => '['
           '${[for (var i = 0; i < n; i++) '{"front":"Q$i","back":"A$i"}'].join(',')}'
@@ -418,6 +435,70 @@ void main() {
       await tester.pump();
       expect(cancelled, 1);
       expect(find.byKey(const ValueKey('chat-edit-undo')), findsNothing);
+    });
+
+    testWidgets('質問モードの[[EDIT]]は編集として扱われ、変更案が出る', (tester) async {
+      final asked = <String>[];
+      final edited = <String>[];
+      final saved = <ChatMessage>[];
+      final result = ChatEditResult(
+        reply: 'カードを作りました',
+        changes: [ChatChange(title: 'カード2枚を追加')],
+        apply: (picked) async => ChatApplyReport(message: 'ok'),
+      );
+      await tester.pumpWidget(MaterialApp(
+        home: DocumentChatScreen(
+          initialHistory: const [],
+          onAsk: (_, q, onPartial) async {
+            asked.add(q);
+            if (q.contains('カード')) {
+              onPartial('[[ED');
+              return '[[EDIT]]';
+            }
+            return '源頼朝です(2ページ目より)';
+          },
+          onMessage: saved.add,
+          onClear: () {},
+          onEdit: (_, q) async {
+            edited.add(q);
+            return result;
+          },
+        ),
+      ));
+      await tester.enterText(find.byType(TextField), 'カードを作って');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+
+      expect(asked, ['カードを作って']);
+      expect(edited, ['カードを作って']);
+      expect(find.byKey(const ValueKey('chat-edit-apply')), findsOneWidget);
+      expect(find.textContaining('[['), findsNothing);
+      expect(saved.any((m) => m.text.contains('[[EDIT]]')), isFalse);
+      expect(find.textContaining('ノートの編集として受け付けました'), findsOneWidget);
+
+      // 編集に切り替わっている。質問に戻せば通常の質問は今までどおり。
+      await tester.tap(find.text('質問'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), '誰が開いた?');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      expect(find.text('源頼朝です(2ページ目より)'), findsOneWidget);
+    });
+
+    testWidgets('onEdit が無いときは[[EDIT]]を見せず短く説明する', (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        home: DocumentChatScreen(
+          initialHistory: const [],
+          onAsk: (_, __, ___) async => '[[EDIT]]',
+          onMessage: (_) {},
+          onClear: () {},
+        ),
+      ));
+      await tester.enterText(find.byType(TextField), 'ページを消して');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('[[EDIT]]'), findsNothing);
+      expect(find.textContaining('編集できません'), findsOneWidget);
     });
   });
 }

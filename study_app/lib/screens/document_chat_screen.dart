@@ -78,6 +78,9 @@ class DocumentChatScreen extends StatefulWidget {
   State<DocumentChatScreen> createState() => _DocumentChatScreenState();
 }
 
+/// 質問モードのAIが「これはノートの編集の依頼」と返す合図。
+const String _editMarker = '[[EDIT]]';
+
 class _DocumentChatScreenState extends State<DocumentChatScreen> {
   late List<ChatMessage> _messages;
   final TextEditingController _controller = TextEditingController();
@@ -141,10 +144,35 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
         if (!mounted) return;
         final atBottom = !_scrollController.hasClients ||
             _scrollController.position.extentAfter < 60;
+        // 「[[EDIT]]」(編集の依頼の合図)は見せない。
+        if (partial.trimLeft().startsWith('[[')) return;
         setState(() => _partial = partial);
         if (atBottom) _scrollToBottom();
       });
       if (!mounted) return;
+      if (answer != null && answer.trim().startsWith(_editMarker)) {
+        // 質問のつもりで頼まれたノートの編集。AIの返事は残さず、編集として続ける。
+        if (widget.onEdit == null) {
+          final msg = ChatMessage(
+              role: 'model',
+              text: 'このノートはここからは編集できません。ノートを開いた画面のAIチャットから頼んでください。',
+              createdAt: DateTime.now());
+          setState(() {
+            _messages.add(msg);
+            _sending = false;
+            _partial = '';
+          });
+          widget.onMessage(msg);
+          _scrollToBottom();
+          return;
+        }
+        setState(() {
+          _editMode = true;
+          _partial = '';
+        });
+        return await _runEdit(text, historyBeforeThisTurn,
+            note: 'ノートの編集として受け付けました');
+      }
       if (answer == null || answer.trim().isEmpty) {
         setState(() {
           _sending = false;
@@ -185,10 +213,17 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
     });
     _scrollToBottom();
     widget.onMessage(userMsg);
+    return _runEdit(text, historyBeforeThisTurn);
+  }
+
+  /// 編集の本体(ユーザーの発言はもう画面に出してある)。[note] は答えの先頭に添える一言。
+  Future<void> _runEdit(String text, List<ChatMessage> historyBeforeThisTurn,
+      {String? note}) async {
     try {
       final result = await widget.onEdit!(historyBeforeThisTurn, text);
       if (!mounted) return;
       final summary = [
+        if (note != null) note,
         if (result.reply.isNotEmpty) result.reply,
         if (result.changes.isNotEmpty) '(変更案 ${result.changes.length}件)',
       ].join('\n');
@@ -486,7 +521,8 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
                           ? 'ノートの書き換え・ページの追加/削除/並べ替え・カードや問題の追加を頼めます。\n'
                               '例:「このページの要点を下に書き足して」「重要語のカードを10枚作って」\n'
                               '変更は確認してから入ります。'
-                          : 'このプリントの内容について質問できます。\n答えは根拠にしたページ番号つきで返ってきます。',
+                          : 'このプリントの内容について質問できます。\n答えは根拠にしたページ番号つきで返ってきます。'
+                              '${widget.onEdit != null ? '\n質問のほか、ノートの編集やカード・問題の追加も頼めます。' : ''}',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           color: Theme.of(context).colorScheme.outline),
@@ -557,7 +593,11 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
                     onSubmitted: (_) => _send(),
                     decoration: InputDecoration(
                       border: OutlineInputBorder(),
-                      hintText: _editMode ? 'ノートへの変更を頼む' : '質問を入力',
+                      hintText: _editMode
+                          ? 'ノートへの変更を頼む'
+                          : (widget.onEdit != null
+                              ? '質問、またはノートの編集・カードや問題の追加を頼めます'
+                              : '質問を入力'),
                       contentPadding:
                           EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                     ),
