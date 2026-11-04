@@ -29,6 +29,7 @@ import '../models/models.dart';
 import '../state/library_provider.dart';
 import '../widgets/apple_design.dart';
 import '../widgets/ai_study_sheet.dart';
+import '../widgets/brief_card.dart';
 import '../widgets/morning_audio_sheet.dart';
 import '../widgets/import_sheet.dart';
 import '../widgets/loading_dialog.dart';
@@ -271,12 +272,15 @@ class _LibraryScreenState extends State<LibraryScreen>
       context, context.read<StudyRepository>().homeSync.api);
 
   /// 予定の画面を開く。[focusBlock] を渡すとその時間帯まで送る(空ならいま・次の時間帯)。
-  Future<void> _openAgenda({String? date, String? focusBlock}) =>
+  Future<void> _openAgenda(
+          {String? date, String? focusBlock, bool rebuildOnOpen = false}) =>
       Navigator.push(
         context,
         MaterialPageRoute(
-            builder: (_) =>
-                AgendaScreen(initialDate: date, focusBlock: focusBlock)),
+            builder: (_) => AgendaScreen(
+                initialDate: date,
+                focusBlock: focusBlock,
+                rebuildOnOpen: rebuildOnOpen)),
       );
 
   /// 予定の通知の目印「agenda:日付:時間帯ID」から、その時間帯を開く。
@@ -1322,8 +1326,19 @@ class _LibraryScreenState extends State<LibraryScreen>
                       return _folderView(context, repo, lib,
                           compact: compact,
                           header: atHome
-                              ? _todayDashboard(context, todayTargets,
-                                  compact: compact)
+                              ? Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    BriefCard(
+                                      onOpen: _openAgenda,
+                                      onRebuild: () =>
+                                          _openAgenda(rebuildOnOpen: true),
+                                    ),
+                                    _todayDashboard(context, todayTargets,
+                                        compact: compact),
+                                  ],
+                                )
                               : null);
                   }
                 },

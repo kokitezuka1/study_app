@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import '../models/models.dart';
 import 'fsrs.dart';
 import 'agenda_service.dart';
+import 'brief_service.dart';
 import 'flashcards.dart';
 import 'folder_store.dart';
 import 'recording_sync.dart';
@@ -139,6 +140,7 @@ class StudyRepository implements HomeSyncLocal {
       // 受け取り口だけつなぎ、手元の表示に使う。
       FolderStore.instance.attach(homeSync);
       AgendaService.instance.attach(homeSync);
+      BriefService.instance.attach(homeSync);
       StudyLog.instance.attach(homeSync);
       StudyGoals.instance.attach(homeSync);
       ClassQuestions.instance.attach(homeSync);
@@ -151,6 +153,7 @@ class StudyRepository implements HomeSyncLocal {
     FolderStore.instance.attach(homeSync);
     // 学習マネージャーの予定と、勉強の記録。
     AgendaService.instance.attach(homeSync);
+    BriefService.instance.attach(homeSync);
     StudyLog.instance.attach(homeSync);
     StudyGoals.instance.attach(homeSync);
     // 授業でわからなかったこと(予定づくりで振り返りのタスクになる)。
