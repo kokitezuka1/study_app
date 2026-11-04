@@ -1,3 +1,5 @@
+> 全体の作業一覧は家のサーバーの `~/server-hub/WORKBOARD.md`、見取り図は `~/server-hub/SYSTEM-MAP.md`(2026-11-04 から)。このファイルはノートアプリの細かい記録。
+
 # 作業の分担と状況(司令塔=元の会話のOpusが更新する)
 
 最終更新: 2026-11-03
@@ -27,7 +29,7 @@
 ## ぶつからないための決まり
 - 同じフォルダで同時にアプリのコードを書くのは1つだけ。並行させるときは worktree を使う。
 - 版は前の版の次から上げる(今: 0.5.54+70 まで使用済み)。
-- サーバーの agenda_job.py などは、リポジトリ・~/printnote-ai・~/printnote-server-src の3か所をそろえる。直す前に必ず diff。
+- サーバーのコードの正本は家のサーバーの git(~/printnote-ai など)。Macでは ~/dev/home-server/ の写しで直して push する(docs/SERVER-CODE.md)。
 
 ## 2026-11-03 夜の作業(利用上限で中断)
 - コミット: ブランチ work/2026-11-goodnotes-parity(732b926 まで)。
