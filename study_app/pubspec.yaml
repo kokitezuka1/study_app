@@ -1,7 +1,7 @@
 name: study_app
 description: 学習プリントアプリ — プリント撮影・書き込み・付箋暗記
 publish_to: 'none'
-version: 0.5.57+73
+version: 0.5.58+74
 
 environment:
   sdk: ^3.5.0
