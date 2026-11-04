@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../data/kanbun_grammar.dart';
 import '../data/kobun_grammar.dart';
 import '../data/kobun_table_image.dart';
 
@@ -11,6 +12,42 @@ Future<void> showKobunGrammarSheet(
       onPasteTable,
   required void Function(KobunEntry entry) onPasteText,
 }) {
+  return _showSheet(
+    context,
+    onPasteTable: onPasteTable,
+    onPasteText: onPasteText,
+    categories: KobunGrammar.categories,
+    search: KobunGrammar.search,
+    hint: '古典文法を検索(例: む / 推量 / ぬ 識別)',
+  );
+}
+
+/// 漢文の句形の辞典を開く(使い方は古典文法と同じ)。
+Future<void> showKanbunGrammarSheet(
+  BuildContext context, {
+  required Future<void> Function(KobunEntry entry, KobunImage image)
+      onPasteTable,
+  required void Function(KobunEntry entry) onPasteText,
+}) {
+  return _showSheet(
+    context,
+    onPasteTable: onPasteTable,
+    onPasteText: onPasteText,
+    categories: KanbunGrammar.categories,
+    search: KanbunGrammar.search,
+    hint: '漢文の句形を検索(例: 未 / いまだ / 反語 / 使役)',
+  );
+}
+
+Future<void> _showSheet(
+  BuildContext context, {
+  required Future<void> Function(KobunEntry entry, KobunImage image)
+      onPasteTable,
+  required void Function(KobunEntry entry) onPasteText,
+  required List<String> categories,
+  required List<KobunEntry> Function(String query, {String? category}) search,
+  required String hint,
+}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -19,14 +56,28 @@ Future<void> showKobunGrammarSheet(
     builder: (_) => FractionallySizedBox(
       heightFactor: 0.92,
       child: _KobunGrammarSheet(
-          onPasteTable: onPasteTable, onPasteText: onPasteText),
+        onPasteTable: onPasteTable,
+        onPasteText: onPasteText,
+        categories: categories,
+        search: search,
+        hint: hint,
+      ),
     ),
   );
 }
 
 class _KobunGrammarSheet extends StatefulWidget {
-  const _KobunGrammarSheet(
-      {required this.onPasteTable, required this.onPasteText});
+  const _KobunGrammarSheet({
+    required this.onPasteTable,
+    required this.onPasteText,
+    required this.categories,
+    required this.search,
+    required this.hint,
+  });
+
+  final List<String> categories;
+  final List<KobunEntry> Function(String query, {String? category}) search;
+  final String hint;
 
   final Future<void> Function(KobunEntry entry, KobunImage image) onPasteTable;
   final void Function(KobunEntry entry) onPasteText;
@@ -75,7 +126,7 @@ class _KobunGrammarSheetState extends State<_KobunGrammarSheet> {
   }
 
   Widget _list(BuildContext context) {
-    final results = KobunGrammar.search(_query.text, category: _category);
+    final results = widget.search(_query.text, category: _category);
     return Column(
       children: [
         Padding(
@@ -84,7 +135,7 @@ class _KobunGrammarSheetState extends State<_KobunGrammarSheet> {
             controller: _query,
             onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
-              hintText: '古典文法を検索(例: む / 推量 / ぬ 識別)',
+              hintText: widget.hint,
               prefixIcon: const Icon(Icons.search),
               suffixIcon: _query.text.isEmpty
                   ? null
@@ -104,7 +155,7 @@ class _KobunGrammarSheetState extends State<_KobunGrammarSheet> {
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 12),
             children: [
-              for (final c in [null, ...KobunGrammar.categories])
+              for (final c in [null, ...widget.categories])
                 Padding(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 4, vertical: 8),

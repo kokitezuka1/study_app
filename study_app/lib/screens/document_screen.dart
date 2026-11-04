@@ -1004,6 +1004,14 @@ class _DocumentScreenState extends State<DocumentScreen>
     );
   }
 
+  Future<void> _openKanbunGrammar() {
+    return showKanbunGrammarSheet(
+      context,
+      onPasteTable: _pasteKobunTable,
+      onPasteText: _pasteKobunText,
+    );
+  }
+
   Future<void> _pasteKobunTable(KobunEntry entry, KobunImage image) async {
     final page = _ctrl.currentPage;
     final bounds = freeboardBounds(page);
@@ -3983,6 +3991,7 @@ class _DocumentScreenState extends State<DocumentScreen>
                               if (v == 'layers') _showLayers();
                               if (v == 'addImage') _addImageToCurrentPage();
                               if (v == 'kobun') _openKobunGrammar();
+                              if (v == 'kanbun') _openKanbunGrammar();
                               if (v == 'displaySettings') {
                                 _openDisplaySettings();
                               }
@@ -4054,6 +4063,13 @@ class _DocumentScreenState extends State<DocumentScreen>
                                 child: _MenuRow(
                                   icon: Icons.menu_book_outlined,
                                   label: '古典文法を貼る',
+                                ),
+                              ),
+                              const PopupMenuItem(
+                                value: 'kanbun',
+                                child: _MenuRow(
+                                  icon: Icons.translate,
+                                  label: '漢文の句形を貼る',
                                 ),
                               ),
                               const PopupMenuItem(

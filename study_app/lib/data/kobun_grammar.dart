@@ -18,6 +18,7 @@ class KobunEntry {
     required this.keywords,
     required this.tables,
     this.notes = const [],
+    this.previewTable = -1,
   });
 
   /// 「助動詞」「敬語」「識別」「助詞」。
@@ -33,10 +34,15 @@ class KobunEntry {
   /// 表の下に書く補足。
   final List<String> notes;
 
+  /// 一覧の1行に使う表の番号(-1なら最後の表)。
+  final int previewTable;
+
   /// 一覧に出す1行(最初の表の最初の行から)。
   String get preview {
     if (tables.isEmpty) return '';
-    final t = tables.last;
+    final t = previewTable >= 0 && previewTable < tables.length
+        ? tables[previewTable]
+        : tables.last;
     if (t.rows.isEmpty) return '';
     return t.rows.map((r) => r.first).join('・');
   }
@@ -82,6 +88,57 @@ String kobunNormalize(String s) {
   return b.toString().toLowerCase();
 }
 
+/// [all] の中から [query] に合う項目を近い順に返す(古典文法・漢文の句形で共通)。
+List<KobunEntry> searchKobunEntries(List<KobunEntry> all, String query,
+    {String? category}) {
+  final pool = category == null
+      ? all
+      : all.where((e) => e.category == category).toList();
+  final tokens = query
+      .split(RegExp(r'[\s　]+'))
+      .map(kobunNormalize)
+      .where((t) => t.isNotEmpty)
+      .toList();
+  if (tokens.isEmpty) return pool;
+  final scored = <(int, KobunEntry)>[];
+  for (final e in pool) {
+    final title = kobunNormalize(e.title);
+    // 「む(ん)」の「む」、「ぬ・ね」の「ぬ」のように、見出しの一部に一致するものも上に。
+    final names = e.title
+        .split(RegExp(r'[()（）・]'))
+        .map(kobunNormalize)
+        .where((n) => n.isNotEmpty)
+        .toSet();
+    final keys = kobunNormalize(e.keywords.join(' '));
+    final hay = kobunNormalize(e._haystack);
+    var score = 0;
+    var ok = true;
+    for (final t in tokens) {
+      if (title == t) {
+        score += 100;
+      } else if (names.contains(t)) {
+        score += 90;
+      } else if (title.contains(t)) {
+        score += 60;
+      } else if (keys.contains(t)) {
+        score += 30;
+      } else if (hay.contains(t)) {
+        score += 5;
+      } else {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) scored.add((score, e));
+  }
+  final order = {for (final (i, e) in all.indexed) e: i};
+  scored.sort((a, b) {
+    final c = b.$1.compareTo(a.$1);
+    return c != 0 ? c : order[a.$2]!.compareTo(order[b.$2]!);
+  });
+  return [for (final s in scored) s.$2];
+}
+
 class KobunGrammar {
   KobunGrammar._();
 
@@ -89,54 +146,8 @@ class KobunGrammar {
 
   /// [query] を空白で区切った言葉が、すべて入っている項目を、近い順に返す。
   /// 見出しが一致するものを先に、次に検索語、最後に表や補足の文字。空なら全部。
-  static List<KobunEntry> search(String query, {String? category}) {
-    final pool = category == null
-        ? entries
-        : entries.where((e) => e.category == category).toList();
-    final tokens = query
-        .split(RegExp(r'[\s　]+'))
-        .map(kobunNormalize)
-        .where((t) => t.isNotEmpty)
-        .toList();
-    if (tokens.isEmpty) return pool;
-    final scored = <(int, KobunEntry)>[];
-    for (final e in pool) {
-      final title = kobunNormalize(e.title);
-      // 「む(ん)」の「む」、「ぬ・ね」の「ぬ」のように、見出しの一部に一致するものも上に。
-      final names = e.title
-          .split(RegExp(r'[()（）・]'))
-          .map(kobunNormalize)
-          .where((n) => n.isNotEmpty)
-          .toSet();
-      final keys = kobunNormalize(e.keywords.join(' '));
-      final all = kobunNormalize(e._haystack);
-      var score = 0;
-      var ok = true;
-      for (final t in tokens) {
-        if (title == t) {
-          score += 100;
-        } else if (names.contains(t)) {
-          score += 90;
-        } else if (title.contains(t)) {
-          score += 60;
-        } else if (keys.contains(t)) {
-          score += 30;
-        } else if (all.contains(t)) {
-          score += 5;
-        } else {
-          ok = false;
-          break;
-        }
-      }
-      if (ok) scored.add((score, e));
-    }
-    final order = {for (final (i, e) in entries.indexed) e: i};
-    scored.sort((a, b) {
-      final c = b.$1.compareTo(a.$1);
-      return c != 0 ? c : order[a.$2]!.compareTo(order[b.$2]!);
-    });
-    return [for (final s in scored) s.$2];
-  }
+  static List<KobunEntry> search(String query, {String? category}) =>
+      searchKobunEntries(entries, query, category: category);
 
   static const _formsHeader = [
     '基本形',
