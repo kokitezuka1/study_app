@@ -16,6 +16,7 @@ import 'package:study_app/models/models.dart';
 import 'package:study_app/state/document_controller.dart';
 import 'package:study_app/state/note_clipboard.dart';
 import 'package:study_app/widgets/editor_canvas.dart';
+import 'package:study_app/widgets/image_note_thumb.dart';
 import 'package:study_app/widgets/selection_frame.dart';
 
 class _CanvasRepository extends StudyRepository {
@@ -191,6 +192,96 @@ Future<void> _draw(
 }
 
 void main() {
+  group('取り込んだ画像の上から書く', () {
+    int paintIndex(WidgetTester tester, bool Function(Widget) test) =>
+        tester.allWidgets.toList().indexWhere(test);
+    bool isStrokes(Widget w) =>
+        w is CustomPaint &&
+        w.painter.runtimeType.toString() == 'EraseAwareStrokesPainter';
+
+    testWidgets('画像は手書きの線より下に描かれ、ペンで画像の上にも書ける', (tester) async {
+      final repository = _CanvasRepository();
+      final document = _canvasDocument();
+      final page = document.pages.single;
+      final controller = DocumentController(repository, document);
+      addTearDown(controller.dispose);
+      const rect = Rect.fromLTWH(60, 50, 150, 100);
+      page.imageNotes
+          .add(ImageNote(id: 'image', rect: rect, imageKey: 'missing'));
+      controller.setTool(EditorTool.pen);
+      await _pumpCanvas(tester, repository, controller);
+
+      final image = paintIndex(tester, (w) => w is ImageNoteThumb);
+      final strokes = paintIndex(tester, isStrokes);
+      expect(image, greaterThanOrEqualTo(0));
+      expect(strokes, greaterThan(image), reason: '線(手書き層)は画像の上に描く');
+
+      await _draw(tester, ui.PointerDeviceKind.stylus,
+          _imagePointOnScreen(tester, page, rect.center));
+      expect(page.strokes, hasLength(1), reason: '画像の上でもペンで書ける');
+      expect(page.imageNotes, hasLength(1));
+      expect(page.imageNotes.single.rect, rect, reason: 'ペンは画像を動かさない');
+      await controller.flush();
+    });
+
+    testWidgets('消しゴムは画像の上の線だけを消し、画像は消さない', (tester) async {
+      final repository = _CanvasRepository();
+      final document = _canvasDocument();
+      final page = document.pages.single;
+      final controller = DocumentController(repository, document);
+      addTearDown(controller.dispose);
+      const rect = Rect.fromLTWH(60, 50, 150, 100);
+      page.imageNotes
+          .add(ImageNote(id: 'image', rect: rect, imageKey: 'missing'));
+      page.strokes.add(Stroke(
+        id: 's',
+        color: 0xFF000000,
+        width: 3,
+        isMarker: false,
+        points: const [Offset(80, 100), Offset(180, 100)],
+      ));
+      controller.setTool(EditorTool.eraser);
+      await _pumpCanvas(tester, repository, controller);
+
+      final from = _imagePointOnScreen(tester, page, const Offset(70, 100));
+      final to = _imagePointOnScreen(tester, page, const Offset(190, 100));
+      final gesture =
+          await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+      await gesture.down(from);
+      await gesture.moveTo((from + to) / 2);
+      await gesture.moveTo(to);
+      await gesture.up();
+      await tester.pump();
+      expect(page.strokes, isEmpty);
+      expect(page.imageNotes, hasLength(1));
+      await controller.flush();
+    });
+
+    testWidgets('「写真・図」ツールでは画像を選べる', (tester) async {
+      final repository = _CanvasRepository();
+      final document = _canvasDocument();
+      final page = document.pages.single;
+      final controller = DocumentController(repository, document);
+      addTearDown(controller.dispose);
+      const rect = Rect.fromLTWH(60, 50, 150, 100);
+      page.imageNotes
+          .add(ImageNote(id: 'image', rect: rect, imageKey: 'missing'));
+      page.strokes.add(Stroke(
+        id: 's',
+        color: 0xFF000000,
+        width: 3,
+        isMarker: false,
+        points: const [Offset(80, 100), Offset(180, 100)],
+      ));
+      controller.setTool(EditorTool.image);
+      await _pumpCanvas(tester, repository, controller);
+      await tester.tapAt(_imagePointOnScreen(tester, page, rect.center));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('selection-frame')), findsOneWidget);
+      await controller.flush();
+    });
+  });
+
   testWidgets('Pencil検出後は鉛筆・万年筆でも指の線が入らない', (tester) async {
     final repository = _CanvasRepository();
     final document = _canvasDocument();

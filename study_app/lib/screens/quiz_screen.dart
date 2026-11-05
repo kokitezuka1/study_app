@@ -386,12 +386,24 @@ class _QuizPageViewState extends State<_QuizPageView> {
                   child: CustomPaint(
                     painter: PagePainter(
                       image: image,
-                      strokes: widget.page.strokes,
+                      strokes: const [],
                     ),
                   ),
                 ),
+                // 重ね順: 背景 → 画像 → 手書き → テキスト
                 for (final i in widget.page.imageNotes)
                   _imageNoteOverlay(i, scale),
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      painter: PagePainter(
+                        image: image,
+                        strokes: widget.page.strokes,
+                        drawImage: false,
+                      ),
+                    ),
+                  ),
+                ),
                 for (final t in widget.page.textNotes)
                   _textNoteOverlay(t, scale),
                 for (final (i, s) in widget.page.stickers.indexed)

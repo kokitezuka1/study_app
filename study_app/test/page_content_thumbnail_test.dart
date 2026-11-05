@@ -118,6 +118,26 @@ Future<void> _pumpThumbnail(
 }
 
 void main() {
+  testWidgets('サムネイルでも、手書きの線は取り込み画像の上に描かれる', (tester) async {
+    final repository = _MemoryThumbnailRepository({
+      'background': _png(),
+      'inserted': _png(),
+    });
+    await _pumpThumbnail(tester, repository: repository, page: _contentPage());
+    final widgets = tester.allWidgets.toList();
+    final image = widgets.indexWhere((w) =>
+        w.key == const ValueKey('thumbnail-image-note-image-note:inserted'));
+    final strokes = widgets.indexWhere((w) =>
+        w is CustomPaint &&
+        w.painter is PagePainter &&
+        (w.painter as PagePainter).strokes.isNotEmpty);
+    final text = widgets.indexWhere(
+        (w) => w.key == const ValueKey('thumbnail-text-note-text-note'));
+    expect(image, greaterThanOrEqualTo(0));
+    expect(strokes, greaterThan(image));
+    expect(text, greaterThan(strokes), reason: 'テキストは線の上のまま');
+  });
+
   testWidgets('元画像以外のページ内容と拡張領域もサムネイルに反映する', (tester) async {
     final repository = _MemoryThumbnailRepository({
       'background': _png(),

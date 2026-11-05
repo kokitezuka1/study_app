@@ -125,6 +125,10 @@ class _PageContentThumbnailState extends State<PageContentThumbnail> {
                     rect: pageRect,
                     child: _backgroundPage(page, insets),
                   ),
+                  // 重ね順: 画像 → 手書き → テキスト(画像の上から書いた線が見える)
+                  if (page.layerSettings.isVisible(PageLayer.images))
+                    for (final note in page.imageNotes)
+                      _imageNote(note, insets),
                   Positioned.fill(
                     child: IgnorePointer(
                       child: CustomPaint(
@@ -138,9 +142,6 @@ class _PageContentThumbnailState extends State<PageContentThumbnail> {
                       ),
                     ),
                   ),
-                  if (page.layerSettings.isVisible(PageLayer.images))
-                    for (final note in page.imageNotes)
-                      _imageNote(note, insets),
                   if (page.layerSettings.isVisible(PageLayer.text))
                     for (final note in page.textNotes) _textNote(note, insets),
                   if (page.layerSettings.isVisible(PageLayer.studyMarks)) ...[

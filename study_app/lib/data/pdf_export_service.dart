@@ -41,12 +41,12 @@ class PdfExportService {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
 
+    // 重ね順(下から): 背景 → 取り込み画像 → 手書き → テキスト → 付箋。
+    // Goodnotesと同じく、画像の上から書いた線は画像の上に見える。
     PagePainter(
       image: baseImage,
-      strokes: page.layerSettings.isVisible(PageLayer.handwriting)
-          ? page.strokes
-          : const [],
-      workspaceInsets: freeboardInsets(page),
+      strokes: const [],
+      workspaceInsets: insets,
       boardColor: Colors.white,
       pageImageVisible: page.layerSettings.isVisible(PageLayer.background),
     ).paint(canvas, Size(width, height));
@@ -55,12 +55,6 @@ class PdfExportService {
     // メモ類もストロークと同じく、ページ原点から余白分だけ平行移動する。
     canvas.save();
     canvas.translate(insets.left, insets.top);
-
-    if (page.layerSettings.isVisible(PageLayer.text)) {
-      for (final t in page.textNotes) {
-        if (t.text.isNotEmpty) _drawTextNote(canvas, t);
-      }
-    }
 
     if (page.layerSettings.isVisible(PageLayer.images)) {
       for (final n in page.imageNotes) {
@@ -80,6 +74,25 @@ class PdfExportService {
             img, src, n.rect, Paint()..filterQuality = FilterQuality.medium);
         canvas.restore();
         img.dispose();
+      }
+    }
+    canvas.restore();
+
+    if (page.layerSettings.isVisible(PageLayer.handwriting)) {
+      PagePainter(
+        imageSize: Size(page.imageWidth, page.imageHeight),
+        strokes: page.strokes,
+        drawImage: false,
+        workspaceInsets: insets,
+      ).paint(canvas, Size(width, height));
+    }
+
+    canvas.save();
+    canvas.translate(insets.left, insets.top);
+
+    if (page.layerSettings.isVisible(PageLayer.text)) {
+      for (final t in page.textNotes) {
+        if (t.text.isNotEmpty) _drawTextNote(canvas, t);
       }
     }
 

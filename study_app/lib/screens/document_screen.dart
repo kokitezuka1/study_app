@@ -837,8 +837,8 @@ class _DocumentScreenState extends State<DocumentScreen>
     final page = _ctrl.currentPage;
     const definitions = [
       (PageLayer.background, Icons.wallpaper_outlined, '元ページ'),
-      (PageLayer.handwriting, Icons.draw_outlined, '手書き・図形'),
       (PageLayer.images, Icons.image_outlined, '配置画像'),
+      (PageLayer.handwriting, Icons.draw_outlined, '手書き・図形'),
       (PageLayer.text, Icons.text_fields, 'テキスト'),
       (PageLayer.studyMarks, Icons.school_outlined, '付箋・質問'),
     ];

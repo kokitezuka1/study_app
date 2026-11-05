@@ -229,8 +229,8 @@ class LayersPopover extends StatelessWidget {
   static const _layers = [
     (PageLayer.studyMarks, LucideIcons.stickyNote300, '付箋・暗記マーカー・質問'),
     (PageLayer.text, LucideIcons.type300, 'テキスト'),
-    (PageLayer.images, LucideIcons.image300, '配置した画像'),
     (PageLayer.handwriting, LucideIcons.penLine300, '手書き・図形'),
+    (PageLayer.images, LucideIcons.image300, '配置した画像'),
     (PageLayer.background, LucideIcons.fileImage300, '元のページ'),
   ];
 

@@ -3049,6 +3049,11 @@ class _EditorCanvasState extends State<EditorCanvas>
                           ),
                         ),
                       ),
+                      // 重ね順: 背景 → 取り込み画像 → 手書き → テキスト(Goodnotesと同じ)
+                      if (!ctrl.redoMode &&
+                          widget.page.layerSettings.isVisible(PageLayer.images))
+                        for (final i in widget.page.imageNotes)
+                          _imageNoteOverlay(ctrl, i, scale),
                       Positioned.fill(
                         child: RepaintBoundary(
                           child: CustomPaint(
@@ -3080,10 +3085,6 @@ class _EditorCanvasState extends State<EditorCanvas>
                           ),
                         ),
                       ),
-                      if (!ctrl.redoMode &&
-                          widget.page.layerSettings.isVisible(PageLayer.images))
-                        for (final i in widget.page.imageNotes)
-                          _imageNoteOverlay(ctrl, i, scale),
                       if (!ctrl.redoMode &&
                           widget.page.layerSettings.isVisible(PageLayer.text))
                         for (final t in widget.page.textNotes)
