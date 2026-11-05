@@ -10,8 +10,8 @@ import 'app_boxes.dart';
 
 /// アプリでの勉強の記録(1日ごと)。家のサーバーへ送り、Study Record の隣に書き出される。
 ///
-/// - ノートごとの勉強時間: ノートを開いて、アプリが前面にある間。5分以上なにも
-///   操作しなければ数えない。学校の授業の時間(kv `schoolClasses`)も数えない。
+/// - ノートを開いている時間は、勉強時間に数えない(2026-11-05〜。タイマー・手入力と
+///   二重になるため)。過去に記録された `notes` の秒数も、合計には入れない。
 /// - 暗記マーカーの復習の正解・不正解。
 /// - 録音したもの。
 /// - フラッシュカードの枚数(思い出せた・もう一度)と、めくっていた時間。
@@ -24,14 +24,9 @@ class StudyLog extends ChangeNotifier with WidgetsBindingObserver {
 
   static final instance = StudyLog._();
 
-  static const _idleLimit = Duration(minutes: 5);
   static const _pushDelay = Duration(seconds: 60);
 
   HomeSyncEngine? _engine;
-  StudyDocument? _open;
-  DateTime? _lastTick;
-  DateTime? _lastActivity;
-  Timer? _ticker;
   Timer? _pushTimer;
   bool _foreground = true;
 
@@ -51,29 +46,6 @@ class StudyLog extends ChangeNotifier with WidgetsBindingObserver {
     _engine = engine;
     WidgetsBinding.instance.addObserver(this);
     engine.onKv('studyLog:', _receiveRemote);
-    // 家のサーバーが学校のカレンダー(時間割)から置く、日ごとの授業の時間。
-    engine.onKv('schoolClasses', (_, value, __) async {
-      if (value != null) await _box?.put('schoolClasses', value);
-    });
-  }
-
-  /// [t] が学校の授業の時間か(その日の時間割がなければ false)。
-  bool inClass(DateTime t) {
-    final raw = _box?.get('schoolClasses');
-    final days = raw is Map ? raw['days'] : null;
-    final periods = days is Map ? days[AgendaService.dateKey(t)] : null;
-    if (periods is! List) return false;
-    String two(int v) => v.toString().padLeft(2, '0');
-    final hm = '${two(t.hour)}:${two(t.minute)}';
-    for (final p in periods) {
-      if (p is List && p.length >= 2 && p[0] is String && p[1] is String) {
-        if ((p[0] as String).compareTo(hm) <= 0 &&
-            hm.compareTo(p[1] as String) < 0) {
-          return true;
-        }
-      }
-    }
-    return false;
   }
 
   /// ほかの端末の、その日の記録(`{日付}:{端末}`)。
@@ -107,13 +79,8 @@ class StudyLog extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final active = state == AppLifecycleState.resumed;
-    if (_foreground && !active) {
-      _tick();
-      _push();
-    }
+    if (_foreground && !active) _push();
     _foreground = active;
-    _lastTick = DateTime.now();
-    if (active) _lastActivity = DateTime.now();
   }
 
   // ---- その日の記録(端末に保存) ----
@@ -141,49 +108,16 @@ class StudyLog extends ChangeNotifier with WidgetsBindingObserver {
     return entry;
   }
 
-  // ---- ノートを開いている時間 ----
+  // ---- ノートを開いている時間(数えない) ----
+  //
+  // 呼び出し側を変えずに済むよう、open / close / activity は残してあるが、
+  // 何も記録しない。
 
-  void open(StudyDocument doc) {
-    _tick();
-    _open = doc;
-    _lastTick = DateTime.now();
-    _lastActivity = DateTime.now();
-    _ticker ??= Timer.periodic(const Duration(seconds: 30), (_) => _tick());
-  }
+  void open(StudyDocument doc) {}
 
-  void close(StudyDocument doc) {
-    if (_open?.id != doc.id) return;
-    _tick();
-    _open = null;
-    _ticker?.cancel();
-    _ticker = null;
-    _push();
-  }
+  void close(StudyDocument doc) => _push();
 
-  /// 書く・めくるなどの操作があったとき(何もしない時間を数えないため)。
-  void activity() => _lastActivity = DateTime.now();
-
-  void _tick() {
-    final doc = _open;
-    final last = _lastTick;
-    final now = DateTime.now();
-    _lastTick = now;
-    if (doc == null || last == null || !_foreground) return;
-    // タイマーで測っている間は、二重に数えない。
-    if (timerRunning) return;
-    // 授業中にノートを使っていても、自分の勉強時間には数えない。
-    if (inClass(last.add(now.difference(last) ~/ 2))) return;
-    final idle = now.difference(_lastActivity ?? now);
-    if (idle > _idleLimit) return;
-    var seconds = now.difference(last).inMilliseconds / 1000;
-    if (seconds <= 0) return;
-    seconds = seconds.clamp(0, _idleLimit.inSeconds).toDouble();
-    final date = AgendaService.dateKey(now);
-    final day = _day(date);
-    final entry = _entry(day, 'notes', doc);
-    entry['seconds'] = ((entry['seconds'] as num?) ?? 0) + seconds;
-    _saveDay(date, day);
-  }
+  void activity() {}
 
   // ---- 復習・録音 ----
 
@@ -280,7 +214,7 @@ class StudyLog extends ChangeNotifier with WidgetsBindingObserver {
     _push();
   }
 
-  /// その日の記録(すべての端末)。新しい順。ノート・カードは [minSeconds] 秒以上のものだけ。
+  /// その日の記録(すべての端末)。新しい順。カードは [minSeconds] 秒以上のものだけ。
   List<StudyEntry> entriesOn(DateTime date, {int minSeconds = 60}) {
     final key = AgendaService.dateKey(date);
     final days = _daysOf(key);
@@ -294,7 +228,8 @@ class StudyLog extends ChangeNotifier with WidgetsBindingObserver {
               date: key, editable: mine));
         }
       }
-      for (final section in ['notes', 'cards']) {
+      // ノートを開いていた時間(`notes`)は数えない(過去の記録も含む)。
+      for (final section in ['cards']) {
         final map = day[section] as Map? ?? const {};
         for (final MapEntry(:key, :value) in map.entries) {
           if (value is! Map) continue;
@@ -303,12 +238,10 @@ class StudyLog extends ChangeNotifier with WidgetsBindingObserver {
           out.add(StudyEntry(
             id: '$section:$key',
             subject: value['subject'] as String? ?? '',
-            title: section == 'cards'
-                ? 'カード: $key'
-                : (value['title'] as String? ?? 'ノート'),
+            title: 'カード: $key',
             seconds: seconds,
             at: null,
-            source: section == 'cards' ? 'cards' : 'note',
+            source: 'cards',
             date: AgendaService.dateKey(date),
           ));
         }
@@ -332,12 +265,12 @@ class StudyLog extends ChangeNotifier with WidgetsBindingObserver {
     return list;
   }
 
-  /// その日の勉強時間(秒、すべての端末)。ノート・カード・自分で記録した分の合計。
+  /// その日の勉強時間(秒、すべての端末)。カード・自分で記録した分の合計(ノートを開いていた時間は入れない)。
   int secondsOn(DateTime date) {
     var seconds = 0.0;
     for (final day in _daysOf(AgendaService.dateKey(date))) {
-      for (final section in ['notes', 'cards']) {
-        final map = day[section] as Map? ?? const {};
+      {
+        final map = day['cards'] as Map? ?? const {};
         for (final e in map.values) {
           if (e is Map) seconds += ((e['seconds'] as num?) ?? 0).toDouble();
         }
@@ -434,7 +367,6 @@ class StudyLog extends ChangeNotifier with WidgetsBindingObserver {
       timerRunning ? DateTime.now().subtract(timerElapsed) : null;
 
   void startTimer({required String subject, required String title}) {
-    _tick();
     _setTimer({
       'subject': subject,
       'title': title,
@@ -471,7 +403,6 @@ class StudyLog extends ChangeNotifier with WidgetsBindingObserver {
   StudyEntry? finishTimer({String memo = ''}) {
     final elapsed = timerElapsed;
     final subject = timerSubject, title = timerTitle;
-    _lastTick = DateTime.now();
     _setTimer(null);
     if (elapsed.inSeconds < 60) return null;
     return addManual(
@@ -484,7 +415,6 @@ class StudyLog extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void discardTimer() {
-    _lastTick = DateTime.now();
     _setTimer(null);
   }
 

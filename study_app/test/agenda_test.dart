@@ -135,7 +135,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  test('ノートを開いている時間を記録し、何もしない時間は数えない', () async {
+  test('ノートを開いている時間は数えず、過去のnotesの記録も合計から外す', () async {
     final log = StudyLog.instance;
     final doc = StudyDocument(
       id: 'n1',
@@ -145,15 +145,32 @@ void main() {
       updatedAt: DateTime(2026),
     );
     log.open(doc);
+    log.activity();
     await Future<void>.delayed(const Duration(milliseconds: 1200));
     log.close(doc);
-    final minutes = log.todayMinutesBySubject();
-    expect(minutes.containsKey('英語'), isTrue);
-    final raw = Hive.box<dynamic>('settings')
-        .get('studyLog:${AgendaService.today}') as Map;
-    final seconds = ((raw['notes'] as Map)['n1'] as Map)['seconds'] as num;
-    expect(seconds, greaterThan(1));
-    expect(seconds, lessThan(5));
+    expect(log.secondsOn(DateTime.now()), 0);
+    expect(log.todayMinutesBySubject(), isEmpty);
+    final raw =
+        Hive.box<dynamic>('settings').get('studyLog:${AgendaService.today}');
+    expect(raw is Map ? raw['notes'] : null, isNull);
+
+    // 過去に記録された notes は合計・一覧に入れない。cards・手入力は入れる。
+    await Hive.box<dynamic>('settings').put('studyLog:2026-11-01', {
+      'notes': {
+        'n1': {'title': '英単語', 'subject': '英語', 'seconds': 1800},
+      },
+      'cards': {
+        '単語帳': {'subject': '英語', 'seconds': 300},
+      },
+      'manual': [
+        {'id': 'm', 'subject': '数学', 'title': '問題集', 'seconds': 600},
+      ],
+    });
+    final d = DateTime(2026, 11, 1);
+    expect(log.secondsOn(d), 900);
+    expect(log.minutesBySubject(d), {'数学': 10, '英語': 5});
+    expect(log.entriesOn(d, minSeconds: 0).any((e) => e.source == 'note'),
+        isFalse);
 
     log.review(doc, correct: true);
     log.review(doc, correct: false);
