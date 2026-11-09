@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_links/app_links.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -232,6 +233,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       _bindIosIntegration();
       _bindNotificationTaps();
       _bindWindowRequests();
+      _bindDeepLinks();
       AssignmentService.instance.loadCache();
       unawaited(_refreshAssignments());
     });
@@ -259,12 +261,37 @@ class _LibraryScreenState extends State<LibraryScreen>
   }
 
   /// 秘書(声かけ・承認待ち・会話)を開く。
-  Future<void> _openSecretary() => Navigator.push(
-        context,
-        MaterialPageRoute(
-            builder: (_) => SecretaryScreen(
-                api: context.read<StudyRepository>().homeSync.api)),
-      );
+  Future<void> _openSecretary() {
+    _secretaryOpen = true;
+    return Navigator.push(
+      context,
+      MaterialPageRoute(
+          builder: (_) => SecretaryScreen(
+              api: context.read<StudyRepository>().homeSync.api)),
+    ).whenComplete(() => _secretaryOpen = false);
+  }
+
+  StreamSubscription<Uri>? _deepLinks;
+  bool _secretaryOpen = false;
+
+  /// `printnote://secretary`(秘書の通知を押したとき)で秘書の画面を開く。
+  /// 複数ウィンドウのときは、最初のウィンドウだけが受ける。
+  Future<void> _bindDeepLinks() async {
+    if (!AppWindows.isHost) return;
+    try {
+      final links = AppLinks();
+      _deepLinks = links.uriLinkStream.listen(_onDeepLink, onError: (_) {});
+      final initial = await links.getInitialLink();
+      if (initial != null) _onDeepLink(initial);
+    } catch (e) {
+      debugPrint('deep link bind failed: $e');
+    }
+  }
+
+  void _onDeepLink(Uri uri) {
+    if (!mounted || !isSecretaryLink(uri) || _secretaryOpen) return;
+    unawaited(_openSecretary());
+  }
 
   bool _morningPrompting = false;
 
@@ -647,6 +674,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     StudyGoals.instance.removeListener(_onStudyChanged);
     FlashcardStore.instance.removeListener(_onStudyChanged);
     unawaited(_notificationTaps?.cancel());
+    unawaited(_deepLinks?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_sharedItemsSubscription?.cancel());
     unawaited(_quickActionSubscription?.cancel());

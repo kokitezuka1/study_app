@@ -593,4 +593,116 @@ void main() {
       expect(reads, isEmpty);
     });
   });
+
+  group('通知の受け取り(ntfy)', () {
+    test('kv があれば読める(server が無ければ ntfy.sh)', () async {
+      remote['secretary:ntfy'] = {'topic': 'abc-123'};
+      final n = await svc.loadNtfy();
+      expect(n, isNotNull);
+      expect(n!.appUri.toString(), 'ntfy://ntfy.sh/abc-123');
+      expect(n.subscribeUrl, 'https://ntfy.sh/abc-123');
+      remote['secretary:ntfy'] = {
+        'topic': 'x_y',
+        'server': 'https://ntfy.example.com'
+      };
+      expect((await svc.loadNtfy())!.appUri.toString(),
+          'ntfy://ntfy.example.com/x_y');
+    });
+
+    test('kv が無い・壊れた形・読めないときは null', () async {
+      expect(await svc.loadNtfy(), isNull);
+      for (final bad in <Object?>[
+        'text',
+        [1, 2],
+        {'topic': ''},
+        {'topic': 5},
+        {'topic': 'a/b'},
+        {'topic': 'ok', 'server': 'ftp://x'},
+      ]) {
+        remote['secretary:ntfy'] = bad;
+        expect(await svc.loadNtfy(), isNull, reason: '$bad');
+      }
+      svc.reader = (_) async => throw Exception('offline');
+      expect(await svc.loadNtfy(), isNull);
+    });
+
+    test('printnote://secretary だけを秘書のリンクとみなす', () {
+      expect(isSecretaryLink(Uri.parse('printnote://secretary')), isTrue);
+      expect(isSecretaryLink(Uri.parse('printnote:///secretary')), isTrue);
+      expect(isSecretaryLink(Uri.parse('printnote://other')), isFalse);
+      expect(isSecretaryLink(Uri.parse('https://secretary')), isFalse);
+    });
+
+    Future<void> openMenu(WidgetTester tester) async {
+      await tester.pumpWidget(const MaterialApp(home: SecretaryScreen()));
+      await tester.pump();
+      await tester.tap(find.byTooltip('メニュー'));
+      await tester.pumpAndSettle();
+      expect(find.text('通知を受け取る(ntfy)'), findsOneWidget);
+      await tester.tap(find.text('通知を受け取る(ntfy)'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> closeAll(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    testWidgets('メニューからシートが出て、購読とコピーができる(トピックは画面に出さない)', (tester) async {
+      remote['secretary:ntfy'] = {'topic': 'secret-topic'};
+      final launched = <Uri>[];
+      secretaryLaunch = (u) async {
+        launched.add(u);
+        return true;
+      };
+      addTearDown(
+          () => secretaryLaunch = (u) => throw StateError('テストで差し替え忘れ'));
+      String? copied;
+      tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null));
+      await openMenu(tester);
+      expect(find.text('iPhone に ntfy アプリを入れて、下のボタンで購読します'), findsOneWidget);
+      expect(find.textContaining('secret-topic'), findsNothing);
+      await tester.tap(find.text('ntfy で購読する'));
+      await tester.pump();
+      expect(
+          launched.map((u) => u.toString()), ['ntfy://ntfy.sh/secret-topic']);
+      await tester.tap(find.text('購読先をコピー'));
+      await tester.pump();
+      expect(copied, 'https://ntfy.sh/secret-topic');
+      await tester.pump(const Duration(seconds: 3));
+      await closeAll(tester);
+    });
+
+    testWidgets('ntfy を開けなければ App Store のページを開く', (tester) async {
+      remote['secretary:ntfy'] = {'topic': 'abc'};
+      final launched = <Uri>[];
+      secretaryLaunch = (u) async {
+        launched.add(u);
+        return u.scheme != 'ntfy';
+      };
+      addTearDown(
+          () => secretaryLaunch = (u) => throw StateError('テストで差し替え忘れ'));
+      await openMenu(tester);
+      await tester.tap(find.text('ntfy で購読する'));
+      await tester.pump();
+      expect(launched.last, ntfyAppStoreUri);
+      await tester.pump(const Duration(seconds: 3));
+      await closeAll(tester);
+    });
+
+    testWidgets('kv が無ければ「準備がまだです」', (tester) async {
+      await openMenu(tester);
+      expect(find.text('秘書の通知の準備がまだです'), findsOneWidget);
+      expect(find.text('ntfy で購読する'), findsNothing);
+      await closeAll(tester);
+    });
+  });
 }

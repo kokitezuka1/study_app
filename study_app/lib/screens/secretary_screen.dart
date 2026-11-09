@@ -139,6 +139,13 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
         builder: (_) => _ApprovalsSheet(service: _service),
       );
 
+  Future<void> _openNtfy() => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (_) => _NtfySheet(service: _service),
+      );
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -150,6 +157,16 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
             tooltip: '読み直す',
             icon: const Icon(CupertinoIcons.refresh),
             onPressed: () => _service.refresh(daysBack: _days),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'メニュー',
+            icon: const Icon(CupertinoIcons.ellipsis_circle),
+            onSelected: (v) {
+              if (v == 'ntfy') _openNtfy();
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'ntfy', child: Text('通知を受け取る(ntfy)')),
+            ],
           ),
           const SizedBox(width: 4),
         ],
@@ -784,6 +801,100 @@ class _ApprovalsSheet extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// 通知の受け取り方(ntfy アプリで購読する)。トピック名は画面に出さない。
+class _NtfySheet extends StatefulWidget {
+  const _NtfySheet({required this.service});
+
+  final SecretaryService service;
+
+  @override
+  State<_NtfySheet> createState() => _NtfySheetState();
+}
+
+class _NtfySheetState extends State<_NtfySheet> {
+  late final Future<SecretaryNtfy?> _ntfy = widget.service.loadNtfy();
+
+  void _say(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+          SnackBar(content: Text(text), duration: const Duration(seconds: 2)));
+  }
+
+  Future<void> _subscribe(SecretaryNtfy ntfy) async {
+    var opened = false;
+    try {
+      opened = await secretaryLaunch(ntfy.appUri);
+    } catch (_) {}
+    if (opened) return;
+    // ntfy アプリが入っていないとき: App Store のページへ。
+    try {
+      opened = await secretaryLaunch(ntfyAppStoreUri);
+    } catch (_) {}
+    if (!opened) _say('ntfy を開けませんでした');
+  }
+
+  Future<void> _copy(SecretaryNtfy ntfy) async {
+    await Clipboard.setData(ClipboardData(text: ntfy.subscribeUrl));
+    _say('購読先をコピーしました');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        child: FutureBuilder<SecretaryNtfy?>(
+          future: _ntfy,
+          builder: (context, snap) {
+            final Widget body;
+            if (snap.connectionState != ConnectionState.done) {
+              body = const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: CupertinoActivityIndicator()),
+              );
+            } else if (snap.data == null) {
+              body = Text('秘書の通知の準備がまだです',
+                  key: const ValueKey('ntfy-not-ready'),
+                  style: theme.textTheme.bodyMedium);
+            } else {
+              final ntfy = snap.data!;
+              body = Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('iPhone に ntfy アプリを入れて、下のボタンで購読します',
+                      style: theme.textTheme.bodyMedium),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: () => _subscribe(ntfy),
+                    child: const Text('ntfy で購読する'),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: () => _copy(ntfy),
+                    child: const Text('購読先をコピー'),
+                  ),
+                ],
+              );
+            }
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('通知を受け取る(ntfy)', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 12),
+                body,
+              ],
+            );
+          },
+        ),
+      ),
     );
   }
 }

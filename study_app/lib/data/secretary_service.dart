@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'app_boxes.dart';
 import 'home_sync_api.dart';
@@ -194,6 +195,60 @@ class SecretaryStatus {
     return SecretaryStatus(at: at, alive: raw['alive'] != false);
   }
 }
+
+/// 通知の受け取り先(kv `secretary:ntfy`。サーバーの秘書が書く)。
+/// `{"topic": "...", "server": "https://ntfy.sh"}`。
+@immutable
+class SecretaryNtfy {
+  const SecretaryNtfy({required this.topic, required this.server});
+
+  final String topic;
+
+  /// `https://ntfy.sh` のような、ntfy のサーバー。
+  final Uri server;
+
+  static final _topicPattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
+
+  /// 壊れた形(トピックが無い・変な文字・サーバーが http(s) でない)は null。
+  static SecretaryNtfy? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final topic = raw['topic'];
+    if (topic is! String || !_topicPattern.hasMatch(topic)) return null;
+    final s = raw['server'];
+    final server = Uri.tryParse(
+        s is String && s.trim().isNotEmpty ? s.trim() : 'https://ntfy.sh');
+    if (server == null ||
+        !(server.scheme == 'https' || server.scheme == 'http') ||
+        server.host.isEmpty) {
+      return null;
+    }
+    return SecretaryNtfy(topic: topic, server: server);
+  }
+
+  /// ntfy アプリで購読するためのリンク(`ntfy://ntfy.sh/<topic>`)。
+  Uri get appUri => Uri(
+      scheme: 'ntfy',
+      host: server.host,
+      port: server.hasPort ? server.port : null,
+      path: '/$topic');
+
+  /// 購読先の URL(`https://ntfy.sh/<topic>`)。コピー用。
+  String get subscribeUrl => server.replace(path: '/$topic').toString();
+}
+
+/// ntfy アプリの App Store のページ。
+final Uri ntfyAppStoreUri =
+    Uri.parse('https://apps.apple.com/app/ntfy/id1625396347');
+
+/// 外のアプリ・ページを開く(開けたら true)。テストで差し替える。
+Future<bool> Function(Uri uri) secretaryLaunch =
+    (uri) => launchUrl(uri, mode: LaunchMode.externalApplication);
+
+/// `printnote://secretary`(通知を押したときに秘書の画面を開くリンク)か。
+bool isSecretaryLink(Uri uri) =>
+    uri.scheme == 'printnote' &&
+    (uri.host == 'secretary' ||
+        (uri.host.isEmpty && uri.path.replaceAll('/', '') == 'secretary'));
 
 /// ISO文字列、またはエポックのミリ秒・秒。
 DateTime? _parseAt(Object? v) {
@@ -676,6 +731,16 @@ class SecretaryService extends ChangeNotifier {
   }
 
   // ---- サーバーから読み直す ----
+
+  /// 通知の受け取り先(kv `secretary:ntfy`)を読む。無い・壊れている・読めないときは null。
+  Future<SecretaryNtfy?> loadNtfy() async {
+    try {
+      return SecretaryNtfy.fromJson(
+          await _read('ntfy').timeout(const Duration(seconds: 8)));
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<Object?> _read(String rest) async {
     final read = reader;
