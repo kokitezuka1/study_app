@@ -17,6 +17,7 @@ import 'data/agenda_service.dart';
 import 'data/brief_service.dart';
 import 'data/assignment_service.dart';
 import 'data/class_questions.dart';
+import 'data/secretary_service.dart';
 import 'data/study_goals.dart';
 import 'data/study_log.dart';
 import 'data/app_boxes.dart';
@@ -66,6 +67,7 @@ Future<void> main() async {
   FolderStore.instance.watchWindows();
   AssignmentService.instance.watchWindows();
   ClassQuestions.instance.watchWindows();
+  SecretaryService.instance.watchWindows();
   // Hive はどの Box を開くより前に一度だけ初期化する。
   await Hive.initFlutter('study_app');
   final sync = SyncIdentity();

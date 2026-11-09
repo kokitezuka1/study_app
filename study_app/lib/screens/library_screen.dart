@@ -38,7 +38,9 @@ import '../widgets/page_content_thumbnail.dart';
 import '../widgets/theme_settings_sheet.dart';
 import '../widgets/sync_sheet.dart';
 import '../widgets/home_server_sheet.dart';
+import '../data/secretary_service.dart';
 import 'agenda_screen.dart';
+import 'secretary_screen.dart';
 import 'flashcards_screen.dart';
 import 'assignments_screen.dart';
 import 'document_screen.dart';
@@ -244,8 +246,25 @@ class _LibraryScreenState extends State<LibraryScreen>
       AssignmentService.instance.refresh(repo),
       AgendaService.instance.refresh(repo, AgendaService.today),
       _offerMorningAudio(repo),
+      _refreshSecretary(repo),
     ]);
   }
+
+  /// 秘書の声かけ・承認待ちを読んで、入口の印(バッジ)に出す。
+  Future<void> _refreshSecretary(StudyRepository repo) async {
+    final api = repo.homeSync.api;
+    if (api == null) return;
+    SecretaryService.instance.bindApi(api);
+    await SecretaryService.instance.refresh();
+  }
+
+  /// 秘書(声かけ・承認待ち・会話)を開く。
+  Future<void> _openSecretary() => Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (_) => SecretaryScreen(
+                api: context.read<StudyRepository>().homeSync.api)),
+      );
 
   bool _morningPrompting = false;
 
@@ -1256,6 +1275,16 @@ class _LibraryScreenState extends State<LibraryScreen>
                         _selected.clear();
                       }),
                     ),
+                    if (!showSidebar)
+                      AnimatedBuilder(
+                        animation: SecretaryService.instance,
+                        builder: (context, _) => GlassIconButton(
+                          icon: CupertinoIcons.chat_bubble_text,
+                          tooltip: '秘書',
+                          badge: SecretaryService.instance.badgeCount,
+                          onPressed: _openSecretary,
+                        ),
+                      ),
                     if (!compact)
                       AnimatedBuilder(
                         animation: AssignmentService.instance,
@@ -1440,6 +1469,21 @@ class _LibraryScreenState extends State<LibraryScreen>
                 onTap: () {
                   if (inDrawer) Navigator.maybePop(context);
                   _openAgenda();
+                },
+              ),
+            ),
+            AnimatedBuilder(
+              animation: SecretaryService.instance,
+              builder: (context, _) => _sidebarRow(
+                context,
+                icon: CupertinoIcons.chat_bubble_text,
+                label: '秘書',
+                count: SecretaryService.instance.badgeCount,
+                highlightCount: true,
+                selected: false,
+                onTap: () {
+                  if (inDrawer) Navigator.maybePop(context);
+                  _openSecretary();
                 },
               ),
             ),

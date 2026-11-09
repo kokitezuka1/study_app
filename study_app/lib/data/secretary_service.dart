@@ -1,0 +1,771 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+
+import 'app_boxes.dart';
+import 'home_sync_api.dart';
+import 'home_sync_engine.dart';
+
+/// 秘書との会話の1通。
+@immutable
+class SecretaryMessage {
+  const SecretaryMessage({
+    required this.id,
+    required this.at,
+    required this.from,
+    required this.text,
+    this.device = '',
+    this.replyTo = '',
+    this.via = '',
+  });
+
+  final String id;
+  final DateTime at;
+
+  /// `user` / `secretary` / `claude-code`。
+  final String from;
+  final String text;
+  final String device;
+
+  /// 返事のとき、相手の id。
+  final String replyTo;
+  final String via;
+
+  bool get isUser => from == 'user';
+
+  static const _froms = {'user', 'secretary', 'claude-code'};
+
+  /// 形が壊れているものは null(会話には出さない)。
+  static SecretaryMessage? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'];
+    final text = raw['text'];
+    final from = raw['from'];
+    final at = _parseAt(raw['at']);
+    if (id is! String || id.isEmpty) return null;
+    if (text is! String || text.trim().isEmpty) return null;
+    if (from is! String || !_froms.contains(from)) return null;
+    if (at == null) return null;
+    String opt(String k) => raw[k] is String ? raw[k] as String : '';
+    return SecretaryMessage(
+      id: id,
+      at: at,
+      from: from,
+      text: text,
+      device: opt('device'),
+      replyTo: opt('replyTo'),
+      via: opt('via'),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'at': SecretaryService.jstIso(at),
+        'from': from,
+        'device': device,
+        'text': text,
+      };
+}
+
+/// 秘書の声かけ(1件)。
+@immutable
+class SecretaryNote {
+  const SecretaryNote({
+    required this.id,
+    required this.at,
+    required this.title,
+    this.kind = '',
+    this.body = '',
+    this.level = 'info',
+  });
+
+  final String id;
+  final DateTime at;
+  final String kind;
+  final String title;
+  final String body;
+
+  /// info / warn / praise / alert。
+  final String level;
+
+  static SecretaryNote? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'];
+    final at = _parseAt(raw['at']);
+    if (id is! String || id.isEmpty || at == null) return null;
+    String opt(String k) => raw[k] is String ? (raw[k] as String).trim() : '';
+    final title = opt('title');
+    final body = opt('body');
+    if (title.isEmpty && body.isEmpty) return null;
+    final level = opt('level');
+    return SecretaryNote(
+      id: id,
+      at: at,
+      kind: opt('kind'),
+      title: title,
+      body: body,
+      level: const {'info', 'warn', 'praise', 'alert'}.contains(level)
+          ? level
+          : 'info',
+    );
+  }
+}
+
+/// 本人の OK が要る承認待ち(1件)。
+@immutable
+class SecretaryApproval {
+  const SecretaryApproval({
+    required this.id,
+    required this.at,
+    required this.title,
+    this.kind = '',
+    this.detail = '',
+    this.status = 'pending',
+  });
+
+  final String id;
+  final DateTime at;
+  final String kind;
+  final String title;
+  final String detail;
+  final String status;
+
+  static SecretaryApproval? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'];
+    final at = _parseAt(raw['at']);
+    if (id is! String || id.isEmpty || at == null) return null;
+    String opt(String k) => raw[k] is String ? (raw[k] as String).trim() : '';
+    final title = opt('title');
+    if (title.isEmpty) return null;
+    return SecretaryApproval(
+      id: id,
+      at: at,
+      kind: opt('kind'),
+      title: title,
+      detail: opt('detail'),
+      status: opt('status').isEmpty ? 'pending' : opt('status'),
+    );
+  }
+}
+
+/// 自分が付けた OK / やめる(kv `secretary:decisions`)。
+@immutable
+class SecretaryDecision {
+  const SecretaryDecision(
+      {required this.id, required this.at, required this.ok});
+
+  final String id;
+  final DateTime at;
+  final bool ok;
+
+  static SecretaryDecision? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'];
+    final at = _parseAt(raw['at']);
+    final decision = raw['decision'];
+    if (id is! String || id.isEmpty || at == null) return null;
+    if (decision != 'ok' && decision != 'no') return null;
+    return SecretaryDecision(id: id, at: at, ok: decision == 'ok');
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'at': SecretaryService.jstIso(at),
+        'decision': ok ? 'ok' : 'no',
+      };
+}
+
+/// 秘書が起きているか(kv `secretary:status`)。
+@immutable
+class SecretaryStatus {
+  const SecretaryStatus({required this.at, this.alive = true});
+
+  final DateTime at;
+  final bool alive;
+
+  static SecretaryStatus? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final at = _parseAt(raw['at']);
+    if (at == null) return null;
+    return SecretaryStatus(at: at, alive: raw['alive'] != false);
+  }
+}
+
+/// ISO文字列、またはエポックのミリ秒・秒。
+DateTime? _parseAt(Object? v) {
+  if (v is String) return DateTime.tryParse(v);
+  if (v is num) {
+    final n = v.toInt();
+    return DateTime.fromMillisecondsSinceEpoch(n < 100000000000 ? n * 1000 : n);
+  }
+  return null;
+}
+
+/// 送った1通の状態。
+enum SecretaryDelivery {
+  /// 端末にためていて、まだサーバーに届いていない。
+  unsent,
+
+  /// 届いた。秘書が考えている。
+  thinking,
+
+  /// 90秒たっても返事がない。
+  noReply,
+
+  /// 返事が来た。
+  replied,
+}
+
+/// 秘書との会話・声かけ・承認待ち(アプリの「秘書」タブ)。
+///
+/// データの決まりは家のサーバーの SECRETARY-DESIGN.md 12節。書く側ごとに kv を分けてあり、
+/// アプリが書くのは `secretary:chat:{日付}:user` と `secretary:decisions` だけ。
+/// 秘書側の kv(`:secretary` の会話・声かけ・承認待ち・status)は読むだけで、絶対に書かない。
+class SecretaryService extends ChangeNotifier {
+  SecretaryService._();
+
+  static final instance = SecretaryService._();
+
+  static const prefix = 'secretary:';
+
+  /// 会話をさかのぼれる日数(今日を含む)。
+  static const maxDays = 7;
+
+  /// 返事を待つ時間。これを過ぎたら「返事をしていません」と出す。
+  static const replyTimeout = Duration(seconds: 90);
+
+  /// 秘書の status がこれより古いと「止まっています」と出す。
+  static const staleAfter = Duration(minutes: 10);
+
+  /// 画面を開いている間、返事を読み直す間隔。
+  static const pollInterval = Duration(seconds: 10);
+
+  static Box<dynamic>? get _box => AppBoxes.maybe('settings');
+
+  // ---- 時刻 ----
+
+  /// 現在時刻(テストで差し替える)。
+  DateTime Function() clock = DateTime.now;
+
+  static DateTime _jst(DateTime t) => t.toUtc().add(const Duration(hours: 9));
+
+  static String _two(int v) => v.toString().padLeft(2, '0');
+
+  /// 日本時間の ISO 文字列(`2026-11-09T21:30:00+09:00`)。
+  static String jstIso(DateTime t) {
+    final j = _jst(t);
+    return '${j.year}-${_two(j.month)}-${_two(j.day)}'
+        'T${_two(j.hour)}:${_two(j.minute)}:${_two(j.second)}+09:00';
+  }
+
+  /// 日本時間の日付(`2026-11-09`)。
+  static String jstDate(DateTime t) {
+    final j = _jst(t);
+    return '${j.year}-${_two(j.month)}-${_two(j.day)}';
+  }
+
+  String get today => jstDate(clock());
+
+  /// [daysBack] 日前(0 が今日)の日付。
+  String dateBack(int daysBack) =>
+      jstDate(clock().subtract(Duration(days: daysBack)));
+
+  // ---- 外とのつながり ----
+
+  HomeSyncEngine? _engine;
+
+  /// kv を1件読む(なければ null)。画面を開くときにサーバーへ向ける。
+  Future<Object?> Function(String key)? reader;
+
+  /// 自分の kv を1件書く(送れなければ端末にため、つながったときに送る)。
+  /// 書くのは `secretary:chat:*:user` と `secretary:decisions` だけ。
+  Future<void> Function(String key, Map<String, dynamic> data)? writer;
+
+  /// まだ送れていない自分の会話があるか。
+  bool Function(String key)? hasPending;
+
+  /// サーバーに届かなかったときのメッセージ(読めていれば null)。
+  String? lastError;
+
+  bool refreshing = false;
+
+  void attach(HomeSyncEngine engine) {
+    if (!engine.enabled || _engine != null) return;
+    _engine = engine;
+    writer ??= engine.putKv;
+    hasPending ??= (key) => engine.hasPendingKv((k) => k == key);
+    engine.onKv(prefix, (rest, value, _) async => receive(rest, value));
+  }
+
+  /// サーバーへ直接読みに行く口をつなぐ(画面を開くとき)。
+  void bindApi(HomeSyncApi? api) {
+    if (api == null) {
+      reader = null;
+      return;
+    }
+    reader = (key) async {
+      final row = await api.get('kv', HomeSyncApi.recordId('k:$key'));
+      if (row == null || row['deleted'] == true) return null;
+      return row['data'];
+    };
+  }
+
+  /// ほかのウィンドウで届いたものを読み直す。
+  StreamSubscription<void>? _external;
+  void watchWindows() {
+    _external ??= AppBoxes.watchExternal('settings', (key) {
+      if (!key.startsWith(prefix)) return;
+      _mem.remove(key.substring(prefix.length));
+      notifyListeners();
+    });
+  }
+
+  @visibleForTesting
+  void resetForTest() {
+    _mem.clear();
+    _engine = null;
+    reader = null;
+    writer = null;
+    hasPending = null;
+    lastError = null;
+    refreshing = false;
+    clock = DateTime.now;
+    _watchers = 0;
+    _timer?.cancel();
+    _timer = null;
+    _ticks = 0;
+    _seenCache = null;
+    _queued = null;
+    notifyListeners();
+  }
+
+  // ---- 端末に置いた写し ----
+
+  final Map<String, Object?> _mem = {};
+
+  Object? _get(String rest) {
+    if (_mem.containsKey(rest)) return _mem[rest];
+    final raw = _box?.get('$prefix$rest');
+    Object? value;
+    if (raw is String) {
+      try {
+        value = jsonDecode(raw);
+      } catch (_) {}
+    }
+    return _mem[rest] = value;
+  }
+
+  void _put(String rest, Object? value) {
+    _mem[rest] = value;
+    if (value == null) {
+      unawaited(_box?.delete('$prefix$rest'));
+    } else {
+      unawaited(_box?.put('$prefix$rest', jsonEncode(value)));
+    }
+  }
+
+  // ---- 読み取り ----
+
+  /// kv の値(`{"messages":[...]}` でも、配列そのものでも)から、1通ずつ取り出す。
+  static List<SecretaryMessage> parseMessages(Object? doc) {
+    final list = doc is Map ? doc['messages'] : doc;
+    return [
+      if (list is List)
+        for (final raw in list)
+          if (SecretaryMessage.fromJson(raw) case final m?) m,
+    ];
+  }
+
+  /// 複数の会話を、時刻順に混ぜて1本にする。同じ id は1通だけ(先に渡したほうを使う)。
+  static List<SecretaryMessage> mergeMessages(
+      Iterable<Iterable<SecretaryMessage>> lists) {
+    final byId = <String, SecretaryMessage>{};
+    for (final list in lists) {
+      for (final m in list) {
+        byId.putIfAbsent(m.id, () => m);
+      }
+    }
+    return byId.values.toList()
+      ..sort((a, b) {
+        final c = a.at.compareTo(b.at);
+        return c != 0 ? c : a.id.compareTo(b.id);
+      });
+  }
+
+  static List<Object?> _items(Object? doc, List<String> names) {
+    if (doc is List) return doc;
+    if (doc is Map) {
+      for (final n in names) {
+        if (doc[n] is List) return doc[n] as List;
+      }
+    }
+    return const [];
+  }
+
+  static List<SecretaryNote> parseNotes(Object? doc) => [
+        for (final raw in _items(doc, const ['items', 'notes']))
+          if (SecretaryNote.fromJson(raw) case final n?) n,
+      ];
+
+  static List<SecretaryApproval> parseApprovals(Object? doc) => [
+        for (final raw in _items(doc, const ['items', 'approvals']))
+          if (SecretaryApproval.fromJson(raw) case final a?) a,
+      ];
+
+  static List<SecretaryDecision> parseDecisions(Object? doc) => [
+        for (final raw in _items(doc, const ['items', 'decisions']))
+          if (SecretaryDecision.fromJson(raw) case final d?) d,
+      ];
+
+  static String chatKey(String date, String side) => 'chat:$date:$side';
+
+  /// [daysBack] 日分(今日から前へ。最大7日)の会話。自分の分と秘書の分を時刻順に混ぜる。
+  List<SecretaryMessage> conversation({int daysBack = 1}) {
+    final n = daysBack.clamp(1, maxDays);
+    return mergeMessages([
+      for (var i = 0; i < n; i++) ...[
+        parseMessages(_get(chatKey(dateBack(i), 'user'))),
+        parseMessages(_get(chatKey(dateBack(i), 'secretary'))),
+      ],
+    ]);
+  }
+
+  List<SecretaryMessage> _userMessages(String date) =>
+      parseMessages(_get(chatKey(date, 'user')));
+
+  /// 今日の声かけ(新しい順)。
+  List<SecretaryNote> notesToday() {
+    final byId = <String, SecretaryNote>{};
+    for (final n in parseNotes(_get('notes:$today'))) {
+      byId.putIfAbsent(n.id, () => n);
+    }
+    return byId.values.toList()..sort((a, b) => b.at.compareTo(a.at));
+  }
+
+  List<SecretaryDecision> decisions() {
+    final byId = <String, SecretaryDecision>{};
+    for (final d in parseDecisions(_get('decisions'))) {
+      final old = byId[d.id];
+      if (old == null || d.at.isAfter(old.at)) byId[d.id] = d;
+    }
+    return byId.values.toList();
+  }
+
+  /// OK / やめる を付けていない、承認待ち(古い順)。
+  List<SecretaryApproval> pendingApprovals() {
+    final decided = {for (final d in decisions()) d.id};
+    final byId = <String, SecretaryApproval>{};
+    for (final a in parseApprovals(_get('approvals'))) {
+      if (a.status == 'pending' && !decided.contains(a.id)) {
+        byId.putIfAbsent(a.id, () => a);
+      }
+    }
+    return byId.values.toList()..sort((a, b) => a.at.compareTo(b.at));
+  }
+
+  SecretaryStatus? get status => SecretaryStatus.fromJson(_get('status'));
+
+  /// 秘書が止まっているように見えるか(status の時刻が10分以上古い、または alive が false)。
+  bool get stalled {
+    final s = status;
+    if (s == null) return false;
+    return !s.alive || clock().difference(s.at) >= staleAfter;
+  }
+
+  // ---- 声かけの既読 ----
+
+  Set<String>? _seenCache;
+
+  Set<String> get _seen => _seenCache ??= {
+        if (_box?.get('secretaryNotesSeen') case final List l)
+          for (final e in l) '$e',
+      };
+
+  /// 見ていない今日の声かけ。
+  List<SecretaryNote> get unreadNotes => [
+        for (final n in notesToday())
+          if (!_seen.contains(n.id)) n
+      ];
+
+  /// タブの印に出す数: 見ていない声かけ + 承認待ち。
+  int get badgeCount => unreadNotes.length + pendingApprovals().length;
+
+  /// 今出している声かけを、見たことにする。
+  void markNotesSeen() {
+    final unread = unreadNotes;
+    if (unread.isEmpty) return;
+    _seen.addAll(unread.map((n) => n.id));
+    final keep = _seen.toList();
+    final trimmed = keep.length > 300 ? keep.sublist(keep.length - 300) : keep;
+    unawaited(_box?.put('secretaryNotesSeen', trimmed));
+    notifyListeners();
+  }
+
+  // ---- 送った1通の状態 ----
+
+  /// 送った [m] の状態。
+  SecretaryDelivery deliveryOf(SecretaryMessage m,
+      {required List<SecretaryMessage> all}) {
+    final answered = all.any((r) =>
+        !r.isUser &&
+        (r.replyTo == m.id ||
+            (r.replyTo.isEmpty &&
+                r.from == 'secretary' &&
+                r.at.isAfter(m.at))));
+    if (answered) return SecretaryDelivery.replied;
+    final key = chatKey(jstDate(m.at), 'user');
+    final pending = hasPending?.call('$prefix$key') ?? writer == null;
+    if (pending) return SecretaryDelivery.unsent;
+    return clock().difference(m.at) >= replyTimeout
+        ? SecretaryDelivery.noReply
+        : SecretaryDelivery.thinking;
+  }
+
+  /// [m] が Claude Code とのやり取りか(頼みごと、またはその答え)。
+  bool viaClaudeCode(SecretaryMessage m, List<SecretaryMessage> all) {
+    if (m.from == 'claude-code' || m.via == 'claude-code') return true;
+    if (m.replyTo.isEmpty) return false;
+    for (final o in all) {
+      if (o.id == m.replyTo) return o.from == 'claude-code';
+    }
+    return false;
+  }
+
+  // ---- 送る・決める ----
+
+  /// 会話を送る。自分の kv(`secretary:chat:{今日}:user`)だけに書く。
+  Future<SecretaryMessage?> send(String text, {String device = 'mac'}) async {
+    final body = text.trim();
+    if (body.isEmpty) return null;
+    final now = clock();
+    final msg = SecretaryMessage(
+      id: '$device-${now.millisecondsSinceEpoch.toRadixString(36)}'
+          '${Random().nextInt(1 << 20).toRadixString(36)}',
+      at: DateTime.parse(jstIso(now)),
+      from: 'user',
+      text: body,
+      device: device,
+    );
+    final date = jstDate(now);
+    final rest = chatKey(date, 'user');
+    final merged = mergeMessages([
+      _userMessages(date),
+      [msg]
+    ]);
+    _put(rest, {
+      'messages': [for (final m in merged) m.toJson()]
+    });
+    notifyListeners();
+    await _writeUserChat(date);
+    return msg;
+  }
+
+  /// 他の端末が先に書いたものと混ぜてから、自分の kv に書く。
+  Future<void> _writeUserChat(String date) async {
+    final rest = chatKey(date, 'user');
+    final read = reader;
+    if (read != null) {
+      try {
+        final remote = parseMessages(
+            await read('$prefix$rest').timeout(const Duration(seconds: 8)));
+        final merged = mergeMessages([_userMessages(date), remote]);
+        _put(rest, {
+          'messages': [for (final m in merged) m.toJson()]
+        });
+      } catch (_) {
+        // 届かなくても、手元の分を送る列に入れる。
+      }
+    }
+    await _write('$prefix$rest', _get(rest) as Map<String, dynamic>);
+    notifyListeners();
+  }
+
+  Future<void> _write(String key, Map<String, dynamic> data) async {
+    // 秘書側の kv は書かない(自分の kv だけ)。
+    assert(key.endsWith(':user') || key == '${prefix}decisions');
+    if (!(key.endsWith(':user') || key == '${prefix}decisions')) return;
+    try {
+      await writer?.call(key, Map<String, dynamic>.from(data));
+    } catch (error) {
+      lastError = '$error';
+    }
+  }
+
+  /// 承認待ちに OK / やめる を返す。kv `secretary:decisions` に追記する。
+  Future<void> decide(String approvalId, {required bool ok}) async {
+    final d = SecretaryDecision(id: approvalId, at: clock(), ok: ok);
+    _storeDecisions([...decisions(), d]);
+    notifyListeners();
+    final read = reader;
+    if (read != null) {
+      try {
+        final remote = parseDecisions(await read('${prefix}decisions')
+            .timeout(const Duration(seconds: 8)));
+        _storeDecisions([...remote, ...decisions()]);
+      } catch (_) {}
+    }
+    await _write(
+        '${prefix}decisions', _get('decisions') as Map<String, dynamic>);
+    notifyListeners();
+  }
+
+  void _storeDecisions(Iterable<SecretaryDecision> all) {
+    final byId = <String, SecretaryDecision>{};
+    for (final d in all) {
+      final old = byId[d.id];
+      if (old == null || d.at.isAfter(old.at)) byId[d.id] = d;
+    }
+    _put('decisions', {
+      'items': [for (final d in byId.values) d.toJson()],
+    });
+  }
+
+  // ---- 受け取る ----
+
+  /// 同期で届いた kv([rest] は `secretary:` より後ろ)。
+  void receive(String rest, Map<String, dynamic>? value) {
+    if (rest.startsWith('chat:') && rest.endsWith(':user')) {
+      if (value == null) return;
+      final date = rest.split(':')[1];
+      final mine = _userMessages(date);
+      final theirs = parseMessages(value);
+      final merged = mergeMessages([mine, theirs]);
+      _put(rest, {
+        'messages': [for (final m in merged) m.toJson()]
+      });
+      // 受け取ったほうに足りない自分の分があれば、混ぜたものを書き直す。
+      final theirIds = {for (final m in theirs) m.id};
+      if (merged.any((m) => !theirIds.contains(m.id))) {
+        unawaited(_write('$prefix$rest', _get(rest) as Map<String, dynamic>));
+      }
+    } else if (rest == 'decisions') {
+      _storeDecisions([...decisions(), ...parseDecisions(value)]);
+    } else if (rest.startsWith('chat:') ||
+        rest.startsWith('notes:') ||
+        rest == 'approvals' ||
+        rest == 'status') {
+      _put(rest, value);
+      _prune();
+    } else {
+      return;
+    }
+    notifyListeners();
+  }
+
+  /// 8日より古い会話・声かけを端末から消す。
+  void _prune() {
+    final limit = dateBack(maxDays);
+    final keys = {
+      ..._mem.keys,
+      for (final k in _box?.keys ?? const [])
+        if ('$k'.startsWith(prefix)) '$k'.substring(prefix.length),
+    };
+    for (final rest in keys) {
+      final parts = rest.split(':');
+      if ((parts[0] == 'chat' || parts[0] == 'notes') &&
+          parts.length > 1 &&
+          parts[1].compareTo(limit) < 0) {
+        _put(rest, null);
+        _mem.remove(rest);
+      }
+    }
+  }
+
+  // ---- サーバーから読み直す ----
+
+  Future<Object?> _read(String rest) async {
+    final read = reader;
+    if (read == null) return null;
+    return read('$prefix$rest');
+  }
+
+  /// サーバーから読み直す。[daysBack] 日分の会話(秘書の分)と、今日の声かけ・承認待ち・状態。
+  /// [full] が false のときは、今日の秘書の会話と status だけ(10秒ごとの見張り用)。
+  Future<void> refresh({int daysBack = 1, bool full = true}) async {
+    if (reader == null) return;
+    if (refreshing) {
+      // 読んでいる最中の依頼は、終わってからもう一度。
+      _queued = (daysBack, full || (_queued?.$2 ?? false));
+      return;
+    }
+    refreshing = true;
+    try {
+      final n = daysBack.clamp(1, maxDays);
+      final keys = <String>[
+        for (var i = 0; i < (full ? n : 1); i++)
+          chatKey(dateBack(i), 'secretary'),
+        'status',
+        if (full) ...[
+          for (var i = 0; i < n; i++) chatKey(dateBack(i), 'user'),
+          'notes:$today',
+          'approvals',
+          'decisions',
+        ],
+      ];
+      Object? failure;
+      for (final rest in keys) {
+        try {
+          final data = await _read(rest);
+          if (data == null) continue;
+          final value = data is Map
+              ? Map<String, dynamic>.from(data)
+              : <String, dynamic>{'items': data};
+          receive(rest, value);
+        } catch (error) {
+          failure = error;
+        }
+      }
+      lastError = failure == null ? null : '$failure';
+    } finally {
+      refreshing = false;
+      notifyListeners();
+    }
+    final queued = _queued;
+    _queued = null;
+    if (queued != null) await refresh(daysBack: queued.$1, full: queued.$2);
+  }
+
+  (int, bool)? _queued;
+
+  // ---- 画面を開いている間の見張り ----
+
+  int _watchers = 0;
+  Timer? _timer;
+  int _ticks = 0;
+  int _watchDays = 1;
+
+  /// 画面を開いたとき。10秒ごとに秘書の返事を読み直す(30秒に1回は声かけ・承認待ちも)。
+  void startWatching({int daysBack = 1}) {
+    _watchDays = daysBack;
+    _watchers++;
+    if (_timer != null) return;
+    unawaited(refresh(daysBack: _watchDays));
+    _timer = Timer.periodic(pollInterval, (_) {
+      _ticks++;
+      // 90秒の判定を進めるため、読み直しのたびに画面も描き直す。
+      notifyListeners();
+      unawaited(refresh(daysBack: _watchDays, full: _ticks % 3 == 0));
+    });
+  }
+
+  /// 画面を閉じたとき。見張りを止める。
+  void stopWatching() {
+    if (_watchers > 0) _watchers--;
+    if (_watchers == 0) {
+      _timer?.cancel();
+      _timer = null;
+      _ticks = 0;
+    }
+  }
+
+  void setWatchDays(int days) {
+    _watchDays = days;
+    unawaited(refresh(daysBack: days));
+  }
+
+  bool get watching => _timer != null;
+}

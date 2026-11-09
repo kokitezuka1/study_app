@@ -22,6 +22,7 @@ import 'image_sync.dart';
 import 'srs.dart';
 import 'app_boxes.dart';
 import 'class_questions.dart';
+import 'secretary_service.dart';
 import 'app_windows.dart';
 import 'image_files.dart';
 
@@ -144,6 +145,7 @@ class StudyRepository implements HomeSyncLocal {
       StudyLog.instance.attach(homeSync);
       StudyGoals.instance.attach(homeSync);
       ClassQuestions.instance.attach(homeSync);
+      SecretaryService.instance.attach(homeSync);
       await FlashcardStore.instance.load();
       FlashcardStore.instance.attach(homeSync);
       return;
@@ -158,6 +160,8 @@ class StudyRepository implements HomeSyncLocal {
     StudyGoals.instance.attach(homeSync);
     // 授業でわからなかったこと(予定づくりで振り返りのタスクになる)。
     ClassQuestions.instance.attach(homeSync);
+    // 秘書との会話・声かけ・承認待ち。
+    SecretaryService.instance.attach(homeSync);
     // 教材から作ったフラッシュカードと、その覚え具合。
     await FlashcardStore.instance.load();
     FlashcardStore.instance.attach(homeSync);
