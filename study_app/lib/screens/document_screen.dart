@@ -62,6 +62,7 @@ import '../widgets/note_popovers.dart';
 import '../widgets/note_search_panel.dart';
 import '../widgets/note_tab_bar.dart';
 import '../widgets/pomodoro_panel.dart';
+import '../widgets/secretary_flight.dart';
 import '../widgets/podcast_sheet.dart';
 import '../widgets/pencil_arc_palette.dart';
 import '../widgets/pen_slot_panel.dart';
@@ -3623,6 +3624,9 @@ class _DocumentScreenState extends State<DocumentScreen>
         pomoflightVisible: ctrl.writingFlag('pomoflight', fallback: true),
         setPomoflightVisible: (value) =>
             ctrl.setWritingFlag('pomoflight', value),
+        secretaryVisible: ctrl.writingFlag('secretaryflight', fallback: true),
+        setSecretaryVisible: (value) =>
+            ctrl.setWritingFlag('secretaryflight', value),
         lock: _toggleLock,
         lockLabel: NoteLock.isLocked(ctrl.doc.id) ? 'ロックを解除' : 'ロックを追加',
         saveVersion: _saveVersion,
@@ -4326,15 +4330,24 @@ class _DocumentScreenState extends State<DocumentScreen>
                                               ),
                                             ),
                                           ),
-                                          if (ctrl.writingFlag('pomoflight',
-                                              fallback: true))
-                                            Positioned(
-                                              bottom: 20,
-                                              right: ctrl.railOnLeft
-                                                  ? 16
-                                                  : PenCaseRail.width + 28,
-                                              child: const PomoflightButton(),
+                                          Positioned(
+                                            bottom: 20,
+                                            right: ctrl.railOnLeft
+                                                ? 16
+                                                : PenCaseRail.width + 28,
+                                            child: FlightDock(
+                                              showTimer: ctrl.writingFlag(
+                                                  'pomoflight',
+                                                  fallback: true),
+                                              showSecretary: ctrl.writingFlag(
+                                                  'secretaryflight',
+                                                  fallback: true),
+                                              api: context
+                                                  .read<StudyRepository>()
+                                                  .homeSync
+                                                  .api,
                                             ),
+                                          ),
                                           Positioned(
                                             top: MediaQuery.paddingOf(context)
                                                     .top +

@@ -27,6 +27,8 @@ class NoteSettingsActions {
     this.timer,
     this.pomoflightVisible,
     this.setPomoflightVisible,
+    this.secretaryVisible,
+    this.setSecretaryVisible,
     this.vocabulary,
     this.questions,
     this.aiMarkers,
@@ -64,6 +66,10 @@ class NoteSettingsActions {
   final VoidCallback? timer;
   final bool? pomoflightVisible;
   final ValueChanged<bool>? setPomoflightVisible;
+
+  /// 右下の秘書(常駐ボタン)を出すか。
+  final bool? secretaryVisible;
+  final ValueChanged<bool>? setSecretaryVisible;
   final VoidCallback? vocabulary;
   final VoidCallback? questions;
   final VoidCallback? aiMarkers;
@@ -134,6 +140,7 @@ class _NoteSettingsPopoverState extends State<NoteSettingsPopover> {
   late _SettingsTab _tab = _lastTab;
   late bool _aiAssistant = widget.actions.aiAssistantVisible;
   late bool? _pomoflight = widget.actions.pomoflightVisible;
+  late bool? _secretary = widget.actions.secretaryVisible;
   late bool? _tabs = widget.actions.tabsVisible;
 
   DocumentController get ctrl => widget.ctrl;
@@ -293,6 +300,16 @@ class _NoteSettingsPopoverState extends State<NoteSettingsPopover> {
               onToggle: (value) {
                 setState(() => _pomoflight = value);
                 actions.setPomoflightVisible?.call(value);
+              },
+            ),
+          if (_secretary != null)
+            GlassRow(
+              icon: LucideIcons.messageCircle300,
+              label: '秘書を表示',
+              toggle: _secretary,
+              onToggle: (value) {
+                setState(() => _secretary = value);
+                actions.setSecretaryVisible?.call(value);
               },
             ),
         ]),
