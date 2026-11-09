@@ -26,7 +26,7 @@ class SecretaryMessage {
   final String id;
   final DateTime at;
 
-  /// `user` / `secretary` / `claude-code`。
+  /// `user` / `voice` / `secretary` / `claude-code`。
   final String from;
   final String text;
   final String device;
@@ -35,9 +35,12 @@ class SecretaryMessage {
   final String replyTo;
   final String via;
 
-  bool get isUser => from == 'user';
+  bool get isUser => from == 'user' || from == 'voice';
 
-  static const _froms = {'user', 'secretary', 'claude-code'};
+  /// 声で話しかけた発言か(本人の発言として右側に出し、「音声」の印を付ける)。
+  bool get isVoice => from == 'voice' || via == 'voice';
+
+  static const _froms = {'user', 'voice', 'secretary', 'claude-code'};
 
   /// 形が壊れているものは null(会話には出さない)。
   static SecretaryMessage? fromJson(Object? raw) {
@@ -162,6 +165,13 @@ class SecretaryApproval {
 
   /// 「claude.ai から秘書の窓口へのログイン」の承認か。
   bool get isConnectorLogin => kind == 'connector_login';
+
+  /// ログイン承認の確認コード。detail から4桁の数字を取り出す。
+  /// 取れなければ detail をそのまま返す(空なら空)。
+  String get confirmCode {
+    final m = RegExp(r'(?<!\d)\d{4}(?!\d)').firstMatch(detail);
+    return m?.group(0) ?? detail.trim();
+  }
 
   /// ログインの承認が有効な時間。過ぎたものは出さない。
   static const loginWindow = Duration(minutes: 5);

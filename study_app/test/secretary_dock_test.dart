@@ -196,6 +196,38 @@ void main() {
     expect(badge, findsNothing);
   });
 
+  testWidgets('パネルでもログインの確認コードを大きく出し、音声の発言に印', (tester) async {
+    svc.receive('approvals', {
+      'items': [
+        {
+          'id': 'l1',
+          'at': '2026-11-09T11:58:00+09:00',
+          'kind': 'connector_login',
+          'title': 'ログイン',
+          'detail': '1234',
+          'status': 'pending'
+        }
+      ]
+    });
+    svc.receive('chat:$_date:user', {
+      'messages': [
+        {
+          'id': 'v1',
+          'at': '2026-11-09T11:00:00+09:00',
+          'from': 'voice',
+          'text': '声で話した',
+          'device': 'iphone',
+        }
+      ]
+    });
+    await pumpApp(tester);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('login-code-l1')), findsOneWidget);
+    expect(find.text('1234'), findsOneWidget);
+    expect(find.text('音声 ・ 声で話した'), findsOneWidget);
+  });
+
   testWidgets('パネルに直近のやったことと「元に戻す」。押すと decisions に追記', (tester) async {
     final written = <(String, Map<String, dynamic>)>[];
     svc.writer = (key, data) async => written.add((key, data));

@@ -708,6 +708,30 @@ class _Bubble extends StatelessWidget {
               ? CrossAxisAlignment.end
               : CrossAxisAlignment.start,
           children: [
+            if (message.isVoice)
+              Padding(
+                padding: const EdgeInsets.only(left: 6, right: 6, bottom: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      CupertinoIcons.mic_fill,
+                      size: 10,
+                      color: AppleDesign.tertiaryLabel(context),
+                    ),
+                    const SizedBox(width: 3),
+                    Text(
+                      '音声',
+                      key: ValueKey('voice-mark-${message.id}'),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: AppleDesign.tertiaryLabel(context),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             if (claudeCode)
               Padding(
                 padding: const EdgeInsets.only(left: 6, bottom: 2),
@@ -1384,6 +1408,25 @@ class SecretaryLoginCard extends StatelessWidget {
               color: AppleDesign.secondaryLabel(context),
             ),
           ),
+          if (approval.confirmCode.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              'ブラウザに出ているコードと同じか確かめてください:',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              approval.confirmCode,
+              key: ValueKey('login-code-$id'),
+              style: theme.textTheme.displaySmall?.copyWith(
+                fontWeight: FontWeight.w800,
+                letterSpacing: 6,
+                color: AppleDesign.red,
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           Row(
             children: [

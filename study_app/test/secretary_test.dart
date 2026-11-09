@@ -831,6 +831,41 @@ void main() {
       expect(n.undoId, 'u9');
     });
 
+    test('確認コードは detail から4桁の数字を取り出す。取れなければそのまま', () {
+      SecretaryApproval ap(String detail) => SecretaryApproval.fromJson({
+            'id': 'x',
+            'at': '2026-11-09T11:58:00+09:00',
+            'kind': 'connector_login',
+            'title': 't',
+            'detail': detail,
+            'status': 'pending',
+          })!;
+      expect(ap('1234').confirmCode, '1234');
+      expect(ap('コード: 0567 です').confirmCode, '0567');
+      expect(ap('12345 と 9876').confirmCode, '9876');
+      expect(ap('ABCD').confirmCode, 'ABCD');
+      expect(ap('').confirmCode, '');
+    });
+
+    test('from:voice は本人の発言、via:voice の秘書の発言にも音声の印', () {
+      svc.receive('chat:$_date:user', {
+        'messages': [
+          _msg('v1', '2026-11-09T10:00:00+09:00', 'voice', '今日の予定は?'),
+        ],
+      });
+      svc.receive('chat:$_date:secretary', {
+        'messages': [
+          _msg('s1', '2026-11-09T10:01:00+09:00', 'secretary', '17時からです',
+              replyTo: 'v1', via: 'voice'),
+          _msg('s2', '2026-11-09T10:02:00+09:00', 'secretary', '文字の返事'),
+        ],
+      });
+      final all = svc.conversation();
+      expect(all.map((m) => m.id), ['v1', 's1', 's2']);
+      expect(all[0].isUser, isTrue);
+      expect(all.map((m) => m.isVoice), [true, true, false]);
+    });
+
     test('connector_login は一番上。5分過ぎたら出ない', () {
       Map<String, dynamic> a(String id, String at, {String kind = ''}) => {
             'id': id,
@@ -951,6 +986,27 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('音声の発言は右側に「音声」の印、秘書の音声の返事にも印', (tester) async {
+      remote['secretary:chat:$_date:user'] = {
+        'messages': [
+          _msg('v1', '2026-11-09T10:00:00+09:00', 'voice', '数学の予定は?'),
+        ],
+      };
+      remote['secretary:chat:$_date:secretary'] = {
+        'messages': [
+          _msg('s1', '2026-11-09T10:01:00+09:00', 'secretary', '17時からです',
+              replyTo: 'v1', via: 'voice'),
+        ],
+      };
+      await pump(tester);
+      expect(find.byKey(const ValueKey('voice-mark-v1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('voice-mark-s1')), findsOneWidget);
+      final mine = tester.getTopRight(find.text('数学の予定は?')).dx;
+      final theirs = tester.getTopLeft(find.text('17時からです')).dx;
+      expect(mine, greaterThan(theirs));
+      await close(tester);
+    });
+
     testWidgets('ログインの承認は承認待ちの一番上に、OK / やめる がすぐ押せる', (tester) async {
       remote['secretary:approvals'] = [
         {
@@ -964,11 +1020,16 @@ void main() {
           'at': '2026-11-09T11:59:00+09:00',
           'kind': 'connector_login',
           'title': 'claude.ai からのログイン',
+          'detail': '確認コード 4821',
           'status': 'pending'
         },
       ];
       await pump(tester);
       expect(find.text('claude.ai からログインしようとしています。あなたですか?'), findsOneWidget);
+      expect(find.text('ブラウザに出ているコードと同じか確かめてください:'), findsOneWidget);
+      expect(
+          tester.widget<Text>(find.byKey(const ValueKey('login-code-l1'))).data,
+          '4821');
       final login =
           tester.getTopLeft(find.byKey(const ValueKey('login-card-l1')));
       final card = tester

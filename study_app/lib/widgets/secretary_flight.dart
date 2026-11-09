@@ -579,7 +579,7 @@ class _SecretaryPanelState extends State<SecretaryPanel> {
                         borderRadius: BorderRadius.circular(14),
                       ),
                       child: Text(
-                        m.text,
+                        m.isVoice ? '音声 ・ ${m.text}' : m.text,
                         maxLines: 4,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodyMedium?.copyWith(
