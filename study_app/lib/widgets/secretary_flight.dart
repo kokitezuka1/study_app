@@ -11,6 +11,7 @@ import '../screens/secretary_screen.dart';
 import 'apple_design.dart';
 import 'liquid_glass.dart';
 import 'pomodoro_panel.dart';
+import 'secretary_dock.dart';
 
 /// ノートの右下に浮かぶ常駐ボタンの並び。
 ///
@@ -23,11 +24,16 @@ class FlightDock extends StatelessWidget {
     required this.showTimer,
     required this.showSecretary,
     this.api,
+    this.secretarySlot = false,
   });
 
   final bool showTimer;
   final bool showSecretary;
   final HomeSyncApi? api;
+
+  /// true なら、秘書ボタンそのものは置かず、アプリの根元の秘書ボタンが
+  /// 重なるための場所だけを空ける(ノート画面用)。
+  final bool secretarySlot;
 
   @override
   Widget build(BuildContext context) {
@@ -36,7 +42,10 @@ class FlightDock extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        if (showSecretary) SecretaryFlightButton(api: api),
+        if (showSecretary)
+          secretarySlot
+              ? const SecretarySlot()
+              : SecretaryFlightButton(api: api),
         if (showSecretary && showTimer) const SizedBox(width: 10),
         if (showTimer) const PomoflightButton(),
       ],
@@ -72,9 +81,14 @@ class _StylusWatcher {
 /// 秘書: 画面の右下に浮かぶ丸いボタン(ガラス)。
 /// 未読の声かけ・承認待ちの数のバッジ、考え中の小さな動き、新しい声かけの1行つき。
 class SecretaryFlightButton extends StatefulWidget {
-  const SecretaryFlightButton({super.key, this.api, this.service});
+  const SecretaryFlightButton(
+      {super.key, this.api, this.service, this.hostContext});
 
   final HomeSyncApi? api;
+
+  /// パネルや画面を開くナビゲーターの場所。根元のボタンは
+  /// ナビゲーターの外にあるので、そこから渡す。なければボタン自身の場所。
+  final BuildContext? Function()? hostContext;
 
   /// テスト用。通常は [SecretaryService.instance]。
   final SecretaryService? service;
@@ -152,15 +166,17 @@ class _SecretaryFlightButtonState extends State<SecretaryFlightButton>
 
   Future<void> _open(BuildContext buttonContext) async {
     // ペンで書いている最中(手のひらが当たった等)は開かない。
-    if (_stylus.active) return;
+    if (_stylus.active || _panelOpen) return;
+    final host = widget.hostContext?.call() ?? buttonContext;
+    final anchor = globalRectOf(buttonContext);
     setState(() {
       _panelOpen = true;
       _banner = null;
     });
     _bannerTimer?.cancel();
     await SecretaryPanel.show(
-      buttonContext,
-      anchor: globalRectOf(buttonContext),
+      host,
+      anchor: anchor,
       api: widget.api,
       service: _service,
     );
@@ -304,8 +320,8 @@ class SecretaryPanel extends StatefulWidget {
       ),
     ).then((_) async {
       if (!openAll || !context.mounted) return;
-      await Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (_) => SecretaryScreen(api: api)));
+      await Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => SecretaryScreen(api: api)));
     });
   }
 
@@ -390,8 +406,7 @@ class _SecretaryPanelState extends State<SecretaryPanel> {
                       children: [
                         const SizedBox.square(
                             dimension: 12,
-                            child:
-                                CircularProgressIndicator(strokeWidth: 1.5)),
+                            child: CircularProgressIndicator(strokeWidth: 1.5)),
                         const SizedBox(width: 6),
                         Text('考え中…', style: AppleDesign.caption(context)),
                       ],
@@ -431,7 +446,8 @@ class _SecretaryPanelState extends State<SecretaryPanel> {
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.bodySmall?.copyWith(
-                                    color: AppleDesign.secondaryLabel(context))),
+                                    color:
+                                        AppleDesign.secondaryLabel(context))),
                         ],
                       ),
                     ),
@@ -441,9 +457,8 @@ class _SecretaryPanelState extends State<SecretaryPanel> {
                 const SizedBox(height: 6),
                 for (final m in recent)
                   Align(
-                    alignment: m.isUser
-                        ? Alignment.centerRight
-                        : Alignment.centerLeft,
+                    alignment:
+                        m.isUser ? Alignment.centerRight : Alignment.centerLeft,
                     child: Container(
                       key: ValueKey('panel-msg-${m.id}'),
                       margin: const EdgeInsets.only(bottom: 5),
@@ -479,8 +494,7 @@ class _SecretaryPanelState extends State<SecretaryPanel> {
                   hintText: '秘書に話しかける',
                   isDense: true,
                   filled: true,
-                  fillColor:
-                      AppleDesign.label(context).withValues(alpha: 0.06),
+                  fillColor: AppleDesign.label(context).withValues(alpha: 0.06),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(18),
                     borderSide: BorderSide.none,

@@ -37,6 +37,7 @@ import '../widgets/loading_dialog.dart';
 import '../widgets/notification_settings_sheet.dart';
 import '../widgets/page_content_thumbnail.dart';
 import '../widgets/theme_settings_sheet.dart';
+import '../widgets/secretary_dock.dart';
 import '../widgets/sync_sheet.dart';
 import '../widgets/home_server_sheet.dart';
 import '../data/secretary_service.dart';
@@ -967,6 +968,17 @@ class _LibraryScreenState extends State<LibraryScreen>
                 trailing: const Icon(CupertinoIcons.chevron_forward, size: 18),
                 onTap: () => Navigator.pop(sheetContext, 'theme'),
               ),
+              ListenableBuilder(
+                listenable: SecretaryDock.instance,
+                builder: (context, _) => SwitchListTile(
+                  key: const ValueKey('secretary-dock-switch'),
+                  secondary: const Icon(CupertinoIcons.chat_bubble_text),
+                  title: const Text('秘書を表示'),
+                  subtitle: const Text('右下の秘書ボタンを、すべての画面に出す'),
+                  value: SecretaryDock.instance.enabled,
+                  onChanged: (v) => SecretaryDock.instance.enabled = v,
+                ),
+              ),
               ListTile(
                 leading: const Icon(CupertinoIcons.desktopcomputer),
                 title: const Text('自宅サーバー・同期'),
@@ -1349,7 +1361,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                 const SizedBox(width: 14),
               ],
       ),
-      bottomNavigationBar: _selecting ? _selectionBar(context, lib) : null,
+      bottomNavigationBar:
+          _selecting ? SecretaryLift(child: _selectionBar(context, lib)) : null,
       body: SafeArea(
         top: false,
         bottom: false,

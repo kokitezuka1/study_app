@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../data/home_sync_api.dart';
 import '../data/secretary_service.dart';
 import '../widgets/apple_design.dart';
+import '../widgets/secretary_dock.dart';
 
 /// 秘書: 声かけ・承認待ち・会話(メッセージアプリ風)。
 ///
@@ -38,6 +39,8 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
   void initState() {
     super.initState();
     if (widget.api != null) _service.bindApi(widget.api);
+    // 秘書の画面そのものでは、右下の秘書ボタンは出さない。
+    SecretaryDock.instance.suppress(this);
     _service.addListener(_onChanged);
     _scroll.addListener(() {
       if (!_scroll.hasClients) return;
@@ -50,6 +53,7 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
 
   @override
   void dispose() {
+    SecretaryDock.instance.unsuppress(this);
     _service.removeListener(_onChanged);
     _service.stopWatching();
     _controller.dispose();

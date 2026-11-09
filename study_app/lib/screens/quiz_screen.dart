@@ -14,6 +14,7 @@ import '../widgets/image_note_thumb.dart';
 import '../widgets/page_painter.dart';
 import '../widgets/sticker_visual.dart';
 import '../widgets/text_note_style.dart';
+import '../widgets/secretary_dock.dart';
 
 class QuizTarget {
   QuizTarget(this.doc, this.page, this.sticker);
@@ -171,7 +172,8 @@ class _QuizScreenState extends State<QuizScreen> {
             onTapSticker: _onTapSticker,
           ),
         ),
-        SafeArea(
+        SecretaryLift(
+            child: SafeArea(
           top: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -188,7 +190,7 @@ class _QuizScreenState extends State<QuizScreen> {
                   )
                 : _gradeButtons(target.sticker),
           ),
-        ),
+        )),
       ],
     );
   }

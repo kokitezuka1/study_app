@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import '../widgets/apple_design.dart';
+import '../widgets/secretary_dock.dart';
 
 /// 変更案の1件(一覧の1行)。チェックを外すと適用されない。
 class ChatChange {
@@ -332,8 +333,9 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
                   tooltip: open ? '閉じる' : '中身を見る',
                   icon: Icon(open ? Icons.expand_less : Icons.expand_more,
                       size: 20),
-                  onPressed: () => setState(() =>
-                      open ? result.expanded.remove(i) : result.expanded.add(i)),
+                  onPressed: () => setState(() => open
+                      ? result.expanded.remove(i)
+                      : result.expanded.add(i)),
                 ),
               ),
           ],
@@ -578,7 +580,8 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
               onSelectionChanged: (v) => setState(() => _editMode = v.first),
             ),
           ),
-        SafeArea(
+        SecretaryLift(
+            child: SafeArea(
           top: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
@@ -611,7 +614,7 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
               ],
             ),
           ),
-        ),
+        )),
       ],
     );
   }

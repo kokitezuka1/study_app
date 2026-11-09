@@ -17,6 +17,7 @@ import '../data/streak_service.dart';
 import '../data/study_log.dart';
 import '../widgets/answer_pad.dart';
 import '../widgets/apple_design.dart';
+import '../widgets/secretary_dock.dart';
 import '../data/app_boxes.dart';
 
 /// 教材から作ったフラッシュカードの一覧(教科ごと)。
@@ -1454,7 +1455,8 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
               );
             },
           ),
-        Padding(
+        SecretaryLift(
+            child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 720),
@@ -1482,7 +1484,7 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
                     ),
             ),
           ),
-        ),
+        )),
       ],
     );
   }

@@ -62,6 +62,7 @@ import '../widgets/note_popovers.dart';
 import '../widgets/note_search_panel.dart';
 import '../widgets/note_tab_bar.dart';
 import '../widgets/pomodoro_panel.dart';
+import '../widgets/secretary_dock.dart';
 import '../widgets/secretary_flight.dart';
 import '../widgets/podcast_sheet.dart';
 import '../widgets/pencil_arc_palette.dart';
@@ -2191,16 +2192,16 @@ class _DocumentScreenState extends State<DocumentScreen>
 
   /// チャットのAIが頼んだページを、[at](0から)の位置に入れる(「元に戻す」で消せる)。
   /// 文章があれば文字のページ、無ければ[template](白紙・罫線など)のページ。
-  Future<void> _insertAiPage(int at, String title, String text,
-      NotebookPageTemplate? template) async {
+  Future<void> _insertAiPage(
+      int at, String title, String text, NotebookPageTemplate? template) async {
     if (text.isNotEmpty) {
       final images = await _import.textPages(plainFromMarkdown(text),
           title: title.isEmpty ? _ctrl.doc.title : title);
       await _ctrl.addPages(images, at: at, undoable: true);
       return;
     }
-    final t = template ??
-        const NotebookPageTemplate(style: NotebookPageStyle.blank);
+    final t =
+        template ?? const NotebookPageTemplate(style: NotebookPageStyle.blank);
     final page = _ctrl.currentPage;
     final sameSize = page.backgroundTemplateStyle != null;
     final bytes = await _import.notebookPageBytes(
@@ -3624,9 +3625,8 @@ class _DocumentScreenState extends State<DocumentScreen>
         pomoflightVisible: ctrl.writingFlag('pomoflight', fallback: true),
         setPomoflightVisible: (value) =>
             ctrl.setWritingFlag('pomoflight', value),
-        secretaryVisible: ctrl.writingFlag('secretaryflight', fallback: true),
-        setSecretaryVisible: (value) =>
-            ctrl.setWritingFlag('secretaryflight', value),
+        secretaryVisible: SecretaryDock.instance.enabled,
+        setSecretaryVisible: (value) => SecretaryDock.instance.enabled = value,
         lock: _toggleLock,
         lockLabel: NoteLock.isLocked(ctrl.doc.id) ? 'ロックを解除' : 'ロックを追加',
         saveVersion: _saveVersion,
@@ -4335,17 +4335,19 @@ class _DocumentScreenState extends State<DocumentScreen>
                                             right: ctrl.railOnLeft
                                                 ? 16
                                                 : PenCaseRail.width + 28,
-                                            child: FlightDock(
-                                              showTimer: ctrl.writingFlag(
-                                                  'pomoflight',
-                                                  fallback: true),
-                                              showSecretary: ctrl.writingFlag(
-                                                  'secretaryflight',
-                                                  fallback: true),
-                                              api: context
-                                                  .read<StudyRepository>()
-                                                  .homeSync
-                                                  .api,
+                                            child: ListenableBuilder(
+                                              listenable:
+                                                  SecretaryDock.instance,
+                                              // 秘書はアプリの根元の1つ。ここは場所だけ空ける。
+                                              builder: (context, _) =>
+                                                  FlightDock(
+                                                showTimer: ctrl.writingFlag(
+                                                    'pomoflight',
+                                                    fallback: true),
+                                                showSecretary: SecretaryDock
+                                                    .instance.enabled,
+                                                secretarySlot: true,
+                                              ),
                                             ),
                                           ),
                                           Positioned(

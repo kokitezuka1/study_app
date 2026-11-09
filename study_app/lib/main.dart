@@ -12,6 +12,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
 
 import 'widgets/activity_bar.dart';
+import 'widgets/secretary_dock.dart';
 import 'widgets/liquid_glass_backdrop.dart';
 import 'data/agenda_service.dart';
 import 'data/brief_service.dart';
@@ -153,6 +154,8 @@ Future<void> main() async {
       sharedContentImport: sharedContentImport));
 }
 
+final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+
 class StudyApp extends StatelessWidget {
   const StudyApp(
       {super.key,
@@ -190,6 +193,7 @@ class StudyApp extends StatelessWidget {
       ],
       child: Consumer<ThemeService>(
         builder: (context, theme, _) => MaterialApp(
+          navigatorKey: _navigatorKey,
           title: 'プリントノート',
           debugShowCheckedModeBanner: false,
           scrollBehavior: _MouseDragScrollBehavior(),
@@ -213,6 +217,11 @@ class StudyApp extends StatelessWidget {
                   left: 0,
                   right: 0,
                   child: ActivityBarOverlay(),
+                ),
+                // 右下の秘書は、どの画面でも同じ1つのボタン。
+                SecretaryDockOverlay(
+                  navigatorKey: _navigatorKey,
+                  apiOf: () => repository.homeSync.api,
                 ),
               ],
             ),

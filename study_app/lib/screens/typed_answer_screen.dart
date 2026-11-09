@@ -10,6 +10,7 @@ import '../data/assignment_service.dart';
 import '../data/repository.dart';
 import '../widgets/apple_design.dart';
 import '../widgets/loading_dialog.dart';
+import '../widgets/secretary_dock.dart';
 
 /// 文章の問題(英文和訳・構文・英作文・国語・社会・情報など)を、キーボードで答える画面。
 ///
@@ -207,7 +208,8 @@ class _TypedAnswerScreenState extends State<TypedAnswerScreen> {
           ),
         ),
       ),
-      bottomNavigationBar: SafeArea(
+      bottomNavigationBar: SecretaryLift(
+          child: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
           child: ListenableBuilder(
@@ -220,7 +222,7 @@ class _TypedAnswerScreenState extends State<TypedAnswerScreen> {
             ),
           ),
         ),
-      ),
+      )),
     );
   }
 }
