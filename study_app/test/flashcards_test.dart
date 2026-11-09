@@ -239,6 +239,92 @@ void main() {
     expect(AgendaItem.fromJson({'id': 'a'}, 'x').cards, isNull);
   });
 
+  test('語源の読み取り: 正常・壊れた形・無し', () {
+    Flashcard? read(Object? etym) => Flashcard.fromJson({
+          'id': 'w:1',
+          'front': 'reject',
+          'answer': '拒む',
+          if (etym != null) 'etym': etym,
+        }, '1');
+    final ok = read({
+      'parts': 're-(再び) + ject(投げる)',
+      'note': '投げ返す → 拒む',
+      'related': [
+        {'word': 'inject', 'ja': '注入する'},
+        {'word': 'project', 'ja': '計画'},
+        {'ja': '単語なし'},
+        'broken',
+      ],
+    })!;
+    expect(ok.etym!.parts, 're-(再び) + ject(投げる)');
+    expect(ok.etym!.note, '投げ返す → 拒む');
+    expect(ok.etym!.related, [('inject', '注入する'), ('project', '計画')]);
+    expect(read('壊れた')!.etym, isNull);
+    expect(read(<String, dynamic>{})!.etym, isNull);
+    expect(read({'parts': 5, 'related': 'x'})!.etym, isNull);
+    expect(read(null)!.etym, isNull);
+    expect(read({'parts': 'a-(b)', 'related': 3})!.etym!.related, isEmpty);
+  });
+
+  testWidgets('答えを開くと、語源のあるカードには語源の箱が出る', (tester) async {
+    await tester.runAsync(() => store.debugPut({
+          'target': {
+            'title': 'ターゲット1900',
+            'subject': '英語',
+            'style': 'words',
+            'count': 2,
+            'parts': {
+              '1': {'from': 1, 'to': 2, 'by': 'no', 'count': 2},
+            },
+          },
+        }, {
+          'target:1': {
+            'cards': [
+              {
+                'id': 'target:1',
+                'no': '1',
+                'front': 'reject',
+                'answer': '拒む',
+                'etym': {
+                  'parts': 're-(再び) + ject(投げる)',
+                  'note': '投げ返す → 拒む',
+                  'related': [
+                    {'word': 'inject', 'ja': '注入する'},
+                  ],
+                },
+              },
+              {'id': 'target:2', 'no': '2', 'front': 'plain', 'answer': '普通'},
+            ],
+          },
+        }));
+    final cards = [
+      for (final c in store.select(
+          const CardRange(deck: 'target', by: 'no', from: 1, to: 2)))
+        ('target', c),
+    ];
+    expect(cards.length, 2);
+    await tester.pumpWidget(
+        MaterialApp(home: FlashcardSessionScreen(title: 'テスト', cards: cards)));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('etym-box')), findsNothing);
+    await tester.tap(find.text('答えを見る'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('etym-box')), findsOneWidget);
+    expect(find.text('語源'), findsOneWidget);
+    expect(find.text('re-(再び) + ject(投げる)'), findsOneWidget);
+    expect(find.text('投げ返す → 拒む'), findsOneWidget);
+    expect(find.text('同じ語源'), findsOneWidget);
+    expect(find.textContaining('inject', findRichText: true), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('grade-good')));
+    await tester.pump(const Duration(milliseconds: 600));
+    // 語源の無いカードでは箱を出さない。
+    await tester.tap(find.text('答えを見る'));
+    await tester.pumpAndSettle();
+    expect(find.text('普通'), findsOneWidget);
+    expect(find.byKey(const ValueKey('etym-box')), findsNothing);
+    await tester.pump(const Duration(seconds: 61));
+  });
+
   testWidgets('答えを見て手ごたえを選ぶ。もう一度のカードは全部終えてからやり直す', (tester) async {
     await tester.runAsync(() => _putVintage(store));
     final cards = [

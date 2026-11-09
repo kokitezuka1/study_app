@@ -1581,6 +1581,60 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
     );
   }
 
+  /// 語源の箱(point の箱と同じ見た目)。parts、note、「同じ語源」の順。
+  Widget _etymBox(ThemeData theme, CardEtymology e) {
+    final sub = theme.colorScheme.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Container(
+        key: const ValueKey('etym-box'),
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        decoration: ShapeDecoration(
+          color: AppleDesign.fill(context, 0.55),
+          shape: AppleDesign.shape(14),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('語源',
+                style: theme.textTheme.labelMedium
+                    ?.copyWith(color: AppleDesign.secondaryLabel(context))),
+            if (e.parts.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              SelectableText(e.parts,
+                  style: theme.textTheme.bodyMedium
+                      ?.copyWith(height: 1.55, fontWeight: FontWeight.w600)),
+            ],
+            if (e.note.isNotEmpty) ...[
+              const SizedBox(height: 2),
+              SelectableText(e.note,
+                  style: theme.textTheme.bodyMedium?.copyWith(height: 1.55)),
+            ],
+            if (e.related.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text('同じ語源',
+                  style: theme.textTheme.labelMedium
+                      ?.copyWith(color: AppleDesign.secondaryLabel(context))),
+              const SizedBox(height: 4),
+              for (final (word, ja) in e.related)
+                SelectableText.rich(
+                  TextSpan(children: [
+                    TextSpan(
+                        text: word,
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                    if (ja.isNotEmpty)
+                      TextSpan(text: ' $ja', style: TextStyle(color: sub)),
+                  ]),
+                  style: theme.textTheme.bodyMedium?.copyWith(height: 1.55),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _answer(ThemeData theme, Flashcard card) {
     return Padding(
       padding: const EdgeInsets.only(top: 16),
@@ -1597,6 +1651,7 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
               style: theme.textTheme.headlineSmall?.copyWith(
                   color: AppleDesign.tint(context),
                   fontWeight: FontWeight.w700)),
+          if (card.etym != null) _etymBox(theme, card.etym!),
           if (card.point.isNotEmpty) ...[
             const SizedBox(height: 14),
             Container(

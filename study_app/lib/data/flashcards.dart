@@ -26,6 +26,7 @@ class Flashcard {
     this.choices = const [],
     this.point = '',
     this.ja = '',
+    this.etym,
     this.dueFrom = '',
   });
 
@@ -42,6 +43,9 @@ class Flashcard {
   final String answer;
   final String point;
   final String ja;
+
+  /// 語源(英単語の束のカードだけ。無い・空なら null)。
+  final CardEtymology? etym;
 
   /// まだめくっていなくても、この日(YYYY-MM-DD)から今日の復習に入れる
   /// (採点で×だった問題のカード)。
@@ -68,8 +72,46 @@ class Flashcard {
       answer: str('answer'),
       point: str('point'),
       ja: str('ja'),
+      etym: CardEtymology.fromJson(j['etym']),
       dueFrom: str('dueFrom'),
     );
+  }
+}
+
+/// 英単語の語源。`{"parts": "re-(再び) + ject(投げる)", "note": "…",
+/// "related": [{"word": "inject", "ja": "注入する"}]}`。
+@immutable
+class CardEtymology {
+  const CardEtymology({
+    this.parts = '',
+    this.note = '',
+    this.related = const [],
+  });
+
+  final String parts;
+  final String note;
+
+  /// 同じ語源を持つ他の語((単語, 意味))。
+  final List<(String, String)> related;
+
+  /// 壊れた形・空なら null(そのカードは語源なしとして扱う)。
+  static CardEtymology? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    String str(String k) => raw[k] is String ? (raw[k] as String).trim() : '';
+    final related = <(String, String)>[];
+    final list = raw['related'];
+    if (list is List) {
+      for (final r in list) {
+        if (r is! Map) continue;
+        final w = r['word'] is String ? (r['word'] as String).trim() : '';
+        if (w.isEmpty) continue;
+        final ja = r['ja'] is String ? (r['ja'] as String).trim() : '';
+        related.add((w, ja));
+      }
+    }
+    final e = CardEtymology(
+        parts: str('parts'), note: str('note'), related: related);
+    return e.parts.isEmpty && e.note.isEmpty && e.related.isEmpty ? null : e;
   }
 }
 
