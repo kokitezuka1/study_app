@@ -64,7 +64,8 @@ class _StylusWatcher {
   bool get active => _down.isNotEmpty;
 
   void _route(PointerEvent e) {
-    final stylus = e.kind == PointerDeviceKind.stylus ||
+    final stylus =
+        e.kind == PointerDeviceKind.stylus ||
         e.kind == PointerDeviceKind.invertedStylus;
     if (!stylus) return;
     if (e is PointerDownEvent) {
@@ -81,8 +82,12 @@ class _StylusWatcher {
 /// 秘書: 画面の右下に浮かぶ丸いボタン(ガラス)。
 /// 未読の声かけ・承認待ちの数のバッジ、考え中の小さな動き、新しい声かけの1行つき。
 class SecretaryFlightButton extends StatefulWidget {
-  const SecretaryFlightButton(
-      {super.key, this.api, this.service, this.hostContext});
+  const SecretaryFlightButton({
+    super.key,
+    this.api,
+    this.service,
+    this.hostContext,
+  });
 
   final HomeSyncApi? api;
 
@@ -105,11 +110,14 @@ class _SecretaryFlightButtonState extends State<SecretaryFlightButton>
   SecretaryService get _service => widget.service ?? SecretaryService.instance;
 
   late final AnimationController _pulse = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 1400));
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+  );
   final _stylus = _StylusWatcher();
   Set<String> _knownNotes = {};
   String? _banner;
   Timer? _bannerTimer;
+  Timer? _loginTimer;
   bool _panelOpen = false;
 
   @override
@@ -124,6 +132,7 @@ class _SecretaryFlightButtonState extends State<SecretaryFlightButton>
   void dispose() {
     _service.removeListener(_onChanged);
     _bannerTimer?.cancel();
+    _loginTimer?.cancel();
     _pulse.dispose();
     _stylus.dispose();
     super.dispose();
@@ -137,11 +146,25 @@ class _SecretaryFlightButtonState extends State<SecretaryFlightButton>
         SecretaryDelivery.thinking;
   }
 
+  /// ログインの承認が切れる時刻に、表示を消すために描き直す。
+  void _scheduleLoginExpiry() {
+    _loginTimer?.cancel();
+    final logins = _service.pendingLogins();
+    if (logins.isEmpty) return;
+    final left =
+        SecretaryApproval.loginWindow -
+        _service.clock().difference(logins.first.at);
+    _loginTimer = Timer(left + const Duration(seconds: 1), () {
+      if (mounted) setState(_scheduleLoginExpiry);
+    });
+  }
+
   void _onChanged() {
     if (!mounted) return;
+    _scheduleLoginExpiry();
     final fresh = [
       for (final n in _service.notesToday())
-        if (!_knownNotes.contains(n.id)) n
+        if (!_knownNotes.contains(n.id)) n,
     ];
     if (fresh.isNotEmpty) {
       _knownNotes.addAll(fresh.map((n) => n.id));
@@ -189,7 +212,8 @@ class _SecretaryFlightButtonState extends State<SecretaryFlightButton>
       animation: _service,
       builder: (context, _) {
         final badge = _service.badgeCount;
-        final banner = _banner;
+        final login = _service.pendingLogins().isNotEmpty;
+        final banner = login ? 'ログインの承認待ち' : _banner;
         return Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -199,7 +223,9 @@ class _SecretaryFlightButtonState extends State<SecretaryFlightButton>
               child: banner == null
                   ? const SizedBox.shrink(key: ValueKey('secretary-banner-off'))
                   : Padding(
-                      key: const ValueKey('secretary-banner'),
+                      key: ValueKey(
+                        login ? 'secretary-login-banner' : 'secretary-banner',
+                      ),
                       padding: const EdgeInsets.only(right: 10),
                       child: IgnorePointer(
                         child: LiquidGlass(
@@ -208,7 +234,9 @@ class _SecretaryFlightButtonState extends State<SecretaryFlightButton>
                             constraints: const BoxConstraints(maxWidth: 260),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 9),
+                                horizontal: 14,
+                                vertical: 9,
+                              ),
                               child: Text(
                                 banner,
                                 maxLines: 1,
@@ -247,8 +275,11 @@ class _SecretaryFlightButtonState extends State<SecretaryFlightButton>
                               opacity: 1 - 0.45 * _pulse.value,
                               child: child,
                             ),
-                            child: Icon(LucideIcons.messageCircle300,
-                                size: 24, color: AppleDesign.label(context)),
+                            child: Icon(
+                              LucideIcons.messageCircle300,
+                              size: 24,
+                              color: AppleDesign.label(context),
+                            ),
                           ),
                         ),
                       ),
@@ -259,7 +290,9 @@ class _SecretaryFlightButtonState extends State<SecretaryFlightButton>
                           child: Container(
                             key: const ValueKey('secretary-badge'),
                             constraints: const BoxConstraints(
-                                minWidth: 20, minHeight: 20),
+                              minWidth: 20,
+                              minHeight: 20,
+                            ),
                             padding: const EdgeInsets.symmetric(horizontal: 5),
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
@@ -269,9 +302,10 @@ class _SecretaryFlightButtonState extends State<SecretaryFlightButton>
                             child: Text(
                               badge > 99 ? '99+' : '$badge',
                               style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700),
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         ),
@@ -321,7 +355,8 @@ class SecretaryPanel extends StatefulWidget {
     ).then((_) async {
       if (!openAll || !context.mounted) return;
       await Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => SecretaryScreen(api: api)));
+        MaterialPageRoute<void>(builder: (_) => SecretaryScreen(api: api)),
+      );
     });
   }
 
@@ -383,9 +418,16 @@ class _SecretaryPanelState extends State<SecretaryPanel> {
         final notes = _service.notesToday().take(3).toList();
         final all = _service.conversation();
         final recent = all.length > 4 ? all.sublist(all.length - 4) : all;
-        final approvals = _service.pendingApprovals().length;
+        final logins = _service.pendingLogins();
+        final approvals = [
+          for (final a in _service.pendingApprovals())
+            if (!a.isConnectorLogin) a,
+        ].length;
+        final did = _service.undoItems();
+        final lastDid = did.isEmpty ? null : did.first;
         final last = all.isEmpty ? null : all.last;
-        final thinking = last != null &&
+        final thinking =
+            last != null &&
             last.isUser &&
             _service.deliveryOf(last, all: all) == SecretaryDelivery.thinking;
         return Padding(
@@ -405,20 +447,74 @@ class _SecretaryPanelState extends State<SecretaryPanel> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         const SizedBox.square(
-                            dimension: 12,
-                            child: CircularProgressIndicator(strokeWidth: 1.5)),
+                          dimension: 12,
+                          child: CircularProgressIndicator(strokeWidth: 1.5),
+                        ),
                         const SizedBox(width: 6),
                         Text('考え中…', style: AppleDesign.caption(context)),
                       ],
                     ),
                 ],
               ),
+              for (final l in logins) ...[
+                const SizedBox(height: 8),
+                SecretaryLoginCard(service: _service, approval: l),
+              ],
               if (approvals > 0) ...[
                 const SizedBox(height: 6),
-                Text('承認待ち $approvals 件(「全部を開く」で確認)',
-                    key: const ValueKey('secretary-approvals'),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                        color: AppleDesign.red, fontWeight: FontWeight.w600)),
+                Text(
+                  '承認待ち $approvals 件(「全部を開く」で確認)',
+                  key: const ValueKey('secretary-approvals'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: AppleDesign.red,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+              if (lastDid != null) ...[
+                const SizedBox(height: 8),
+                Container(
+                  key: const ValueKey('panel-did'),
+                  padding: const EdgeInsets.fromLTRB(10, 8, 6, 6),
+                  decoration: BoxDecoration(
+                    color: AppleDesign.label(context).withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            secretaryUndoIcon(lastDid.kind),
+                            size: 15,
+                            color: AppleDesign.tint(context),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'やったこと: ${lastDid.title}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: SecretaryUndoControl(
+                          key: ValueKey('panel-undo-${lastDid.id}'),
+                          service: _service,
+                          undoId: lastDid.id,
+                          title: lastDid.title,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ],
               if (notes.isNotEmpty) ...[
                 const SizedBox(height: 10),
@@ -429,25 +525,32 @@ class _SecretaryPanelState extends State<SecretaryPanel> {
                       key: ValueKey('panel-note-${n.id}'),
                       padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
                       decoration: BoxDecoration(
-                        color: secretaryLevelColor(context, n.level)
-                            .withValues(alpha: 0.14),
+                        color: secretaryLevelColor(
+                          context,
+                          n.level,
+                        ).withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(n.title.isEmpty ? n.body : n.title,
+                          Text(
+                            n.title.isEmpty ? n.body : n.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (n.title.isNotEmpty && n.body.isNotEmpty)
+                            Text(
+                              n.body,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium
-                                  ?.copyWith(fontWeight: FontWeight.w600)),
-                          if (n.title.isNotEmpty && n.body.isNotEmpty)
-                            Text(n.body,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                    color:
-                                        AppleDesign.secondaryLabel(context))),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: AppleDesign.secondaryLabel(context),
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -457,28 +560,34 @@ class _SecretaryPanelState extends State<SecretaryPanel> {
                 const SizedBox(height: 6),
                 for (final m in recent)
                   Align(
-                    alignment:
-                        m.isUser ? Alignment.centerRight : Alignment.centerLeft,
+                    alignment: m.isUser
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
                     child: Container(
                       key: ValueKey('panel-msg-${m.id}'),
                       margin: const EdgeInsets.only(bottom: 5),
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 11, vertical: 7),
+                        horizontal: 11,
+                        vertical: 7,
+                      ),
                       constraints: const BoxConstraints(maxWidth: 260),
                       decoration: BoxDecoration(
                         color: m.isUser
                             ? AppleDesign.accent.withValues(alpha: 0.85)
                             : AppleDesign.label(context)
-                                .withValues(alpha: 0.08),
+                                  .withValues(alpha: 0.08),
                         borderRadius: BorderRadius.circular(14),
                       ),
-                      child: Text(m.text,
-                          maxLines: 4,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                              color: m.isUser
-                                  ? Colors.white
-                                  : AppleDesign.label(context))),
+                      child: Text(
+                        m.text,
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: m.isUser
+                              ? Colors.white
+                              : AppleDesign.label(context),
+                        ),
+                      ),
                     ),
                   ),
               ],

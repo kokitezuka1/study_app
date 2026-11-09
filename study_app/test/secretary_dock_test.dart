@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:study_app/data/secretary_service.dart';
@@ -168,6 +169,70 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('back')));
     await tester.pumpAndSettle();
     expect(tester.getRect(button).bottom, closeTo(800 - 16, 0.5));
+  });
+
+  testWidgets('ログインの承認待ちは、秘書の画面を開かなくても右下にバッジと1行。5分で消える', (tester) async {
+    svc.receive('approvals', {
+      'items': [
+        {
+          'id': 'l1',
+          'at': '2026-11-09T11:58:00+09:00',
+          'kind': 'connector_login',
+          'title': 'ログイン',
+          'status': 'pending'
+        }
+      ]
+    });
+    await pumpApp(tester);
+    expect(find.text('ログインの承認待ち'), findsOneWidget);
+    expect(
+        find.descendant(of: badge, matching: find.text('1')), findsOneWidget);
+    // 5分を過ぎたら、出さない。
+    svc.clock = () => _noon.add(const Duration(minutes: 4));
+    svc.receive('status', {'at': '2026-11-09T12:03:00+09:00', 'alive': true});
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('ログインの承認待ち'), findsNothing);
+    expect(badge, findsNothing);
+  });
+
+  testWidgets('パネルに直近のやったことと「元に戻す」。押すと decisions に追記', (tester) async {
+    final written = <(String, Map<String, dynamic>)>[];
+    svc.writer = (key, data) async => written.add((key, data));
+    svc.receive('undo', {
+      'items': [
+        {
+          'id': 'u1',
+          'kind': 'calendar_add',
+          'title': '模試を追加',
+          'at': '2026-11-09T11:00:00+09:00',
+          'status': 'done',
+        },
+        {
+          'id': 'u0',
+          'kind': 'card_add',
+          'title': '古い作業',
+          'at': '2026-11-09T09:00:00+09:00',
+          'status': 'done',
+        },
+      ]
+    });
+    await pumpApp(tester);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('panel-did')), findsOneWidget);
+    expect(find.text('やったこと: 模試を追加'), findsOneWidget);
+    expect(find.textContaining('古い作業'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('undo-button-u1')));
+    await tester.pumpAndSettle();
+    expect(find.text('「模試を追加」を元に戻しますか?'), findsOneWidget);
+    await tester.tap(find.descendant(
+        of: find.byType(CupertinoAlertDialog), matching: find.text('元に戻す')));
+    await tester.pump();
+    expect(written.single.$1, 'secretary:decisions');
+    expect((written.single.$2['items'] as List).single,
+        containsPair('decision', 'undo'));
+    expect(find.text('戻しています…'), findsOneWidget);
   });
 
   testWidgets('設定の切り替えで、全画面から消える・戻る', (tester) async {

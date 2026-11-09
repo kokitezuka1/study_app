@@ -63,12 +63,12 @@ class SecretaryMessage {
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'at': SecretaryService.jstIso(at),
-        'from': from,
-        'device': device,
-        'text': text,
-      };
+    'id': id,
+    'at': SecretaryService.jstIso(at),
+    'from': from,
+    'device': device,
+    'text': text,
+  };
 }
 
 /// 秘書の声かけ(1件)。
@@ -81,6 +81,7 @@ class SecretaryNote {
     this.kind = '',
     this.body = '',
     this.level = 'info',
+    this.undoId = '',
   });
 
   final String id;
@@ -88,6 +89,9 @@ class SecretaryNote {
   final String kind;
   final String title;
   final String body;
+
+  /// kind=did の声かけについている、「秘書がやったこと」の id(戻せるとき)。
+  final String undoId;
 
   /// info / warn / praise / alert。
   final String level;
@@ -108,11 +112,15 @@ class SecretaryNote {
       kind: opt('kind'),
       title: title,
       body: body,
+      undoId: opt('undoId'),
       level: const {'info', 'warn', 'praise', 'alert'}.contains(level)
           ? level
           : 'info',
     );
   }
+
+  /// 戻せる「やったこと」の声かけか。
+  bool get canUndo => kind == 'did' && undoId.isNotEmpty;
 }
 
 /// 本人の OK が要る承認待ち(1件)。
@@ -151,17 +159,35 @@ class SecretaryApproval {
       status: opt('status').isEmpty ? 'pending' : opt('status'),
     );
   }
+
+  /// 「claude.ai から秘書の窓口へのログイン」の承認か。
+  bool get isConnectorLogin => kind == 'connector_login';
+
+  /// ログインの承認が有効な時間。過ぎたものは出さない。
+  static const loginWindow = Duration(minutes: 5);
 }
 
-/// 自分が付けた OK / やめる(kv `secretary:decisions`)。
+/// 自分が付けた OK / やめる / 元に戻す(kv `secretary:decisions`)。
 @immutable
 class SecretaryDecision {
-  const SecretaryDecision(
-      {required this.id, required this.at, required this.ok});
+  const SecretaryDecision({
+    required this.id,
+    required this.at,
+    required bool ok,
+  }) : value = ok ? 'ok' : 'no';
+
+  /// 「秘書がやったこと」を元に戻す依頼([id] は undo の id)。
+  const SecretaryDecision.undo({required this.id, required this.at})
+    : value = 'undo';
 
   final String id;
   final DateTime at;
-  final bool ok;
+
+  /// `ok` / `no` / `undo`。
+  final String value;
+
+  bool get ok => value == 'ok';
+  bool get isUndo => value == 'undo';
 
   static SecretaryDecision? fromJson(Object? raw) {
     if (raw is! Map) return null;
@@ -169,15 +195,80 @@ class SecretaryDecision {
     final at = _parseAt(raw['at']);
     final decision = raw['decision'];
     if (id is! String || id.isEmpty || at == null) return null;
+    if (decision == 'undo') return SecretaryDecision.undo(id: id, at: at);
     if (decision != 'ok' && decision != 'no') return null;
     return SecretaryDecision(id: id, at: at, ok: decision == 'ok');
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'at': SecretaryService.jstIso(at),
-        'decision': ok ? 'ok' : 'no',
-      };
+    'id': id,
+    'at': SecretaryService.jstIso(at),
+    'decision': value,
+  };
+}
+
+/// 秘書がやったこと(kv `secretary:undo`。秘書が書く、アプリは読むだけ)。
+@immutable
+class SecretaryUndoItem {
+  const SecretaryUndoItem({
+    required this.id,
+    required this.at,
+    required this.title,
+    required this.status,
+    this.kind = '',
+    this.day = '',
+    this.how = '',
+    this.note = '',
+  });
+
+  final String id;
+  final DateTime at;
+  final String title;
+
+  /// done(戻せる)/ undone(戻した)/ undo_failed / reverted(自動で戻した)。
+  final String status;
+
+  /// calendar_add / calendar_edit / calendar_remove / agenda_rework /
+  /// card_add / workboard_tidy / code_fix。
+  final String kind;
+  final String day;
+  final String how;
+  final String note;
+
+  bool get canUndo => status == 'done';
+
+  static SecretaryUndoItem? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final id = raw['id'];
+    final at = _parseAt(raw['at']);
+    if (id is! String || id.isEmpty || at == null) return null;
+    String opt(String k) => raw[k] is String ? (raw[k] as String).trim() : '';
+    final title = opt('title');
+    final status = opt('status');
+    if (title.isEmpty || status.isEmpty) return null;
+    return SecretaryUndoItem(
+      id: id,
+      at: at,
+      title: title,
+      status: status,
+      kind: opt('kind'),
+      day: opt('day'),
+      how: opt('how'),
+      note: opt('note'),
+    );
+  }
+}
+
+/// 「やったこと」1件の、画面に出す状態。
+enum SecretaryUndoState {
+  /// 一覧にない(id だけ分かっている)。戻せるものとして扱う。
+  unknown,
+  available,
+  undoing,
+  undone,
+  failed,
+  reverted,
+  other,
 }
 
 /// 秘書が起きているか(kv `secretary:status`)。
@@ -216,7 +307,8 @@ class SecretaryNtfy {
     if (topic is! String || !_topicPattern.hasMatch(topic)) return null;
     final s = raw['server'];
     final server = Uri.tryParse(
-        s is String && s.trim().isNotEmpty ? s.trim() : 'https://ntfy.sh');
+      s is String && s.trim().isNotEmpty ? s.trim() : 'https://ntfy.sh',
+    );
     if (server == null ||
         !(server.scheme == 'https' || server.scheme == 'http') ||
         server.host.isEmpty) {
@@ -227,22 +319,24 @@ class SecretaryNtfy {
 
   /// ntfy アプリで購読するためのリンク(`ntfy://ntfy.sh/<topic>`)。
   Uri get appUri => Uri(
-      scheme: 'ntfy',
-      host: server.host,
-      port: server.hasPort ? server.port : null,
-      path: '/$topic');
+    scheme: 'ntfy',
+    host: server.host,
+    port: server.hasPort ? server.port : null,
+    path: '/$topic',
+  );
 
   /// 購読先の URL(`https://ntfy.sh/<topic>`)。コピー用。
   String get subscribeUrl => server.replace(path: '/$topic').toString();
 }
 
 /// ntfy アプリの App Store のページ。
-final Uri ntfyAppStoreUri =
-    Uri.parse('https://apps.apple.com/app/ntfy/id1625396347');
+final Uri ntfyAppStoreUri = Uri.parse(
+  'https://apps.apple.com/app/ntfy/id1625396347',
+);
 
 /// 外のアプリ・ページを開く(開けたら true)。テストで差し替える。
-Future<bool> Function(Uri uri) secretaryLaunch =
-    (uri) => launchUrl(uri, mode: LaunchMode.externalApplication);
+Future<bool> Function(Uri uri) secretaryLaunch = (uri) =>
+    launchUrl(uri, mode: LaunchMode.externalApplication);
 
 /// `printnote://secretary`(通知を押したときに秘書の画面を開くリンク)か。
 bool isSecretaryLink(Uri uri) =>
@@ -437,18 +531,18 @@ class SecretaryService extends ChangeNotifier {
 
   /// 複数の会話を、時刻順に混ぜて1本にする。同じ id は1通だけ(先に渡したほうを使う)。
   static List<SecretaryMessage> mergeMessages(
-      Iterable<Iterable<SecretaryMessage>> lists) {
+    Iterable<Iterable<SecretaryMessage>> lists,
+  ) {
     final byId = <String, SecretaryMessage>{};
     for (final list in lists) {
       for (final m in list) {
         byId.putIfAbsent(m.id, () => m);
       }
     }
-    return byId.values.toList()
-      ..sort((a, b) {
-        final c = a.at.compareTo(b.at);
-        return c != 0 ? c : a.id.compareTo(b.id);
-      });
+    return byId.values.toList()..sort((a, b) {
+      final c = a.at.compareTo(b.at);
+      return c != 0 ? c : a.id.compareTo(b.id);
+    });
   }
 
   static List<Object?> _items(Object? doc, List<String> names) {
@@ -462,19 +556,24 @@ class SecretaryService extends ChangeNotifier {
   }
 
   static List<SecretaryNote> parseNotes(Object? doc) => [
-        for (final raw in _items(doc, const ['items', 'notes']))
-          if (SecretaryNote.fromJson(raw) case final n?) n,
-      ];
+    for (final raw in _items(doc, const ['items', 'notes']))
+      if (SecretaryNote.fromJson(raw) case final n?) n,
+  ];
 
   static List<SecretaryApproval> parseApprovals(Object? doc) => [
-        for (final raw in _items(doc, const ['items', 'approvals']))
-          if (SecretaryApproval.fromJson(raw) case final a?) a,
-      ];
+    for (final raw in _items(doc, const ['items', 'approvals']))
+      if (SecretaryApproval.fromJson(raw) case final a?) a,
+  ];
 
   static List<SecretaryDecision> parseDecisions(Object? doc) => [
-        for (final raw in _items(doc, const ['items', 'decisions']))
-          if (SecretaryDecision.fromJson(raw) case final d?) d,
-      ];
+    for (final raw in _items(doc, const ['items', 'decisions']))
+      if (SecretaryDecision.fromJson(raw) case final d?) d,
+  ];
+
+  static List<SecretaryUndoItem> parseUndo(Object? doc) => [
+    for (final raw in _items(doc, const ['items']))
+      if (SecretaryUndoItem.fromJson(raw) case final u?) u,
+  ];
 
   static String chatKey(String date, String side) => 'chat:$date:$side';
 
@@ -512,14 +611,106 @@ class SecretaryService extends ChangeNotifier {
 
   /// OK / やめる を付けていない、承認待ち(古い順)。
   List<SecretaryApproval> pendingApprovals() {
-    final decided = {for (final d in decisions()) d.id};
+    final decided = {
+      for (final d in decisions())
+        if (!d.isUndo) d.id,
+    };
+    final now = clock();
     final byId = <String, SecretaryApproval>{};
     for (final a in parseApprovals(_get('approvals'))) {
-      if (a.status == 'pending' && !decided.contains(a.id)) {
-        byId.putIfAbsent(a.id, () => a);
+      if (a.status != 'pending' || decided.contains(a.id)) continue;
+      // ログインの承認は5分だけ。過ぎたものは出さない。
+      if (a.isConnectorLogin &&
+          now.difference(a.at) >= SecretaryApproval.loginWindow) {
+        continue;
+      }
+      byId.putIfAbsent(a.id, () => a);
+    }
+    // ログインの承認が一番上。あとは古い順。
+    return byId.values.toList()..sort((a, b) {
+      if (a.isConnectorLogin != b.isConnectorLogin) {
+        return a.isConnectorLogin ? -1 : 1;
+      }
+      return a.at.compareTo(b.at);
+    });
+  }
+
+  /// 有効なログインの承認待ち(新しい順)。
+  List<SecretaryApproval> pendingLogins() => [
+    for (final a in pendingApprovals())
+      if (a.isConnectorLogin) a,
+  ]..sort((a, b) => b.at.compareTo(a.at));
+
+  // ---- 秘書がやったこと・元に戻す ----
+
+  /// 戻す依頼を出してから、結果を待つ時間。これを過ぎても変わらなければ、また押せる。
+  static const undoWait = Duration(minutes: 3);
+
+  /// 秘書がやったこと(新しい順)。
+  List<SecretaryUndoItem> undoItems() {
+    final byId = <String, SecretaryUndoItem>{};
+    for (final u in parseUndo(_get('undo'))) {
+      byId.putIfAbsent(u.id, () => u);
+    }
+    return byId.values.toList()..sort((a, b) => b.at.compareTo(a.at));
+  }
+
+  SecretaryUndoItem? undoItem(String id) {
+    for (final u in undoItems()) {
+      if (u.id == id) return u;
+    }
+    return null;
+  }
+
+  bool _undoAsked(String id) {
+    final now = clock();
+    for (final d in decisions()) {
+      if (d.isUndo && d.id == id && now.difference(d.at) < undoWait) {
+        return true;
       }
     }
-    return byId.values.toList()..sort((a, b) => a.at.compareTo(b.at));
+    return false;
+  }
+
+  /// 戻す依頼を出して、結果を待っているものがあるか。
+  bool get undoWaiting {
+    final now = clock();
+    for (final d in decisions()) {
+      if (d.isUndo && now.difference(d.at) < undoWait) {
+        final item = undoItem(d.id);
+        if (item == null || item.canUndo) return true;
+      }
+    }
+    return false;
+  }
+
+  SecretaryUndoState undoState(String id) {
+    final item = undoItem(id);
+    if (item == null) {
+      return _undoAsked(id)
+          ? SecretaryUndoState.undoing
+          : SecretaryUndoState.unknown;
+    }
+    switch (item.status) {
+      case 'done':
+        return _undoAsked(id)
+            ? SecretaryUndoState.undoing
+            : SecretaryUndoState.available;
+      case 'undone':
+        return SecretaryUndoState.undone;
+      case 'undo_failed':
+        return SecretaryUndoState.failed;
+      case 'reverted':
+        return SecretaryUndoState.reverted;
+      default:
+        return SecretaryUndoState.other;
+    }
+  }
+
+  /// 戻せる(ボタンを出す)状態か。
+  bool canUndoId(String id) {
+    final s = undoState(id);
+    return s == SecretaryUndoState.available || s == SecretaryUndoState.unknown;
   }
 
   SecretaryStatus? get status => SecretaryStatus.fromJson(_get('status'));
@@ -536,15 +727,15 @@ class SecretaryService extends ChangeNotifier {
   Set<String>? _seenCache;
 
   Set<String> get _seen => _seenCache ??= {
-        if (_box?.get('secretaryNotesSeen') case final List l)
-          for (final e in l) '$e',
-      };
+    if (_box?.get('secretaryNotesSeen') case final List l)
+      for (final e in l) '$e',
+  };
 
   /// 見ていない今日の声かけ。
   List<SecretaryNote> get unreadNotes => [
-        for (final n in notesToday())
-          if (!_seen.contains(n.id)) n
-      ];
+    for (final n in notesToday())
+      if (!_seen.contains(n.id)) n,
+  ];
 
   /// タブの印に出す数: 見ていない声かけ + 承認待ち。
   int get badgeCount => unreadNotes.length + pendingApprovals().length;
@@ -563,14 +754,18 @@ class SecretaryService extends ChangeNotifier {
   // ---- 送った1通の状態 ----
 
   /// 送った [m] の状態。
-  SecretaryDelivery deliveryOf(SecretaryMessage m,
-      {required List<SecretaryMessage> all}) {
-    final answered = all.any((r) =>
-        !r.isUser &&
-        (r.replyTo == m.id ||
-            (r.replyTo.isEmpty &&
-                r.from == 'secretary' &&
-                r.at.isAfter(m.at))));
+  SecretaryDelivery deliveryOf(
+    SecretaryMessage m, {
+    required List<SecretaryMessage> all,
+  }) {
+    final answered = all.any(
+      (r) =>
+          !r.isUser &&
+          (r.replyTo == m.id ||
+              (r.replyTo.isEmpty &&
+                  r.from == 'secretary' &&
+                  r.at.isAfter(m.at))),
+    );
     if (answered) return SecretaryDelivery.replied;
     final key = chatKey(jstDate(m.at), 'user');
     final pending = hasPending?.call('$prefix$key') ?? writer == null;
@@ -598,7 +793,8 @@ class SecretaryService extends ChangeNotifier {
     if (body.isEmpty) return null;
     final now = clock();
     final msg = SecretaryMessage(
-      id: '$device-${now.millisecondsSinceEpoch.toRadixString(36)}'
+      id:
+          '$device-${now.millisecondsSinceEpoch.toRadixString(36)}'
           '${Random().nextInt(1 << 20).toRadixString(36)}',
       at: DateTime.parse(jstIso(now)),
       from: 'user',
@@ -609,10 +805,10 @@ class SecretaryService extends ChangeNotifier {
     final rest = chatKey(date, 'user');
     final merged = mergeMessages([
       _userMessages(date),
-      [msg]
+      [msg],
     ]);
     _put(rest, {
-      'messages': [for (final m in merged) m.toJson()]
+      'messages': [for (final m in merged) m.toJson()],
     });
     notifyListeners();
     await _writeUserChat(date);
@@ -626,10 +822,11 @@ class SecretaryService extends ChangeNotifier {
     if (read != null) {
       try {
         final remote = parseMessages(
-            await read('$prefix$rest').timeout(const Duration(seconds: 8)));
+          await read('$prefix$rest').timeout(const Duration(seconds: 8)),
+        );
         final merged = mergeMessages([_userMessages(date), remote]);
         _put(rest, {
-          'messages': [for (final m in merged) m.toJson()]
+          'messages': [for (final m in merged) m.toJson()],
         });
       } catch (_) {
         // 届かなくても、手元の分を送る列に入れる。
@@ -651,20 +848,34 @@ class SecretaryService extends ChangeNotifier {
   }
 
   /// 承認待ちに OK / やめる を返す。kv `secretary:decisions` に追記する。
-  Future<void> decide(String approvalId, {required bool ok}) async {
-    final d = SecretaryDecision(id: approvalId, at: clock(), ok: ok);
+  Future<void> decide(String approvalId, {required bool ok}) =>
+      _addDecision(SecretaryDecision(id: approvalId, at: clock(), ok: ok));
+
+  /// 「秘書がやったこと」を元に戻す。kv `secretary:decisions` に追記する
+  /// (結果は `secretary:undo` の status と声かけで返る)。
+  Future<void> undo(String undoId) async {
+    if (!canUndoId(undoId)) return;
+    await _addDecision(SecretaryDecision.undo(id: undoId, at: clock()));
+    // 結果を早く見るために、すぐ読み直す。
+    unawaited(refresh(full: false));
+  }
+
+  Future<void> _addDecision(SecretaryDecision d) async {
     _storeDecisions([...decisions(), d]);
     notifyListeners();
     final read = reader;
     if (read != null) {
       try {
-        final remote = parseDecisions(await read('${prefix}decisions')
-            .timeout(const Duration(seconds: 8)));
+        final remote = parseDecisions(
+          await read('${prefix}decisions').timeout(const Duration(seconds: 8)),
+        );
         _storeDecisions([...remote, ...decisions()]);
       } catch (_) {}
     }
     await _write(
-        '${prefix}decisions', _get('decisions') as Map<String, dynamic>);
+      '${prefix}decisions',
+      _get('decisions') as Map<String, dynamic>,
+    );
     notifyListeners();
   }
 
@@ -690,7 +901,7 @@ class SecretaryService extends ChangeNotifier {
       final theirs = parseMessages(value);
       final merged = mergeMessages([mine, theirs]);
       _put(rest, {
-        'messages': [for (final m in merged) m.toJson()]
+        'messages': [for (final m in merged) m.toJson()],
       });
       // 受け取ったほうに足りない自分の分があれば、混ぜたものを書き直す。
       final theirIds = {for (final m in theirs) m.id};
@@ -702,6 +913,7 @@ class SecretaryService extends ChangeNotifier {
     } else if (rest.startsWith('chat:') ||
         rest.startsWith('notes:') ||
         rest == 'approvals' ||
+        rest == 'undo' ||
         rest == 'status') {
       _put(rest, value);
       _prune();
@@ -736,7 +948,8 @@ class SecretaryService extends ChangeNotifier {
   Future<SecretaryNtfy?> loadNtfy() async {
     try {
       return SecretaryNtfy.fromJson(
-          await _read('ntfy').timeout(const Duration(seconds: 8)));
+        await _read('ntfy').timeout(const Duration(seconds: 8)),
+      );
     } catch (_) {
       return null;
     }
@@ -764,11 +977,13 @@ class SecretaryService extends ChangeNotifier {
         for (var i = 0; i < (full ? n : 1); i++)
           chatKey(dateBack(i), 'secretary'),
         'status',
+        if (!full && undoWaiting) 'undo',
         if (full) ...[
           for (var i = 0; i < n; i++) chatKey(dateBack(i), 'user'),
           'notes:$today',
           'approvals',
           'decisions',
+          'undo',
         ],
       ];
       Object? failure;

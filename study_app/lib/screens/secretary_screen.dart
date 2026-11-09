@@ -32,6 +32,9 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
   final _focus = FocusNode();
   int _days = 1;
   bool _notesOpen = true;
+
+  /// 0: 会話、1: 秘書がやったこと。
+  int _tab = 0;
   String _lastId = '';
   bool _stickToBottom = true;
 
@@ -47,8 +50,9 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
       _stickToBottom = _scroll.position.maxScrollExtent - _scroll.offset < 80;
     });
     _service.startWatching(daysBack: _days);
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => _service.markNotesSeen());
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _service.markNotesSeen(),
+    );
   }
 
   @override
@@ -98,7 +102,8 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
 
   /// iPad・Mac の物理キーボード: Enter で送り、Shift+Enter で改行(日本語の変換中は送らない)。
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    final isEnter = event.logicalKey == LogicalKeyboardKey.enter ||
+    final isEnter =
+        event.logicalKey == LogicalKeyboardKey.enter ||
         event.logicalKey == LogicalKeyboardKey.numpadEnter;
     if (!isEnter) return KeyEventResult.ignored;
     if (HardwareKeyboard.instance.isShiftPressed) return KeyEventResult.ignored;
@@ -114,8 +119,11 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
     if (!_scroll.hasClients) return;
     final end = _scroll.position.maxScrollExtent;
     if (animate) {
-      _scroll.animateTo(end,
-          duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+      _scroll.animateTo(
+        end,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+      );
     } else {
       _scroll.jumpTo(end);
     }
@@ -126,8 +134,12 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(const SnackBar(
-          content: Text('コピーしました'), duration: Duration(seconds: 1)));
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('コピーしました'),
+          duration: Duration(seconds: 1),
+        ),
+      );
   }
 
   void _loadEarlier() {
@@ -137,18 +149,18 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
   }
 
   Future<void> _openApprovals() => showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        showDragHandle: true,
-        builder: (_) => _ApprovalsSheet(service: _service),
-      );
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (_) => _ApprovalsSheet(service: _service),
+  );
 
   Future<void> _openNtfy() => showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        showDragHandle: true,
-        builder: (_) => _NtfySheet(service: _service),
-      );
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (_) => _NtfySheet(service: _service),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -184,16 +196,21 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
             final first = _lastId.isEmpty;
             _lastId = lastId;
             if (_stickToBottom || first) {
-              WidgetsBinding.instance
-                  .addPostFrameCallback((_) => _scrollToEnd(animate: !first));
+              WidgetsBinding.instance.addPostFrameCallback(
+                (_) => _scrollToEnd(animate: !first),
+              );
             }
           }
           return Column(
             children: [
               _banners(context),
               _topPanel(context),
-              Expanded(child: _conversation(context, all)),
-              _inputBar(context, theme),
+              _tabSwitch(context),
+              if (_tab == 0) ...[
+                Expanded(child: _conversation(context, all)),
+                _inputBar(context, theme),
+              ] else
+                Expanded(child: _DidList(service: _service)),
             ],
           );
         },
@@ -208,60 +225,111 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
     final status = _service.status;
     final messages = <Widget>[];
     if (_service.stalled) {
-      final mins =
-          status == null ? 0 : _service.clock().difference(status.at).inMinutes;
-      messages.add(_Banner(
-        key: const ValueKey('secretary-stalled'),
-        color: AppleDesign.red,
-        icon: CupertinoIcons.exclamationmark_triangle_fill,
-        text: status != null && !status.alive
-            ? '秘書が止まっています'
-            : '秘書が止まっています(最後の確認 $mins分前)',
-      ));
+      final mins = status == null
+          ? 0
+          : _service.clock().difference(status.at).inMinutes;
+      messages.add(
+        _Banner(
+          key: const ValueKey('secretary-stalled'),
+          color: AppleDesign.red,
+          icon: CupertinoIcons.exclamationmark_triangle_fill,
+          text: status != null && !status.alive
+              ? '秘書が止まっています'
+              : '秘書が止まっています(最後の確認 $mins分前)',
+        ),
+      );
     }
     if (_service.lastError != null) {
-      messages.add(_Banner(
-        key: const ValueKey('secretary-offline'),
-        color: theme.colorScheme.onSurfaceVariant,
-        icon: CupertinoIcons.wifi_slash,
-        text: 'サーバーに届いていません。送った分は端末にためて、つながったら送ります',
-      ));
+      messages.add(
+        _Banner(
+          key: const ValueKey('secretary-offline'),
+          color: theme.colorScheme.onSurfaceVariant,
+          icon: CupertinoIcons.wifi_slash,
+          text: 'サーバーに届いていません。送った分は端末にためて、つながったら送ります',
+        ),
+      );
     }
     if (messages.isEmpty) return const SizedBox.shrink();
     return Column(children: messages);
   }
 
+  Widget _tabSwitch(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+      child: SizedBox(
+        width: double.infinity,
+        child: CupertinoSlidingSegmentedControl<int>(
+          key: const ValueKey('secretary-tabs'),
+          groupValue: _tab,
+          onValueChanged: (v) => setState(() => _tab = v ?? 0),
+          children: const {
+            0: Padding(
+              padding: EdgeInsets.symmetric(vertical: 4),
+              child: Text('会話'),
+            ),
+            1: Padding(
+              padding: EdgeInsets.symmetric(vertical: 4),
+              child: Text('秘書がやったこと'),
+            ),
+          },
+        ),
+      ),
+    );
+  }
+
   Widget _topPanel(BuildContext context) {
     final theme = Theme.of(context);
     final notes = _service.notesToday();
-    final approvals = _service.pendingApprovals();
-    if (notes.isEmpty && approvals.isEmpty) return const SizedBox.shrink();
+    final logins = _service.pendingLogins();
+    final approvals = [
+      for (final a in _service.pendingApprovals())
+        if (!a.isConnectorLogin) a,
+    ];
+    if (notes.isEmpty && approvals.isEmpty && logins.isEmpty) {
+      return const SizedBox.shrink();
+    }
     final maxHeight = MediaQuery.sizeOf(context).height * 0.34;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          for (final l in logins)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: SecretaryLoginCard(service: _service, approval: l),
+            ),
           if (approvals.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: AppSurface(
                 key: const ValueKey('secretary-approvals-card'),
                 onTap: _openApprovals,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
                 child: Row(
                   children: [
-                    Icon(CupertinoIcons.checkmark_seal_fill,
-                        size: 20, color: AppleDesign.orange),
+                    Icon(
+                      CupertinoIcons.checkmark_seal_fill,
+                      size: 20,
+                      color: AppleDesign.orange,
+                    ),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Text('承認待ち ${approvals.length}件',
-                          style: theme.textTheme.titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w700)),
+                      child: Text(
+                        '承認待ち ${approvals.length}件',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
-                    Icon(CupertinoIcons.chevron_right,
-                        size: 14, color: AppleDesign.tertiaryLabel(context)),
+                    Icon(
+                      CupertinoIcons.chevron_right,
+                      size: 14,
+                      color: AppleDesign.tertiaryLabel(context),
+                    ),
                   ],
                 ),
               ),
@@ -275,17 +343,21 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
                 child: Row(
                   children: [
                     Expanded(
-                      child: Text('今日の声かけ ${notes.length}件',
-                          style: theme.textTheme.labelMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
-                              color: AppleDesign.secondaryLabel(context))),
+                      child: Text(
+                        '今日の声かけ ${notes.length}件',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: AppleDesign.secondaryLabel(context),
+                        ),
+                      ),
                     ),
                     Icon(
-                        _notesOpen
-                            ? CupertinoIcons.chevron_up
-                            : CupertinoIcons.chevron_down,
-                        size: 12,
-                        color: AppleDesign.tertiaryLabel(context)),
+                      _notesOpen
+                          ? CupertinoIcons.chevron_up
+                          : CupertinoIcons.chevron_down,
+                      size: 12,
+                      color: AppleDesign.tertiaryLabel(context),
+                    ),
                   ],
                 ),
               ),
@@ -299,7 +371,8 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
                   padding: EdgeInsets.zero,
                   itemCount: notes.length,
                   separatorBuilder: (_, __) => const SizedBox(height: 6),
-                  itemBuilder: (_, i) => _NoteTile(note: notes[i]),
+                  itemBuilder: (_, i) =>
+                      _NoteTile(note: notes[i], service: _service),
                 ),
               ),
           ],
@@ -314,22 +387,29 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
     final theme = Theme.of(context);
     final children = <Widget>[];
     if (_days < SecretaryService.maxDays) {
-      children.add(Center(
-        child: TextButton(
-          key: const ValueKey('secretary-earlier'),
-          onPressed: _loadEarlier,
-          child: const Text('前の日を読み込む'),
+      children.add(
+        Center(
+          child: TextButton(
+            key: const ValueKey('secretary-earlier'),
+            onPressed: _loadEarlier,
+            child: const Text('前の日を読み込む'),
+          ),
         ),
-      ));
+      );
     }
     if (all.isEmpty) {
-      children.add(Padding(
-        padding: const EdgeInsets.symmetric(vertical: 40),
-        child: Text('秘書に話しかけてみましょう。\n勉強のこと・予定のこと、なんでも。',
+      children.add(
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 40),
+          child: Text(
+            '秘書に話しかけてみましょう。\n勉強のこと・予定のこと、なんでも。',
             textAlign: TextAlign.center,
-            style: theme.textTheme.bodyMedium
-                ?.copyWith(color: AppleDesign.secondaryLabel(context))),
-      ));
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: AppleDesign.secondaryLabel(context),
+            ),
+          ),
+        ),
+      );
     }
     String? lastDay;
     for (var i = 0; i < all.length; i++) {
@@ -342,12 +422,14 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
       }
       final isUser = m.isUser;
       final delivery = isUser ? _service.deliveryOf(m, all: all) : null;
-      children.add(_Bubble(
-        key: ValueKey('msg-${m.id}'),
-        message: m,
-        claudeCode: _service.viaClaudeCode(m, all),
-        onLongPress: () => _copy(m),
-      ));
+      children.add(
+        _Bubble(
+          key: ValueKey('msg-${m.id}'),
+          message: m,
+          claudeCode: _service.viaClaudeCode(m, all),
+          onLongPress: () => _copy(m),
+        ),
+      );
       if (delivery != null && delivery != SecretaryDelivery.replied) {
         children.add(_DeliveryLine(delivery: delivery));
       }
@@ -373,9 +455,12 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
               child: Container(
                 decoration: ShapeDecoration(
                   color: AppleDesign.surface(context),
-                  shape: AppleDesign.shape(20,
-                      side: BorderSide(
-                          color: AppleDesign.hairlineStrong(context))),
+                  shape: AppleDesign.shape(
+                    20,
+                    side: BorderSide(
+                      color: AppleDesign.hairlineStrong(context),
+                    ),
+                  ),
                 ),
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 child: Focus(
@@ -417,11 +502,13 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
                         ? AppleDesign.tint(context)
                         : AppleDesign.fill(context, 1.5),
                   ),
-                  child: Icon(CupertinoIcons.arrow_up,
-                      size: 18,
-                      color: canSend
-                          ? Colors.white
-                          : AppleDesign.tertiaryLabel(context)),
+                  child: Icon(
+                    CupertinoIcons.arrow_up,
+                    size: 18,
+                    color: canSend
+                        ? Colors.white
+                        : AppleDesign.tertiaryLabel(context),
+                  ),
                 ),
               ),
             ),
@@ -433,8 +520,12 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
 }
 
 class _Banner extends StatelessWidget {
-  const _Banner(
-      {super.key, required this.color, required this.icon, required this.text});
+  const _Banner({
+    super.key,
+    required this.color,
+    required this.icon,
+    required this.text,
+  });
 
   final Color color;
   final IconData icon;
@@ -451,11 +542,11 @@ class _Banner extends StatelessWidget {
           Icon(icon, size: 15, color: color),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(text,
-                style: Theme.of(context)
-                    .textTheme
-                    .bodySmall
-                    ?.copyWith(color: color, fontWeight: FontWeight.w600)),
+            child: Text(
+              text,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: color, fontWeight: FontWeight.w600),
+            ),
           ),
         ],
       ),
@@ -480,9 +571,10 @@ Color secretaryLevelColor(BuildContext context, String level) {
 }
 
 class _NoteTile extends StatelessWidget {
-  const _NoteTile({required this.note});
+  const _NoteTile({required this.note, required this.service});
 
   final SecretaryNote note;
+  final SecretaryService service;
 
   @override
   Widget build(BuildContext context) {
@@ -511,23 +603,40 @@ class _NoteTile extends StatelessWidget {
                       children: [
                         Expanded(
                           child: Text(
-                              note.title.isEmpty ? note.body : note.title,
-                              style: theme.textTheme.titleSmall
-                                  ?.copyWith(fontWeight: FontWeight.w700)),
+                            note.title.isEmpty ? note.body : note.title,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                         ),
                         Text(
-                            '${at.hour.toString().padLeft(2, '0')}:'
-                            '${at.minute.toString().padLeft(2, '0')}',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                                color: AppleDesign.tertiaryLabel(context))),
+                          '${at.hour.toString().padLeft(2, '0')}:'
+                          '${at.minute.toString().padLeft(2, '0')}',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: AppleDesign.tertiaryLabel(context),
+                          ),
+                        ),
                       ],
                     ),
                     if (note.title.isNotEmpty && note.body.isNotEmpty) ...[
                       const SizedBox(height: 3),
-                      Text(note.body,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                              color: AppleDesign.secondaryLabel(context))),
+                      Text(
+                        note.body,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: AppleDesign.secondaryLabel(context),
+                        ),
+                      ),
                     ],
+                    if (note.canUndo)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: SecretaryUndoControl(
+                          key: ValueKey('note-undo-${note.undoId}'),
+                          service: service,
+                          undoId: note.undoId,
+                          title: note.title.isEmpty ? note.body : note.title,
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -550,10 +659,13 @@ class _DateSeparator extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Center(
-        child: Text('${date.month}月${date.day}日(${weekdays[date.weekday - 1]})',
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                fontWeight: FontWeight.w600,
-                color: AppleDesign.tertiaryLabel(context))),
+        child: Text(
+          '${date.month}月${date.day}日(${weekdays[date.weekday - 1]})',
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            fontWeight: FontWeight.w600,
+            color: AppleDesign.tertiaryLabel(context),
+          ),
+        ),
       ),
     );
   }
@@ -579,11 +691,12 @@ class _Bubble extends StatelessWidget {
     final bg = isUser
         ? AppleDesign.tint(context)
         : small
-            ? AppleDesign.fill(context, 0.6)
-            : AppleDesign.fill(context, 1.6);
+        ? AppleDesign.fill(context, 0.6)
+        : AppleDesign.fill(context, 1.6);
     final fg = isUser ? Colors.white : AppleDesign.label(context);
     final at = message.at.toLocal();
-    final time = '${at.hour.toString().padLeft(2, '0')}:'
+    final time =
+        '${at.hour.toString().padLeft(2, '0')}:'
         '${at.minute.toString().padLeft(2, '0')}';
     final maxWidth = MediaQuery.sizeOf(context).width * (small ? 0.7 : 0.78);
     return Align(
@@ -591,8 +704,9 @@ class _Bubble extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 3),
         child: Column(
-          crossAxisAlignment:
-              isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+          crossAxisAlignment: isUser
+              ? CrossAxisAlignment.end
+              : CrossAxisAlignment.start,
           children: [
             if (claudeCode)
               Padding(
@@ -600,14 +714,20 @@ class _Bubble extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(CupertinoIcons.chevron_left_slash_chevron_right,
-                        size: 10, color: AppleDesign.tertiaryLabel(context)),
+                    Icon(
+                      CupertinoIcons.chevron_left_slash_chevron_right,
+                      size: 10,
+                      color: AppleDesign.tertiaryLabel(context),
+                    ),
                     const SizedBox(width: 3),
-                    Text('Claude Code',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w600,
-                            color: AppleDesign.tertiaryLabel(context))),
+                    Text(
+                      'Claude Code',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: AppleDesign.tertiaryLabel(context),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -616,21 +736,32 @@ class _Bubble extends StatelessWidget {
               child: Container(
                 constraints: BoxConstraints(maxWidth: maxWidth),
                 padding: EdgeInsets.symmetric(
-                    horizontal: small ? 11 : 14, vertical: small ? 6 : 9),
+                  horizontal: small ? 11 : 14,
+                  vertical: small ? 6 : 9,
+                ),
                 decoration: ShapeDecoration(
-                    color: bg, shape: AppleDesign.shape(small ? 14 : 18)),
-                child: Text(message.text,
-                    style: (small
-                            ? theme.textTheme.bodySmall
-                            : theme.textTheme.bodyMedium)
-                        ?.copyWith(color: fg, height: 1.35)),
+                  color: bg,
+                  shape: AppleDesign.shape(small ? 14 : 18),
+                ),
+                child: Text(
+                  message.text,
+                  style:
+                      (small
+                              ? theme.textTheme.bodySmall
+                              : theme.textTheme.bodyMedium)
+                          ?.copyWith(color: fg, height: 1.35),
+                ),
               ),
             ),
             Padding(
               padding: const EdgeInsets.only(top: 2, left: 6, right: 6),
-              child: Text(time,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                      fontSize: 10, color: AppleDesign.tertiaryLabel(context))),
+              child: Text(
+                time,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontSize: 10,
+                  color: AppleDesign.tertiaryLabel(context),
+                ),
+              ),
             ),
           ],
         ),
@@ -649,20 +780,20 @@ class _DeliveryLine extends StatelessWidget {
     final theme = Theme.of(context);
     final (text, color, busy) = switch (delivery) {
       SecretaryDelivery.unsent => (
-          'まだ届いていません(つながったら送ります)',
-          AppleDesign.secondaryLabel(context),
-          false
-        ),
+        'まだ届いていません(つながったら送ります)',
+        AppleDesign.secondaryLabel(context),
+        false,
+      ),
       SecretaryDelivery.thinking => (
-          '送信済み・考え中…',
-          AppleDesign.secondaryLabel(context),
-          true
-        ),
+        '送信済み・考え中…',
+        AppleDesign.secondaryLabel(context),
+        true,
+      ),
       SecretaryDelivery.noReply => (
-          '秘書が返事をしていません(サーバーで止まっているかも)',
-          AppleDesign.red,
-          false
-        ),
+        '秘書が返事をしていません(サーバーで止まっているかも)',
+        AppleDesign.red,
+        false,
+      ),
       SecretaryDelivery.replied => ('', Colors.transparent, false),
     };
     return Padding(
@@ -674,15 +805,21 @@ class _DeliveryLine extends StatelessWidget {
           children: [
             if (busy) ...[
               const SizedBox.square(
-                  dimension: 10, child: CupertinoActivityIndicator(radius: 5)),
+                dimension: 10,
+                child: CupertinoActivityIndicator(radius: 5),
+              ),
               const SizedBox(width: 5),
             ],
             Flexible(
-              child: Text(text,
-                  key: ValueKey('delivery-${delivery.name}'),
-                  textAlign: TextAlign.end,
-                  style: theme.textTheme.labelSmall
-                      ?.copyWith(color: color, fontWeight: FontWeight.w500)),
+              child: Text(
+                text,
+                key: ValueKey('delivery-${delivery.name}'),
+                textAlign: TextAlign.end,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
             ),
           ],
         ),
@@ -698,7 +835,10 @@ class _ApprovalsSheet extends StatelessWidget {
   final SecretaryService service;
 
   Future<void> _confirm(
-      BuildContext context, SecretaryApproval a, bool ok) async {
+    BuildContext context,
+    SecretaryApproval a,
+    bool ok,
+  ) async {
     final yes = await showCupertinoDialog<bool>(
       context: context,
       builder: (ctx) => CupertinoAlertDialog(
@@ -734,23 +874,30 @@ class _ApprovalsSheet extends StatelessWidget {
         return SafeArea(
           child: ConstrainedBox(
             constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(context).height * 0.8),
+              maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+            ),
             child: ListView(
               key: const ValueKey('secretary-approvals'),
               shrinkWrap: true,
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
               children: [
-                Text('承認待ち ${items.length}件',
-                    style: theme.textTheme.titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w700)),
+                Text(
+                  '承認待ち ${items.length}件',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
                 const SizedBox(height: 10),
                 if (items.isEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 24),
-                    child: Text('承認待ちはありません',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                            color: AppleDesign.secondaryLabel(context))),
+                    child: Text(
+                      '承認待ちはありません',
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: AppleDesign.secondaryLabel(context),
+                      ),
+                    ),
                   ),
                 for (final a in items)
                   Padding(
@@ -766,15 +913,20 @@ class _ApprovalsSheet extends StatelessWidget {
                               padding: const EdgeInsets.only(bottom: 6),
                               child: TagPill(a.kind),
                             ),
-                          Text(a.title,
-                              style: theme.textTheme.titleSmall
-                                  ?.copyWith(fontWeight: FontWeight.w700)),
+                          Text(
+                            a.title,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                           if (a.detail.isNotEmpty) ...[
                             const SizedBox(height: 4),
-                            Text(a.detail,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                    color:
-                                        AppleDesign.secondaryLabel(context))),
+                            Text(
+                              a.detail,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: AppleDesign.secondaryLabel(context),
+                              ),
+                            ),
                           ],
                           const SizedBox(height: 12),
                           Row(
@@ -827,7 +979,8 @@ class _NtfySheetState extends State<_NtfySheet> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-          SnackBar(content: Text(text), duration: const Duration(seconds: 2)));
+        SnackBar(content: Text(text), duration: const Duration(seconds: 2)),
+      );
   }
 
   Future<void> _subscribe(SecretaryNtfy ntfy) async {
@@ -864,16 +1017,20 @@ class _NtfySheetState extends State<_NtfySheet> {
                 child: Center(child: CupertinoActivityIndicator()),
               );
             } else if (snap.data == null) {
-              body = Text('秘書の通知の準備がまだです',
-                  key: const ValueKey('ntfy-not-ready'),
-                  style: theme.textTheme.bodyMedium);
+              body = Text(
+                '秘書の通知の準備がまだです',
+                key: const ValueKey('ntfy-not-ready'),
+                style: theme.textTheme.bodyMedium,
+              );
             } else {
               final ntfy = snap.data!;
               body = Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text('iPhone に ntfy アプリを入れて、下のボタンで購読します',
-                      style: theme.textTheme.bodyMedium),
+                  Text(
+                    'iPhone に ntfy アプリを入れて、下のボタンで購読します',
+                    style: theme.textTheme.bodyMedium,
+                  ),
                   const SizedBox(height: 16),
                   FilledButton(
                     onPressed: () => _subscribe(ntfy),
@@ -898,6 +1055,356 @@ class _NtfySheetState extends State<_NtfySheet> {
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+// ---- 秘書がやったこと・元に戻す ----
+
+/// 「〜を元に戻しますか?」の確認のあと、戻す依頼を出す。
+Future<void> confirmUndo(
+  BuildContext context,
+  SecretaryService service,
+  String undoId,
+  String title,
+) async {
+  final yes = await showCupertinoDialog<bool>(
+    context: context,
+    builder: (ctx) => CupertinoAlertDialog(
+      title: Text('「$title」を元に戻しますか?'),
+      content: const Padding(
+        padding: EdgeInsets.only(top: 6),
+        child: Text('秘書がやる前の状態に戻します。'),
+      ),
+      actions: [
+        CupertinoDialogAction(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('キャンセル'),
+        ),
+        CupertinoDialogAction(
+          isDestructiveAction: true,
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('元に戻す'),
+        ),
+      ],
+    ),
+  );
+  if (yes == true) await service.undo(undoId);
+}
+
+/// やったことの種類のアイコン。
+IconData secretaryUndoIcon(String kind) {
+  switch (kind) {
+    case 'calendar_add':
+      return CupertinoIcons.calendar_badge_plus;
+    case 'calendar_edit':
+      return CupertinoIcons.calendar;
+    case 'calendar_remove':
+      return CupertinoIcons.calendar_badge_minus;
+    case 'agenda_rework':
+      return CupertinoIcons.list_bullet;
+    case 'card_add':
+      return CupertinoIcons.rectangle_stack;
+    case 'workboard_tidy':
+      return CupertinoIcons.square_grid_2x2;
+    case 'code_fix':
+      return CupertinoIcons.chevron_left_slash_chevron_right;
+    default:
+      return CupertinoIcons.sparkles;
+  }
+}
+
+/// 「元に戻す」ボタン、または今の状態(戻しています… / 戻しました / 戻せませんでした)。
+class SecretaryUndoControl extends StatelessWidget {
+  const SecretaryUndoControl({
+    super.key,
+    required this.service,
+    required this.undoId,
+    required this.title,
+  });
+
+  final SecretaryService service;
+  final String undoId;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final state = service.undoState(undoId);
+    final item = service.undoItem(undoId);
+    Widget label(String text, Color color, {Key? key, bool busy = false}) =>
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (busy) ...[
+              const SizedBox.square(
+                dimension: 11,
+                child: CupertinoActivityIndicator(radius: 5.5),
+              ),
+              const SizedBox(width: 5),
+            ],
+            Flexible(
+              child: Text(
+                text,
+                key: key,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        );
+    switch (state) {
+      case SecretaryUndoState.available:
+      case SecretaryUndoState.unknown:
+        return TextButton(
+          key: ValueKey('undo-button-$undoId'),
+          style: TextButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+          ),
+          onPressed: () => confirmUndo(context, service, undoId, title),
+          child: const Text('元に戻す'),
+        );
+      case SecretaryUndoState.undoing:
+        return label(
+          '戻しています…',
+          AppleDesign.secondaryLabel(context),
+          key: ValueKey('undo-busy-$undoId'),
+          busy: true,
+        );
+      case SecretaryUndoState.undone:
+        return label(
+          '戻しました',
+          AppleDesign.secondaryLabel(context),
+          key: ValueKey('undo-done-$undoId'),
+        );
+      case SecretaryUndoState.reverted:
+        return label(
+          '自動で戻されました',
+          AppleDesign.secondaryLabel(context),
+          key: ValueKey('undo-reverted-$undoId'),
+        );
+      case SecretaryUndoState.failed:
+        final why = item?.note ?? '';
+        return label(
+          why.isEmpty ? '戻せませんでした' : '戻せませんでした($why)',
+          AppleDesign.red,
+          key: ValueKey('undo-failed-$undoId'),
+        );
+      case SecretaryUndoState.other:
+        return const SizedBox.shrink();
+    }
+  }
+}
+
+String _hm(DateTime t) {
+  final l = t.toLocal();
+  return '${l.hour.toString().padLeft(2, '0')}:'
+      '${l.minute.toString().padLeft(2, '0')}';
+}
+
+/// 「秘書がやったこと」の一覧(新しい順・日付ごと)。
+class _DidList extends StatelessWidget {
+  const _DidList({required this.service});
+
+  final SecretaryService service;
+
+  static String _dayLabel(SecretaryUndoItem u) {
+    final day = u.day.isNotEmpty ? u.day : SecretaryService.jstDate(u.at);
+    final parts = day.split('-');
+    if (parts.length != 3) return day;
+    final m = int.tryParse(parts[1]);
+    final d = int.tryParse(parts[2]);
+    if (m == null || d == null) return day;
+    return '$m月$d日';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final items = service.undoItems();
+    if (items.isEmpty) {
+      return Center(
+        child: Padding(
+          key: const ValueKey('did-empty'),
+          padding: const EdgeInsets.all(32),
+          child: Text(
+            '秘書がやったことは、まだありません。',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: AppleDesign.secondaryLabel(context),
+            ),
+          ),
+        ),
+      );
+    }
+    final children = <Widget>[];
+    String? lastDay;
+    for (final u in items) {
+      final label = _dayLabel(u);
+      if (label != lastDay) {
+        lastDay = label;
+        children.add(
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 12, 4, 6),
+            child: Text(
+              label,
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: AppleDesign.secondaryLabel(context),
+              ),
+            ),
+          ),
+        );
+      }
+      children.add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: AppSurface(
+            key: ValueKey('did-${u.id}'),
+            padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(
+                    secretaryUndoIcon(u.kind),
+                    size: 20,
+                    color: AppleDesign.tint(context),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        u.title,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (u.how.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            u.how,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: AppleDesign.secondaryLabel(context),
+                            ),
+                          ),
+                        ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: SecretaryUndoControl(
+                          service: service,
+                          undoId: u.id,
+                          title: u.title,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(right: 4, top: 2),
+                  child: Text(
+                    _hm(u.at),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: AppleDesign.tertiaryLabel(context),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    return ListView(
+      key: const ValueKey('secretary-did'),
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
+      children: children,
+    );
+  }
+}
+
+/// 「claude.ai からログインしようとしています。あなたですか?」。
+/// 5分以内に OK が要るので、確認なしでその場で押せる。
+class SecretaryLoginCard extends StatelessWidget {
+  const SecretaryLoginCard({
+    super.key,
+    required this.service,
+    required this.approval,
+  });
+
+  final SecretaryService service;
+  final SecretaryApproval approval;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final id = approval.id;
+    return Container(
+      key: ValueKey('login-card-$id'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppleDesign.red.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppleDesign.red.withValues(alpha: 0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                CupertinoIcons.lock_shield_fill,
+                size: 20,
+                color: AppleDesign.red,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'claude.ai からログインしようとしています。あなたですか?',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '5分以内に答えてください。心当たりがなければ「やめる」。',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: AppleDesign.secondaryLabel(context),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.tonal(
+                  key: ValueKey('login-no-$id'),
+                  onPressed: () => service.decide(id, ok: false),
+                  child: const Text('やめる'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton(
+                  key: ValueKey('login-ok-$id'),
+                  onPressed: () => service.decide(id, ok: true),
+                  child: const Text('OK'),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

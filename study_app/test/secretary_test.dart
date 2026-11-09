@@ -705,4 +705,286 @@ void main() {
       await closeAll(tester);
     });
   });
+
+  group('秘書がやったこと・元に戻す', () {
+    Map<String, dynamic> undo(String id, String status,
+            {String at = '2026-11-09T10:00:00+09:00',
+            String title = '模試を予定に追加',
+            String kind = 'calendar_add',
+            String? note}) =>
+        {
+          'id': id,
+          'kind': kind,
+          'title': title,
+          'at': at,
+          'day': '2026-11-09',
+          'status': status,
+          'how': '予定表に足した',
+          if (note != null) 'note': note,
+        };
+
+    test('一覧の読み取り: あり・なし・壊れた形', () {
+      expect(svc.undoItems(), isEmpty);
+      svc.receive('undo', {
+        'items': [
+          undo('u1', 'done', at: '2026-11-09T09:00:00+09:00'),
+          undo('u2', 'undone', at: '2026-11-09T11:00:00+09:00'),
+          {'id': 'x'}, // 壊れた形
+          'ゴミ',
+          {'id': 'u3', 'title': 'a', 'at': '2026-11-09T08:00:00+09:00'},
+        ],
+        'updated': '2026-11-09T11:00:00+09:00',
+      });
+      expect(svc.undoItems().map((u) => u.id), ['u2', 'u1']);
+      svc.receive('undo', {'items': 'こわれた'});
+      expect(svc.undoItems(), isEmpty);
+      expect(SecretaryService.parseUndo(null), isEmpty);
+      expect(SecretaryService.parseUndo(42), isEmpty);
+    });
+
+    test('done だけ戻せる。状態に応じて変わる', () {
+      svc.receive('undo', {
+        'items': [
+          undo('d', 'done'),
+          undo('o', 'undone'),
+          undo('f', 'undo_failed', note: '予定が変わっていました'),
+          undo('r', 'reverted'),
+        ]
+      });
+      expect(svc.canUndoId('d'), isTrue);
+      for (final id in ['o', 'f', 'r']) {
+        expect(svc.canUndoId(id), isFalse, reason: id);
+      }
+      expect(svc.undoState('f'), SecretaryUndoState.failed);
+      expect(svc.undoState('r'), SecretaryUndoState.reverted);
+    });
+
+    test('戻す: decisions に正しい形で追記し(自分の kv だけ)、結果で状態が変わる', () async {
+      svc.receive('undo', {
+        'items': [undo('d', 'done')]
+      });
+      svc.receive('decisions', {
+        'items': [
+          {'id': 'a1', 'at': '2026-11-09T08:00:00+09:00', 'decision': 'ok'}
+        ]
+      });
+      await svc.undo('d');
+      expect(written.map((w) => w.$1), ['secretary:decisions']);
+      final items = (written.single.$2['items'] as List).cast<Map>();
+      expect(items.firstWhere((e) => e['id'] == 'd'), {
+        'id': 'd',
+        'at': '2026-11-09T12:00:00+09:00',
+        'decision': 'undo',
+      });
+      // 既存の承認の書き方は壊さない。
+      expect(items.firstWhere((e) => e['id'] == 'a1')['decision'], 'ok');
+      expect(svc.undoState('d'), SecretaryUndoState.undoing);
+      // 二重には送らない。
+      await svc.undo('d');
+      expect(written, hasLength(1));
+      // サーバーが undone にしたら表示が変わる。
+      svc.receive('undo', {
+        'items': [undo('d', 'undone')]
+      });
+      expect(svc.undoState('d'), SecretaryUndoState.undone);
+      // 待ちすぎたら、また押せる。
+      svc.receive('undo', {
+        'items': [undo('d', 'done')]
+      });
+      now = now.add(const Duration(minutes: 4));
+      expect(svc.undoState('d'), SecretaryUndoState.available);
+    });
+
+    test('戻せないものは書かない・undo の決定は承認待ちに影響しない', () async {
+      svc.receive('undo', {
+        'items': [undo('o', 'undone')]
+      });
+      await svc.undo('o');
+      expect(written, isEmpty);
+      svc.receive('approvals', {
+        'items': [
+          {
+            'id': 'o',
+            'at': '2026-11-09T11:00:00+09:00',
+            'title': '承認',
+            'status': 'pending'
+          }
+        ]
+      });
+      svc.receive('decisions', {
+        'items': [
+          {'id': 'o', 'at': '2026-11-09T11:30:00+09:00', 'decision': 'undo'}
+        ]
+      });
+      expect(svc.pendingApprovals().map((a) => a.id), ['o']);
+    });
+
+    test('声かけ kind=did の undoId', () {
+      final n = SecretaryNote.fromJson({
+        'id': 'n',
+        'at': '2026-11-09T10:00:00+09:00',
+        'kind': 'did',
+        'title': '予定を足しました',
+        'undoId': 'u9',
+      })!;
+      expect(n.canUndo, isTrue);
+      expect(n.undoId, 'u9');
+    });
+
+    test('connector_login は一番上。5分過ぎたら出ない', () {
+      Map<String, dynamic> a(String id, String at, {String kind = ''}) => {
+            'id': id,
+            'at': at,
+            'kind': kind,
+            'title': id,
+            'status': 'pending',
+          };
+      svc.receive('approvals', {
+        'items': [
+          a('old', '2026-11-09T07:00:00+09:00'),
+          a('login', '2026-11-09T11:58:00+09:00', kind: 'connector_login'),
+          a('expired', '2026-11-09T11:50:00+09:00', kind: 'connector_login'),
+        ]
+      });
+      expect(svc.pendingApprovals().map((e) => e.id), ['login', 'old']);
+      expect(svc.pendingLogins().map((e) => e.id), ['login']);
+      expect(svc.badgeCount, 2);
+      now = now.add(const Duration(minutes: 4));
+      expect(svc.pendingLogins(), isEmpty);
+      expect(svc.pendingApprovals().map((e) => e.id), ['old']);
+    });
+
+    Future<void> pump(WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(430, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(const MaterialApp(home: SecretaryScreen()));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    Future<void> close(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+    }
+
+    testWidgets('「秘書がやったこと」の欄: 新しい順・done だけ「元に戻す」・確認して追記', (tester) async {
+      remote['secretary:undo'] = {
+        'items': [
+          undo('u1', 'done', at: '2026-11-09T09:00:00+09:00', title: '模試を追加'),
+          undo('u2', 'undone',
+              at: '2026-11-09T10:00:00+09:00', title: '英語の予定を移動'),
+          undo('u3', 'undo_failed',
+              at: '2026-11-08T10:00:00+09:00', title: '古い作業', note: '変更あり'),
+        ],
+      };
+      await pump(tester);
+      await tester.tap(find.text('秘書がやったこと'));
+      await tester.pumpAndSettle();
+      expect(find.text('模試を追加'), findsOneWidget);
+      final y2 = tester.getTopLeft(find.text('英語の予定を移動')).dy;
+      final y1 = tester.getTopLeft(find.text('模試を追加')).dy;
+      final y3 = tester.getTopLeft(find.text('古い作業')).dy;
+      expect(y2, lessThan(y1));
+      expect(y1, lessThan(y3));
+      expect(find.byKey(const ValueKey('undo-button-u1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('undo-button-u2')), findsNothing);
+      expect(find.byKey(const ValueKey('undo-button-u3')), findsNothing);
+      expect(find.text('戻しました'), findsOneWidget);
+      expect(find.text('戻せませんでした(変更あり)'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('undo-button-u1')));
+      await tester.pumpAndSettle();
+      expect(find.text('「模試を追加」を元に戻しますか?'), findsOneWidget);
+      await tester.tap(find.text('キャンセル'));
+      await tester.pumpAndSettle();
+      expect(written, isEmpty);
+
+      await tester.tap(find.byKey(const ValueKey('undo-button-u1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(
+          of: find.byType(CupertinoAlertDialog), matching: find.text('元に戻す')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(written.single.$1, 'secretary:decisions');
+      expect(find.text('戻しています…'), findsOneWidget);
+      expect(find.byKey(const ValueKey('undo-button-u1')), findsNothing);
+
+      // サーバーが戻したら表示が変わる。
+      svc.receive('undo', {
+        'items': [
+          undo('u1', 'undone', at: '2026-11-09T09:00:00+09:00', title: '模試を追加'),
+        ]
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('戻しています…'), findsNothing);
+      expect(find.text('戻しました'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('やったことが無ければ空の案内', (tester) async {
+      await pump(tester);
+      await tester.tap(find.text('秘書がやったこと'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('did-empty')), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('声かけの kind=did にも「元に戻す」(undoId があるときだけ)', (tester) async {
+      remote['secretary:notes:$_date'] = [
+        {
+          'id': 'n1',
+          'at': '2026-11-09T10:00:00+09:00',
+          'kind': 'did',
+          'title': '模試を足しました',
+          'undoId': 'u1',
+        },
+        {
+          'id': 'n2',
+          'at': '2026-11-09T09:00:00+09:00',
+          'kind': 'did',
+          'title': '戻せない作業',
+        },
+      ];
+      await pump(tester);
+      expect(find.byKey(const ValueKey('undo-button-u1')), findsOneWidget);
+      expect(find.text('元に戻す'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('ログインの承認は承認待ちの一番上に、OK / やめる がすぐ押せる', (tester) async {
+      remote['secretary:approvals'] = [
+        {
+          'id': 'a1',
+          'at': '2026-11-09T08:00:00+09:00',
+          'title': '模試を追加',
+          'status': 'pending'
+        },
+        {
+          'id': 'l1',
+          'at': '2026-11-09T11:59:00+09:00',
+          'kind': 'connector_login',
+          'title': 'claude.ai からのログイン',
+          'status': 'pending'
+        },
+      ];
+      await pump(tester);
+      expect(find.text('claude.ai からログインしようとしています。あなたですか?'), findsOneWidget);
+      final login =
+          tester.getTopLeft(find.byKey(const ValueKey('login-card-l1')));
+      final card = tester
+          .getTopLeft(find.byKey(const ValueKey('secretary-approvals-card')));
+      expect(login.dy, lessThan(card.dy));
+      expect(find.text('承認待ち 1件'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('login-ok-l1')));
+      await tester.pumpAndSettle();
+      final items = (written.single.$2['items'] as List).cast<Map>();
+      expect(items.single, {
+        'id': 'l1',
+        'at': '2026-11-09T12:00:00+09:00',
+        'decision': 'ok',
+      });
+      expect(find.byKey(const ValueKey('login-card-l1')), findsNothing);
+      await close(tester);
+    });
+  });
 }
