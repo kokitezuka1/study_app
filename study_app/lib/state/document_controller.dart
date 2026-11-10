@@ -425,7 +425,8 @@ class DocumentController extends ChangeNotifier {
   }
 
   /// [undoable] なら、ノート名を変えたことを「元に戻す」で戻せる(AIの編集用)。
-  void setDocumentInfo({String? title, String? subject, bool undoable = false}) {
+  void setDocumentInfo(
+      {String? title, String? subject, bool undoable = false}) {
     if (undoable && title != null && title.trim().isNotEmpty) {
       final old = doc.title;
       _pushUndo(() => doc.title = old);

@@ -64,8 +64,7 @@ class _StylusWatcher {
   bool get active => _down.isNotEmpty;
 
   void _route(PointerEvent e) {
-    final stylus =
-        e.kind == PointerDeviceKind.stylus ||
+    final stylus = e.kind == PointerDeviceKind.stylus ||
         e.kind == PointerDeviceKind.invertedStylus;
     if (!stylus) return;
     if (e is PointerDownEvent) {
@@ -151,8 +150,7 @@ class _SecretaryFlightButtonState extends State<SecretaryFlightButton>
     _loginTimer?.cancel();
     final logins = _service.pendingLogins();
     if (logins.isEmpty) return;
-    final left =
-        SecretaryApproval.loginWindow -
+    final left = SecretaryApproval.loginWindow -
         _service.clock().difference(logins.first.at);
     _loginTimer = Timer(left + const Duration(seconds: 1), () {
       if (mounted) setState(_scheduleLoginExpiry);
@@ -423,11 +421,11 @@ class _SecretaryPanelState extends State<SecretaryPanel> {
           for (final a in _service.pendingApprovals())
             if (!a.isConnectorLogin) a,
         ].length;
+        final reportBad = _service.report()?.badSections ?? const [];
         final did = _service.undoItems();
         final lastDid = did.isEmpty ? null : did.first;
         final last = all.isEmpty ? null : all.last;
-        final thinking =
-            last != null &&
+        final thinking = last != null &&
             last.isUser &&
             _service.deliveryOf(last, all: all) == SecretaryDelivery.thinking;
         return Padding(
@@ -468,6 +466,21 @@ class _SecretaryPanelState extends State<SecretaryPanel> {
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: AppleDesign.red,
                     fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+              if (reportBad.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                GestureDetector(
+                  key: const ValueKey('panel-report-alert'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: widget.onOpenAll,
+                  child: Text(
+                    '報告: ${reportBad.map((s) => s.title).join('・')} に問題',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: AppleDesign.red,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
@@ -560,9 +573,8 @@ class _SecretaryPanelState extends State<SecretaryPanel> {
                 const SizedBox(height: 6),
                 for (final m in recent)
                   Align(
-                    alignment: m.isUser
-                        ? Alignment.centerRight
-                        : Alignment.centerLeft,
+                    alignment:
+                        m.isUser ? Alignment.centerRight : Alignment.centerLeft,
                     child: Container(
                       key: ValueKey('panel-msg-${m.id}'),
                       margin: const EdgeInsets.only(bottom: 5),
@@ -575,7 +587,7 @@ class _SecretaryPanelState extends State<SecretaryPanel> {
                         color: m.isUser
                             ? AppleDesign.accent.withValues(alpha: 0.85)
                             : AppleDesign.label(context)
-                                  .withValues(alpha: 0.08),
+                                .withValues(alpha: 0.08),
                         borderRadius: BorderRadius.circular(14),
                       ),
                       child: Text(

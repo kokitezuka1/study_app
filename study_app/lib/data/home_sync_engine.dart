@@ -530,11 +530,12 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         final key = record['key'] as String? ?? '';
         final data = record['data'];
         // 配列で書かれたもの(秘書の声かけ・承認待ち)は {"items": [...]} にして渡す。
-        final value = record['deleted'] == true || (data is! Map && data is! List)
-            ? null
-            : data is List
-                ? <String, dynamic>{'items': data}
-                : (data as Map).cast<String, dynamic>();
+        final value =
+            record['deleted'] == true || (data is! Map && data is! List)
+                ? null
+                : data is List
+                    ? <String, dynamic>{'items': data}
+                    : (data as Map).cast<String, dynamic>();
         if (key.startsWith('groupQuiz:')) {
           await local.putLocalGroupQuiz(
               key.substring('groupQuiz:'.length), value);

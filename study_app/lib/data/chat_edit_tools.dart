@@ -28,7 +28,8 @@ class ChatCardDraft {
     final back = str('back').isNotEmpty ? str('back') : str('answer');
     if (front.isEmpty || back.isEmpty) return null;
     final choices = [
-      for (final c in raw['choices'] is List ? raw['choices'] as List : const [])
+      for (final c
+          in raw['choices'] is List ? raw['choices'] as List : const [])
         if ('$c'.trim().isNotEmpty) '$c'.trim(),
     ];
     final kind = kinds.contains(str('kind'))

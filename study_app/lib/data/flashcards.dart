@@ -109,8 +109,8 @@ class CardEtymology {
         related.add((w, ja));
       }
     }
-    final e = CardEtymology(
-        parts: str('parts'), note: str('note'), related: related);
+    final e =
+        CardEtymology(parts: str('parts'), note: str('note'), related: related);
     return e.parts.isEmpty && e.note.isEmpty && e.related.isEmpty ? null : e;
   }
 }

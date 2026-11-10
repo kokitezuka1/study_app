@@ -66,12 +66,12 @@ class SecretaryMessage {
   }
 
   Map<String, dynamic> toJson() => {
-    'id': id,
-    'at': SecretaryService.jstIso(at),
-    'from': from,
-    'device': device,
-    'text': text,
-  };
+        'id': id,
+        'at': SecretaryService.jstIso(at),
+        'from': from,
+        'device': device,
+        'text': text,
+      };
 }
 
 /// 秘書の声かけ(1件)。
@@ -188,7 +188,7 @@ class SecretaryDecision {
 
   /// 「秘書がやったこと」を元に戻す依頼([id] は undo の id)。
   const SecretaryDecision.undo({required this.id, required this.at})
-    : value = 'undo';
+      : value = 'undo';
 
   final String id;
   final DateTime at;
@@ -211,10 +211,10 @@ class SecretaryDecision {
   }
 
   Map<String, dynamic> toJson() => {
-    'id': id,
-    'at': SecretaryService.jstIso(at),
-    'decision': value,
-  };
+        'id': id,
+        'at': SecretaryService.jstIso(at),
+        'decision': value,
+      };
 }
 
 /// 秘書がやったこと(kv `secretary:undo`。秘書が書く、アプリは読むだけ)。
@@ -281,6 +281,140 @@ enum SecretaryUndoState {
   other,
 }
 
+/// 秘書の報告の1節(kv `secretary:report:{日付}` の sections の1つ)。
+@immutable
+class ReportSection {
+  const ReportSection({
+    required this.key,
+    required this.title,
+    required this.level,
+    required this.lines,
+  });
+
+  final String key;
+  final String title;
+
+  /// `ok` / `warn` / `bad`。知らない値はそのまま持つ(色は灰色)。
+  final String level;
+  final List<String> lines;
+
+  static const _titles = {
+    'study': '勉強',
+    'did': '秘書がやったことと承認待ち',
+    'systems': 'システムの具合',
+    'claude': 'Claudeの使い方',
+    'tickets': '依頼票',
+    'paused': '止めている・後回しにしているもの',
+  };
+
+  bool get isBad => level == 'bad';
+
+  /// 1行目(畳んだときに出す要約)。行が無ければ空。
+  String get summary => lines.isEmpty ? '' : lines.first;
+
+  /// 中身が何も無い節は null(出さない)。未知の key・欠けた欄があっても落ちない。
+  static ReportSection? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final key = raw['key'] is String ? raw['key'] as String : '';
+    var title = raw['title'] is String ? (raw['title'] as String).trim() : '';
+    if (title.isEmpty) title = _titles[key] ?? key;
+    final rawLines =
+        raw['lines'] is Map ? (raw['lines'] as Map)['items'] : raw['lines'];
+    final lines = <String>[
+      if (rawLines is List)
+        for (final l in rawLines)
+          if (l != null && '$l'.trim().isNotEmpty) '$l',
+    ];
+    if (title.isEmpty && lines.isEmpty) return null;
+    return ReportSection(
+      key: key,
+      title: title,
+      level: raw['level'] is String ? raw['level'] as String : 'ok',
+      lines: lines,
+    );
+  }
+}
+
+/// 秘書の報告(1回分。朝 6:50・夜 21:35)。
+@immutable
+class SecretaryReport {
+  const SecretaryReport({
+    required this.date,
+    required this.kind,
+    required this.at,
+    required this.sections,
+    this.earlier = const [],
+  });
+
+  final String date;
+
+  /// `morning` / `evening` / その他。
+  final String kind;
+  final DateTime? at;
+  final List<ReportSection> sections;
+
+  /// 同じ日の、前の回の報告(朝の報告など)。
+  final List<SecretaryReport> earlier;
+
+  /// 「朝」「夜」。知らない種類は空。
+  String get kindLabel => switch (kind) {
+        'morning' => '朝',
+        'evening' => '夜',
+        _ => '',
+      };
+
+  /// 日本時間の `HH:MM`。時刻が無ければ空。
+  String get timeLabel {
+    final t = at;
+    if (t == null) return '';
+    final j = t.toUtc().add(const Duration(hours: 9));
+    return '${j.hour.toString().padLeft(2, '0')}:${j.minute.toString().padLeft(2, '0')}';
+  }
+
+  /// 「夜の報告・19:27」。
+  String get heading {
+    final base = kindLabel.isEmpty ? '報告' : '$kindLabelの報告';
+    return timeLabel.isEmpty ? base : '$base・$timeLabel';
+  }
+
+  List<ReportSection> get badSections => [
+        for (final s in sections)
+          if (s.isBad) s,
+      ];
+
+  /// 形が壊れている・節が1つも無いものは null。`{"items": {...}}` の包みも読める。
+  static SecretaryReport? fromJson(Object? raw, {String date = ''}) {
+    var doc = raw;
+    if (doc is Map && doc['sections'] == null && doc['items'] is Map) {
+      doc = doc['items'];
+    }
+    if (doc is! Map) return null;
+    List<Object?> list(Object? v) => v is List
+        ? v
+        : v is Map && v['items'] is List
+            ? v['items'] as List
+            : const [];
+    final sections = <ReportSection>[
+      for (final s in list(doc['sections']))
+        if (ReportSection.fromJson(s) case final x?) x,
+    ];
+    if (sections.isEmpty) return null;
+    return SecretaryReport(
+      date: doc['date'] is String ? doc['date'] as String : date,
+      kind: doc['kind'] is String ? doc['kind'] as String : '',
+      at: _parseAt(doc['at']),
+      sections: sections,
+      earlier: [
+        for (final e in list(doc['earlier']))
+          if (e is Map)
+            if (SecretaryReport.fromJson({...e, 'earlier': null}, date: date)
+                case final r?)
+              r,
+      ],
+    );
+  }
+}
+
 /// 秘書が起きているか(kv `secretary:status`)。
 @immutable
 class SecretaryStatus {
@@ -329,11 +463,11 @@ class SecretaryNtfy {
 
   /// ntfy アプリで購読するためのリンク(`ntfy://ntfy.sh/<topic>`)。
   Uri get appUri => Uri(
-    scheme: 'ntfy',
-    host: server.host,
-    port: server.hasPort ? server.port : null,
-    path: '/$topic',
-  );
+        scheme: 'ntfy',
+        host: server.host,
+        port: server.hasPort ? server.port : null,
+        path: '/$topic',
+      );
 
   /// 購読先の URL(`https://ntfy.sh/<topic>`)。コピー用。
   String get subscribeUrl => server.replace(path: '/$topic').toString();
@@ -345,8 +479,8 @@ final Uri ntfyAppStoreUri = Uri.parse(
 );
 
 /// 外のアプリ・ページを開く(開けたら true)。テストで差し替える。
-Future<bool> Function(Uri uri) secretaryLaunch = (uri) =>
-    launchUrl(uri, mode: LaunchMode.externalApplication);
+Future<bool> Function(Uri uri) secretaryLaunch =
+    (uri) => launchUrl(uri, mode: LaunchMode.externalApplication);
 
 /// `printnote://secretary`(通知を押したときに秘書の画面を開くリンク)か。
 bool isSecretaryLink(Uri uri) =>
@@ -549,10 +683,11 @@ class SecretaryService extends ChangeNotifier {
         byId.putIfAbsent(m.id, () => m);
       }
     }
-    return byId.values.toList()..sort((a, b) {
-      final c = a.at.compareTo(b.at);
-      return c != 0 ? c : a.id.compareTo(b.id);
-    });
+    return byId.values.toList()
+      ..sort((a, b) {
+        final c = a.at.compareTo(b.at);
+        return c != 0 ? c : a.id.compareTo(b.id);
+      });
   }
 
   static List<Object?> _items(Object? doc, List<String> names) {
@@ -566,26 +701,38 @@ class SecretaryService extends ChangeNotifier {
   }
 
   static List<SecretaryNote> parseNotes(Object? doc) => [
-    for (final raw in _items(doc, const ['items', 'notes']))
-      if (SecretaryNote.fromJson(raw) case final n?) n,
-  ];
+        for (final raw in _items(doc, const ['items', 'notes']))
+          if (SecretaryNote.fromJson(raw) case final n?) n,
+      ];
 
   static List<SecretaryApproval> parseApprovals(Object? doc) => [
-    for (final raw in _items(doc, const ['items', 'approvals']))
-      if (SecretaryApproval.fromJson(raw) case final a?) a,
-  ];
+        for (final raw in _items(doc, const ['items', 'approvals']))
+          if (SecretaryApproval.fromJson(raw) case final a?) a,
+      ];
 
   static List<SecretaryDecision> parseDecisions(Object? doc) => [
-    for (final raw in _items(doc, const ['items', 'decisions']))
-      if (SecretaryDecision.fromJson(raw) case final d?) d,
-  ];
+        for (final raw in _items(doc, const ['items', 'decisions']))
+          if (SecretaryDecision.fromJson(raw) case final d?) d,
+      ];
 
   static List<SecretaryUndoItem> parseUndo(Object? doc) => [
-    for (final raw in _items(doc, const ['items']))
-      if (SecretaryUndoItem.fromJson(raw) case final u?) u,
-  ];
+        for (final raw in _items(doc, const ['items']))
+          if (SecretaryUndoItem.fromJson(raw) case final u?) u,
+      ];
 
   static String chatKey(String date, String side) => 'chat:$date:$side';
+
+  static String reportKey(String date) => 'report:$date';
+
+  /// 秘書の報告。今日の分、無ければ昨日の分。どちらも無い・壊れていれば null。
+  SecretaryReport? report() {
+    for (var i = 0; i < 2; i++) {
+      final date = dateBack(i);
+      final r = SecretaryReport.fromJson(_get(reportKey(date)), date: date);
+      if (r != null) return r;
+    }
+    return null;
+  }
 
   /// [daysBack] 日分(今日から前へ。最大7日)の会話。自分の分と秘書の分を時刻順に混ぜる。
   List<SecretaryMessage> conversation({int daysBack = 1}) {
@@ -637,19 +784,20 @@ class SecretaryService extends ChangeNotifier {
       byId.putIfAbsent(a.id, () => a);
     }
     // ログインの承認が一番上。あとは古い順。
-    return byId.values.toList()..sort((a, b) {
-      if (a.isConnectorLogin != b.isConnectorLogin) {
-        return a.isConnectorLogin ? -1 : 1;
-      }
-      return a.at.compareTo(b.at);
-    });
+    return byId.values.toList()
+      ..sort((a, b) {
+        if (a.isConnectorLogin != b.isConnectorLogin) {
+          return a.isConnectorLogin ? -1 : 1;
+        }
+        return a.at.compareTo(b.at);
+      });
   }
 
   /// 有効なログインの承認待ち(新しい順)。
   List<SecretaryApproval> pendingLogins() => [
-    for (final a in pendingApprovals())
-      if (a.isConnectorLogin) a,
-  ]..sort((a, b) => b.at.compareTo(a.at));
+        for (final a in pendingApprovals())
+          if (a.isConnectorLogin) a,
+      ]..sort((a, b) => b.at.compareTo(a.at));
 
   // ---- 秘書がやったこと・元に戻す ----
 
@@ -737,15 +885,15 @@ class SecretaryService extends ChangeNotifier {
   Set<String>? _seenCache;
 
   Set<String> get _seen => _seenCache ??= {
-    if (_box?.get('secretaryNotesSeen') case final List l)
-      for (final e in l) '$e',
-  };
+        if (_box?.get('secretaryNotesSeen') case final List l)
+          for (final e in l) '$e',
+      };
 
   /// 見ていない今日の声かけ。
   List<SecretaryNote> get unreadNotes => [
-    for (final n in notesToday())
-      if (!_seen.contains(n.id)) n,
-  ];
+        for (final n in notesToday())
+          if (!_seen.contains(n.id)) n,
+      ];
 
   /// タブの印に出す数: 見ていない声かけ + 承認待ち。
   int get badgeCount => unreadNotes.length + pendingApprovals().length;
@@ -803,8 +951,7 @@ class SecretaryService extends ChangeNotifier {
     if (body.isEmpty) return null;
     final now = clock();
     final msg = SecretaryMessage(
-      id:
-          '$device-${now.millisecondsSinceEpoch.toRadixString(36)}'
+      id: '$device-${now.millisecondsSinceEpoch.toRadixString(36)}'
           '${Random().nextInt(1 << 20).toRadixString(36)}',
       at: DateTime.parse(jstIso(now)),
       from: 'user',
@@ -922,6 +1069,7 @@ class SecretaryService extends ChangeNotifier {
       _storeDecisions([...decisions(), ...parseDecisions(value)]);
     } else if (rest.startsWith('chat:') ||
         rest.startsWith('notes:') ||
+        rest.startsWith('report:') ||
         rest == 'approvals' ||
         rest == 'undo' ||
         rest == 'status') {
@@ -943,7 +1091,7 @@ class SecretaryService extends ChangeNotifier {
     };
     for (final rest in keys) {
       final parts = rest.split(':');
-      if ((parts[0] == 'chat' || parts[0] == 'notes') &&
+      if ((parts[0] == 'chat' || parts[0] == 'notes' || parts[0] == 'report') &&
           parts.length > 1 &&
           parts[1].compareTo(limit) < 0) {
         _put(rest, null);
@@ -991,6 +1139,8 @@ class SecretaryService extends ChangeNotifier {
         if (full) ...[
           for (var i = 0; i < n; i++) chatKey(dateBack(i), 'user'),
           'notes:$today',
+          reportKey(today),
+          reportKey(dateBack(1)),
           'approvals',
           'decisions',
           'undo',

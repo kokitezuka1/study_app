@@ -70,7 +70,8 @@ class BriefChange {
     if (v is String) return DateTime.tryParse(v);
     if (v is num) {
       final n = v.toInt();
-      return DateTime.fromMillisecondsSinceEpoch(n < 100000000000 ? n * 1000 : n);
+      return DateTime.fromMillisecondsSinceEpoch(
+          n < 100000000000 ? n * 1000 : n);
     }
     return null;
   }
@@ -149,8 +150,8 @@ class BriefService extends ChangeNotifier {
   void _prune() {
     final box = _box;
     if (box == null) return;
-    final limit = AgendaService.dateKey(
-        DateTime.now().subtract(const Duration(days: 8)));
+    final limit =
+        AgendaService.dateKey(DateTime.now().subtract(const Duration(days: 8)));
     for (final key in box.keys.toList()) {
       if (key is! String) continue;
       for (final prefix in const [

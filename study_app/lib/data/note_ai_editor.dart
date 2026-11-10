@@ -81,7 +81,8 @@ class NoteEditOp {
         ];
       case 'add_problems':
         return [
-          for (final (i, p) in problems.indexed) '問${i + 1} ${p.q} → ${p.answer}',
+          for (final (i, p) in problems.indexed)
+            '問${i + 1} ${p.q} → ${p.answer}',
         ];
       case 'insert_page':
       case 'add_page':
@@ -115,9 +116,7 @@ class NoteEditOp {
             ? quote(title.isEmpty ? text : title)
             : (notebookPageStyleFromName(raw['template'] as String?)?.label ??
                 '白紙');
-        return after == 0
-            ? '先頭にページを入れる $what'
-            : '$afterページ目の後ろにページを入れる $what';
+        return after == 0 ? '先頭にページを入れる $what' : '$afterページ目の後ろにページを入れる $what';
       case 'delete_page':
         return '$pageページ目を削除';
       case 'move_page':

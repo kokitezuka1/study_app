@@ -117,8 +117,7 @@ class BriefCard extends StatelessWidget {
               if (hasBanner)
                 Padding(
                   padding: EdgeInsets.only(bottom: brief == null ? 0 : 8),
-                  child: BriefChangeBanner(
-                      service: svc, onRebuild: onRebuild),
+                  child: BriefChangeBanner(service: svc, onRebuild: onRebuild),
                 ),
               if (brief != null)
                 AppSurface(
@@ -134,20 +133,23 @@ class BriefCard extends StatelessWidget {
                           children: [
                             Text('今日の一言',
                                 style: theme.textTheme.labelMedium?.copyWith(
-                                    color: AppleDesign.secondaryLabel(context))),
+                                    color:
+                                        AppleDesign.secondaryLabel(context))),
                             if (brief.headline.isNotEmpty) ...[
                               const SizedBox(height: 4),
                               Text(brief.headline,
-                                  style: theme.textTheme.titleMedium?.copyWith(
-                                      fontWeight: FontWeight.w700)),
+                                  style: theme.textTheme.titleMedium
+                                      ?.copyWith(fontWeight: FontWeight.w700)),
                             ],
                             for (final p in brief.praise.take(3))
-                              _line(theme, CupertinoIcons.checkmark_alt, warm,
-                                  p),
+                              _line(
+                                  theme, CupertinoIcons.checkmark_alt, warm, p),
                             for (final w in brief.warnings.take(3))
-                              _line(theme,
+                              _line(
+                                  theme,
                                   CupertinoIcons.exclamationmark_triangle_fill,
-                                  alert, w),
+                                  alert,
+                                  w),
                           ],
                         ),
                       ),
