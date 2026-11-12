@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -518,7 +519,7 @@ enum SecretaryDelivery {
 /// データの決まりは家のサーバーの SECRETARY-DESIGN.md 12節。書く側ごとに kv を分けてあり、
 /// アプリが書くのは `secretary:chat:{日付}:user` と `secretary:decisions` だけ。
 /// 秘書側の kv(`:secretary` の会話・声かけ・承認待ち・status)は読むだけで、絶対に書かない。
-class SecretaryService extends ChangeNotifier {
+class SecretaryService extends ChangeNotifier with WidgetsBindingObserver {
   SecretaryService._();
 
   static final instance = SecretaryService._();
@@ -1229,18 +1230,52 @@ class SecretaryService extends ChangeNotifier {
   int _ticks = 0;
   int _watchDays = 1;
 
-  /// 画面を開いたとき。10秒ごとに秘書の返事を読み直す(30秒に1回は声かけ・承認待ちも)。
+  /// 画面を開いたとき。最初に1回読み、あとは10秒ごとに画面の経過時間を進める。
+  /// 秘書の返事・声かけは、同期エンジンの受信(`secretary:` の受け口)で届くので、
+  /// 同期につながっているときは読み直さない(つながっていないときだけ、30秒に1回読み直す)。
+  /// アプリが前面でない間は何もしない。
   void startWatching({int daysBack = 1}) {
     _watchDays = daysBack;
     _watchers++;
     if (_timer != null) return;
+    _observe(true);
     unawaited(refresh(daysBack: _watchDays));
     _timer = Timer.periodic(pollInterval, (_) {
+      if (!_foreground) return;
       _ticks++;
       // 90秒の判定を進めるため、読み直しのたびに画面も描き直す。
       notifyListeners();
+      if (_engine != null) return;
       unawaited(refresh(daysBack: _watchDays, full: _ticks % 3 == 0));
     });
+  }
+
+  bool _foreground = true;
+  bool _observing = false;
+
+  void _observe(bool on) {
+    if (on == _observing) return;
+    try {
+      if (on) {
+        WidgetsBinding.instance.addObserver(this);
+      } else {
+        WidgetsBinding.instance.removeObserver(this);
+      }
+      _observing = on;
+    } catch (_) {
+      // Flutter の土台が無い環境(一部のテスト)では、前面の判定をしない。
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final was = _foreground;
+    _foreground = state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
+    // 前面に戻ったら、1回だけ読み直す(裏にいた間の分は同期で届いているはずだが念のため)。
+    if (_foreground && !was && _timer != null && _engine == null) {
+      unawaited(refresh(daysBack: _watchDays));
+    }
   }
 
   /// 画面を閉じたとき。見張りを止める。
@@ -1250,6 +1285,7 @@ class SecretaryService extends ChangeNotifier {
       _timer?.cancel();
       _timer = null;
       _ticks = 0;
+      _observe(false);
     }
   }
 
