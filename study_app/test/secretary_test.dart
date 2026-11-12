@@ -46,6 +46,36 @@ void main() {
 
   tearDown(svc.resetForTest);
 
+  group('サーバーに無いキーを読みに行き続けない', () {
+    test('404(null)だったキーは、同期で届くまで読み直さない。TTL が切れたら読み直す', () async {
+      await svc.refresh();
+      final first = List.of(reads);
+      expect(first, isNotEmpty);
+      reads.clear();
+      await svc.refresh();
+      expect(reads, isEmpty, reason: '全部無かったので、2回目は1件も読まない');
+
+      // そのキーが同期で届いたら、次は読む。
+      svc.receive('status', {'state': 'idle'});
+      await svc.refresh();
+      expect(reads, ['${SecretaryService.prefix}status']);
+
+      // TTL が切れたら、また確かめる。
+      reads.clear();
+      now = now.add(SecretaryService.missingTtl + const Duration(seconds: 1));
+      await svc.refresh();
+      expect(reads, isNotEmpty);
+    });
+
+    test('サーバーにあるキーは、毎回読む(秘書の返事を早く見るため)', () async {
+      remote['${SecretaryService.prefix}status'] = {'state': 'idle'};
+      await svc.refresh(full: false);
+      reads.clear();
+      await svc.refresh(full: false);
+      expect(reads, ['${SecretaryService.prefix}status']);
+    });
+  });
+
   group('会話の混ぜ方', () {
     test('自分と秘書の発言を時刻順に1本にし、同じ id は1通だけ出す', () {
       svc.receive('chat:$_date:user', {

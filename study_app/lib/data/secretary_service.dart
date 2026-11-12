@@ -596,6 +596,7 @@ class SecretaryService extends ChangeNotifier {
 
   /// サーバーへ直接読みに行く口をつなぐ(画面を開くとき)。
   void bindApi(HomeSyncApi? api) {
+    _missing.clear();
     if (api == null) {
       reader = null;
       return;
@@ -620,6 +621,7 @@ class SecretaryService extends ChangeNotifier {
   @visibleForTesting
   void resetForTest() {
     _mem.clear();
+    _missing.clear();
     _engine = null;
     reader = null;
     writer = null;
@@ -655,6 +657,7 @@ class SecretaryService extends ChangeNotifier {
   }
 
   void _put(String rest, Object? value) {
+    _missing.remove(rest);
     _mem[rest] = value;
     if (value == null) {
       unawaited(_box?.delete('$prefix$rest'));
@@ -1084,6 +1087,7 @@ class SecretaryService extends ChangeNotifier {
 
   /// 同期で届いた kv([rest] は `secretary:` より後ろ)。
   void receive(String rest, Map<String, dynamic>? value) {
+    _missing.remove(rest);
     if (rest.startsWith('chat:') && rest.endsWith(':user')) {
       if (value == null) return;
       final date = rest.split(':')[1];
@@ -1146,10 +1150,24 @@ class SecretaryService extends ChangeNotifier {
     }
   }
 
+  /// サーバーに無かったキー(404)と、調べた時刻。10秒ごとの見張りが、無いキーを
+  /// 何度も読みに行かないため(1日に何千回もの 404 になっていた)。
+  /// そのキーが同期で届いたとき(receive)・自分で書いたとき(_put)・TTL が切れたときに読み直す。
+  final Map<String, DateTime> _missing = {};
+  static const missingTtl = Duration(minutes: 10);
+
   Future<Object?> _read(String rest) async {
     final read = reader;
     if (read == null) return null;
-    return read('$prefix$rest');
+    final at = _missing[rest];
+    if (at != null && clock().difference(at) < missingTtl) return null;
+    final data = await read('$prefix$rest');
+    if (data == null) {
+      _missing[rest] = clock();
+    } else {
+      _missing.remove(rest);
+    }
+    return data;
   }
 
   /// サーバーから読み直す。[daysBack] 日分の会話(秘書の分)と、今日の声かけ・承認待ち・状態。

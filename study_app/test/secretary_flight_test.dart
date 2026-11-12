@@ -184,7 +184,12 @@ void main() {
     expect(find.text('数学は何時から?'), findsOneWidget);
     expect(find.byKey(const ValueKey('secretary-thinking')), findsOneWidget);
 
-    // 開いている間は10秒ごとに読み直す。
+    // 開いている間は10秒ごとに読み直す(サーバーにあるキーだけ。無いキーは読みに行かない)。
+    svc.reader = (key) async {
+      reads.add(key);
+      return key.endsWith('status') ? <String, dynamic>{'state': 'idle'} : null;
+    };
+    svc.receive('status', {'state': 'idle'}); // 同期で届いた(無いキーの印が消える)
     reads.clear();
     await tester.pump(const Duration(seconds: 10));
     await tester.pump(const Duration(seconds: 10));
