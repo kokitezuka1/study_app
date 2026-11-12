@@ -2839,13 +2839,16 @@ class _DocumentScreenState extends State<DocumentScreen>
           if (recordingHere)
             Padding(
               padding: const EdgeInsets.only(right: 4),
-              child: Text(
-                NoteRecorder.format(recorder.elapsed),
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFFFF3B30),
-                  fontFeatures: [FontFeature.tabularFigures()],
+              child: ValueListenableBuilder<int>(
+                valueListenable: recorder.secondTick,
+                builder: (context, _, __) => Text(
+                  NoteRecorder.format(recorder.elapsed),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFFFF3B30),
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
             ),

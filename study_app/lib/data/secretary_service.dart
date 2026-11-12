@@ -632,6 +632,8 @@ class SecretaryService extends ChangeNotifier {
     _timer = null;
     _ticks = 0;
     _seenCache = null;
+    _conversationCache = null;
+    _notesCache = null;
     _queued = null;
     notifyListeners();
   }
@@ -737,12 +739,36 @@ class SecretaryService extends ChangeNotifier {
   /// [daysBack] 日分(今日から前へ。最大7日)の会話。自分の分と秘書の分を時刻順に混ぜる。
   List<SecretaryMessage> conversation({int daysBack = 1}) {
     final n = daysBack.clamp(1, maxDays);
-    return mergeMessages([
+    final docs = <Object?>[
       for (var i = 0; i < n; i++) ...[
-        parseMessages(_get(chatKey(dateBack(i), 'user'))),
-        parseMessages(_get(chatKey(dateBack(i), 'secretary'))),
+        _get(chatKey(dateBack(i), 'user')),
+        _get(chatKey(dateBack(i), 'secretary')),
+      ],
+    ];
+    // 元のデータが同じ(_getは書き換わるまで同じものを返す)なら、読み直さず前回の結果を使う。
+    final cached = _conversationCache;
+    if (cached != null && _sameDocs(cached.$1, docs)) {
+      return List.of(cached.$2);
+    }
+    final merged = mergeMessages([
+      for (var i = 0; i < docs.length; i += 2) ...[
+        parseMessages(docs[i]),
+        parseMessages(docs[i + 1]),
       ],
     ]);
+    _conversationCache = (docs, merged);
+    return List.of(merged);
+  }
+
+  (List<Object?>, List<SecretaryMessage>)? _conversationCache;
+  (Object?, List<SecretaryNote>)? _notesCache;
+
+  static bool _sameDocs(List<Object?> a, List<Object?> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!identical(a[i], b[i])) return false;
+    }
+    return true;
   }
 
   List<SecretaryMessage> _userMessages(String date) =>
@@ -750,11 +776,18 @@ class SecretaryService extends ChangeNotifier {
 
   /// 今日の声かけ(新しい順)。
   List<SecretaryNote> notesToday() {
+    final doc = _get('notes:$today');
+    final cached = _notesCache;
+    if (cached != null && identical(cached.$1, doc)) {
+      return List.of(cached.$2);
+    }
     final byId = <String, SecretaryNote>{};
-    for (final n in parseNotes(_get('notes:$today'))) {
+    for (final n in parseNotes(doc)) {
       byId.putIfAbsent(n.id, () => n);
     }
-    return byId.values.toList()..sort((a, b) => b.at.compareTo(a.at));
+    final notes = byId.values.toList()..sort((a, b) => b.at.compareTo(a.at));
+    _notesCache = (doc, notes);
+    return List.of(notes);
   }
 
   List<SecretaryDecision> decisions() {
