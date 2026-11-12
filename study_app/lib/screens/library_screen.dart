@@ -25,7 +25,6 @@ import '../data/shared_content_import_service.dart';
 import '../data/srs.dart';
 import '../data/review_done_service.dart';
 import '../data/study_goals.dart';
-import '../data/sync_identity.dart';
 import '../data/theme_service.dart';
 import '../models/models.dart';
 import '../state/library_provider.dart';
@@ -41,7 +40,6 @@ import '../widgets/notification_settings_sheet.dart';
 import '../widgets/page_content_thumbnail.dart';
 import '../widgets/theme_settings_sheet.dart';
 import '../widgets/secretary_dock.dart';
-import '../widgets/sync_sheet.dart';
 import '../widgets/home_server_sheet.dart';
 import '../data/secretary_service.dart';
 import 'agenda_screen.dart';
@@ -705,22 +703,6 @@ class _LibraryScreenState extends State<LibraryScreen>
     );
   }
 
-  Future<void> _openSyncSheet() async {
-    final sync = context.read<SyncIdentity>();
-    final repo = context.read<StudyRepository>();
-    final lib = context.read<LibraryProvider>();
-    final linked = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => SyncSheet(sync: sync),
-    );
-    // 別端末のコードに連携したら、読み書き先を切り替えて購読し直す。
-    if (linked == true && mounted) {
-      repo.setSyncId(sync.id);
-      lib.reload();
-    }
-  }
-
   Future<(String, String, String)?> _askMeta(
       {String? initialTitle, String? initialSubject, String? initialGroup}) {
     final lib = context.read<LibraryProvider>();
@@ -1022,8 +1004,6 @@ class _LibraryScreenState extends State<LibraryScreen>
         await _openNotificationSettings();
       case 'theme':
         await _openThemeSettings();
-      case 'sync':
-        await _openSyncSheet();
       case 'homeServer':
         await HomeServerSheet.show(context);
     }

@@ -31,27 +31,6 @@ class SyncIdentity {
     }
   }
 
-  /// 別端末のコードを入力して連携する。整形して保存する。
-  /// 有効なコードなら true を返す。
-  Future<bool> linkTo(String code) async {
-    final cleaned = normalize(code);
-    if (cleaned.length < 8) return false;
-    _id = cleaned;
-    await _box.put(_key, cleaned);
-    return true;
-  }
-
-  /// 表示用に4文字ごとにハイフンで区切ったコード。
-  String get displayCode {
-    final buf = StringBuffer();
-    for (var i = 0; i < _id.length; i += 4) {
-      if (i > 0) buf.write('-');
-      final end = (i + 4) < _id.length ? i + 4 : _id.length;
-      buf.write(_id.substring(i, end));
-    }
-    return buf.toString();
-  }
-
   /// 入力コードの正規化(大文字化・区切り除去)。
   static String normalize(String code) =>
       code.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
