@@ -7,6 +7,7 @@ import '../ink/ink_geometry.dart';
 import '../ink/pen_case.dart';
 import '../state/document_controller.dart';
 import 'apple_design.dart';
+import 'context_menu.dart';
 import 'color_picker_sheet.dart';
 import 'lasso_settings.dart';
 import 'liquid_glass.dart';
@@ -346,6 +347,39 @@ class _PenSlotPanelState extends State<PenSlotPanel> {
         onSelectionChanged: (v) => ctrl.setPartialEraser(v.first),
       );
 
+  /// 自分で作った色の長押し/右クリックのメニュー。すぐ消さず、「色を編集」か「削除」を選ぶ。
+  void _customColorMenu(
+      BuildContext context, PenSlot slot, int color, Offset at) {
+    showItemContextMenu(
+      context,
+      globalPosition: at,
+      items: [
+        ContextMenuItem(
+          label: '色を編集',
+          icon: LucideIcons.pipette300,
+          onTap: () async {
+            final edited = await showColorPicker(context, initial: color);
+            if (edited == null || edited == color) return;
+            ctrl.removeCustomColor(color);
+            ctrl.addCustomColor(edited);
+            if (slot.color == color) _update(slot.copyWith(color: edited));
+          },
+        ),
+        ContextMenuItem(
+          label: '削除',
+          icon: LucideIcons.trash2300,
+          destructive: true,
+          dividerBefore: true,
+          onTap: () {
+            ctrl.removeCustomColor(color);
+            showUndoSnackBar(context, '色を削除しました',
+                () => ctrl.addCustomColor(color));
+          },
+        ),
+      ],
+    );
+  }
+
   Widget _colorSection(BuildContext context, PenSlot slot) {
     final theme = Theme.of(context);
     final colors = [...penCasePalette, ...ctrl.customColors];
@@ -384,8 +418,8 @@ class _PenSlotPanelState extends State<PenSlotPanel> {
                     color: color,
                     selected: slot.color == color,
                     onTap: () => _update(slot.copyWith(color: color)),
-                    onLongPress: ctrl.customColors.contains(color)
-                        ? () => ctrl.removeCustomColor(color)
+                    onMenu: ctrl.customColors.contains(color)
+                        ? (at) => _customColorMenu(context, slot, color, at)
                         : null,
                   ),
                 ),
@@ -645,20 +679,25 @@ class _ColorDot extends StatelessWidget {
     required this.color,
     required this.selected,
     required this.onTap,
-    this.onLongPress,
+    this.onMenu,
   });
 
   final int color;
   final bool selected;
   final VoidCallback onTap;
-  final VoidCallback? onLongPress;
+
+  /// 長押し・右クリックで、押した位置つきで呼ぶ(自分で作った色の「編集/削除」)。
+  final void Function(Offset at)? onMenu;
 
   @override
   Widget build(BuildContext context) {
     return Center(
       child: GestureDetector(
         onTap: onTap,
-        onLongPress: onLongPress,
+        onLongPressStart:
+            onMenu == null ? null : (d) => onMenu!(d.globalPosition),
+        onSecondaryTapUp:
+            onMenu == null ? null : (d) => onMenu!(d.globalPosition),
         child: AnimatedContainer(
           duration: Motion.fast,
           width: 34,

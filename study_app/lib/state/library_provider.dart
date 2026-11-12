@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
 import '../data/folder_store.dart';
+import '../data/image_sync.dart';
 import '../data/repository.dart';
 import '../models/models.dart';
 
@@ -99,6 +101,28 @@ class LibraryProvider extends ChangeNotifier {
     doc.subject = subject;
     if (group != null) doc.group = group;
     await _repo.save(doc);
+  }
+
+  /// ノートを複製する(画像も別のキーにコピーするので、元を消しても残る)。
+  /// 名前は「◯◯のコピー」、同じフォルダに入る。
+  Future<StudyDocument?> duplicate(StudyDocument doc) async {
+    var json = jsonEncode(doc.toJson());
+    for (final key in referencedImageKeys(doc).toSet()) {
+      final bytes = await _repo.ensureImageBytes(key);
+      if (bytes == null) continue;
+      final newKey = await _repo.saveImage(bytes, sync: doc.syncEnabled);
+      json = json.replaceAll('"$key"', '"$newKey"');
+    }
+    final map = jsonDecode(json) as Map<String, dynamic>;
+    map['id'] = newId();
+    map['title'] = '${doc.title}のコピー';
+    map.remove('trashed');
+    final now = DateTime.now().toIso8601String();
+    map['created'] = now;
+    map['updated'] = now;
+    final copy = StudyDocument.fromJson(map);
+    await _repo.save(copy);
+    return copy;
   }
 
   /// ゴミ箱へ入れる(他の端末でもゴミ箱に入る)。

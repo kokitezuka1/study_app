@@ -1164,6 +1164,28 @@ class FlashcardStore extends ChangeNotifier with WidgetsBindingObserver {
     await refresh();
   }
 
+  /// 直前の答えを取り消して、答える前の覚え具合に戻す(⌘Z・「取り消す」)。
+  /// ほかの端末の記録より必ず新しい時刻にして、戻した状態を勝たせる。
+  void restoreProgress(String deck, String cardId, CardProgress before) {
+    final restored = CardProgress(
+      stability: before.stability,
+      difficulty: before.difficulty,
+      phase: before.phase,
+      due: before.due,
+      last: before.last,
+      touched: DateTime.now().millisecondsSinceEpoch,
+      reps: before.reps,
+      lapses: before.lapses,
+    );
+    final mine = (_progress[deck] ??= {})[_device] ??= {};
+    mine[cardId] = restored;
+    _dirty.add(deck);
+    unawaited(
+        _box?.put('progress:$deck:$_device', jsonEncode(_progressJson(deck))));
+    _pushTimer ??= Timer(_pushDelay, flush);
+    notifyListeners();
+  }
+
   Map<String, dynamic> _progressJson(String deck) => {
         'cards': {
           for (final e in (_progress[deck]?[_device] ?? const {}).entries)

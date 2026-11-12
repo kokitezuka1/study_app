@@ -562,7 +562,7 @@ void main() {
       await close(tester);
     });
 
-    testWidgets('長押しでコピーできる', (tester) async {
+    testWidgets('長押しでメニューが開き、コピーできる', (tester) async {
       seed();
       String? copied;
       tester.binding.defaultBinaryMessenger
@@ -576,7 +576,10 @@ void main() {
           .setMockMethodCallHandler(SystemChannels.platform, null));
       await pump(tester);
       await tester.longPress(find.text('17時からです'));
-      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(find.text('文字を選ぶ'), findsOneWidget);
+      await tester.tap(find.text('コピー'));
+      await tester.pumpAndSettle();
       expect(copied, '17時からです');
       await tester.pump(const Duration(seconds: 2));
       await close(tester);

@@ -5,6 +5,7 @@ import '../data/notebook_template.dart';
 import '../models/models.dart';
 import '../state/document_controller.dart';
 import 'apple_design.dart';
+import 'context_menu.dart';
 import 'glass_controls.dart';
 import 'liquid_glass.dart';
 
@@ -345,6 +346,36 @@ class OutlinePopover extends StatelessWidget {
         ),
       );
 
+  /// 見出しの長押し/右クリックのメニュー(名前変更・削除)。削除は元に戻せる。
+  void _menu(BuildContext context, OutlineEntry o, Offset at) {
+    showItemContextMenu(
+      context,
+      globalPosition: at,
+      items: [
+        ContextMenuItem(
+          label: '名前を変更',
+          icon: LucideIcons.pencil300,
+          onTap: () => _rename(context, o),
+        ),
+        ContextMenuItem(
+          label: '削除',
+          icon: LucideIcons.trash2300,
+          destructive: true,
+          dividerBefore: true,
+          onTap: () {
+            final index = ctrl.doc.outline.indexOf(o);
+            ctrl.removeOutline(o);
+            showUndoSnackBar(context, '「${o.title}」を外しました', () {
+              ctrl.doc.outline
+                  .insert(index.clamp(0, ctrl.doc.outline.length), o);
+              ctrl.renameOutline(o, o.title);
+            });
+          },
+        ),
+      ],
+    );
+  }
+
   Future<void> _rename(BuildContext context, OutlineEntry entry) async {
     final controller = TextEditingController(text: entry.title);
     final title = await showDialog<String>(
@@ -409,8 +440,8 @@ class OutlinePopover extends StatelessWidget {
                         Row(
                           children: [
                             Expanded(
-                              child: GestureDetector(
-                                onLongPress: () => _rename(context, o),
+                              child: ContextMenuRegion(
+                                onMenu: (at) => _menu(context, o, at),
                                 child: GlassRow(
                                   icon: LucideIcons.bookmark300,
                                   label: o.title,
@@ -423,9 +454,10 @@ class OutlinePopover extends StatelessWidget {
                               ),
                             ),
                             GlassToolbarButton(
-                              icon: LucideIcons.x300,
-                              tooltip: '「${o.title}」を外す',
-                              onTap: (_) => ctrl.removeOutline(o),
+                              icon: LucideIcons.ellipsis300,
+                              tooltip: '「${o.title}」の操作',
+                              onTap: (anchor) =>
+                                  _menu(context, o, anchor.center),
                             ),
                           ],
                         ),

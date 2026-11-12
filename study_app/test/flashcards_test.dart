@@ -509,4 +509,40 @@ void main() {
     expect(find.text('ここに答えを書く'), findsOneWidget, reason: '次のカードでは消す');
     await tester.pump(const Duration(seconds: 61));
   });
+
+  testWidgets('右にスワイプすると「できた」で評価され、取り消すと覚え具合も戻る', (tester) async {
+    await tester.runAsync(() => _putVintage(store));
+    final cards = [
+      for (final c in store.select(
+          const CardRange(deck: 'vintage', by: 'page', from: 250, to: 250)))
+        ('vintage', c),
+    ];
+    await tester.pumpWidget(
+        MaterialApp(home: FlashcardSessionScreen(title: 'テスト', cards: cards)));
+    await tester.pump();
+    expect(find.text('Q 563'), findsOneWidget);
+    expect(store.stateOf('vintage', 'vintage:563').reps, 0);
+
+    // 答えを見る前でも、右へ飛ばすと「できた」。
+    await tester.fling(
+        find.byKey(const ValueKey('card-vintage:563-0')), const Offset(400, 0), 2000);
+    await tester.pumpAndSettle();
+    expect(store.stateOf('vintage', 'vintage:563').reps, 1);
+    expect(store.stateOf('vintage', 'vintage:563').lapses, 0);
+    expect(find.text('Q 564'), findsOneWidget);
+
+    // 取り消すと、前のカードに戻り、覚え具合も答える前になる。
+    await tester.tap(find.byKey(const ValueKey('undo-grade')));
+    await tester.pumpAndSettle();
+    expect(find.text('Q 563'), findsOneWidget);
+    expect(store.stateOf('vintage', 'vintage:563').reps, 0);
+    expect(store.stateOf('vintage', 'vintage:563').isNew, isTrue);
+
+    // 左は「もう一度」。
+    await tester.fling(
+        find.byKey(const ValueKey('card-vintage:563-0')), const Offset(-400, 0), 2000);
+    await tester.pumpAndSettle();
+    expect(store.stateOf('vintage', 'vintage:563').lapses, 1);
+    await tester.pump(const Duration(seconds: 61));
+  });
 }

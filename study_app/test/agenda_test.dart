@@ -9,6 +9,7 @@ import 'package:study_app/data/repository.dart';
 import 'package:study_app/models/models.dart';
 import 'package:study_app/screens/agenda_screen.dart';
 import 'package:study_app/state/library_provider.dart';
+import 'package:study_app/widgets/apple_design.dart';
 
 const _sample = {
   'date': '2026-10-05',
@@ -123,6 +124,22 @@ void main() {
     expect(Agenda.fromJson({'summary': 'blocksなし'}), isNull);
   });
 
+  test('削除した項目は予定から外れ、元に戻すと戻る(空になった時間帯は出さない)', () {
+    final a = Agenda.fromJson(Map<String, dynamic>.from(_sample))!;
+    final cut = a.withoutItems({'b1-1'});
+    expect(cut.blocks.length, 1);
+    expect(cut.items.single.id, 'b2-1');
+    expect(identical(a.withoutItems({}), a), isTrue);
+
+    final service = AgendaService.instance;
+    const date = '2026-10-05';
+    service.hide(date, 'b1-1');
+    expect(service.hiddenFor(date).keys, ['b1-1']);
+    service.unhide(date, 'b1-1');
+    expect(service.hiddenFor(date), isEmpty);
+    expect(service.unhiddenFor(date).keys, ['b1-1']);
+  });
+
   testWidgets('予定を時間帯ごとに出し、押すとチェックできる', (tester) async {
     final service = AgendaService.instance;
     final today = AgendaService.today;
@@ -148,7 +165,16 @@ void main() {
     expect(find.text('0'), findsOneWidget);
     expect(find.text('問題'), findsOneWidget, reason: '問題ノートを開くボタン');
 
+    // 行のタップは詳細を開くだけで、完了にはならない。丸を押すと完了になる。
     await tester.tap(find.byKey(const ValueKey('agenda-item-b1-1')));
+    await tester.pumpAndSettle();
+    expect(service.isChecked(today, 'b1-1'), isFalse);
+    expect(find.text('完了にする'), findsOneWidget, reason: '詳細のシートが開く');
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(
+        of: find.byKey(const ValueKey('agenda-item-b1-1')),
+        matching: find.byType(CheckCircle)));
     await tester.pump();
     expect(service.isChecked(today, 'b1-1'), isTrue);
     await tester.pump(const Duration(milliseconds: 400));

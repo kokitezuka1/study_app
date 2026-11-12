@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
+import '../widgets/apple_design.dart';
 import '../state/document_controller.dart';
+import '../widgets/context_menu.dart';
 
 class VocabularyScreen extends StatelessWidget {
   const VocabularyScreen({
@@ -43,7 +45,50 @@ class VocabularyScreen extends StatelessWidget {
                 final pageIndex = entry.pageId == null
                     ? -1
                     : ctrl.doc.pages.indexWhere((p) => p.id == entry.pageId);
-                return Card(
+                void removeWithUndo() {
+                  final at = ctrl.doc.vocabulary.indexOf(entry);
+                  ctrl.deleteVocabulary(entry);
+                  showUndoSnackBar(context, '「${entry.word}」を削除しました', () {
+                    ctrl.doc.vocabulary
+                        .insert(at.clamp(0, ctrl.doc.vocabulary.length), entry);
+                    ctrl.updateVocabulary(entry);
+                  });
+                }
+
+                // 左スワイプで削除(元に戻せる)、長押し・右クリックでメニュー。
+                return Dismissible(
+                  key: ValueKey('vocab-${entry.id}'),
+                  direction: DismissDirection.endToStart,
+                  background: Container(
+                    alignment: Alignment.centerRight,
+                    padding: const EdgeInsets.only(right: 20),
+                    decoration: BoxDecoration(
+                      color: AppleDesign.red,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.delete_outline, color: Colors.white),
+                  ),
+                  onDismissed: (_) => removeWithUndo(),
+                  child: ContextMenuRegion(
+                    onMenu: (at) => showItemContextMenu(
+                      context,
+                      globalPosition: at,
+                      items: [
+                        ContextMenuItem(
+                          label: '編集',
+                          icon: Icons.edit_outlined,
+                          onTap: () => onEdit(entry),
+                        ),
+                        ContextMenuItem(
+                          label: '削除',
+                          icon: Icons.delete_outline,
+                          destructive: true,
+                          dividerBefore: true,
+                          onTap: removeWithUndo,
+                        ),
+                      ],
+                    ),
+                    child: Card(
                   child: ListTile(
                     onTap: () => onEdit(entry),
                     title: Text(entry.word,
@@ -69,7 +114,9 @@ class VocabularyScreen extends StatelessWidget {
                     trailing: IconButton(
                       tooltip: '削除',
                       icon: const Icon(Icons.delete_outline),
-                      onPressed: () => ctrl.deleteVocabulary(entry),
+                      onPressed: removeWithUndo,
+                    ),
+                  ),
                     ),
                   ),
                 );

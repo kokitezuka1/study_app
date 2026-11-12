@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
@@ -15,6 +16,7 @@ import '../data/handwriting_recognition_service.dart';
 import '../data/pencil_input_service.dart';
 import '../widgets/answer_pad.dart';
 import '../widgets/apple_design.dart';
+import '../widgets/context_menu.dart';
 import '../widgets/secretary_dock.dart';
 import '../data/app_boxes.dart';
 
@@ -154,52 +156,98 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       ({int learned, int due, int weak, int fresh}) s) {
     final theme = Theme.of(context);
     final ratio = d.count == 0 ? 0.0 : s.learned / d.count;
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        key: ValueKey('deck-${d.id}'),
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => DeckScreen(deckId: d.id)),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-          child: Row(
-            children: [
-              IconTile(deckIcon(d), size: 32),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(d.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleSmall),
-                    const SizedBox(height: 2),
-                    Text('${d.styleLabel} ・ ${d.count}枚',
-                        style: theme.textTheme.bodySmall),
-                    const SizedBox(height: 7),
-                    ThinProgress(
-                        value: ratio,
-                        height: 3,
-                        color: ratio >= 1 ? AppleDesign.green : null),
-                  ],
+    return ContextMenuRegion(
+      onMenu: (at) => _showDeckMenu(d, s, at),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: ValueKey('deck-${d.id}'),
+          onTap: () => _openDeck(d),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+            child: Row(
+              children: [
+                IconTile(deckIcon(d), size: 32),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(d.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall),
+                      const SizedBox(height: 2),
+                      Text('${d.styleLabel} ・ ${d.count}枚',
+                          style: theme.textTheme.bodySmall),
+                      const SizedBox(height: 7),
+                      ThinProgress(
+                          value: ratio,
+                          height: 3,
+                          color: ratio >= 1 ? AppleDesign.green : null),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              if (s.due > 0)
-                _countPill(theme, '${s.due}', AppleDesign.tint(context))
-              else if (s.fresh > 0)
-                _countPill(theme, '新 ${s.fresh}', AppleDesign.gray,
-                    filled: false),
-              const SizedBox(width: 6),
-              Icon(CupertinoIcons.chevron_right,
-                  size: 15, color: AppleDesign.tertiaryLabel(context)),
-            ],
+                const SizedBox(width: 12),
+                if (s.due > 0)
+                  _countPill(theme, '${s.due}', AppleDesign.tint(context))
+                else if (s.fresh > 0)
+                  _countPill(theme, '新 ${s.fresh}', AppleDesign.gray,
+                      filled: false),
+                const SizedBox(width: 6),
+                Icon(CupertinoIcons.chevron_right,
+                    size: 15, color: AppleDesign.tertiaryLabel(context)),
+              ],
+            ),
           ),
         ),
       ),
+    );
+  }
+
+  void _openDeck(DeckInfo d) => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => DeckScreen(deckId: d.id)),
+      );
+
+  Future<void> _startRange(DeckInfo d, String by, String title) async {
+    final cards = _store.select(CardRange(deck: d.id, by: by));
+    if (cards.isEmpty) return _message('出すカードがありません');
+    await openFlashcardSession(context,
+        title: '${d.title} $title', cards: [for (final c in cards) (d.id, c)]);
+  }
+
+  /// 束の長押し/右クリックのメニュー(束の画面にある始め方を、開かずに選べる)。
+  void _showDeckMenu(
+      DeckInfo d, ({int learned, int due, int weak, int fresh}) s, Offset at) {
+    showItemContextMenu(
+      context,
+      globalPosition: at,
+      items: [
+        ContextMenuItem(
+          label: '開く',
+          icon: CupertinoIcons.rectangle_stack,
+          onTap: () => _openDeck(d),
+        ),
+        if (s.due > 0)
+          ContextMenuItem(
+            label: '今日の復習 ${s.due}枚',
+            icon: CupertinoIcons.arrow_2_circlepath,
+            onTap: () => _startRange(d, 'due', '今日の復習'),
+          ),
+        if (s.fresh > 0)
+          ContextMenuItem(
+            label: '新しいカード',
+            icon: CupertinoIcons.plus_rectangle_on_rectangle,
+            onTap: () => _startRange(d, 'new', '新しいカード'),
+          ),
+        if (s.weak > 0)
+          ContextMenuItem(
+            label: '苦手なカード ${s.weak}枚',
+            icon: CupertinoIcons.exclamationmark_circle,
+            onTap: () => _startRange(d, 'weak', '苦手なカード'),
+          ),
+      ],
     );
   }
 }
@@ -923,6 +971,9 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
   int _index = 0;
   bool _revealed = false;
 
+  /// 評価の履歴(⌘Z・取り消しボタンで1つずつ戻す)。評価の直前の状態を丸ごと持つ。
+  final List<_Rating> _history = [];
+
   /// 「もう一度」を押したカード。今のカードを全部めくり終えてから、まとめてやり直す。
   final List<(String, Flashcard)> _waiting = [];
 
@@ -1095,9 +1146,55 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
     });
   }
 
-  void _grade(ReviewGrade grade) {
-    if (!_onCard || !_revealed) return;
+  /// 直前の評価を取り消す。覚え具合(忘却曲線の記録)も、出す順番も評価の前に戻す。
+  void _undo() {
+    if (_history.isEmpty) return;
+    final r = _history.removeLast();
+    _store.restoreProgress(r.deck, r.cardId, r.before);
+    setState(() {
+      _queue
+        ..clear()
+        ..addAll(r.queue);
+      _waiting
+        ..clear()
+        ..addAll(r.waiting);
+      _counts
+        ..clear()
+        ..addAll(r.counts);
+      _missed
+        ..clear()
+        ..addAll(r.missed);
+      _index = r.index;
+      _roundStart = r.roundStart;
+      _roundSize = r.roundSize;
+      _revealed = r.revealed;
+      _recognized = null;
+      _verdict = null;
+      _reading = false;
+    });
+    _pad.clear();
+    _saveResume();
+  }
+
+  /// 横にスワイプしたとき(左=もう一度、右=できた)。答えを見る前でも評価できる。
+  void _swipeGrade(ReviewGrade grade) => _grade(grade, force: true);
+
+  void _grade(ReviewGrade grade, {bool force = false}) {
+    if (!_onCard || (!_revealed && !force)) return;
     final (deck, card) = _queue[_index];
+    _history.add(_Rating(
+      deck: deck,
+      cardId: card.id,
+      before: _store.stateOf(deck, card.id),
+      index: _index,
+      roundStart: _roundStart,
+      roundSize: _roundSize,
+      revealed: _revealed,
+      queue: List.of(_queue),
+      waiting: List.of(_waiting),
+      counts: Map.of(_counts),
+      missed: Set.of(_missed),
+    ));
     _store.answer(deck, card.id, grade);
     setState(() {
       _counts[grade] = (_counts[grade] ?? 0) + 1;
@@ -1121,6 +1218,21 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.keyZ &&
+        (HardwareKeyboard.instance.isMetaPressed ||
+            HardwareKeyboard.instance.isControlPressed)) {
+      _undo();
+      return KeyEventResult.handled;
+    }
+    // 左右キーはスワイプと同じ(←もう一度、→できた)。
+    if (key == LogicalKeyboardKey.arrowLeft && _onCard) {
+      _swipeGrade(ReviewGrade.again);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight && _onCard) {
+      _swipeGrade(ReviewGrade.good);
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.enter) {
       if (!_revealed) {
         _reveal();
@@ -1175,6 +1287,12 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
             ],
           ),
           actions: [
+            IconButton(
+              key: const ValueKey('undo-grade'),
+              tooltip: '直前の評価を取り消す',
+              icon: const Icon(CupertinoIcons.arrow_uturn_left),
+              onPressed: _history.isEmpty ? null : _undo,
+            ),
             IconButton(
               key: const ValueKey('toggle-write'),
               tooltip: _write ? '書いて答える: オン' : '書いて答える: オフ',
@@ -1280,126 +1398,136 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: _reveal,
-                      child: _CardStack(
-                        behind: (_queue.length - _index - 1).clamp(0, 2),
-                        child: AppSurface(
-                          key: ValueKey('card-${card.id}-$_index'),
-                          radius: AppleDesign.radius3xl,
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(26, 22, 26, 26),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: [
-                                    if (widget.cards
-                                                .map((c) => c.$1)
-                                                .toSet()
-                                                .length >
-                                            1 &&
-                                        info != null)
-                                      TagPill(info.title,
-                                          color: AppleDesign.subjectColor(
-                                              info.subject)),
-                                    if (card.section.isNotEmpty)
-                                      TagPill(card.section,
-                                          color: AppleDesign.gray),
-                                    if (card.number != null)
-                                      TagPill('No.${card.no}',
-                                          color: AppleDesign.gray),
-                                    if (card.page > 0)
-                                      TagPill('p.${card.page}',
-                                          color: AppleDesign.gray),
-                                    if (progress.isNew)
-                                      TagPill('新しいカード',
-                                          color: AppleDesign.tint(context)),
-                                  ],
-                                ),
-                                const SizedBox(height: 18),
-                                SizedBox(
-                                  width: double.infinity,
-                                  child: SelectableText(
-                                    card.front,
-                                    textAlign: shortFront
-                                        ? TextAlign.center
-                                        : TextAlign.start,
-                                    style: (shortFront
-                                            ? theme.textTheme.headlineMedium
-                                            : theme.textTheme.titleLarge
-                                                ?.copyWith(
-                                                    fontWeight:
-                                                        FontWeight.w500))
-                                        ?.copyWith(height: 1.55),
+                      child: _SwipeCard(
+                        onSwipe: (right) => _swipeGrade(
+                            right ? ReviewGrade.good : ReviewGrade.again),
+                        child: _CardStack(
+                          behind: (_queue.length - _index - 1).clamp(0, 2),
+                          child: AppSurface(
+                            key: ValueKey('card-${card.id}-$_index'),
+                            radius: AppleDesign.radius3xl,
+                            child: Padding(
+                              padding:
+                                  const EdgeInsets.fromLTRB(26, 22, 26, 26),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: [
+                                      if (widget.cards
+                                                  .map((c) => c.$1)
+                                                  .toSet()
+                                                  .length >
+                                              1 &&
+                                          info != null)
+                                        TagPill(info.title,
+                                            color: AppleDesign.subjectColor(
+                                                info.subject)),
+                                      if (card.section.isNotEmpty)
+                                        TagPill(card.section,
+                                            color: AppleDesign.gray),
+                                      if (card.number != null)
+                                        TagPill('No.${card.no}',
+                                            color: AppleDesign.gray),
+                                      if (card.page > 0)
+                                        TagPill('p.${card.page}',
+                                            color: AppleDesign.gray),
+                                      if (progress.isNew)
+                                        TagPill('新しいカード',
+                                            color: AppleDesign.tint(context)),
+                                    ],
                                   ),
-                                ),
-                                if (card.choices.isNotEmpty) ...[
                                   const SizedBox(height: 18),
-                                  for (var i = 0; i < card.choices.length; i++)
-                                    _choiceRow(theme, i, card.choices[i],
-                                        highlight: _revealed && correct == i,
-                                        dim: _revealed &&
-                                            correct != null &&
-                                            correct != i),
-                                ],
-                                AnimatedSize(
-                                  duration: Motion.of(context, Motion.medium),
-                                  curve: Motion.standard,
-                                  alignment: Alignment.topCenter,
-                                  child: AnimatedSwitcher(
-                                    duration: Motion.of(context, Motion.medium),
-                                    switchInCurve: Motion.enter,
-                                    transitionBuilder: (c, a) => FadeTransition(
-                                      opacity: a,
-                                      child: SlideTransition(
-                                        position: Tween(
-                                                begin: const Offset(0, 0.08),
-                                                end: Offset.zero)
-                                            .animate(a),
-                                        child: c,
-                                      ),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: SelectableText(
+                                      card.front,
+                                      textAlign: shortFront
+                                          ? TextAlign.center
+                                          : TextAlign.start,
+                                      style: (shortFront
+                                              ? theme.textTheme.headlineMedium
+                                              : theme.textTheme.titleLarge
+                                                  ?.copyWith(
+                                                      fontWeight:
+                                                          FontWeight.w500))
+                                          ?.copyWith(height: 1.55),
                                     ),
-                                    child: _revealed
-                                        ? KeyedSubtree(
-                                            key: const ValueKey('answer'),
-                                            child: _answer(theme, card))
-                                        : Padding(
-                                            key: const ValueKey('hint'),
-                                            padding:
-                                                const EdgeInsets.only(top: 26),
-                                            child: Center(
-                                              child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  Icon(
-                                                      _write
-                                                          ? CupertinoIcons
-                                                              .pencil
-                                                          : CupertinoIcons
-                                                              .hand_point_right,
-                                                      size: 14,
-                                                      color: AppleDesign
-                                                          .tertiaryLabel(
-                                                              context)),
-                                                  const SizedBox(width: 6),
-                                                  Text(
-                                                      _write
-                                                          ? '下に答えを書いてから、タップして答えを見る'
-                                                          : '思い出したら、タップして答えを見る',
-                                                      style: theme
-                                                          .textTheme.bodySmall
-                                                          ?.copyWith(
-                                                              color: AppleDesign
-                                                                  .tertiaryLabel(
-                                                                      context))),
-                                                ],
+                                  ),
+                                  if (card.choices.isNotEmpty) ...[
+                                    const SizedBox(height: 18),
+                                    for (var i = 0;
+                                        i < card.choices.length;
+                                        i++)
+                                      _choiceRow(theme, i, card.choices[i],
+                                          highlight: _revealed && correct == i,
+                                          dim: _revealed &&
+                                              correct != null &&
+                                              correct != i),
+                                  ],
+                                  AnimatedSize(
+                                    duration: Motion.of(context, Motion.medium),
+                                    curve: Motion.standard,
+                                    alignment: Alignment.topCenter,
+                                    child: AnimatedSwitcher(
+                                      duration:
+                                          Motion.of(context, Motion.medium),
+                                      switchInCurve: Motion.enter,
+                                      transitionBuilder: (c, a) =>
+                                          FadeTransition(
+                                        opacity: a,
+                                        child: SlideTransition(
+                                          position: Tween(
+                                                  begin: const Offset(0, 0.08),
+                                                  end: Offset.zero)
+                                              .animate(a),
+                                          child: c,
+                                        ),
+                                      ),
+                                      child: _revealed
+                                          ? KeyedSubtree(
+                                              key: const ValueKey('answer'),
+                                              child: _answer(theme, card))
+                                          : Padding(
+                                              key: const ValueKey('hint'),
+                                              padding: const EdgeInsets.only(
+                                                  top: 26),
+                                              child: Center(
+                                                child: Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    Icon(
+                                                        _write
+                                                            ? CupertinoIcons
+                                                                .pencil
+                                                            : CupertinoIcons
+                                                                .hand_point_right,
+                                                        size: 14,
+                                                        color: AppleDesign
+                                                            .tertiaryLabel(
+                                                                context)),
+                                                    const SizedBox(width: 6),
+                                                    Text(
+                                                        _write
+                                                            ? '下に答えを書いてから、タップして答えを見る'
+                                                            : '思い出したら、タップして答えを見る',
+                                                        style: theme
+                                                            .textTheme.bodySmall
+                                                            ?.copyWith(
+                                                                color: AppleDesign
+                                                                    .tertiaryLabel(
+                                                                        context))),
+                                                  ],
+                                                ),
                                               ),
                                             ),
-                                          ),
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -1813,6 +1941,169 @@ String formatCardInterval(Duration d) {
 }
 
 /// めくっているカードの後ろに、残りのカードが重なって見える。
+/// 評価の直前の状態(取り消し用)。
+class _Rating {
+  _Rating({
+    required this.deck,
+    required this.cardId,
+    required this.before,
+    required this.index,
+    required this.roundStart,
+    required this.roundSize,
+    required this.revealed,
+    required this.queue,
+    required this.waiting,
+    required this.counts,
+    required this.missed,
+  });
+
+  final String deck;
+  final String cardId;
+  final CardProgress before;
+  final int index;
+  final int roundStart;
+  final int roundSize;
+  final bool revealed;
+  final List<(String, Flashcard)> queue;
+  final List<(String, Flashcard)> waiting;
+  final Map<ReviewGrade, int> counts;
+  final Set<String> missed;
+}
+
+/// 横にスワイプして評価するカード。指に付いて傾き、離すと飛んでいく
+/// (右=できた、左=もう一度)。足りないときはばねで戻る。マウスの文字選択とは競わない。
+class _SwipeCard extends StatefulWidget {
+  const _SwipeCard({required this.child, required this.onSwipe});
+
+  final Widget child;
+
+  /// 飛ばし終えたあとに呼ぶ。true なら右。
+  final void Function(bool right) onSwipe;
+
+  @override
+  State<_SwipeCard> createState() => _SwipeCardState();
+}
+
+class _SwipeCardState extends State<_SwipeCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _anim = AnimationController(vsync: this);
+  double _dx = 0;
+  double _from = 0;
+  double _to = 0;
+  bool _flying = false;
+
+  static const _threshold = 110.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _anim.addListener(() {
+      setState(() =>
+          _dx = _from + (_to - _from) * Curves.easeOut.transform(_anim.value));
+    });
+  }
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    super.dispose();
+  }
+
+  void _animateTo(double target, int ms, {VoidCallback? then}) {
+    _from = _dx;
+    _to = target;
+    _anim.duration = Motion.of(context, Duration(milliseconds: ms));
+    _anim.forward(from: 0).whenComplete(() {
+      if (mounted) then?.call();
+    });
+  }
+
+  void _end(DragEndDetails d) {
+    if (_flying) return;
+    final v = d.velocity.pixelsPerSecond.dx;
+    final right = _dx > 0;
+    final far = _dx.abs() > _threshold || (v.abs() > 900 && v.sign == _dx.sign);
+    if (!far) {
+      _animateTo(0, 220);
+      return;
+    }
+    _flying = true;
+    HapticFeedback.mediumImpact();
+    final width = MediaQuery.sizeOf(context).width;
+    _animateTo((right ? 1 : -1) * width * 1.2, 180,
+        then: () => widget.onSwipe(right));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = (_dx / _threshold).clamp(-1.0, 1.0);
+    final right = _dx >= 0;
+    final color = right ? AppleDesign.green : AppleDesign.red;
+    return RawGestureDetector(
+      gestures: {
+        HorizontalDragGestureRecognizer: GestureRecognizerFactoryWithHandlers<
+            HorizontalDragGestureRecognizer>(
+          () => HorizontalDragGestureRecognizer(
+            supportedDevices: const {
+              ui.PointerDeviceKind.touch,
+              ui.PointerDeviceKind.stylus,
+              ui.PointerDeviceKind.invertedStylus,
+              ui.PointerDeviceKind.trackpad,
+            },
+          ),
+          (r) => r
+            ..onUpdate = (d) {
+              if (_flying) return;
+              _anim.stop();
+              setState(() => _dx += d.delta.dx);
+            }
+            ..onEnd = _end
+            ..onCancel = () {
+              if (!_flying) _animateTo(0, 220);
+            },
+        ),
+      },
+      child: Transform.translate(
+        offset: Offset(_dx, 0),
+        child: Transform.rotate(
+          angle: _dx / 900,
+          child: Stack(
+            children: [
+              widget.child,
+              if (t != 0)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: Opacity(
+                      opacity: t.abs() * 0.9,
+                      child: Align(
+                        alignment:
+                            right ? Alignment.topLeft : Alignment.topRight,
+                        child: Container(
+                          margin: const EdgeInsets.all(18),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 6),
+                          decoration: BoxDecoration(
+                            border: Border.all(color: color, width: 2.5),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(right ? 'できた' : 'もう一度',
+                              style: TextStyle(
+                                  color: color,
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w800)),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _CardStack extends StatelessWidget {
   const _CardStack({required this.behind, required this.child});
 

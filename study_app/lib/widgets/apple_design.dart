@@ -287,6 +287,7 @@ class Pressable extends StatefulWidget {
     required this.child,
     this.onTap,
     this.onLongPress,
+    this.onContextMenu,
     this.hoverScale = 1.0,
     this.pressScale = 0.97,
     this.haptic = false,
@@ -295,6 +296,9 @@ class Pressable extends StatefulWidget {
   final Widget child;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+
+  /// 長押し(タッチ)と右クリック(マウス)で、押した位置つきで呼ぶ。メニュー用。
+  final void Function(Offset globalPosition)? onContextMenu;
   final double hoverScale;
   final double pressScale;
 
@@ -312,7 +316,10 @@ class _PressableState extends State<Pressable>
   bool _hovered = false;
   bool _pressed = false;
 
-  bool get _enabled => widget.onTap != null || widget.onLongPress != null;
+  bool get _enabled =>
+      widget.onTap != null ||
+      widget.onLongPress != null ||
+      widget.onContextMenu != null;
 
   void _animate() {
     final target = !_enabled
@@ -368,6 +375,12 @@ class _PressableState extends State<Pressable>
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
         onLongPress: widget.onLongPress,
+        onLongPressStart: widget.onContextMenu == null
+            ? null
+            : (d) => widget.onContextMenu!(d.globalPosition),
+        onSecondaryTapUp: widget.onContextMenu == null
+            ? null
+            : (d) => widget.onContextMenu!(d.globalPosition),
         onTapDown: enabled ? (_) => _setPressed(true) : null,
         onTapUp: enabled ? (_) => _setPressed(false) : null,
         onTapCancel: enabled ? () => _setPressed(false) : null,

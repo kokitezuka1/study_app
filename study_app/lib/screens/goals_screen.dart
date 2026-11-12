@@ -5,6 +5,7 @@ import '../data/assignment_service.dart';
 import '../data/study_goals.dart';
 import '../widgets/apple_design.dart';
 import 'typed_answer_screen.dart';
+import '../widgets/context_menu.dart';
 
 const _weekdays = ['月', '火', '水', '木', '金', '土', '日'];
 
@@ -22,15 +23,49 @@ class GoalsScreen extends StatelessWidget {
       showDragHandle: true,
       builder: (_) => _GoalSheet(goal: goal),
     );
-    if (result == null) return;
+    if (result == null || !context.mounted) return;
     final goals = StudyGoals.instance;
     if (result.delete && goal != null) {
-      goals.remove(goal.id);
+      _removeWithUndo(context, goal);
     } else if (goal == null) {
       goals.add(result.title, result.date);
     } else {
       goals.update(goal.copyWith(title: result.title, date: result.date));
     }
+  }
+
+  /// 確認なしで消し、「元に戻す」を出す。
+  void _removeWithUndo(BuildContext context, StudyGoal goal) {
+    StudyGoals.instance.remove(goal.id);
+    showUndoSnackBar(context, '「${goal.title}」を削除しました',
+        () => StudyGoals.instance.restore(goal));
+  }
+
+  void _showMenu(BuildContext context, StudyGoal g, Offset at) {
+    showItemContextMenu(
+      context,
+      globalPosition: at,
+      items: [
+        ContextMenuItem(
+          label: '編集',
+          icon: CupertinoIcons.pencil,
+          onTap: () => _edit(context, g),
+        ),
+        if (g.daysLeft() >= 0)
+          ContextMenuItem(
+            label: g.pinned ? 'ウィジェットに出すのをやめる' : 'ウィジェットに出す',
+            icon: g.pinned ? CupertinoIcons.star_slash : CupertinoIcons.star,
+            onTap: () => StudyGoals.instance.pin(g.id),
+          ),
+        ContextMenuItem(
+          label: '削除',
+          icon: CupertinoIcons.trash,
+          destructive: true,
+          dividerBefore: true,
+          onTap: () => _removeWithUndo(context, g),
+        ),
+      ],
+    );
   }
 
   @override
@@ -55,11 +90,27 @@ class GoalsScreen extends StatelessWidget {
                         child: Divider(
                             height: 0.5, color: AppleDesign.hairline(context)),
                       ),
-                    _GoalRow(
-                      goal: g,
-                      shown: g.id == main?.id,
-                      onTap: () => _edit(context, g),
-                      onPin: () => StudyGoals.instance.pin(g.id),
+                    // 左スワイプで削除(元に戻せる)、長押し・右クリックでメニュー。
+                    Dismissible(
+                      key: ValueKey('goal-swipe-${g.id}'),
+                      direction: DismissDirection.endToStart,
+                      background: Container(
+                        color: AppleDesign.red,
+                        alignment: Alignment.centerRight,
+                        padding: const EdgeInsets.only(right: 20),
+                        child: const Icon(CupertinoIcons.trash,
+                            color: Colors.white),
+                      ),
+                      onDismissed: (_) => _removeWithUndo(context, g),
+                      child: ContextMenuRegion(
+                        onMenu: (at) => _showMenu(context, g, at),
+                        child: _GoalRow(
+                          goal: g,
+                          shown: g.id == main?.id,
+                          onTap: () => _edit(context, g),
+                          onPin: () => StudyGoals.instance.pin(g.id),
+                        ),
+                      ),
                     ),
                   ],
                 ],

@@ -154,6 +154,10 @@ class StudyGoals extends ChangeNotifier {
           if (g.id != id) g
       ]);
 
+  /// 消した目標を、同じ id のまま戻す(「元に戻す」用)。
+  void restore(StudyGoal goal) =>
+      _save([for (final g in goals) if (g.id != goal.id) g, goal]);
+
   /// [id] の目標をウィジェットに出す(もう一度押すと外す)。
   void pin(String id) {
     final current = goals.firstWhere((g) => g.id == id).pinned;

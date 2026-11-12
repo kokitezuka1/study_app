@@ -4,6 +4,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../ink/pen_case.dart';
 import '../state/document_controller.dart';
 import 'apple_design.dart';
+import 'context_menu.dart';
 import 'liquid_glass.dart';
 import 'pen_slot_panel.dart';
 
@@ -110,6 +111,8 @@ class PenCaseRail extends StatelessWidget {
         tooltip: tooltip,
         selected: ctrl.tool == tool,
         onTap: () => ctrl.setTool(tool),
+        // 長押し・右クリック: 選ばれていなくても、そのツールを選んで設定を出す。
+        onSettings: () => ctrl.setTool(tool),
       );
 
   Widget _imageButton(BuildContext context) => Builder(
@@ -124,43 +127,7 @@ class PenCaseRail extends StatelessWidget {
         ),
       );
 
-  Widget _penList(BuildContext context) {
-    final active = ctrl.activeSlotIndex;
-    return ReorderableListView.builder(
-      shrinkWrap: true,
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      buildDefaultDragHandles: false,
-      itemCount: ctrl.penCase.length,
-      onReorderItem: ctrl.movePenSlot,
-      proxyDecorator: (child, _, __) =>
-          Material(type: MaterialType.transparency, child: child),
-      itemBuilder: (context, index) {
-        final slot = ctrl.penCase[index];
-        return ReorderableDelayedDragStartListener(
-          key: ValueKey(slot.id),
-          index: index,
-          child: Builder(
-            builder: (itemContext) => _PenSlotTile(
-              slot: slot,
-              selected: active == index,
-              onTap: () {
-                if (active == index) {
-                  PenSlotPanel.show(
-                    itemContext,
-                    ctrl: ctrl,
-                    slotId: slot.id,
-                    anchor: globalRectOf(itemContext),
-                  );
-                } else {
-                  ctrl.selectPenSlot(index);
-                }
-              },
-            ),
-          ),
-        );
-      },
-    );
-  }
+  Widget _penList(BuildContext context) => _PenList(ctrl: ctrl);
 
   Future<void> _showAddMenu(BuildContext context) async {
     final anchor = globalRectOf(context);
@@ -174,13 +141,144 @@ class PenCaseRail extends StatelessWidget {
     if (result is PenType) {
       ctrl.addPenSlot(result);
     } else if (result == _PenTypeMenu.duplicate && selected != null) {
-      ctrl.addPenSlot(selected.type);
-      final index = ctrl.penCase.length - 1;
-      ctrl.updatePenSlot(
-        index,
-        PenSlot.fromJson({...selected.toJson(), 'id': ctrl.penCase[index].id}),
-      );
+      duplicatePenSlot(ctrl, selected);
     }
+  }
+}
+
+/// ペンを複製して末尾に足す(追加メニューの「選択中のペン」と、長押しメニューの「複製」)。
+void duplicatePenSlot(DocumentController ctrl, PenSlot slot) {
+  ctrl.addPenSlot(slot.type);
+  final index = ctrl.penCase.length - 1;
+  ctrl.updatePenSlot(
+    index,
+    PenSlot.fromJson({...slot.toJson(), 'id': ctrl.penCase[index].id}),
+  );
+}
+
+/// ペンケースの縦のペン一覧。ドラッグで並べ替え、長押し(動かさずに離す)・右クリックでメニュー。
+class _PenList extends StatefulWidget {
+  const _PenList({required this.ctrl});
+
+  final DocumentController ctrl;
+
+  @override
+  State<_PenList> createState() => _PenListState();
+}
+
+class _PenListState extends State<_PenList> {
+  Offset _down = Offset.zero;
+  bool _moved = false;
+
+  DocumentController get ctrl => widget.ctrl;
+
+  void _openSettings(BuildContext itemContext, PenSlot slot) {
+    final index = ctrl.penCase.indexWhere((s) => s.id == slot.id);
+    if (index < 0) return;
+    if (ctrl.activeSlotIndex != index) ctrl.selectPenSlot(index);
+    PenSlotPanel.show(
+      itemContext,
+      ctrl: ctrl,
+      slotId: slot.id,
+      anchor: globalRectOf(itemContext),
+    );
+  }
+
+  void _showMenu(BuildContext itemContext, PenSlot slot, Offset at) {
+    showItemContextMenu(
+      itemContext,
+      globalPosition: at,
+      items: [
+        ContextMenuItem(
+          label: '設定を開く',
+          icon: LucideIcons.slidersHorizontal300,
+          onTap: () => _openSettings(itemContext, slot),
+        ),
+        ContextMenuItem(
+          label: '複製',
+          icon: LucideIcons.copy300,
+          onTap: () => duplicatePenSlot(ctrl, slot),
+        ),
+        if (ctrl.penCase.length > 1)
+          ContextMenuItem(
+            label: '削除',
+            icon: LucideIcons.trash2300,
+            destructive: true,
+            dividerBefore: true,
+            onTap: () {
+              final index = ctrl.penCase.indexWhere((s) => s.id == slot.id);
+              if (index < 0) return;
+              ctrl.removePenSlot(index);
+              showUndoSnackBar(itemContext, '${slot.type.label}を削除しました', () {
+                // 同じ ID・同じ設定で、元の位置へ戻す。
+                ctrl.addPenSlot(slot.type);
+                final last = ctrl.penCase.length - 1;
+                ctrl.updatePenSlot(last, slot);
+                ctrl.movePenSlot(last, index);
+              });
+            },
+          ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final active = ctrl.activeSlotIndex;
+    return ReorderableListView.builder(
+      shrinkWrap: true,
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      buildDefaultDragHandles: false,
+      itemCount: ctrl.penCase.length,
+      onReorderStart: (_) => _moved = false,
+      onReorderItem: (from, to) {
+        _moved = true;
+        ctrl.movePenSlot(from, to);
+      },
+      onReorderEnd: (index) {
+        // 長押しして動かさずに離したときはメニュー(iOS 16 以降と同じ)。
+        Future.microtask(() {
+          if (!context.mounted) return;
+          if (_moved) return;
+          if (index < 0 || index >= ctrl.penCase.length) return;
+          final slot = ctrl.penCase[index];
+          _showMenu(context, slot, _down);
+        });
+      },
+      proxyDecorator: (child, _, __) =>
+          Material(type: MaterialType.transparency, child: child),
+      itemBuilder: (context, index) {
+        final slot = ctrl.penCase[index];
+        return ReorderableDelayedDragStartListener(
+          key: ValueKey(slot.id),
+          index: index,
+          child: Builder(
+            builder: (itemContext) => Listener(
+              onPointerDown: (e) => _down = e.position,
+              child: SecondaryClickRegion(
+                onMenu: (at) => _showMenu(itemContext, slot, at),
+                child: _PenSlotTile(
+                  slot: slot,
+                  selected: active == index,
+                  onTap: () {
+                    if (active == index) {
+                      PenSlotPanel.show(
+                        itemContext,
+                        ctrl: ctrl,
+                        slotId: slot.id,
+                        anchor: globalRectOf(itemContext),
+                      );
+                    } else {
+                      ctrl.selectPenSlot(index);
+                    }
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 }
 
@@ -274,11 +372,15 @@ class _RailIcon extends StatelessWidget {
     this.selected = false,
     this.filled = false,
     this.badge,
+    this.onSettings,
   });
 
   final IconData icon;
   final String tooltip;
   final VoidCallback? onTap;
+
+  /// 長押し・右クリックで呼ぶ(そのツールを選んで設定を開く)。
+  final VoidCallback? onSettings;
   final bool selected;
 
   /// 選択中に青い丸で塗る(描画モードのボタン)。
@@ -295,6 +397,7 @@ class _RailIcon extends StatelessWidget {
       message: tooltip,
       child: Pressable(
         onTap: onTap,
+        onContextMenu: onSettings == null ? null : (_) => onSettings!(),
         hoverScale: 1.06,
         pressScale: 0.94,
         child: SizedBox(

@@ -9,6 +9,7 @@ import '../data/app_boxes.dart';
 import '../data/home_sync_api.dart';
 import '../data/secretary_service.dart';
 import '../widgets/apple_design.dart';
+import '../widgets/context_menu.dart';
 import '../widgets/secretary_dock.dart';
 
 /// 秘書: 声かけ・承認待ち・会話(メッセージアプリ風)。
@@ -129,17 +130,10 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
     }
   }
 
-  Future<void> _copy(SecretaryMessage m) async {
-    await Clipboard.setData(ClipboardData(text: m.text));
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(
-          content: Text('コピーしました'),
-          duration: Duration(seconds: 1),
-        ),
-      );
+  /// 自分の発言をもう一度送る(長押しメニュー)。
+  Future<void> _resend(SecretaryMessage m) async {
+    _stickToBottom = true;
+    await _service.send(m.text, device: _device);
   }
 
   void _loadEarlier() {
@@ -444,7 +438,12 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
           key: ValueKey('msg-${m.id}'),
           message: m,
           claudeCode: _service.viaClaudeCode(m, all),
-          onLongPress: () => _copy(m),
+          onMenu: (at) => showMessageContextMenu(
+            context,
+            globalPosition: at,
+            text: m.text,
+            onResend: isUser ? () => unawaited(_resend(m)) : null,
+          ),
         ),
       );
       if (delivery != null && delivery != SecretaryDelivery.replied) {
@@ -695,12 +694,12 @@ class _Bubble extends StatelessWidget {
     super.key,
     required this.message,
     required this.claudeCode,
-    required this.onLongPress,
+    required this.onMenu,
   });
 
   final SecretaryMessage message;
   final bool claudeCode;
-  final VoidCallback onLongPress;
+  final void Function(Offset globalPosition) onMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -772,8 +771,8 @@ class _Bubble extends StatelessWidget {
                   ],
                 ),
               ),
-            GestureDetector(
-              onLongPress: onLongPress,
+            ContextMenuRegion(
+              onMenu: onMenu,
               child: Container(
                 constraints: BoxConstraints(maxWidth: maxWidth),
                 padding: EdgeInsets.symmetric(

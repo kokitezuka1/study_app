@@ -149,6 +149,45 @@ class Agenda {
 
   List<AgendaItem> get items => [for (final b in blocks) ...b.items];
 
+  /// [ids] の項目を除いた予定(アプリ側で「削除」した項目を隠す)。空になった時間帯は出さない。
+  Agenda withoutItems(Set<String> ids) {
+    if (ids.isEmpty) return this;
+    final next = <AgendaBlock>[];
+    for (final b in blocks) {
+      final kept = [
+        for (final i in b.items)
+          if (!ids.contains(i.id)) i,
+      ];
+      if (kept.length == b.items.length) {
+        next.add(b);
+      } else if (kept.isNotEmpty) {
+        next.add(AgendaBlock(
+          id: b.id,
+          slot: b.slot,
+          start: b.start,
+          end: b.end,
+          kind: b.kind,
+          items: kept,
+        ));
+      }
+    }
+    return Agenda(
+      date: date,
+      summary: summary,
+      blocks: next,
+      deadlines: deadlines,
+      untilTitle: untilTitle,
+      untilDate: untilDate,
+      untilDays: untilDays,
+      notes: notes,
+      generatedAt: generatedAt,
+      source: source,
+      request: request,
+      diary: diary,
+      diaryUpdatedAt: diaryUpdatedAt,
+    );
+  }
+
   static Agenda? fromJson(Map<String, dynamic>? j) {
     if (j == null || j['blocks'] is! List) return null;
     String str(Object? v) => v is String ? v : '';
@@ -267,6 +306,11 @@ class AgendaService extends ChangeNotifier {
 
   /// 外した記録(項目id → 外した時刻)。2台で付ける・外すが食い違ったとき、新しい方に合わせる。
   final Map<String, Map<String, String>> _unchecks = {};
+
+  /// アプリで「削除」して隠した項目(項目id → 隠した時刻)と、隠すのをやめた記録。
+  /// 予定はサーバーが作るので消せない代わりに、この端末と他の端末で見えなくする。
+  final Map<String, Map<String, String>> _hidden = {};
+  final Map<String, Map<String, String>> _unhidden = {};
   HomeSyncEngine? _engine;
   bool loading = false;
   String? lastError;
@@ -285,6 +329,10 @@ class AgendaService extends ChangeNotifier {
         _checks.remove(key.substring('agendaChecks:'.length));
       } else if (key.startsWith('agendaUnchecks:')) {
         _unchecks.remove(key.substring('agendaUnchecks:'.length));
+      } else if (key.startsWith('agendaHidden:')) {
+        _hidden.remove(key.substring('agendaHidden:'.length));
+      } else if (key.startsWith('agendaUnhidden:')) {
+        _unhidden.remove(key.substring('agendaUnhidden:'.length));
       } else if (key.startsWith('agenda:')) {
         _agendas.remove(key.substring('agenda:'.length));
       } else if (key != 'diaryStatus') {
@@ -310,6 +358,13 @@ class AgendaService extends ChangeNotifier {
   Agenda? agendaFor(String date) {
     final preview = _previews[date];
     if (preview != null) return preview;
+    final base = _loadAgenda(date);
+    if (base == null) return null;
+    final hidden = hiddenFor(date).keys.toSet();
+    return hidden.isEmpty ? base : base.withoutItems(hidden);
+  }
+
+  Agenda? _loadAgenda(String date) {
     final cached = _agendas[date];
     if (cached != null) return cached;
     final raw = _box?.get('agenda:$date');
@@ -321,6 +376,12 @@ class AgendaService extends ChangeNotifier {
     }
     return null;
   }
+
+  Map<String, String> hiddenFor(String date) =>
+      _hidden[date] ??= _stringMap(_box?.get('agendaHidden:$date'));
+
+  Map<String, String> unhiddenFor(String date) =>
+      _unhidden[date] ??= _stringMap(_box?.get('agendaUnhidden:$date'));
 
   Map<String, String> checksFor(String date) {
     final cached = _checks[date];
@@ -382,31 +443,50 @@ class AgendaService extends ChangeNotifier {
 
   /// サーバーから受け取ったチェックを手元に合わせる。結果が受け取った内容と違えば true
   /// (手元にしかない変更があるので、送り返す)。
-  bool _mergeRemoteChecks(String date, Object? checked, Object? unchecked) {
+  bool _mergeRemoteChecks(String date, Object? checked, Object? unchecked,
+      [Object? hidden, Object? unhidden]) {
     final remoteChecked = _stringMap(checked);
     final remoteUnchecked = _stringMap(unchecked);
+    final remoteHidden = _stringMap(hidden);
+    final remoteUnhidden = _stringMap(unhidden);
     final merged = mergeChecks(
       localChecked: checksFor(date),
       localUnchecked: unchecksFor(date),
       remoteChecked: remoteChecked,
       remoteUnchecked: remoteUnchecked,
     );
+    // 隠した項目も、付ける・外すと同じ決め方(新しい時刻の方が勝つ)。
+    final mergedHidden = mergeChecks(
+      localChecked: hiddenFor(date),
+      localUnchecked: unhiddenFor(date),
+      remoteChecked: remoteHidden,
+      remoteUnchecked: remoteUnhidden,
+    );
     _checks[date] = merged.checked;
     _unchecks[date] = merged.unchecked;
+    _hidden[date] = mergedHidden.checked;
+    _unhidden[date] = mergedHidden.unchecked;
     _persistChecks(date);
-    return merged.checked.length != remoteChecked.length ||
+    bool differs(Map<String, String> a, Map<String, String> b) =>
+        a.length != b.length || a.entries.any((e) => b[e.key] != e.value);
+    return differs(merged.checked, remoteChecked) ||
         merged.unchecked.length != remoteUnchecked.length ||
-        merged.checked.entries.any((e) => remoteChecked[e.key] != e.value);
+        differs(mergedHidden.checked, remoteHidden) ||
+        mergedHidden.unchecked.length != remoteUnhidden.length;
   }
 
   void _persistChecks(String date) {
     unawaited(_box?.put('agendaChecks:$date', _checks[date]));
     unawaited(_box?.put('agendaUnchecks:$date', _unchecks[date]));
+    unawaited(_box?.put('agendaHidden:$date', hiddenFor(date)));
+    unawaited(_box?.put('agendaUnhidden:$date', unhiddenFor(date)));
   }
 
   Map<String, dynamic> _checksPayload(String date) => {
         'checked': checksFor(date),
         if (unchecksFor(date).isNotEmpty) 'unchecked': unchecksFor(date),
+        if (hiddenFor(date).isNotEmpty) 'hidden': hiddenFor(date),
+        if (unhiddenFor(date).isNotEmpty) 'unhidden': unhiddenFor(date),
       };
 
   /// 予定を作った後に、日記(前日・今日)が書き足されたか。
@@ -436,8 +516,8 @@ class AgendaService extends ChangeNotifier {
     });
     engine.onKv('agendaChecks:', (date, value, _) async {
       // 丸ごと入れ替えず、項目ごとに合わせる(手元で付けた分を消さない)。
-      final differs =
-          _mergeRemoteChecks(date, value?['checked'], value?['unchecked']);
+      final differs = _mergeRemoteChecks(date, value?['checked'],
+          value?['unchecked'], value?['hidden'], value?['unhidden']);
       if (differs) {
         unawaited(_engine?.putKv('agendaChecks:$date', _checksPayload(date)));
       }
@@ -478,8 +558,8 @@ class AgendaService extends ChangeNotifier {
           await api.get('kv', HomeSyncApi.recordId('k:agendaChecks:$date'));
       final checkData = checks?['data'];
       if (checkData is Map && checks?['deleted'] != true) {
-        final differs = _mergeRemoteChecks(
-            date, checkData['checked'], checkData['unchecked']);
+        final differs = _mergeRemoteChecks(date, checkData['checked'],
+            checkData['unchecked'], checkData['hidden'], checkData['unhidden']);
         if (differs) {
           unawaited(_engine?.putKv('agendaChecks:$date', _checksPayload(date)));
         }
@@ -502,6 +582,25 @@ class AgendaService extends ChangeNotifier {
       // 外した記録を残す(別の端末の古い「付けた」で戻らないように)。
       unchecksFor(date)[itemId] = now;
     }
+    _persistChecks(date);
+    unawaited(_engine?.putKv('agendaChecks:$date', _checksPayload(date)));
+    notifyListeners();
+  }
+
+  /// 項目を「削除」して隠す(サーバーの予定は消さず、この予定から見えなくする)。
+  void hide(String date, String itemId) {
+    final now = DateTime.now().toIso8601String();
+    hiddenFor(date)[itemId] = now;
+    unhiddenFor(date).remove(itemId);
+    _persistChecks(date);
+    unawaited(_engine?.putKv('agendaChecks:$date', _checksPayload(date)));
+    notifyListeners();
+  }
+
+  /// 隠した項目を戻す(「元に戻す」)。隠した記録より新しい時刻を残して、他の端末にも戻す。
+  void unhide(String date, String itemId) {
+    hiddenFor(date).remove(itemId);
+    unhiddenFor(date)[itemId] = DateTime.now().toIso8601String();
     _persistChecks(date);
     unawaited(_engine?.putKv('agendaChecks:$date', _checksPayload(date)));
     notifyListeners();

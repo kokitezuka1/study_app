@@ -1,16 +1,42 @@
 import 'dart:math' as math;
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:share_plus/share_plus.dart';
 
 import '../models/models.dart';
 import '../widgets/page_painter.dart';
 import '../widgets/text_note_style.dart';
 import 'freeboard_layout.dart';
 import 'repository.dart';
+
+/// ノートをPDFにして共有シートに渡す(ライブラリの長押しメニュー用)。
+/// 失敗したときは [onError] に理由を渡す。
+Future<void> shareDocumentPdf(
+  StudyDocument doc,
+  StudyRepository repo, {
+  void Function(Object error)? onError,
+}) async {
+  if (doc.pages.isEmpty) return;
+  try {
+    final bytes = await PdfExportService().buildPdf(doc, repo);
+    final dir = await getTemporaryDirectory();
+    final safeTitle = doc.title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    final file = File('${dir.path}/$safeTitle.pdf');
+    await file.writeAsBytes(bytes);
+    await SharePlus.instance.share(ShareParams(
+      files: [XFile(file.path, mimeType: 'application/pdf')],
+      subject: doc.title,
+    ));
+  } catch (e) {
+    onError?.call(e);
+  }
+}
 
 /// 各ページを画像+手書き+付箋+テキスト/画像メモ込みでラスタライズし、
 /// 1ページ1画像のPDFとして書き出す(印刷・共有用)。

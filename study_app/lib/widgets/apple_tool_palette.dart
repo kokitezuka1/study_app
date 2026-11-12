@@ -10,6 +10,7 @@ import 'lasso_settings.dart';
 import 'liquid_glass.dart' show globalRectOf;
 import 'pen_style_settings.dart';
 import 'apple_design.dart';
+import 'context_menu.dart';
 
 /// Appleメモのマークアップパレットに寄せた、二段構成の描画ツール。
 ///
@@ -280,32 +281,45 @@ class AppleToolPalette extends StatelessWidget {
             inkColor: accent,
             iconColor: iconColor,
           );
+    // 長押し・右クリック: 選ばれていなくても、そのツールを選んで設定を開く。
+    void selectAndOpenSettings() {
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        HapticFeedback.selectionClick();
+      }
+      ctrl.setTool(tool);
+      if (_toolHasSettings(tool)) _showPhoneToolSettings(context);
+    }
+
     return AnimatedScale(
       scale: selected ? 1.08 : 1,
       duration: Motion.medium,
       curve: Motion.settle,
-      child: IconButton(
-        tooltip: selected && hasSettings ? '$tooltipの色と太さ' : tooltip,
-        isSelected: selected,
-        selectedIcon: toolIcon(),
-        icon: toolIcon(),
-        style: IconButton.styleFrom(
-          fixedSize: const Size(44, 44),
-          padding: EdgeInsets.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          backgroundColor: selected
-              ? theme.colorScheme.primaryContainer
-              : Colors.transparent,
-          foregroundColor: iconColor,
+      child: SecondaryClickRegion(
+        onMenu: (_) => selectAndOpenSettings(),
+        child: IconButton(
+          tooltip: selected && hasSettings ? '$tooltipの色と太さ' : tooltip,
+          isSelected: selected,
+          selectedIcon: toolIcon(),
+          icon: toolIcon(),
+          style: IconButton.styleFrom(
+            fixedSize: const Size(44, 44),
+            padding: EdgeInsets.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            backgroundColor: selected
+                ? theme.colorScheme.primaryContainer
+                : Colors.transparent,
+            foregroundColor: iconColor,
+          ),
+          onPressed: selected && hasSettings
+              ? () => _showPhoneToolSettings(context)
+              : () {
+                  if (defaultTargetPlatform == TargetPlatform.iOS) {
+                    HapticFeedback.selectionClick();
+                  }
+                  ctrl.setTool(tool);
+                },
+          onLongPress: selectAndOpenSettings,
         ),
-        onPressed: selected && hasSettings
-            ? () => _showPhoneToolSettings(context)
-            : () {
-                if (defaultTargetPlatform == TargetPlatform.iOS) {
-                  HapticFeedback.selectionClick();
-                }
-                ctrl.setTool(tool);
-              },
       ),
     );
   }
@@ -832,29 +846,44 @@ class AppleToolPalette extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 2),
         child: Builder(
-          builder: (context) => IconButton(
-            tooltip: tooltip,
-            isSelected: selected,
-            selectedIcon: toolIcon(),
-            icon: toolIcon(),
-            style: IconButton.styleFrom(
-              minimumSize: const Size(46, 46),
-              backgroundColor: selected
-                  ? theme.colorScheme.primaryContainer
-                  : Colors.transparent,
-              foregroundColor: iconColor,
-            ),
-            onPressed: selected && tool == EditorTool.lasso
-                // 選ばれている投げ縄をもう一度押すと、形と選ぶものの設定を出す。
-                ? () => LassoSettings.show(context,
-                    ctrl: ctrl, anchor: globalRectOf(context))
-                : () {
-                    if (defaultTargetPlatform == TargetPlatform.iOS) {
-                      HapticFeedback.selectionClick();
-                    }
-                    ctrl.setTool(tool);
-                  },
-          ),
+          builder: (context) {
+            // 長押し・右クリック: 選ばれていなくても、そのツールを選ぶ(投げ縄は設定も出す)。
+            void selectAndOpenSettings() {
+              ctrl.setTool(tool);
+              if (tool == EditorTool.lasso) {
+                LassoSettings.show(context,
+                    ctrl: ctrl, anchor: globalRectOf(context));
+              }
+            }
+
+            return SecondaryClickRegion(
+              onMenu: (_) => selectAndOpenSettings(),
+              child: IconButton(
+                tooltip: tooltip,
+                isSelected: selected,
+                selectedIcon: toolIcon(),
+                icon: toolIcon(),
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(46, 46),
+                  backgroundColor: selected
+                      ? theme.colorScheme.primaryContainer
+                      : Colors.transparent,
+                  foregroundColor: iconColor,
+                ),
+                onPressed: selected && tool == EditorTool.lasso
+                    // 選ばれている投げ縄をもう一度押すと、形と選ぶものの設定を出す。
+                    ? () => LassoSettings.show(context,
+                        ctrl: ctrl, anchor: globalRectOf(context))
+                    : () {
+                        if (defaultTargetPlatform == TargetPlatform.iOS) {
+                          HapticFeedback.selectionClick();
+                        }
+                        ctrl.setTool(tool);
+                      },
+                onLongPress: selectAndOpenSettings,
+              ),
+            );
+          },
         ),
       ),
     );

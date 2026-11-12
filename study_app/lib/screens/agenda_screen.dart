@@ -15,6 +15,7 @@ import '../state/library_provider.dart';
 import '../widgets/apple_design.dart';
 import '../widgets/brief_card.dart';
 import '../widgets/class_question_sheet.dart';
+import '../widgets/context_menu.dart';
 import '../widgets/loading_dialog.dart';
 import 'document_screen.dart';
 import 'flashcards_screen.dart';
@@ -1308,90 +1309,254 @@ class _AgendaScreenState extends State<AgendaScreen> {
     return action;
   }
 
+  /// 項目の「開く」先(振り返り・カード・問題・ノート)。なければ null。
+  ({String label, VoidCallback open})? _itemTarget(
+      BuildContext context, AgendaItem item) {
+    final repo = context.read<StudyRepository>();
+    final question = item.classQuestion.isEmpty
+        ? null
+        : ClassQuestions.instance.byId(item.classQuestion);
+    if (question != null &&
+        question.noteId.isNotEmpty &&
+        repo.documentById(question.noteId) != null) {
+      return (label: '振り返る', open: () => _openQuestion(question));
+    }
+    if (item.cards != null) {
+      return (label: 'カードで覚える', open: () => _openCards(item));
+    }
+    final hasNote = item.assignmentId.isNotEmpty ||
+        (item.noteId.isNotEmpty && repo.documentById(item.noteId) != null);
+    if (hasNote) {
+      return (
+        label: item.assignmentId.isNotEmpty ? '問題を開く' : 'ノートを開く',
+        open: () => _openItem(item),
+      );
+    }
+    return null;
+  }
+
   Widget _itemRow(BuildContext context, AgendaItem item) {
     final theme = Theme.of(context);
     final checked = _service.isChecked(_date, item.id);
     final muted = theme.colorScheme.onSurfaceVariant;
     final action = _itemAction(context, item);
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        key: ValueKey('agenda-item-${item.id}'),
-        onTap: () => _toggleItem(item),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(6, 4, 14, 8),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              CheckCircle(
-                checked: checked,
-                onChanged: (_) => _toggleItem(item),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      AnimatedDefaultTextStyle(
-                        duration: Motion.medium,
-                        curve: Motion.standard,
-                        style: theme.textTheme.bodyLarge!.copyWith(
-                          color: checked ? muted : null,
-                          decoration: checked
-                              ? TextDecoration.lineThrough
-                              : TextDecoration.none,
-                          decorationColor: muted,
-                        ),
-                        child: Text(item.task),
-                      ),
-                      const SizedBox(height: 5),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
+    // リマインダーと同じ: 丸=完了、行のタップ=詳細、右スワイプ=完了、左スワイプ=削除、
+    // 長押し/右クリック=メニュー。
+    return Dismissible(
+      key: ValueKey('agenda-swipe-${item.id}'),
+      direction: DismissDirection.horizontal,
+      confirmDismiss: (direction) async {
+        if (direction == DismissDirection.endToStart) return true;
+        _toggleItem(item);
+        return false;
+      },
+      onDismissed: (_) => _removeWithUndo(item),
+      background: Container(
+        color: AppleDesign.sage,
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.only(left: 20),
+        child: Icon(
+          checked ? CupertinoIcons.arrow_uturn_left : CupertinoIcons.checkmark,
+          color: Colors.white,
+        ),
+      ),
+      secondaryBackground: Container(
+        color: AppleDesign.red,
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: 20),
+        child: const Icon(CupertinoIcons.trash, color: Colors.white),
+      ),
+      child: ContextMenuRegion(
+        onMenu: (at) => _showItemMenu(item, at),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: ValueKey('agenda-item-${item.id}'),
+            onTap: () => _showItemDetail(item),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(6, 4, 14, 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  CheckCircle(
+                    checked: checked,
+                    onChanged: (_) => _toggleItem(item),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (item.subject.isNotEmpty) TagPill(item.subject),
-                          if (item.minutes > 0)
-                            _meta(context, CupertinoIcons.timer,
-                                '${item.minutes}分', muted),
-                          if (item.when.isNotEmpty)
-                            _meta(context, CupertinoIcons.clock, item.when,
-                                muted),
-                          if (item.due.isNotEmpty)
-                            _meta(context, CupertinoIcons.flag_fill,
-                                '締切 ${_md(item.due)}', AppleDesign.red),
-                          if (item.cards case final range?)
-                            _meta(
-                                context,
-                                CupertinoIcons.rectangle_stack,
-                                range.describe(
-                                    FlashcardStore.instance.deck(range.deck)),
-                                AppleDesign.indigo),
+                          AnimatedDefaultTextStyle(
+                            duration: Motion.medium,
+                            curve: Motion.standard,
+                            style: theme.textTheme.bodyLarge!.copyWith(
+                              color: checked ? muted : null,
+                              decoration: checked
+                                  ? TextDecoration.lineThrough
+                                  : TextDecoration.none,
+                              decorationColor: muted,
+                            ),
+                            child: Text(item.task),
+                          ),
+                          const SizedBox(height: 5),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              if (item.subject.isNotEmpty)
+                                TagPill(item.subject),
+                              if (item.minutes > 0)
+                                _meta(context, CupertinoIcons.timer,
+                                    '${item.minutes}分', muted),
+                              if (item.when.isNotEmpty)
+                                _meta(context, CupertinoIcons.clock, item.when,
+                                    muted),
+                              if (item.due.isNotEmpty)
+                                _meta(context, CupertinoIcons.flag_fill,
+                                    '締切 ${_md(item.due)}', AppleDesign.red),
+                              if (item.cards case final range?)
+                                _meta(
+                                    context,
+                                    CupertinoIcons.rectangle_stack,
+                                    range.describe(FlashcardStore.instance
+                                        .deck(range.deck)),
+                                    AppleDesign.indigo),
+                            ],
+                          ),
+                          if (item.reason.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(item.reason, style: theme.textTheme.bodySmall),
+                          ],
+                          if (item.problemError.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text('問題ノートを作れませんでした: ${item.problemError}',
+                                style: theme.textTheme.bodySmall
+                                    ?.copyWith(color: AppleDesign.red)),
+                          ],
                         ],
                       ),
-                      if (item.reason.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(item.reason, style: theme.textTheme.bodySmall),
-                      ],
-                      if (item.problemError.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text('問題ノートを作れませんでした: ${item.problemError}',
-                            style: theme.textTheme.bodySmall
-                                ?.copyWith(color: AppleDesign.red)),
-                      ],
-                    ],
+                    ),
                   ),
-                ),
+                  if (action != null)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 8, top: 8),
+                      child: action,
+                    ),
+                ],
               ),
-              if (action != null)
-                Padding(
-                  padding: const EdgeInsets.only(left: 8, top: 8),
-                  child: action,
-                ),
-            ],
+            ),
           ),
+        ),
+      ),
+    );
+  }
+
+  /// 項目を予定から外す(サーバーの予定は残り、この予定からだけ見えなくなる)。元に戻せる。
+  void _removeWithUndo(AgendaItem item) {
+    final date = _date;
+    _service.hide(date, item.id);
+    showUndoSnackBar(
+        context, '「${item.task}」を削除しました', () => _service.unhide(date, item.id));
+  }
+
+  /// 長押し/右クリックのメニュー。
+  void _showItemMenu(AgendaItem item, Offset at) {
+    final checked = _service.isChecked(_date, item.id);
+    final target = _itemTarget(context, item);
+    showItemContextMenu(
+      context,
+      globalPosition: at,
+      items: [
+        ContextMenuItem(
+          label: '詳細',
+          icon: CupertinoIcons.info,
+          onTap: () => _showItemDetail(item),
+        ),
+        ContextMenuItem(
+          label: checked ? '未完了に戻す' : '完了にする',
+          icon:
+              checked ? CupertinoIcons.circle : CupertinoIcons.checkmark_circle,
+          onTap: () => _toggleItem(item),
+        ),
+        if (target != null)
+          ContextMenuItem(
+            label: target.label,
+            icon: CupertinoIcons.book,
+            onTap: target.open,
+          ),
+        ContextMenuItem(
+          label: '削除',
+          icon: CupertinoIcons.trash,
+          destructive: true,
+          dividerBefore: true,
+          onTap: () => _removeWithUndo(item),
+        ),
+      ],
+    );
+  }
+
+  /// 行のタップで開く詳細(リマインダーの詳細と同じ位置づけ)。
+  Future<void> _showItemDetail(AgendaItem item) {
+    final theme = Theme.of(context);
+    final target = _itemTarget(context, item);
+    return showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: AnimatedBuilder(
+          animation: _service,
+          builder: (context, _) {
+            final checked = _service.isChecked(_date, item.id);
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(item.task, style: theme.textTheme.titleLarge),
+                  const SizedBox(height: 10),
+                  Wrap(spacing: 10, runSpacing: 6, children: [
+                    if (item.subject.isNotEmpty) TagPill(item.subject),
+                    if (item.minutes > 0)
+                      _meta(context, CupertinoIcons.timer, '${item.minutes}分',
+                          theme.colorScheme.onSurfaceVariant),
+                    if (item.due.isNotEmpty)
+                      _meta(context, CupertinoIcons.flag_fill,
+                          '締切 ${_md(item.due)}', AppleDesign.red),
+                  ]),
+                  if (item.reason.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Text(item.reason, style: theme.textTheme.bodyMedium),
+                  ],
+                  const SizedBox(height: 16),
+                  Row(children: [
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: () => _toggleItem(item),
+                        child: Text(checked ? '未完了に戻す' : '完了にする'),
+                      ),
+                    ),
+                    if (target != null) ...[
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () {
+                            Navigator.pop(sheetContext);
+                            target.open();
+                          },
+                          child: Text(target.label),
+                        ),
+                      ),
+                    ],
+                  ]),
+                ],
+              ),
+            );
+          },
         ),
       ),
     );

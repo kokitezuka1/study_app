@@ -1,7 +1,10 @@
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import '../widgets/apple_design.dart';
+import '../widgets/context_menu.dart';
 import '../widgets/secretary_dock.dart';
 
 /// 変更案の1件(一覧の1行)。チェックを外すと適用されない。
@@ -120,6 +123,13 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
         curve: Motion.enter,
       );
     });
+  }
+
+  /// 自分の発言をもう一度送る(長押しメニュー)。
+  void _resend(String text) {
+    if (_sending) return;
+    _controller.text = text;
+    _send();
   }
 
   Future<void> _send() async {
@@ -539,7 +549,12 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
                       ? Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            _ChatBubble(message: _messages[i]),
+                            _ChatBubble(
+                              message: _messages[i],
+                              onResend: _messages[i].role == 'user' && !_sending
+                                  ? () => _resend(_messages[i].text)
+                                  : null,
+                            ),
                             if (_edits[i] case final edit?)
                               _editCard(context, edit),
                           ],
@@ -621,9 +636,10 @@ class _DocumentChatScreenState extends State<DocumentChatScreen> {
 }
 
 class _ChatBubble extends StatelessWidget {
-  const _ChatBubble({required this.message});
+  const _ChatBubble({required this.message, this.onResend});
 
   final ChatMessage message;
+  final VoidCallback? onResend;
 
   @override
   Widget build(BuildContext context) {
@@ -635,21 +651,35 @@ class _ChatBubble extends StatelessWidget {
     final fg =
         isUser ? theme.colorScheme.onPrimary : theme.colorScheme.onSurface;
 
+    final touch = defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.android;
     // パネル(細い枠)でも読みやすいよう、画面ではなく枠の幅に合わせる。
     return LayoutBuilder(
       builder: (context, constraints) => Align(
         alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
-        child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 4),
-          constraints: BoxConstraints(
-              maxWidth: constraints.maxWidth *
-                  (constraints.maxWidth < 500 ? 0.88 : 0.75)),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(16),
+        child: ContextMenuRegion(
+          onMenu: (at) => showMessageContextMenu(
+            context,
+            globalPosition: at,
+            text: message.text,
+            onResend: onResend,
           ),
-          child: SelectableText(message.text, style: TextStyle(color: fg)),
+          child: Container(
+            margin: const EdgeInsets.symmetric(vertical: 4),
+            constraints: BoxConstraints(
+                maxWidth: constraints.maxWidth *
+                    (constraints.maxWidth < 500 ? 0.88 : 0.75)),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            // タッチの端末では長押しがメニュー(「文字を選ぶ」で選べる)。
+            // マウスの端末では、ドラッグで直接選べる。
+            child: touch
+                ? Text(message.text, style: TextStyle(color: fg))
+                : SelectableText(message.text, style: TextStyle(color: fg)),
+          ),
         ),
       ),
     );

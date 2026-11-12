@@ -181,7 +181,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('document-card-d')));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ListTile, '元に戻す'));
+    await tester.tap(find.text('元に戻す').last);
     await tester.pumpAndSettle();
     expect(docs[3].trashed, isFalse);
     FolderStore.instance.load();
