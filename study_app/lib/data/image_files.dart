@@ -37,6 +37,16 @@ class ImageFiles {
     }
   }
 
+  /// [read]の非同期版。一覧のサムネイルなど、描画中に大きな画像を同期で読んで画面を止めないために使う。
+  Future<Uint8List?> readAsync(String key) async {
+    final file = fileFor(key);
+    try {
+      return await file.exists() ? await file.readAsBytes() : null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
   Future<void> write(String key, Uint8List bytes) async {
     final file = fileFor(key);
     final tmp = File('${file.path}.tmp');

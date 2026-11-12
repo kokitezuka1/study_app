@@ -579,7 +579,8 @@ class StudyRepository implements HomeSyncLocal {
   /// ローカルキャッシュに無ければStorage、Firestore分割画像、旧単一Blobの
   /// 順で取得して補う。送信直後の一時的な未反映を短い再試行で吸収する。
   Future<Uint8List?> ensureImageBytes(String key) async {
-    final cached = imageBytes(key);
+    // ファイルは非同期で読む(画面の描画を止めない)。
+    final cached = await _images.readAsync(key);
     if (cached != null) return cached;
     if (AppWindows.isHost) {
       // まだ古いboxに残っている画像なら、ファイルにしてから返す。
