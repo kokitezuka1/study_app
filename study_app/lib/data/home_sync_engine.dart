@@ -10,6 +10,8 @@ import 'home_server_secrets.dart';
 import 'home_sync_api.dart';
 import 'app_boxes.dart';
 import 'app_windows.dart';
+import 'doc_crdt.dart';
+import 'hlc.dart';
 
 /// 同期エンジンが端末内のデータを読み書きするための窓口(StudyRepositoryが実装)。
 abstract class HomeSyncLocal {
@@ -38,10 +40,9 @@ typedef KvHandler = Future<void> Function(
 /// - 送信: ノートを保存するたびに(少しまとめて)、変更のあったページ・ノート
 ///   情報・画像だけを送る。ノート全体を1件にしないので、大きいノートも送れる。
 /// - 受信: 数秒ごとに、前回より後に更新された行だけを取り込む。
-/// - 同じページを両方の端末で直した場合は、後から直した方を採用する。
-/// 受け取ったページの取り込み方。
-enum PageMerge { same, keepLocal, union, takeRemote }
-
+/// - 混ぜ方は [DocCrdt]: 部品(線・文字・画像…)ごとの版と、消した印(墓石)で決める。
+///   どの順で混ぜても同じ結果になるので、2台が同時に直しても書いたものは消えず、
+///   消したものも戻らない。詳しくは docs/sync-crdt-spec.md。
 class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   HomeSyncEngine(this.local);
 
@@ -141,14 +142,32 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     _device = _state!.get('device') as String? ??
         'd${Random.secure().nextInt(1 << 32).toRadixString(36)}';
     await _state!.put('device', _device);
+    _startClock(_device);
     _api = HomeSyncApi(HomeServerClient(config), homeServerSyncKey);
     WidgetsBinding.instance.addObserver(this);
     ready = _initialSync();
   }
 
+  Timer? _clockSave;
+
+  /// 版の時計に端末idを与え、前回の値から続ける(再起動しても逆戻りしない)。
+  void _startClock(String device) {
+    final clock = Hlc.shared;
+    clock.device = device;
+    clock.restore(_state!.get('hlc') as String?);
+    clock.onAdvance = (value) {
+      _clockSave ??= Timer(const Duration(seconds: 1), () {
+        _clockSave = null;
+        unawaited(_state?.put('hlc', Hlc.shared.current) ?? Future.value());
+      });
+    };
+  }
+
   void _startMirror(HomeServerConfig config) {
     _mirror = true;
     _device = _state!.get('device') as String? ?? '';
+    // ホストと同じ版を同時に作らないよう、端末idを分ける。
+    Hlc.shared.device = '${_device}w';
     // 問題・予定づくりなど、サーバーへ直接聞く機能はこのウィンドウからも使う。
     _api = HomeSyncApi(HomeServerClient(config), homeServerSyncKey);
     WidgetsBinding.instance.addObserver(this);
@@ -262,13 +281,12 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     if (api == null || _pushing) return;
     _pushing = true;
     notifyListeners();
-    final retryAfterPull = <String>{};
     try {
       while (_pushQueue.isNotEmpty) {
         final id = _pushQueue.first;
         _pushQueue.remove(id);
         try {
-          if (await _push(api, id)) retryAfterPull.add(id);
+          await _push(api, id);
           lastError = null;
         } catch (error) {
           // 送れなかったノートは次の機会にもう一度送る。
@@ -282,15 +300,6 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     } finally {
       _pushing = false;
       notifyListeners();
-    }
-    if (retryAfterPull.isNotEmpty) {
-      // 他の端末の変更を先に受け取り、合わせてから、もう一度送る。
-      await pullNow();
-      _pushQueue.addAll(retryAfterPull);
-      _pushTimer?.cancel();
-      _pushTimer =
-          Timer(const Duration(seconds: 3), () => unawaited(_flushPushes()));
-      return;
     }
     if (_pushQueue.isNotEmpty) {
       _pushTimer?.cancel();
@@ -312,229 +321,34 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     return meta;
   }
 
-  /// 保存済みの指紋が旧形式(SHA-1・40桁)なら、候補の内容の旧形式の指紋と比べ、
-  /// 一致した候補の新形式の指紋に置き換えて返す(一致しなければそのまま)。
-  /// 形式を変えた直後に、全ページが「変わった」と見えて送り直されないようにするため。
-  static Object? normalizeSynced(
-      Object? stored, List<(Object data, String hash)> candidates) {
-    if (stored is! String || stored.length != 40) return stored;
-    for (final (data, hash) in candidates) {
-      if (legacyJsonFingerprint(data) == stored) return hash;
-    }
-    return stored;
-  }
-
-  /// 受け取ったページを、手元のページにどう取り込むか。
-  /// [syncedHash] は、前回サーバーと合わせたときの内容の指紋。
-  @visibleForTesting
-  static PageMerge decidePageMerge({
-    required String remoteHash,
-    required String? localHash,
-    required String? syncedHash,
-  }) {
-    if (localHash == remoteHash) return PageMerge.same;
-    if (localHash == null) return PageMerge.takeRemote;
-    // 受け取ったのが前回合わせた内容そのまま(自分が送ったものの返りなど)なら、
-    // 手元の違いは未送信の直し。新しい情報はないので手元を守る。
-    if (syncedHash == remoteHash) return PageMerge.keepLocal;
-    // 手元に未送信の直しがあり、受け取った内容も新しい → 両方を合わせる。
-    if (localHash != syncedHash) return PageMerge.union;
-    return PageMerge.takeRemote;
-  }
-
-  /// 2つの端末が同じページを(まだ送り合う前に)直したときの合わせ方。
-  /// 手書き・付箋・テキスト・画像・問題の印は、どちらかにあるものを全部残す
-  /// (片方を丸ごと捨てて、書いた内容が消えるのを防ぐ)。そのほかの設定は[remote]を使う。
-  /// どちらかで消したものは、このときだけ戻ってくることがある。
-  @visibleForTesting
-  static Map<String, dynamic> unionPages(
-      Map<String, dynamic> remote, Map<String, dynamic> local) {
-    final merged = Map<String, dynamic>.of(remote);
-    for (final key in const [
-      'strokes',
-      'stickers',
-      'textNotes',
-      'imageNotes',
-      'questions',
-    ]) {
-      final r = (remote[key] as List?) ?? const [];
-      final l = (local[key] as List?) ?? const [];
-      final ids = {
-        for (final item in r)
-          if (item is Map) item['id'],
-      };
-      final extra = [
-        for (final item in l)
-          if (item is Map && !ids.contains(item['id'])) item,
-      ];
-      var list = r;
-      if (key == 'textNotes') {
-        // 同じ箱の文字が食い違うとき、手元がまだ送っていない直しなら手元を残す。
-        // 直した時刻('ed')が両方にあれば新しい方、片方でも無ければ手元を優先する。
-        final localById = {
-          for (final item in l)
-            if (item is Map) item['id']: item,
-        };
-        Object? pick(Object? item) {
-          if (item is! Map) return item;
-          final mine = localById[item['id']];
-          if (mine is Map &&
-              mine['text'] != item['text'] &&
-              _editedOf(mine) >= _editedOf(item)) {
-            return mine;
-          }
-          return item;
-        }
-
-        list = [for (final item in r) pick(item)];
-      }
-      if (extra.isEmpty && identical(list, r)) continue;
-      merged[key] = [...list, ...extra];
-    }
-    return merged;
-  }
-
-  static int _editedOf(Object? note) =>
-      note is Map ? ((note['ed'] as num?)?.toInt() ?? 0) : 0;
-
-  /// ページの並びの合わせ方。[primary]を基準に、[other]にしかないページを
-  /// [other]での位置(直前のページの後ろ)に入れる。[keepOther]がfalseのページは入れない。
-  /// 両方の端末で同時にページを足しても、どちらも消えないようにする。
-  @visibleForTesting
-  static List<String> unionPageOrder(List<String> primary, List<String> other,
-      {bool Function(String id)? keepOther}) {
-    final result = List<String>.of(primary);
-    for (var i = 0; i < other.length; i++) {
-      final id = other[i];
-      if (result.contains(id)) continue;
-      if (keepOther != null && !keepOther(id)) continue;
-      var at = 0;
-      for (var j = i - 1; j >= 0; j--) {
-        final k = result.indexOf(other[j]);
-        if (k >= 0) {
-          at = k + 1;
-          break;
-        }
-      }
-      result.insert(at, id);
-    }
-    return result;
-  }
-
-  /// ノート情報の中の、idで区別できる一覧(単語帳・目次・AI問題など)。
-  static const _idListKeys = [
-    'vocabulary',
-    'outline',
-    'aiQuizzes',
-    'aiWritten',
-    'studyGuides',
-  ];
-
-  /// 2台が同時にノート情報を直したとき、[base]に無いidの要素を[other]から足す。
-  @visibleForTesting
-  static Map<String, dynamic> unionMetaLists(
-      Map<String, dynamic> base, Map<String, dynamic> other) {
-    final merged = Map<String, dynamic>.of(base);
-    for (final key in _idListKeys) {
-      final b = (base[key] as List?) ?? const [];
-      final o = (other[key] as List?) ?? const [];
-      final ids = {
-        for (final item in b)
-          if (item is Map) item['id'],
-      };
-      final extra = [
-        for (final item in o)
-          if (item is Map && item['id'] != null && !ids.contains(item['id']))
-            item,
-      ];
-      if (extra.isEmpty) continue;
-      merged[key] = [...b, ...extra];
-    }
-    return merged;
-  }
-
-  /// 手元の保存内容[local]を書く直前に、Hive の最新[latest]へ他の端末・ウィンドウが
-  /// 足した分([basis]=この画面が最後に読んだ/書いた内容に無かったページ・手書き・文字など)を
-  /// 取り込む。手元で消したものは戻さない。変わっていなければ[local]のまま返す。
-  static Map<String, dynamic> mergeLatestAdditions(
-    Map<String, dynamic> local,
-    Map<String, dynamic> latest,
-    Map<String, dynamic> basis,
-  ) {
-    if (latest['updated'] == basis['updated']) return local;
-    Map<String, Map<String, dynamic>> byId(Map<String, dynamic> doc) => {
-          for (final page in doc['pages'] as List? ?? const [])
-            if (page is Map) page['id'] as String: page.cast<String, dynamic>(),
-        };
-    final latestPages = byId(latest);
-    final basisPages = byId(basis);
-    final localPages = byId(local);
-    final localOrder = localPages.keys.toList();
-    final latestOrder = latestPages.keys.toList();
-    var changed = false;
-    final pages = <String, Map<String, dynamic>>{...localPages};
-    // 他の端末で足されたページ(この画面が知らず、手元にも無い)。
-    final order = unionPageOrder(localOrder, latestOrder,
-        keepOther: (id) => !basisPages.containsKey(id));
-    for (final id in order) {
-      if (pages.containsKey(id)) continue;
-      pages[id] = latestPages[id]!;
-      changed = true;
-    }
-    // 既にあるページに、他で足された手書き・付箋・文字などを足す。
-    for (final id in localPages.keys) {
-      final theirs = latestPages[id];
-      final base = basisPages[id];
-      if (theirs == null || base == null) continue;
-      final mine = pages[id]!;
-      Map<String, dynamic>? updated;
-      for (final key in const [
-        'strokes',
-        'stickers',
-        'textNotes',
-        'imageNotes',
-        'questions',
-      ]) {
-        final baseIds = {
-          for (final item in (base[key] as List?) ?? const [])
-            if (item is Map) item['id'],
-        };
-        final myIds = {
-          for (final item in (mine[key] as List?) ?? const [])
-            if (item is Map) item['id'],
-        };
-        final added = [
-          for (final item in (theirs[key] as List?) ?? const [])
-            if (item is Map &&
-                !baseIds.contains(item['id']) &&
-                !myIds.contains(item['id']))
-              item,
-        ];
-        if (added.isEmpty) continue;
-        updated ??= Map<String, dynamic>.of(mine);
-        updated[key] = [...((mine[key] as List?) ?? const []), ...added];
-      }
-      if (updated != null) {
-        pages[id] = updated;
-        changed = true;
-      }
-    }
-    if (!changed) return local;
-    return Map<String, dynamic>.of(local)
-      ..['pages'] = [
-        for (final id in order)
-          if (pages[id] != null) pages[id],
-      ];
-  }
-
   static int _ms(Object? iso) =>
       iso is String ? (DateTime.tryParse(iso)?.millisecondsSinceEpoch ?? 0) : 0;
 
-  /// ノートを送る。サーバーに未受信の変更があって送らなかったページがあれば true。
-  Future<bool> _push(HomeSyncApi api, String noteId) async {
+  /// サーバーの行に付ける印。この印があるデータは、版を持つ新しい端末が書いたもの。
+  /// (古い端末が書き直すと、この印は消える)
+  static const _marker = 'crdt';
+
+  static Map<String, dynamic> _plain(Object? data) => {
+        for (final e in (data as Map).entries)
+          if (e.key != _marker) '${e.key}': e.value,
+      };
+
+  static bool _hasMarker(Object? data) => data is Map && data[_marker] == 1;
+
+  /// 混ぜた結果を、手元の保存時刻より新しい「更新」として書く内容にする。
+  static Map<String, dynamic> _touched(
+      Map<String, dynamic> merged, Map<String, dynamic>? fresh, int remoteEdited) {
+    final base = fresh == null ? 0 : _ms(fresh['updated']) + 1;
+    return merged
+      ..['updated'] = DateTime.fromMillisecondsSinceEpoch(max(base, remoteEdited))
+          .toIso8601String();
+  }
+
+  /// ノートを送る。サーバーの内容を取り、混ぜてから送る(手元に無い内容を上書きで消さない)。
+  Future<void> _push(HomeSyncApi api, String noteId) async {
     final state = _state!;
-    final json = local.localDocumentJson(noteId);
-    if (json == null || json['sync'] == false) return false;
+    var json = local.localDocumentJson(noteId);
+    if (json == null || json['sync'] == false) return;
 
     // ページが参照する画像を先に置く(受け取った側で画像が欠けないように)。
     for (final key in local.imageKeysOfJson(json)) {
@@ -546,54 +360,113 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     }
 
     final edited = _ms(json['updated']);
-    var unseenOnServer = false;
-    final pageIds = <String>[];
+    final changed = <String>[];
+    final serverPages = <String, Map<String, dynamic>>{};
+    final fragPages = <Map<String, dynamic>>[];
+    final tombs = <String, String>{};
     for (final page in json['pages'] as List? ?? const []) {
       if (page is! Map) continue;
       final pageId = page['id'] as String;
-      pageIds.add(pageId);
-      final hash = jsonFingerprint(page);
-      final storedPage =
-          normalizeSynced(state.get('page:$pageId'), [(page, hash)]);
-      if (storedPage == hash) {
-        if (state.get('page:$pageId') != hash) {
-          await state.put('page:$pageId', hash);
+      if (state.get('page:$pageId') == jsonFingerprint(page)) continue;
+      changed.add(pageId);
+      final record = await api.get('pages', HomeSyncApi.recordId('p:$pageId'));
+      final data = record?['data'];
+      if (record == null) continue;
+      if (record['deleted'] == true) {
+        if (!_hasMarker(data)) {
+          tombs[pageId] = Hlc.fromMillis((record['edited'] as num?)?.toInt() ?? 0);
         }
         continue;
       }
-      // サーバーに、まだ受け取っていない他の端末の変更があるなら、上書きしない。
-      // 先に受信して合わせてから送る(古い内容で、他の端末の書き込みを消さないため)。
-      final onServer =
-          await api.get('pages', HomeSyncApi.recordId('p:$pageId'));
-      final serverData = onServer?['data'];
-      if (onServer != null &&
-          onServer['deleted'] != true &&
-          serverData is Map) {
-        final serverHash = jsonFingerprint(serverData);
-        final storedForServer = normalizeSynced(state.get('page:$pageId'),
-            [(serverData, serverHash), (page, hash)]);
-        if (serverHash != hash && serverHash != storedForServer) {
-          unseenOnServer = true;
-          continue;
+      if (data is! Map) continue;
+      final plain = _plain(data);
+      serverPages[pageId] = plain;
+      fragPages.add(_hasMarker(data)
+          ? plain
+          : DocCrdt.adoptLegacyPage(
+              plain, page, (record['edited'] as num?)?.toInt() ?? 0));
+    }
+
+    // ノート情報。ページか情報に未送信の変更があるときだけ、サーバーの分を取る。
+    final metaNow = metaOf(json);
+    Map<String, dynamic>? serverMeta;
+    var metaFrag = <String, dynamic>{};
+    final needMeta = changed.isNotEmpty ||
+        state.get('meta:$noteId') != jsonFingerprint(metaNow);
+    if (needMeta) {
+      final record = await api.get('notes', HomeSyncApi.recordId('n:$noteId'));
+      final data = record?['meta'];
+      if (record != null && record['deleted'] != true && data is Map) {
+        serverMeta = _plain(data);
+        metaFrag = Map<String, dynamic>.of(serverMeta)..remove('pageIds');
+        if (!_hasMarker(data)) {
+          metaFrag = DocCrdt.adoptLegacyMeta(metaFrag, json,
+              (record['edited'] as num?)?.toInt() ?? 0);
         }
       }
-      await api.upsert('pages', HomeSyncApi.recordId('p:$pageId'), {
-        'note_id': noteId,
-        'page_id': pageId,
-        'data': page,
-        'edited': edited,
-        'deleted': false,
-        'device': _device,
+    }
+    final frag = <String, dynamic>{
+      ...metaFrag,
+      'pages': fragPages,
+      'pagesGone': {
+        ...(metaFrag['pagesGone'] as Map? ?? const {}).cast<String, String>(),
+        ...tombs,
+      },
+    };
+    if (frag['pagesGone'] is Map && (frag['pagesGone'] as Map).isEmpty) {
+      frag.remove('pagesGone');
+    }
+    Hlc.shared.observe(DocCrdt.maxVersion(frag));
+
+    final gc = DocCrdt.gcBefore();
+    final merged = DocCrdt.mergeDoc(json, frag, gcBeforeMs: gc);
+    if (!DocCrdt.deepEq(merged, json)) {
+      // 混ぜた結果を手元にも書く(書く直前の最新の内容とも混ぜる)。
+      var wrote = false;
+      await local.mergeLocalDocumentJson(noteId, (fresh) async {
+        if (fresh == null) return null;
+        final m = DocCrdt.mergeDoc(fresh, frag, gcBeforeMs: gc);
+        if (DocCrdt.deepEq(m, fresh)) return null;
+        wrote = true;
+        return _touched(m, fresh, edited);
       });
+      if (wrote) _remoteChanges.add(noteId);
+      json = local.localDocumentJson(noteId) ?? json;
+    }
+
+    final pages = {
+      for (final page in json['pages'] as List? ?? const [])
+        if (page is Map) page['id'] as String: page,
+    };
+    for (final pageId in changed) {
+      final page = pages[pageId];
+      if (page == null) continue;
+      final hash = jsonFingerprint(page);
+      final server = serverPages[pageId];
+      if (server == null || jsonFingerprint(server) != hash) {
+        await api.upsert('pages', HomeSyncApi.recordId('p:$pageId'), {
+          'note_id': noteId,
+          'page_id': pageId,
+          'data': {...page, _marker: 1},
+          'edited': edited,
+          'deleted': false,
+          'device': _device,
+        });
+      }
       await state.put('page:$pageId', hash);
     }
+
+    // 消したページ(墓石がある)は、古い端末のために「消した」行も書く。
+    final pageIds = pages.keys.toList();
     final previous =
         (state.get('pages:$noteId') as List?)?.cast<String>() ?? const [];
-    for (final removed in previous.where((id) => !pageIds.contains(id))) {
+    final gone = (json['pagesGone'] as Map? ?? const {});
+    for (final removed in previous) {
+      if (pages.containsKey(removed) || !gone.containsKey(removed)) continue;
       await api.upsert('pages', HomeSyncApi.recordId('p:$removed'), {
         'note_id': noteId,
         'page_id': removed,
-        'data': <String, dynamic>{},
+        'data': <String, dynamic>{_marker: 1},
         'edited': edited,
         'deleted': true,
         'device': _device,
@@ -604,18 +477,17 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
 
     final meta = metaOf(json);
     final metaHash = jsonFingerprint(meta);
-    if (normalizeSynced(state.get('meta:$noteId'), [(meta, metaHash)]) !=
-        metaHash) {
+    if (needMeta &&
+        (serverMeta == null || jsonFingerprint(serverMeta) != metaHash)) {
       await api.upsert('notes', HomeSyncApi.recordId('n:$noteId'), {
         'note_id': noteId,
-        'meta': meta,
+        'meta': {...meta, _marker: 1},
         'edited': edited,
         'deleted': false,
         'device': _device,
       });
-      await state.put('meta:$noteId', metaHash);
     }
-    return unseenOnServer;
+    await state.put('meta:$noteId', metaHash);
   }
 
   /// ノートを消したとき、または同期をオフにしたとき。他の端末からも消える。
@@ -772,189 +644,133 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       if (metaRecord == null || metaRecord['deleted'] == true) return;
     }
 
-    // 通信が要る分(手元に無いページの取得)は、書き込みの順番待ちに入る前に済ませる。
-    final prefetched = <String, Map<String, dynamic>>{};
+    // ノート情報から、手元に無いページを取りに行く(通信は書き込みの順番待ちの前に済ませる)。
+    final records = [...pageRecords];
+    final metaData = metaRecord?['meta'];
+    final metaPlain =
+        metaData is Map ? _plain(metaData) : <String, dynamic>{};
+    final pageIds = (metaPlain['pageIds'] as List? ?? const []).cast<String>();
     if (metaRecord != null) {
-      final meta =
-          (metaRecord['meta'] as Map? ?? const {}).cast<String, dynamic>();
-      final haveLocal = {
+      final gone = (metaPlain['pagesGone'] as Map? ?? const {});
+      final have = {
         for (final page in localJson?['pages'] as List? ?? const [])
           if (page is Map) page['id'],
         for (final record in pageRecords) record['page_id'],
       };
-      for (final id in (meta['pageIds'] as List? ?? const []).cast<String>()) {
-        if (haveLocal.contains(id)) continue;
+      for (final id in pageIds) {
+        if (have.contains(id) || gone.containsKey(id)) continue;
         final record = await api.get('pages', HomeSyncApi.recordId('p:$id'));
-        final data = record?['data'];
-        if (record == null || record['deleted'] == true || data is! Map) {
-          continue;
-        }
-        prefetched[id] = record;
+        if (record == null || record['deleted'] == true) continue;
+        if (record['data'] is! Map) continue;
+        records.add(record);
       }
     }
 
-    // 読み込み・統合・書き込みを一続きにする(その間に自分が保存した分を、古い内容で消さない)。
-    var wrote = false;
-    var mergedLocalEdits = false;
-    await local.mergeLocalDocumentJson(noteId, (fresh) async {
-      final result = await _mergeRemote(
-        state,
-        noteId,
-        fresh,
-        metaRecord,
-        pageRecords,
-        prefetched,
-      );
-      if (result == null) return null;
-      wrote = true;
-      mergedLocalEdits = result.mergedLocalEdits;
-      return result.json;
-    });
-    if (!wrote) return;
-    _remoteChanges.add(noteId);
-    // 合わせた内容(この端末の未送信分を含む)をほかの端末へ送る。
-    if (mergedLocalEdits) schedulePush(noteId);
-  }
-
-  /// 受け取った内容を、手元の最新の内容[localJson]に統合する。書くべき内容を返す(変化なしならnull)。
-  Future<({Map<String, dynamic> json, bool mergedLocalEdits})?> _mergeRemote(
-    Box<dynamic> state,
-    String noteId,
-    Map<String, dynamic>? localJson,
-    Map<String, dynamic>? metaRecord,
-    List<Map<String, dynamic>> pageRecords,
-    Map<String, Map<String, dynamic>> prefetched,
-  ) async {
-    if (localJson != null && localJson['sync'] == false) return null;
-    if (metaRecord == null && localJson == null) return null;
-    final localUpdated = _ms(localJson?['updated']);
-    final pages = <String, Map<String, dynamic>>{
+    // 受け取った内容を、部品ごとの混ぜ合わせの入力(断片)にする。
+    final localPages = {
       for (final page in localJson?['pages'] as List? ?? const [])
-        if (page is Map) page['id'] as String: page.cast<String, dynamic>(),
+        if (page is Map) page['id'] as String: page,
     };
-    final localOrder = pages.keys.toList();
-    var changed = false;
-    var mergedLocalEdits = false;
+    final rawPages = <String, Map<String, dynamic>>{};
+    final fragPages = <String, Map<String, dynamic>>{};
+    final tombs = <String, String>{};
     var remoteEdited = 0;
-
-    for (final record in pageRecords) {
+    for (final record in records) {
       final pageId = record['page_id'] as String;
       final edited = (record['edited'] as num?)?.toInt() ?? 0;
       remoteEdited = max(remoteEdited, edited);
-      if (record['deleted'] == true) {
-        if (pages.remove(pageId) != null) changed = true;
-        await state.delete('page:$pageId');
-        continue;
-      }
       final data = record['data'];
-      if (data is! Map) continue;
-      final remoteHash = jsonFingerprint(data);
-      final localPage = pages[pageId];
-      final localHash = localPage == null ? null : jsonFingerprint(localPage);
-      if (localHash == remoteHash) {
-        await state.put('page:$pageId', remoteHash);
+      if (record['deleted'] == true) {
+        // 新しい端末の「消した」行は、ノート情報の pagesGone(版つき)で伝わる。
+        if (!_hasMarker(data)) tombs[pageId] = Hlc.fromMillis(edited);
         continue;
       }
-      final stateHash = normalizeSynced(state.get('page:$pageId'), [
-        (data, remoteHash),
-        if (localPage != null) (localPage, localHash!),
-      ]);
-      final decision = decidePageMerge(
-        remoteHash: remoteHash,
-        localHash: localHash,
-        syncedHash: stateHash is String ? stateHash : null,
-      );
-      // 受け取った内容が、この端末が前回送った(受け取った)ものと同じなら新しい情報はない。
-      // 手元の直し(消した線など)を、古い内容で戻さない。
-      if (decision == PageMerge.keepLocal) continue;
-      if (decision == PageMerge.union) {
-        // この端末でも直していた(まだ送っていない)なら、片方を捨てずに両方の内容を合わせる。
-        // 合わせた結果は、あとで送る(state は受け取った内容にしておくので、手元が「未送信」になる)。
-        pages[pageId] = unionPages(data.cast<String, dynamic>(), localPage!);
-        mergedLocalEdits = true;
-      } else {
-        pages[pageId] = data.cast<String, dynamic>();
-      }
-      await state.put('page:$pageId', remoteHash);
-      changed = true;
+      if (data is! Map) continue;
+      final plain = _plain(data);
+      rawPages[pageId] = plain;
+      fragPages[pageId] = _hasMarker(data)
+          ? plain
+          : DocCrdt.adoptLegacyPage(plain, localPages[pageId], edited);
     }
-
-    Map<String, dynamic> base;
-    List<String> order;
+    var metaFrag = <String, dynamic>{};
     if (metaRecord != null) {
-      final meta =
-          (metaRecord['meta'] as Map? ?? const {}).cast<String, dynamic>();
       final edited = (metaRecord['edited'] as num?)?.toInt() ?? 0;
       remoteEdited = max(remoteEdited, edited);
-      final metaHash = jsonFingerprint(meta);
-      final localMeta = localJson == null ? null : metaOf(localJson);
-      final localMetaHash =
-          localMeta == null ? null : jsonFingerprint(localMeta);
-      final localMetaUnsent = localMeta != null &&
-          localMetaHash !=
-              normalizeSynced(state.get('meta:$noteId'), [
-                (meta, metaHash),
-                (localMeta, localMetaHash!),
-              ]);
-      final useRemote =
-          localMeta == null || !localMetaUnsent || edited >= localUpdated;
-      final remoteIds = (meta['pageIds'] as List? ?? const []).cast<String>();
-      final syncedIds = (state.get('pages:$noteId') as List?)?.cast<String>() ??
-          const <String>[];
-      if (useRemote) {
-        if (localMetaHash != metaHash) changed = true;
-        await state.put('meta:$noteId', metaHash);
-        base = Map<String, dynamic>.of(meta);
-        order = remoteIds;
-        // サーバーにまだ無い、この端末で足したページは残す。
-        order = unionPageOrder(order, localOrder,
-            keepOther: (id) => state.get('page:$id') == null);
-      } else {
-        base = Map<String, dynamic>.of(localMeta);
-        order = (base['pageIds'] as List? ?? const []).cast<String>();
-        // 手元の方が新しくても、他の端末が足したページ(前回合わせたときに無かったもの)は残す。
-        order = unionPageOrder(order, remoteIds,
-            keepOther: (id) => !syncedIds.contains(id));
+      metaFrag = Map<String, dynamic>.of(metaPlain)..remove('pageIds');
+      if (!_hasMarker(metaData)) {
+        metaFrag = DocCrdt.adoptLegacyMeta(
+            metaFrag, localJson == null ? null : metaOf(localJson), edited);
       }
-      base.remove('pageIds');
-      if (localMeta != null && localMetaUnsent && localMetaHash != metaHash) {
-        // 両方で直したときは、単語帳・目次などのidのある一覧を和集合にする。
-        final unioned = useRemote
-            ? unionMetaLists(base, localMeta)
-            : unionMetaLists(base, meta);
-        if (jsonFingerprint(unioned) != jsonFingerprint(base)) {
-          base = unioned;
-          mergedLocalEdits = true;
-          changed = true;
-        }
-      }
-      for (final id in order) {
-        if (pages.containsKey(id)) continue;
-        final record = prefetched[id];
-        final data = record?['data'];
-        if (record == null || data is! Map) continue;
-        pages[id] = data.cast<String, dynamic>();
-        await state.put('page:$id', jsonFingerprint(data));
-        changed = true;
-      }
-    } else {
-      base = Map<String, dynamic>.of(localJson!)..remove('pages');
-      order = localOrder;
     }
-    if (!changed) return null;
+    // ノート情報の並び(古い端末のページは z を持たない)の順にそろえる。
+    final ordered = <Map<String, dynamic>>[
+      for (final id in pageIds)
+        if (fragPages[id] != null) fragPages[id]!,
+      for (final e in fragPages.entries)
+        if (!pageIds.contains(e.key)) e.value,
+    ];
+    final frag = <String, dynamic>{
+      ...metaFrag,
+      'pages': ordered,
+      'pagesGone': {
+        ...(metaFrag['pagesGone'] as Map? ?? const {}).cast<String, String>(),
+        ...tombs,
+      },
+    };
+    if ((frag['pagesGone'] as Map).isEmpty) frag.remove('pagesGone');
+    Hlc.shared.observe(DocCrdt.maxVersion(frag));
 
-    final merged = base
-      ..['pages'] = [
-        for (final id in order)
-          if (pages[id] != null) pages[id],
-      ]
-      // 手元の保存時刻と同じにならないよう、取り込みのたびに進める(保存側が「他で変わった」と気づける)。
-      ..['updated'] = DateTime.fromMillisecondsSinceEpoch(
-              max(localUpdated + (localJson == null ? 0 : 1), remoteEdited))
-          .toIso8601String();
-    if (merged['id'] == null || merged['title'] == null) return null;
-    await state.put('pages:$noteId', order.where(pages.containsKey).toList());
-    return (json: merged, mergedLocalEdits: mergedLocalEdits);
+    // 読み込み・混ぜ合わせ・書き込みを一続きにする(その間に自分が保存した分を、古い内容で消さない)。
+    final gc = DocCrdt.gcBefore();
+    var wrote = false;
+    Map<String, dynamic>? result;
+    await local.mergeLocalDocumentJson(noteId, (fresh) async {
+      if (fresh != null && fresh['sync'] == false) return null;
+      Map<String, dynamic> merged;
+      if (fresh == null) {
+        if (frag['id'] == null || frag['title'] == null) return null;
+        merged = DocCrdt.mergeDoc(const <String, dynamic>{}, frag,
+            gcBeforeMs: gc);
+        merged = _touched(merged, null, remoteEdited);
+        result = merged;
+        wrote = true;
+        return merged;
+      }
+      merged = DocCrdt.mergeDoc(fresh, frag, gcBeforeMs: gc);
+      result = merged;
+      if (DocCrdt.deepEq(merged, fresh)) return null;
+      wrote = true;
+      return _touched(merged, fresh, remoteEdited);
+    });
+    final merged = result;
+    if (merged == null) return;
+
+    // サーバーと同じになったページは「送り済み」。違うもの(手元にだけ足した分など)は送る。
+    var needPush = false;
+    final mergedPages = {
+      for (final page in merged['pages'] as List? ?? const [])
+        if (page is Map) page['id'] as String: page,
+    };
+    for (final entry in rawPages.entries) {
+      final page = mergedPages[entry.key];
+      if (page == null) {
+        await state.delete('page:${entry.key}');
+        continue;
+      }
+      final hash = jsonFingerprint(page);
+      if (hash == jsonFingerprint(entry.value)) {
+        await state.put('page:${entry.key}', hash);
+      } else {
+        needPush = true;
+      }
+    }
+    if (metaRecord != null &&
+        jsonFingerprint(metaOf(merged)) != jsonFingerprint(metaPlain)) {
+      needPush = true;
+    }
+    await state.put('pages:$noteId', mergedPages.keys.toList());
+    if (wrote) _remoteChanges.add(noteId);
+    if (needPush) schedulePush(noteId);
   }
 
   // ---- グループ問題などの小さなデータ ----
@@ -1086,6 +902,7 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   void dispose() {
     _pushTimer?.cancel();
     _pullTimer?.cancel();
+    _clockSave?.cancel();
     _remoteChanges.close();
     if (_api != null) WidgetsBinding.instance.removeObserver(this);
     super.dispose();

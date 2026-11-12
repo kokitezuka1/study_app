@@ -17,6 +17,8 @@ import 'folder_store.dart';
 import 'quiz_progress.dart';
 import 'recording_sync.dart';
 import 'study_goals.dart';
+import 'doc_crdt.dart';
+import 'hlc.dart';
 import 'home_sync_engine.dart';
 import 'image_sync.dart';
 import 'srs.dart';
@@ -365,21 +367,42 @@ class StudyRepository implements HomeSyncLocal {
         void Function(Map<String, dynamic>, Map<String, dynamic>, bool) onWritten,
       })> _saveHooks = Expando();
 
+  /// [own](この書き手の今の内容)に版を付け、Hive の最新と混ぜて書く。書いた内容を返す。
+  /// 基準は、保存フックがあればその画面が知っていた内容、無ければ Hive の今の内容
+  /// (保存の直前に読み直す経路用。知らない書き手の基準に Hive を使ってはいけない)。
+  /// 順番待ちの中で呼ぶこと。
+  Future<({Map<String, dynamic> written, Map<String, dynamic> stamped})>
+      _writeStamped(StudyDocument doc, Map<String, dynamic> own,
+          {({
+            Map<String, dynamic>? Function() basis,
+            void Function(Map<String, dynamic>, Map<String, dynamic>, bool)
+                onWritten,
+          })? hook}) async {
+    final latest = localDocumentJson(doc.id);
+    final basis = hook?.basis() ?? latest;
+    final stamped = DocCrdt.stamp(own, basis, Hlc.shared);
+    var data = stamped;
+    // 他の端末・ウィンドウが書いていたら、その分と混ぜる(自分が消したものは墓石で消えたまま、
+    // 相手が足したものは残る)。誰も書いていなければ(更新時刻が基準と同じ)混ぜない。
+    if (latest != null &&
+        basis != null &&
+        latest['updated'] != basis['updated']) {
+      Hlc.shared.observe(DocCrdt.maxVersion(latest));
+      data = DocCrdt.mergeDoc(stamped, latest, gcBeforeMs: DocCrdt.gcBefore());
+    }
+    await _documents.put(doc.id, data);
+    return (written: data, stamped: stamped);
+  }
+
   Future<void> save(StudyDocument doc) async {
     doc.updatedAt = DateTime.now();
     final hook = _saveHooks[doc];
     final own = doc.toJson();
     var data = own;
     await _enqueueDocumentWrite(() async {
-      final basis = hook?.basis();
-      if (basis != null) {
-        final latest = localDocumentJson(doc.id);
-        if (latest != null) {
-          data = HomeSyncEngine.mergeLatestAdditions(data, latest, basis);
-        }
-      }
-      await _documents.put(doc.id, data);
-      hook?.onWritten(data, own, !identical(data, own));
+      final r = await _writeStamped(doc, own, hook: hook);
+      data = r.written;
+      hook?.onWritten(r.written, r.stamped, !identical(r.written, r.stamped));
     });
     if (data['sync'] == true) {
       // ローカル保存は待たせず、変更をまとめて自宅サーバーへ送る。
@@ -409,8 +432,8 @@ class StudyRepository implements HomeSyncLocal {
   Future<void> setDocumentSync(StudyDocument doc, bool enabled) async {
     doc.syncEnabled = enabled;
     doc.updatedAt = DateTime.now();
-    final data = doc.toJson();
-    await _enqueueDocumentWrite(() => _documents.put(doc.id, data));
+    final own = doc.toJson();
+    await _enqueueDocumentWrite(() => _writeStamped(doc, own));
     if (enabled) {
       homeSync.schedulePush(doc.id);
     } else {
