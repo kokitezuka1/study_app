@@ -584,6 +584,29 @@ class AgendaService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 項目の印を「付いている / 付いていない」のどちらかにする(切り替えではなく、そうなっていればそのまま)。
+  /// 秘書の操作用: 2回実行しても同じ結果になる。
+  void setChecked(String date, String itemId, bool checked) {
+    if (isChecked(date, itemId) == checked) return;
+    toggle(date, itemId);
+  }
+
+  /// 項目を「隠している / 隠していない」のどちらかにする(2回実行しても同じ)。
+  void setHidden(String date, String itemId, bool hidden) {
+    if (hiddenFor(date).containsKey(itemId) == hidden) return;
+    if (hidden) {
+      hide(date, itemId);
+    } else {
+      unhide(date, itemId);
+    }
+  }
+
+  bool isHidden(String date, String itemId) =>
+      hiddenFor(date).containsKey(itemId);
+
+  /// 隠した項目も含む、その日の予定(サーバーが作ったままの内容)。
+  Agenda? fullAgendaFor(String date) => _loadAgenda(date);
+
   /// 項目を「削除」して隠す(サーバーの予定は消さず、この予定から見えなくする)。
   void hide(String date, String itemId) {
     final now = DateTime.now().toIso8601String();

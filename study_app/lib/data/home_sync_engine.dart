@@ -97,6 +97,10 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   /// 他の端末の変更を取り込んだノートのID。
   Stream<String> get remoteChanges => _remoteChanges.stream;
 
+  /// この端末で、画面の外から([noteId] のノートを)書き換えたことを、開いているノートに知らせる
+  /// (秘書の操作など。他の端末の変更を取り込んだときと同じ流れで、画面が追いつく)。
+  void announceNoteChanged(String noteId) => _remoteChanges.add(noteId);
+
   /// 最後にサーバーと同期できた時刻と、直近のエラー。
   /// 送信・受信・削除のエラーは別々に持つ(送信のエラーを、あとの受信の成功で消さない)。
   DateTime? lastSyncAt;
@@ -145,7 +149,7 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     _kvHandlers[prefix] = handler;
     // 受け口が付く前に届いていた分(起動直後の最初の受信など)を、ここで渡す。
     for (final key in _unhandledKv.keys.toList()) {
-      if (!key.startsWith(prefix)) continue;
+      if (_handlerFor(key)?.key != prefix) continue;
       final (value, record) = _unhandledKv.remove(key)!;
       unawaited(_deliverKv(key, value, record, handler, prefix));
     }
@@ -266,19 +270,27 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     if (key is! String) return;
     final value = change['value'];
     final record = change['record'];
+    final entry = _handlerFor(key);
+    if (entry == null) return;
+    try {
+      await entry.value(
+        key.substring(entry.key.length),
+        value is Map ? Map<String, dynamic>.from(value) : null,
+        record is Map ? Map<String, dynamic>.from(record) : {},
+      );
+    } catch (error) {
+      debugPrint('Window kv handler failed for $key: $error');
+    }
+  }
+
+  /// [key] に合う受け口。頭が重なるとき(`secretary:` と `secretary:appcmd:`)は、長いほうを使う。
+  MapEntry<String, KvHandler>? _handlerFor(String key) {
+    MapEntry<String, KvHandler>? best;
     for (final entry in _kvHandlers.entries) {
       if (!key.startsWith(entry.key)) continue;
-      try {
-        await entry.value(
-          key.substring(entry.key.length),
-          value is Map ? Map<String, dynamic>.from(value) : null,
-          record is Map ? Map<String, dynamic>.from(record) : {},
-        );
-      } catch (error) {
-        debugPrint('Window kv handler failed for $key: $error');
-      }
-      break;
+      if (best == null || entry.key.length > best.key.length) best = entry;
     }
+    return best;
   }
 
   @override
@@ -850,8 +862,8 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       await local.putLocalGroupQuiz(key.substring('groupQuiz:'.length), value);
       return;
     }
-    for (final entry in _kvHandlers.entries) {
-      if (!key.startsWith(entry.key)) continue;
+    final entry = _handlerFor(key);
+    if (entry != null) {
       await _deliverKv(key, value, record, entry.value, entry.key);
       return;
     }

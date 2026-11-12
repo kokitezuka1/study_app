@@ -24,6 +24,7 @@ import 'image_sync.dart';
 import 'srs.dart';
 import 'app_boxes.dart';
 import 'class_questions.dart';
+import 'secretary_actions.dart';
 import 'secretary_service.dart';
 import 'app_windows.dart';
 import 'image_files.dart';
@@ -68,6 +69,9 @@ class StudyRepository implements HomeSyncLocal {
 
   /// 自宅サーバーとの同期(状態の表示や「今すぐ同期」に使う)。
   late final HomeSyncEngine homeSync;
+
+  /// 秘書がアプリを操作する命令の口(ホストのウィンドウで、同期が始まったあとに付く)。
+  SecretaryActions? secretaryActions;
 
   static const _groupQuizzesBoxName = 'group_quizzes_v1';
   late Box<dynamic> _groupQuizzes;
@@ -166,10 +170,14 @@ class StudyRepository implements HomeSyncLocal {
     StudyGoals.instance.attach(homeSync);
     // 授業でわからなかったこと(予定づくりで振り返りのタスクになる)。
     ClassQuestions.instance.attach(homeSync);
+    // 秘書がアプリを操作する命令の口(`secretary:appcmd:`)。`secretary:` の受け口より先に付ける。
+    await FlashcardStore.instance.load();
+    secretaryActions = SecretaryActions(
+        repo: this, backend: HomeSecretaryBackend(this))
+      ..attach(homeSync);
     // 秘書との会話・声かけ・承認待ち。
     SecretaryService.instance.attach(homeSync);
     // 教材から作ったフラッシュカードと、その覚え具合。
-    await FlashcardStore.instance.load();
     FlashcardStore.instance.attach(homeSync);
     await _importLegacyGroupQuizzes();
   }
@@ -408,6 +416,30 @@ class StudyRepository implements HomeSyncLocal {
       // ローカル保存は待たせず、変更をまとめて自宅サーバーへ送る。
       homeSync.schedulePush(doc.id);
     }
+  }
+
+  /// ノートを「読む → [edit] で直す → 版を付けて書く」まで、ほかの書き込みと並ばないよう一続きで行う
+  /// (秘書の操作用。編集画面の保存と同じ書き方なので、開いているノートにも [homeSync] 経由で反映する)。
+  /// ノートが無ければ null。[edit] が例外を投げたら、何も書かずにその例外を返す。
+  Future<StudyDocument?> editDocument(
+    String id,
+    FutureOr<void> Function(StudyDocument doc) edit,
+  ) async {
+    StudyDocument? result;
+    await _enqueueDocumentWrite(() async {
+      final doc = documentById(id);
+      if (doc == null) return;
+      await edit(doc);
+      doc.updatedAt = DateTime.now();
+      await _writeStamped(doc, doc.toJson());
+      result = doc;
+    });
+    final doc = result;
+    if (doc == null) return null;
+    if (doc.syncEnabled) homeSync.schedulePush(id);
+    // 開いている編集画面に、他の端末の変更と同じ流れで反映する。
+    homeSync.announceNoteChanged(id);
+    return doc;
   }
 
   Iterable<String> _imageKeysOf(StudyDocument doc) => referencedImageKeys(doc);

@@ -935,6 +935,72 @@ class FlashcardStore extends ChangeNotifier with WidgetsBindingObserver {
         deckId: result.deckId, index: index, cards: left);
   }
 
+  // ---- 秘書(アプリの操作の口)が使う、束・カードの読み書き ----
+
+  /// 束の目次(サーバーの最新があればそれ、無ければ手元)。
+  Future<Map<String, dynamic>> deckIndexJson(ChatEditBackend backend) async {
+    await load();
+    return _currentIndex(backend);
+  }
+
+  /// 束の1部分([part])の中身(サーバーの最新があればそれ、無ければ手元)。無ければ null。
+  Future<Map<String, dynamic>?> deckPartJson(
+      ChatEditBackend backend, String deck, String part) async {
+    await load();
+    final key = 'deck:$deck:$part';
+    final remote = await backend.readKv(key);
+    if (remote != null) return Map<String, dynamic>.of(remote);
+    final raw = _box?.get(key);
+    if (raw is String) {
+      return Map<String, dynamic>.of(
+          (jsonDecode(raw) as Map).cast<String, dynamic>());
+    }
+    return null;
+  }
+
+  /// 束の目次を書く(他の束はそのまま)。
+  Future<void> writeDeckIndex(
+      ChatEditBackend backend, Map<String, dynamic> index) async {
+    await backend.writeKv('decks', index);
+    await _storeIndex(index);
+  }
+
+  /// 束の1部分を書く(nullなら外す)。
+  Future<void> writeDeckPart(ChatEditBackend backend, String deck, String part,
+      Map<String, dynamic>? json) async {
+    await backend.writeKv('deck:$deck:$part', json);
+    await _storePart(deck, part, json);
+  }
+
+  /// 次のテストの範囲(日付が過ぎていても、そのまま)。
+  TestRange? rawTestRange(String deck) => _testRanges[deck];
+
+  /// 覚え具合を、まとめて[before]の内容に戻す(秘書の「進み具合を戻す」「元に戻す」用)。
+  /// ほかの端末の記録より必ず新しい時刻にして、戻した状態を勝たせる。
+  Future<void> restoreProgressBulk(
+      String deck, Map<String, CardProgress> before) async {
+    if (before.isEmpty) return;
+    final t = DateTime.now().millisecondsSinceEpoch;
+    final mine = (_progress[deck] ??= {})[_device] ??= {};
+    for (final e in before.entries) {
+      final b = e.value;
+      mine[e.key] = CardProgress(
+        stability: b.stability,
+        difficulty: b.difficulty,
+        phase: b.phase,
+        due: b.due,
+        last: b.last,
+        touched: t,
+        reps: b.reps,
+        lapses: b.lapses,
+      );
+    }
+    _dirty.add(deck);
+    await _box?.put('progress:$deck:$_device', jsonEncode(_progressJson(deck)));
+    _pushTimer ??= Timer(_pushDelay, flush);
+    notifyListeners();
+  }
+
   /// その束のカード全部(本の順)。
   List<Flashcard> cardsOf(String deck) {
     final cached = _cards[deck];

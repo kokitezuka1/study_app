@@ -142,6 +142,19 @@ class FolderStore extends ChangeNotifier {
 
   int colorOf(String path) => _folders[path] ?? 0;
 
+  /// 保存してあるフォルダ([path] とその下)の 道筋 → 色。秘書の操作の控え用。
+  Map<String, int> treeOf(String path) => {
+        for (final e in _folders.entries)
+          if (isWithin(e.key, path)) e.key: e.value,
+      };
+
+  /// [path] とその下の保存を、[tree] の内容に入れ替える(秘書の「元に戻す」用)。
+  void replaceTree(String path, Map<String, int> tree) {
+    _folders.removeWhere((key, _) => isWithin(key, path));
+    _folders.addAll(tree);
+    _save();
+  }
+
   // ---- 変更 ----
 
   /// フォルダを作る。作った道筋を返す(同じ名前があればそれ)。

@@ -41,6 +41,7 @@ import '../widgets/page_content_thumbnail.dart';
 import '../widgets/theme_settings_sheet.dart';
 import '../widgets/secretary_dock.dart';
 import '../widgets/home_server_sheet.dart';
+import '../data/secretary_actions.dart';
 import '../data/secretary_service.dart';
 import 'agenda_screen.dart';
 import 'secretary_screen.dart';
@@ -251,6 +252,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     StudyGoals.instance.addListener(_onStudyChanged);
     // カードを答えたら、ウィジェットの「復習」の数も書き直す。
     FlashcardStore.instance.addListener(_onStudyChanged);
+    SecretaryActions.openHandler = _openForSecretary;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _bindIosIntegration();
       _bindNotificationTaps();
@@ -307,6 +309,51 @@ class _LibraryScreenState extends State<LibraryScreen>
       if (initial != null) _onDeepLink(initial);
     } catch (e) {
       debugPrint('deep link bind failed: $e');
+    }
+  }
+
+  /// 秘書の `open` 命令: 指定された画面を開く(開けなければ [ActionError])。
+  /// 開いている画面はすべて閉じて、ライブラリから開き直す。
+  Future<void> _openForSecretary(Map<String, dynamic> args) async {
+    if (!mounted) throw ActionError('ライブラリ画面が開いていません');
+    final nav = Navigator.of(context);
+    final target = args['target'];
+    switch (target) {
+      case 'library':
+        nav.popUntil((route) => route.isFirst);
+      case 'note':
+        final doc = context.read<StudyRepository>().documentById('${args['note']}');
+        if (doc == null) throw ActionError('ノートが見つかりません');
+        nav.popUntil((route) => route.isFirst);
+        final page = args['pageIndex'];
+        unawaited(nav.push(MaterialPageRoute(
+            builder: (_) => DocumentScreen(
+                doc: doc, initialPageIndex: page is int ? page : null))));
+      case 'flashcards':
+        nav.popUntil((route) => route.isFirst);
+        unawaited(_openFlashcards());
+      case 'deck':
+        nav.popUntil((route) => route.isFirst);
+        unawaited(nav.push(MaterialPageRoute(
+            builder: (_) => DeckScreen(deckId: '${args['deck']}'))));
+      case 'agenda':
+        nav.popUntil((route) => route.isFirst);
+        unawaited(_openAgenda(date: args['date'] as String?));
+      case 'goals':
+        nav.popUntil((route) => route.isFirst);
+        unawaited(_openGoals());
+      case 'assignments':
+        nav.popUntil((route) => route.isFirst);
+        unawaited(_openAssignments());
+      case 'secretary':
+        nav.popUntil((route) => route.isFirst);
+        _secretaryOpen = false;
+        unawaited(_openSecretary());
+      case 'search':
+        nav.popUntil((route) => route.isFirst);
+        _openSearch();
+      default:
+        throw ActionError('知らない画面です: $target');
     }
   }
 
@@ -703,6 +750,9 @@ class _LibraryScreenState extends State<LibraryScreen>
     FlashcardStore.instance.removeListener(_onStudyChanged);
     unawaited(_notificationTaps?.cancel());
     unawaited(_deepLinks?.cancel());
+    if (SecretaryActions.openHandler == _openForSecretary) {
+      SecretaryActions.openHandler = null;
+    }
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_sharedItemsSubscription?.cancel());
     unawaited(_quickActionSubscription?.cancel());

@@ -18,6 +18,7 @@ import 'data/agenda_service.dart';
 import 'data/brief_service.dart';
 import 'data/assignment_service.dart';
 import 'data/class_questions.dart';
+import 'data/secretary_actions.dart';
 import 'data/secretary_service.dart';
 import 'data/study_goals.dart';
 import 'data/app_boxes.dart';
@@ -97,6 +98,9 @@ Future<void> main() async {
     themeService.init(),
     iosIntegration.initialize(),
   ]);
+  // 秘書の「設定を変える」命令が、動いている画面の設定にも届くように。
+  SecretaryActions.themeService = themeService;
+  SecretaryActions.pencilInput = pencilInput;
   // 前回の起動で作っていたPodcastの続きを待つ(ホストのウィンドウだけ)。
   if (AppWindows.isHost) PodcastService.instance.resume();
   FolderStore.instance.load();
