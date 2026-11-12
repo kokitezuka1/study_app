@@ -1452,6 +1452,7 @@ List<SecretaryAppAction> buildSecretaryActions() {
       return ActionPlan(
         capture: [
           {'t': 'card', 'deck': deck, 'id': cardId},
+          {'t': 'deckIndex', 'id': deck},
         ],
         run: () async {
           if (await c.svc._findCard(deck, cardId) != null) {
@@ -1500,6 +1501,7 @@ List<SecretaryAppAction> buildSecretaryActions() {
       return ActionPlan(
         capture: [
           {'t': 'card', 'deck': deck, 'id': id},
+          {'t': 'deckIndex', 'id': deck},
         ],
         run: () async {
           final card = Map<String, dynamic>.of(found.card);
@@ -1524,6 +1526,7 @@ List<SecretaryAppAction> buildSecretaryActions() {
         capture: [
           {'t': 'card', 'deck': deck, 'id': id},
           {'t': 'progress', 'deck': deck, 'id': id},
+          {'t': 'deckIndex', 'id': deck},
         ],
         run: () async {
           await c.svc._removeCard(deck, id);
@@ -1835,7 +1838,12 @@ List<SecretaryAppAction> buildSecretaryActions() {
               if (p['_d'] is Map) (p['_d'] as Map).cast<String, dynamic>(),
           ],
           run: () async {
-            for (final p in parts) {
+            // 束の目次は、カードの出し入れで書き換わるので、最後に元へ戻す。
+            final ordered = [
+              ...parts.where((p) => p['t'] != 'deckIndex'),
+              ...parts.where((p) => p['t'] == 'deckIndex'),
+            ];
+            for (final p in ordered) {
               await c.svc.applyState(p);
             }
             return ActionOutcome('控え($token)の内容に戻しました(${parts.length} 件)');

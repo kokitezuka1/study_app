@@ -468,7 +468,14 @@ class SecretaryActions with WidgetsBindingObserver {
     await _writeResult(id, {'state': 'running', 'ok': false});
     if (!directed && claimSettle > Duration.zero) {
       await Future<void>.delayed(claimSettle);
-      final now = await _resultOf(id);
+      // 書いたあとの、サーバー上の最新を読む(覚えている自分の結果ではなく)。
+      Map<String, dynamic>? now;
+      try {
+        now = await backend.readKv('$resPrefix$id');
+      } catch (_) {
+        now = null;
+      }
+      if (now != null) _results[id] = now;
       if (now != null && now['device'] != backend.device) return;
     }
     // 5. 実行。

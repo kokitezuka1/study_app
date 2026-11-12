@@ -313,6 +313,28 @@ void main() {
     a.dispose();
   });
 
+  test('頭が重なる受け口は、長いほうだけに渡す(secretary: と secretary:appcmd:)', () async {
+    final (a, _) = await device('a');
+    final short = <String>[], long = <String>[];
+    a.onKv('secretary:', (rest, value, record) async => short.add(rest));
+    a.onKv('secretary:appcmd:', (rest, value, record) async => long.add(rest));
+    server.rows['kv'] = {
+      for (final k in ['secretary:appcmd:c1', 'secretary:status'])
+        k: {
+          'id': k.hashCode.toString(),
+          'key': k,
+          'data': {'a': 1},
+          'deleted': false,
+          'device': 'server',
+          'updated': '2026-11-13 00:00:00${k.length.toString().padLeft(4, '0')}Z',
+        },
+    };
+    await a.pullNow();
+    expect(long, ['c1']);
+    expect(short, ['status']);
+    a.dispose();
+  });
+
   test('送れなかった削除は覚えておき、次にやり直す。ほかのノートが使う画像はサーバーから消さない', () async {
     final (a, la) = await device('a');
     la.docs['keep'] = _doc('keep', [_page('pk', [], img: 'shared')]);
