@@ -73,15 +73,29 @@ class HomeSyncApi {
     if (!r.ok && r.statusCode != 404) throw _error('削除', r);
   }
 
-  /// [since] より後に更新された行(古い順)。
-  Future<List<Map<String, dynamic>>> listSince(
-      String collection, String since) async {
-    final items = <Map<String, dynamic>>[];
-    const perPage = 200;
-    for (var page = 1;; page++) {
-      final filter = since.isEmpty ? '' : 'updated > "$since"';
+  /// [since](更新時刻)・[sinceId] より後の行を、古い順に[perPage]件ずつ[onBatch]へ渡す。
+  /// 位置(ページ番号)ではなく「更新時刻と id の組」で続きを取るので、途中で行が増えても
+  /// 取りこぼさない。[onBatch]が終わるたびに呼び出し側が位置を保存できる。
+  Future<void> pullSince(
+    String collection, {
+    String since = '',
+    String sinceId = '',
+    int perPage = 200,
+    required Future<void> Function(List<Map<String, dynamic>> batch) onBatch,
+  }) async {
+    var cursor = since, cursorId = sinceId;
+    while (true) {
+      final String filter;
+      if (cursor.isEmpty) {
+        filter = '';
+      } else if (cursorId.isEmpty) {
+        filter = 'updated > "$cursor"';
+      } else {
+        filter =
+            '(updated > "$cursor" || (updated = "$cursor" && id > "$cursorId"))';
+      }
       final query = [
-        'page=$page',
+        'page=1',
         'perPage=$perPage',
         'sort=updated,id',
         'skipTotal=1',
@@ -95,8 +109,30 @@ class HomeSyncApi {
           .whereType<Map>()
           .map((e) => e.cast<String, dynamic>())
           .toList();
-      items.addAll(batch);
-      if (batch.length < perPage) return items;
+      if (batch.isEmpty) return;
+      await onBatch(batch);
+      cursor = batch.last['updated'] as String? ?? cursor;
+      cursorId = batch.last['id'] as String? ?? '';
+      if (batch.length < perPage) return;
+    }
+  }
+
+  /// コレクションの全行の id(画像の置き場の確認など、中身が要らないとき)。
+  Future<Set<String>> listIds(String collection) async {
+    final ids = <String>{};
+    for (var page = 1;; page++) {
+      final r = await _call(
+          'GET',
+          '/api/collections/$collection/records?page=$page&perPage=500'
+          '&sort=id&skipTotal=1&fields=id');
+      if (!r.ok) throw _error('一覧の取得', r);
+      final items = (r.json['items'] as List? ?? const []).whereType<Map>();
+      var n = 0;
+      for (final e in items) {
+        ids.add('${e['id']}');
+        n++;
+      }
+      if (n < 500) return ids;
     }
   }
 

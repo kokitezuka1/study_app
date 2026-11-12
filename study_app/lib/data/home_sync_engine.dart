@@ -98,8 +98,28 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   Stream<String> get remoteChanges => _remoteChanges.stream;
 
   /// 最後にサーバーと同期できた時刻と、直近のエラー。
+  /// 送信・受信・削除のエラーは別々に持つ(送信のエラーを、あとの受信の成功で消さない)。
   DateTime? lastSyncAt;
-  String? lastError;
+  String? _pushError;
+  String? _pullError;
+  String? _otherError;
+  String? get lastError => _pushError ?? _pullError ?? _otherError;
+
+  /// ノートごとの送信エラー(送れたら消える)。
+  final Map<String, String> _noteErrors = {};
+  Map<String, String> get pushErrors => Map.unmodifiable(_noteErrors);
+
+  /// まだ送れていない変更があるノートの数。
+  int get pendingPushCount => _pushQueue.length;
+
+  /// ノートの変更が、まだ届いていないとき、いつからか。
+  final Map<String, DateTime> _unsentSince = {};
+
+  /// [noteId] の変更が[olderThan]より長く送れていないか(図書館のカードに印を出す用)。
+  bool hasLongUnsent(String noteId,
+          {Duration olderThan = const Duration(minutes: 2)}) =>
+      _unsentSince[noteId] != null &&
+      DateTime.now().difference(_unsentSince[noteId]!) > olderThan;
   bool get busy => _pushing || _pulling;
   bool get enabled => _api != null;
 
@@ -121,7 +141,35 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   final List<Future<void> Function()> _afterPull = [];
 
   /// [prefix] で始まる kv の行を、他の端末から受け取ったときに [handler] を呼ぶ。
-  void onKv(String prefix, KvHandler handler) => _kvHandlers[prefix] = handler;
+  void onKv(String prefix, KvHandler handler) {
+    _kvHandlers[prefix] = handler;
+    // 受け口が付く前に届いていた分(起動直後の最初の受信など)を、ここで渡す。
+    for (final key in _unhandledKv.keys.toList()) {
+      if (!key.startsWith(prefix)) continue;
+      final (value, record) = _unhandledKv.remove(key)!;
+      unawaited(_deliverKv(key, value, record, handler, prefix));
+    }
+  }
+
+  /// 受け口がまだ無かった kv の行(キー → 値・行)。受信の位置は進むので、捨てずに取っておく。
+  final Map<String, (Map<String, dynamic>?, Map<String, dynamic>)> _unhandledKv =
+      {};
+
+  Future<void> _deliverKv(String key, Map<String, dynamic>? value,
+      Map<String, dynamic> record, KvHandler handler, String prefix) async {
+    // この端末が送ったものは、もう手元にある。
+    if (record['device'] == _device) return;
+    try {
+      await handler(key.substring(prefix.length), value, record);
+      AppWindows.broadcast({'kv': key, 'value': value, 'record': record});
+    } catch (error) {
+      debugPrint('Home sync kv handler failed for $key: $error');
+    }
+  }
+
+  /// サーバー側の処理(秘書・予定づくりなど)が書いた kv の `device`。
+  /// 30秒ごとの status などで、受信の頻度を上げ続けないために、活動の数に入れない。
+  static const _serverDevices = {'server', 'secretary', 'remote'};
 
   void afterPull(Future<void> Function() callback) => _afterPull.add(callback);
 
@@ -146,6 +194,14 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     _api = HomeSyncApi(HomeServerClient(config), homeServerSyncKey);
     WidgetsBinding.instance.addObserver(this);
     ready = _initialSync();
+  }
+
+  /// テスト用: サーバー・状態の保存先・端末idを直接つなぐ(合言葉や設定なしで動かす)。
+  @visibleForTesting
+  void debugAttach(HomeSyncApi api, Box<dynamic> state, String device) {
+    _state = state;
+    _device = device;
+    _api = api;
   }
 
   Timer? _clockSave;
@@ -227,14 +283,18 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _active = state == AppLifecycleState.resumed;
+    // macOS はウィンドウが前面でないだけで inactive になる。受信は止めない
+    // (止めるのは、画面が隠れた・裏に回ったとき)。
+    final wasActive = _active;
+    _active = state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
     if (_mirror) {
-      if (_active) unawaited(syncNow());
+      if (_active && !wasActive) unawaited(syncNow());
       return;
     }
-    if (_active) {
+    if (state == AppLifecycleState.resumed) {
       unawaited(syncNow());
-    } else {
+    } else if (!_active) {
       // 裏に回る前に、たまっている変更を送り切る。
       unawaited(_flushPushes());
     }
@@ -243,6 +303,10 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _initialSync() async {
     await pullNow();
     await _flushPendingKv();
+    await _retryPendingDeletes();
+    // 前回送り切れなかった(裏に回って中断した)ノートを、まず送る。
+    final saved = _state?.get('pushQueue');
+    if (saved is List) _pushQueue.addAll(saved.whereType<String>());
     // この端末のノートで、サーバーより新しいもの・まだ無いものを送る。
     for (final id in local.localDocumentIds()) {
       final json = local.localDocumentJson(id);
@@ -271,10 +335,33 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     _pushQueue.add(documentId);
+    _unsentSince.putIfAbsent(documentId, DateTime.now);
+    _persistQueue();
     _markSyncActivity();
     _pushTimer?.cancel();
     _pushTimer = Timer(_pushDelay, () => unawaited(_flushPushes()));
   }
+
+  /// 送り待ちを保存する(送信の途中で裏に回されても、次の起動で続きを送れるように)。
+  void _persistQueue() {
+    final state = _state;
+    if (state == null) return;
+    unawaited(state.put('pushQueue', _pushQueue.toList()));
+  }
+
+  /// ノートを開いたとき。すぐ受信して、他の端末の最新の内容を取り込む。
+  /// 直前に受信していれば待たない。
+  void noteOpened() {
+    if (_api == null) return;
+    final last = _lastPullAt;
+    if (last != null &&
+        DateTime.now().difference(last) < const Duration(seconds: 3)) {
+      return;
+    }
+    unawaited(pullNow());
+  }
+
+  DateTime? _lastPullAt;
 
   Future<void> _flushPushes() async {
     final api = _api;
@@ -282,20 +369,27 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     _pushing = true;
     notifyListeners();
     try {
-      while (_pushQueue.isNotEmpty) {
+      await _retryPendingDeletes();
+      var tried = _pushQueue.length;
+      while (_pushQueue.isNotEmpty && tried-- > 0) {
         final id = _pushQueue.first;
         _pushQueue.remove(id);
         try {
           await _push(api, id);
-          lastError = null;
+          _noteErrors.remove(id);
+          _unsentSince.remove(id);
+          if (_noteErrors.isEmpty) _pushError = null;
         } catch (error) {
           // 送れなかったノートは次の機会にもう一度送る。
           _pushQueue.add(id);
-          lastError = '送信できませんでした: $error';
+          _noteErrors[id] = '$error';
+          _pushError = '送信できませんでした: $error';
           debugPrint('Home sync push failed: $error');
-          break;
+          // サーバーが答えた失敗(そのノートだけの問題)なら次のノートへ。つながらないなら中断。
+          if (error is! HomeServerException || error.statusCode == null) break;
         }
       }
+      _persistQueue();
       if (_pushQueue.isEmpty) lastSyncAt = DateTime.now();
     } finally {
       _pushing = false;
@@ -491,6 +585,7 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   /// ノートを消したとき、または同期をオフにしたとき。他の端末からも消える。
+  /// 送れなかったときは `pendingDelete:` に残し、次の送信・起動のときにやり直す。
   Future<void> removeRemote(String noteId, Iterable<String> imageKeys) async {
     final api = _api;
     if (api == null) return;
@@ -500,7 +595,24 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     _pushQueue.remove(noteId);
+    _unsentSince.remove(noteId);
+    _noteErrors.remove(noteId);
     final state = _state!;
+    await state.put('pendingDelete:$noteId', {
+      'images': imageKeys.toList(),
+      'pages': (state.get('pages:$noteId') as List?)?.cast<String>() ??
+          const <String>[],
+    });
+    await _runPendingDelete(api, noteId);
+  }
+
+  Future<void> _runPendingDelete(HomeSyncApi api, String noteId) async {
+    final state = _state!;
+    final pending = state.get('pendingDelete:$noteId');
+    if (pending is! Map) {
+      await state.delete('pendingDelete:$noteId');
+      return;
+    }
     try {
       await api.upsert('notes', HomeSyncApi.recordId('n:$noteId'), {
         'note_id': noteId,
@@ -509,23 +621,84 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         'deleted': true,
         'device': _device,
       });
-      final pages =
-          (state.get('pages:$noteId') as List?)?.cast<String>() ?? const [];
-      for (final pageId in pages) {
+      for (final pageId in (pending['pages'] as List? ?? const []).cast<String>()) {
         await api.delete('pages', HomeSyncApi.recordId('p:$pageId'));
         await state.delete('page:$pageId');
       }
-      for (final key in imageKeys) {
+      // ほかのノートが使っている画像(貼り付けで共有されたもの)は、サーバーからも消さない。
+      final shared = _imageKeysUsedByOthers(noteId);
+      for (final key in (pending['images'] as List? ?? const []).cast<String>()) {
+        if (shared.contains(key)) continue;
         await api.deleteBlob(key);
         await state.delete('blob:$key');
       }
       await state.delete('pages:$noteId');
       await state.delete('meta:$noteId');
+      await state.delete('pendingDelete:$noteId');
+      _otherError = null;
     } catch (error) {
-      lastError = '削除を送れませんでした: $error';
+      _otherError = '削除を送れませんでした: $error';
       notifyListeners();
     }
   }
+
+  /// 送れていない削除を、もう一度試す。
+  Future<void> _retryPendingDeletes() async {
+    final api = _api;
+    final state = _state;
+    if (api == null || state == null) return;
+    for (final key in [
+      for (final k in state.keys)
+        if ('$k'.startsWith('pendingDelete:')) '$k',
+    ]) {
+      await _runPendingDelete(api, key.substring('pendingDelete:'.length));
+    }
+  }
+
+  /// [exceptNoteId] 以外の(手元にある)ノートが参照している画像のキー。
+  Set<String> _imageKeysUsedByOthers(String exceptNoteId) {
+    final keys = <String>{};
+    for (final id in local.localDocumentIds()) {
+      if (id == exceptNoteId) continue;
+      final json = local.localDocumentJson(id);
+      if (json != null) keys.addAll(local.imageKeysOfJson(json));
+    }
+    return keys;
+  }
+
+  /// 送り済みの印(`blob:`)がある画像が、サーバーから消えていたら、印を外して送り直す。
+  /// (サーバー側の事情で消えた・送り済みと誤記録した画像が、他の端末に届かないままになるのを防ぐ)
+  /// 重いので、前回から10分以内なら何もしない。
+  Future<void> repairBlobs() async {
+    final api = _api;
+    final state = _state;
+    if (api == null || state == null || _mirror) return;
+    final last = _lastBlobCheck;
+    if (last != null &&
+        DateTime.now().difference(last) < const Duration(minutes: 10)) {
+      return;
+    }
+    _lastBlobCheck = DateTime.now();
+    try {
+      final onServer = await api.listIds('blobs');
+      for (final id in local.localDocumentIds().toList()) {
+        final json = local.localDocumentJson(id);
+        if (json == null || json['sync'] == false) continue;
+        var missing = false;
+        for (final key in local.imageKeysOfJson(json)) {
+          if (state.get('blob:$key') != true) continue;
+          if (onServer.contains(HomeSyncApi.recordId('b:$key'))) continue;
+          await state.delete('blob:$key');
+          missing = true;
+        }
+        if (missing) schedulePush(id);
+      }
+    } catch (error) {
+      debugPrint('Home sync blob check failed: $error');
+    }
+  }
+
+  DateTime? _lastBlobCheck;
 
   // ---- 受信 ----
 
@@ -539,68 +712,83 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     _pulling = true;
     final state = _state!;
     final hadError = lastError != null;
-    var changed = false;
+    var changed = false; // 画面を更新する理由になる変化
+    var activity = false; // 短い間隔で受信し続ける理由になる変化(他の端末の書き込み)
     try {
-      final notes = await api.listSince(
-          'notes', state.get('cursor:notes') as String? ?? '');
-      final pages = await api.listSince(
-          'pages', state.get('cursor:pages') as String? ?? '');
-      final kvs =
-          await api.listSince('kv', state.get('cursor:kv') as String? ?? '');
+      // 位置は「更新時刻と id の組」。1回の取得ごと(バッチごと)に保存するので、
+      // 途中で失敗しても、そこから続けられる。
+      Future<void> pull(
+        String name,
+        int perPage,
+        Future<void> Function(List<Map<String, dynamic>> batch) apply,
+      ) =>
+          api.pullSince(
+            name,
+            since: state.get('cursor:$name') as String? ?? '',
+            sinceId: state.get('cursorId:$name') as String? ?? '',
+            perPage: perPage,
+            onBatch: (batch) async {
+              await apply(batch);
+              await state.put('cursor:$name', batch.last['updated'] as String);
+              await state.put('cursorId:$name', batch.last['id'] as String? ?? '');
+            },
+          );
 
-      final metaByNote = {
-        for (final record in notes) record['note_id'] as String: record,
-      };
-      final pagesByNote = <String, List<Map<String, dynamic>>>{};
-      for (final record in pages) {
-        (pagesByNote[record['note_id'] as String] ??= []).add(record);
-      }
-      for (final noteId in {...metaByNote.keys, ...pagesByNote.keys}) {
-        await _applyRemote(
-            api, noteId, metaByNote[noteId], pagesByNote[noteId] ?? const []);
-      }
-      for (final record in kvs) {
-        final key = record['key'] as String? ?? '';
-        final data = record['data'];
-        // 配列で書かれたもの(秘書の声かけ・承認待ち)は {"items": [...]} にして渡す。
-        final value =
-            record['deleted'] == true || (data is! Map && data is! List)
-                ? null
-                : data is List
-                    ? <String, dynamic>{'items': data}
-                    : (data as Map).cast<String, dynamic>();
-        if (key.startsWith('groupQuiz:')) {
-          await local.putLocalGroupQuiz(
-              key.substring('groupQuiz:'.length), value);
-          continue;
+      // 受け取りに失敗したノート(壊れた行など)で、受信全体を止めない。
+      Future<void> applyNote(
+          String noteId,
+          Map<String, dynamic>? meta,
+          List<Map<String, dynamic>> pages) async {
+        try {
+          await _applyRemote(api, noteId, meta, pages);
+          await state.delete('failed:$noteId');
+        } catch (error) {
+          debugPrint('Home sync apply failed for note $noteId: $error');
+          await state.put('failed:$noteId', DateTime.now().millisecondsSinceEpoch);
+          _pullError = '一部のノートを受信できませんでした: $error';
         }
-        for (final entry in _kvHandlers.entries) {
-          if (!key.startsWith(entry.key)) continue;
-          // この端末が送ったものは、もう手元にある。
-          if (record['device'] == _device) break;
-          try {
-            await entry.value(key.substring(entry.key.length), value, record);
-            AppWindows.broadcast({'kv': key, 'value': value, 'record': record});
-          } catch (error) {
-            debugPrint('Home sync kv handler failed for $key: $error');
+      }
+
+      _pullError = null;
+      await _retryFailedNotes(api, applyNote);
+
+      await pull('notes', 100, (batch) async {
+        changed = true;
+        for (final record in batch) {
+          if (record['device'] != _device) activity = true;
+          await applyNote(record['note_id'] as String, record, const []);
+        }
+      });
+      // ページは大きいので、少しずつ取る。
+      await pull('pages', 20, (batch) async {
+        changed = true;
+        final byNote = <String, List<Map<String, dynamic>>>{};
+        for (final record in batch) {
+          if (record['device'] != _device) activity = true;
+          (byNote[record['note_id'] as String] ??= []).add(record);
+        }
+        for (final e in byNote.entries) {
+          await applyNote(e.key, null, e.value);
+        }
+      });
+      await pull('kv', 100, (batch) async {
+        for (final record in batch) {
+          final device = record['device'];
+          if (device != _device && !_serverDevices.contains(device)) {
+            activity = true;
+            changed = true;
           }
-          break;
+          try {
+            await _receiveKv(record);
+          } catch (error) {
+            debugPrint('Home sync kv failed for ${record['key']}: $error');
+          }
         }
-      }
+      });
 
-      Future<void> advance(
-          String name, List<Map<String, dynamic>> items) async {
-        if (items.isEmpty) return;
-        await state.put('cursor:$name', items.last['updated'] as String);
-      }
-
-      await advance('notes', notes);
-      await advance('pages', pages);
-      await advance('kv', kvs);
-      changed = notes.isNotEmpty || pages.isNotEmpty || kvs.isNotEmpty;
-      if (changed) _markSyncActivity();
+      if (activity) _markSyncActivity();
+      _lastPullAt = DateTime.now();
       lastSyncAt = DateTime.now();
-      lastError = null;
       if (state.keys.any((k) => '$k'.startsWith('pendingKv:'))) {
         unawaited(_flushPendingKv());
       }
@@ -610,13 +798,64 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         }));
       }
     } catch (error) {
-      lastError = '受信できませんでした: $error';
+      _pullError = '受信できませんでした: $error';
       debugPrint('Home sync pull failed: $error');
     } finally {
       _pulling = false;
       // 何も届かなかった受信では画面を作り直さない(数秒ごとの再描画を避ける)。
       if (changed || hadError != (lastError != null)) notifyListeners();
     }
+  }
+
+  /// 前回、受け取りに失敗したノートを、サーバーから取り直して試す。
+  Future<void> _retryFailedNotes(
+      HomeSyncApi api,
+      Future<void> Function(String, Map<String, dynamic>?,
+              List<Map<String, dynamic>>)
+          applyNote) async {
+    final state = _state!;
+    for (final key in [
+      for (final k in state.keys)
+        if ('$k'.startsWith('failed:')) '$k',
+    ]) {
+      final noteId = key.substring('failed:'.length);
+      // 直らない行を毎回つつかない(前回から5分たつまで待つ)。
+      final at = state.get(key);
+      if (at is int &&
+          DateTime.now().millisecondsSinceEpoch - at < 5 * 60 * 1000) {
+        continue;
+      }
+      try {
+        final meta = await api.get('notes', HomeSyncApi.recordId('n:$noteId'));
+        final pages = await api.list('pages',
+            filter: 'note_id = "$noteId"', sort: 'updated', limit: 500);
+        await applyNote(noteId, meta, pages);
+      } catch (error) {
+        debugPrint('Home sync retry failed for note $noteId: $error');
+      }
+    }
+  }
+
+  /// kv の1行を、キーの頭に合う受け口へ渡す。受け口がまだ無ければ取っておく。
+  Future<void> _receiveKv(Map<String, dynamic> record) async {
+    final key = record['key'] as String? ?? '';
+    final data = record['data'];
+    // 配列で書かれたもの(秘書の声かけ・承認待ち)は {"items": [...]} にして渡す。
+    final value = record['deleted'] == true || (data is! Map && data is! List)
+        ? null
+        : data is List
+            ? <String, dynamic>{'items': data}
+            : (data as Map).cast<String, dynamic>();
+    if (key.startsWith('groupQuiz:')) {
+      await local.putLocalGroupQuiz(key.substring('groupQuiz:'.length), value);
+      return;
+    }
+    for (final entry in _kvHandlers.entries) {
+      if (!key.startsWith(entry.key)) continue;
+      await _deliverKv(key, value, record, entry.value, entry.key);
+      return;
+    }
+    _unhandledKv[key] = (value, record);
   }
 
   Future<void> _applyRemote(
@@ -833,7 +1072,7 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
     } catch (error) {
-      lastError = '送信できませんでした: $error';
+      _otherError = '送信できませんでした: $error';
       notifyListeners();
     } finally {
       _flushingKv = false;
