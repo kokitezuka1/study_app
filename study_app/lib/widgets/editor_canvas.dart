@@ -26,6 +26,7 @@ import '../models/models.dart';
 import '../state/document_controller.dart';
 import 'erase_bitmap.dart';
 import 'image_note_thumb.dart';
+import 'liquid_glass_backdrop.dart';
 import 'page_painter.dart';
 import 'selection_frame.dart';
 import 'sticker_visual.dart';
@@ -123,7 +124,18 @@ class _EditorCanvasState extends State<EditorCanvas>
   Stroke? _active;
   int _activePointer = -1;
   ui.PointerDeviceKind? _activePointerKind;
-  int _pointerCount = 0;
+  int _pointerCountValue = 0;
+  bool _glassBusy = false;
+
+  /// 触れている指・ペンの数。触れている間は、上に重なるリキッドガラスの屈折を止める(重さ対策)。
+  int get _pointerCount => _pointerCountValue;
+  set _pointerCount(int v) {
+    _pointerCountValue = v;
+    final busy = v > 0;
+    if (busy == _glassBusy) return;
+    _glassBusy = busy;
+    LiquidGlassShader.busy.value += busy ? 1 : -1;
+  }
   final Set<int> _rejectedPalmPointers = {};
   final Set<int> _pendingStylusPointers = {};
   final Set<int> _navigationTouchPointers = {};
@@ -823,6 +835,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     _ctrl.pageView.removeListener(_pullPageView);
     _ctrl.removeListener(_onCurrentPageChanged);
     _ownTransform.dispose();
+    _pointerCount = 0;
     _endErase();
     _disposeEraseBitmap();
     _liveStrokeRepaint.dispose();
