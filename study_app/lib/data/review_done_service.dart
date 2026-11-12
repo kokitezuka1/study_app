@@ -1,11 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'app_boxes.dart';
-
-String _today() {
-  final d = DateTime.now();
-  return '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-}
+import 'agenda_service.dart';
 
 /// 「今日の復習」(暗記マーカー)を済ませたかどうか。ホーム画面のカード表示用で、
 /// 日付が変わると戻る。端末ローカル保存(Hive)のみで、クラウド同期はしない。
@@ -45,7 +41,7 @@ class ReviewDoneService extends ChangeNotifier {
 
   /// 日付が変わっていたら、「今日の復習」の印を戻す。
   void _rolloverIfNeeded() {
-    final today = _today();
+    final today = AgendaService.today;
     if (_todayDate == today) return;
     _todayDate = today;
     todayReviewDone = false;

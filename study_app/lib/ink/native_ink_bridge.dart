@@ -186,7 +186,7 @@ class NativeInkBridge {
     if (identical(_owner, client) && identical(_lastConfig, config)) {
       _enabled = ok == true;
     }
-    if (const bool.fromEnvironment('PERF_LOG')) {
+    if (PerfLog.enabled) {
       PerfLog.add('PERF native ink configure ok=$ok enabled=$_enabled');
       if (!_perfSent) {
         _perfSent = true;

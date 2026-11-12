@@ -1806,7 +1806,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     if (_pageMenuPoint != null) setState(_closePageMenu);
     _armCirclePress(e, ctrl, scale);
     _armPagePress(e, scale);
-    if (const bool.fromEnvironment('PERF_LOG') && _isPencil(e)) {
+    if (PerfLog.enabled && _isPencil(e)) {
       PerfLog.add(
           'PERF pencil down tool=${ctrl.tool.name} native=${_nativeInkHandles(ctrl)}');
     }

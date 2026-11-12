@@ -15,6 +15,7 @@ import 'page_text_layout.dart';
 import 'recording_insights.dart';
 import 'repository.dart';
 import 'app_boxes.dart';
+import 'agenda_service.dart';
 
 /// 学習支援の問題1件(PocketBaseの `assignments` の1行)。
 ///
@@ -308,7 +309,7 @@ class AssignmentService extends ChangeNotifier {
 
   /// 期限が今日までで、まだやっていない問題の数(一覧のボタンのバッジ)。
   int get todoCount {
-    final today = _today();
+    final today = AgendaService.today;
     return items
         .where((a) =>
             a.todo && (a.forDate.isEmpty || a.forDate.compareTo(today) <= 0))
@@ -320,12 +321,6 @@ class AssignmentService extends ChangeNotifier {
       if (a.noteId == noteId) return a;
     }
     return null;
-  }
-
-  static String _today() {
-    final now = DateTime.now();
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${now.year}-${two(now.month)}-${two(now.day)}';
   }
 
   static HomeSyncApi _api(StudyRepository repo) {
@@ -504,7 +499,7 @@ class AssignmentService extends ChangeNotifier {
     DateTime? now,
   }) async {
     final at = now ?? DateTime.now();
-    final aid = '${_dateOf(at)}_chat_${at.millisecondsSinceEpoch}';
+    final aid = '${AgendaService.dateKey(at)}_chat_${at.millisecondsSinceEpoch}';
     final recordId = HomeSyncApi.recordId('a:$aid');
     final md = chatMarkdown(title, problems);
     final record = <String, Object?>{
@@ -512,7 +507,7 @@ class AssignmentService extends ChangeNotifier {
       'kind': 'daily',
       'subject': subject,
       'title': title,
-      'for_date': _dateOf(at),
+      'for_date': AgendaService.dateKey(at),
       'due': '',
       'source': {
         'chat': true,
@@ -552,11 +547,6 @@ class AssignmentService extends ChangeNotifier {
     ];
     unawaited(_box?.put(_cacheKey, [for (final a in items) a.toRecord()]));
     notifyListeners();
-  }
-
-  static String _dateOf(DateTime d) {
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${d.year}-${two(d.month)}-${two(d.day)}';
   }
 
   /// 家のサーバーに、すぐ採点してもらう(届かなくても、10分ごとの見回りで採点される)。

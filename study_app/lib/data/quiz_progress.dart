@@ -4,6 +4,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import '../models/models.dart';
 import '../screens/quiz_screen.dart';
+import 'agenda_service.dart';
 import 'app_boxes.dart';
 import 'home_sync_engine.dart';
 
@@ -41,10 +42,8 @@ class QuizProgress {
   static String keyForNote(String noteId, {required bool weak}) =>
       'quizProgress:$noteId:${weak ? 'weak' : 'all'}';
 
-  static String keyForToday(DateTime day) {
-    String two(int n) => n.toString().padLeft(2, '0');
-    return 'quizProgress:today:${day.year}-${two(day.month)}-${two(day.day)}';
-  }
+  static String keyForToday(DateTime day) =>
+      'quizProgress:today:${AgendaService.dateKey(day)}';
 
   static Box<dynamic>? get _box => AppBoxes.maybe('settings');
 

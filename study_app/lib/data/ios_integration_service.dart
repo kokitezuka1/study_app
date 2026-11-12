@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'agenda_service.dart';
 
 /// Share Extension、Home Screen Quick Actions、WidgetKitとFlutterを繋ぐ契約。
 ///
@@ -368,9 +369,6 @@ class IosWidgetSnapshot {
       };
 }
 
-String _isoDate(DateTime d) =>
-    '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-
 /// ウィジェットの「目標の日まであと何日」。日数はウィジェットが日付から数える。
 @immutable
 class IosGoalSnapshot {
@@ -379,5 +377,5 @@ class IosGoalSnapshot {
   final String title;
   final DateTime date;
 
-  Map<String, dynamic> toMap() => {'title': title, 'date': _isoDate(date)};
+  Map<String, dynamic> toMap() => {'title': title, 'date': AgendaService.dateKey(date)};
 }

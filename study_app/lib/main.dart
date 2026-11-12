@@ -112,7 +112,7 @@ Future<void> main() async {
     importService: ImportService(),
   );
   // 計測用(--dart-define=PERF_LOG=true のときだけ): 遅れたコマの処理時間を出す。
-  if (const bool.fromEnvironment('PERF_LOG')) {
+  if (PerfLog.enabled) {
     await PerfLog.start();
     // 何もしていない間に画面を描き直していないか(電池)。10秒ごとに描いたコマ数を書く。
     var frames = 0;
