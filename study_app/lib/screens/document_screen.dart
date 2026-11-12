@@ -37,6 +37,7 @@ import '../data/note_ai_editor.dart';
 import '../data/pdf_export_service.dart';
 import '../data/pencil_input_service.dart';
 import '../data/raw_export_service.dart';
+import '../data/quiz_progress.dart';
 import '../data/repository.dart';
 import '../ink/native_ink_bridge.dart';
 import '../ink/pen_case.dart';
@@ -2269,6 +2270,31 @@ class _DocumentScreenState extends State<DocumentScreen>
     ];
     if (all.isEmpty) return;
 
+    // 他の端末で進めた分を取り込む(つながらなければ待たずに手元の分で進む)。
+    try {
+      await context
+          .read<StudyRepository>()
+          .homeSync
+          .syncNow()
+          .timeout(const Duration(seconds: 3));
+    } catch (_) {}
+    if (!mounted) return;
+
+    // 途中まで進めた周が残っていれば、続きから再開できるようにする。
+    final allKey = QuizProgress.keyForNote(doc.id, weak: false);
+    final weakKey = QuizProgress.keyForNote(doc.id, weak: true);
+    RestoredQuiz? resumeOf(String key, List<QuizTarget> targets) {
+      final r = QuizProgress.read(key)?.resolve(targets);
+      return r == null || r.finished || r.remaining <= 0 ? null : r;
+    }
+
+    final resumeAll = resumeOf(allKey, all);
+    final resumeWeak = resumeOf(weakKey, weak);
+    // 保存が無いときは、直近の暗記の記録(さっきの分)から復元できる。
+    final fromRecords = resumeAll == null && resumeWeak == null
+        ? QuizProgress.fromReviews(doc, all)?.resolve(all)
+        : null;
+
     final mode = await showModalBottomSheet<int>(
       context: context,
       builder: (sheetContext) => SafeArea(
@@ -2284,6 +2310,24 @@ class _DocumentScreenState extends State<DocumentScreen>
                         TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
               ),
             ),
+            for (final (m, r) in [(2, resumeAll), (3, resumeWeak)])
+              if (r != null)
+                ListTile(
+                  leading: const Icon(Icons.play_arrow),
+                  title: const Text('続きから'),
+                  subtitle: Text(
+                      '${resumeAll != null && resumeWeak != null ? (m == 2 ? 'すべての付箋・' : '×だった付箋・') : ''}'
+                      '残り${r.remaining}枚・${r.total}枚中'),
+                  onTap: () => Navigator.pop(sheetContext, m),
+                ),
+            if (fromRecords != null)
+              ListTile(
+                leading: const Icon(Icons.play_arrow),
+                title: const Text('続きから(さっきの記録から)'),
+                subtitle:
+                    Text('残り${fromRecords.remaining}枚・${fromRecords.total}枚中'),
+                onTap: () => Navigator.pop(sheetContext, 4),
+              ),
             ListTile(
               leading: const Icon(Icons.style),
               title: const Text('すべての付箋'),
@@ -2305,7 +2349,16 @@ class _DocumentScreenState extends State<DocumentScreen>
     );
     if (mode == null || !mounted) return;
 
-    final targets = mode == 1 ? weak : all;
+    final isWeak = mode == 1 || mode == 3;
+    final targets = isWeak ? weak : all;
+    final key = isWeak ? weakKey : allKey;
+    // 「続きから」以外は、その種類の保存を消して最初から。
+    if (mode == 0 || mode == 1) QuizProgress.clear(key);
+    if (mode == 4) {
+      // 記録から組み立てた進み具合を保存し、QuizScreenが普通に復元する。
+      final p = QuizProgress.fromReviews(doc, all);
+      if (p != null) QuizProgress.write(allKey, p);
+    }
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -2313,6 +2366,7 @@ class _DocumentScreenState extends State<DocumentScreen>
           value: _ctrl,
           child: QuizScreen(
             targets: targets,
+            progressKey: key,
             onAnswer: (t, grade) =>
                 _ctrl.recordAnswer(t.page, t.sticker, grade),
           ),

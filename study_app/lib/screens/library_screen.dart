@@ -17,6 +17,7 @@ import '../data/import_service.dart';
 import '../data/ios_integration_service.dart';
 import '../data/morning_audio.dart';
 import '../data/notification_service.dart';
+import '../data/quiz_progress.dart';
 import '../data/raw_import_service.dart';
 import '../data/repository.dart';
 import '../data/shared_content_import_service.dart';
@@ -1131,6 +1132,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       MaterialPageRoute(
         builder: (_) => QuizScreen(
           targets: targets,
+          progressKey: QuizProgress.keyForToday(DateTime.now()),
           onAnswer: (t, grade) =>
               repo.recordStickerAnswer(t.doc, t.page, t.sticker, grade),
         ),

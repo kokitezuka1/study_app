@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../data/fsrs.dart';
+import '../data/quiz_progress.dart';
 import '../data/repository.dart';
 import '../data/srs.dart';
 import '../data/streak_service.dart';
@@ -29,9 +30,17 @@ class QuizTarget {
 /// [onAnswer] で正誤の記録方法を呼び出し側に委ねているので、
 /// 単一プリント内の暗記(document_screen)にも、教科横断の「今日の復習」にも使える。
 class QuizScreen extends StatefulWidget {
-  const QuizScreen({super.key, required this.targets, required this.onAnswer});
+  const QuizScreen({
+    super.key,
+    required this.targets,
+    required this.onAnswer,
+    this.progressKey,
+  });
 
   final List<QuizTarget> targets;
+
+  /// あれば、進み具合をこのキーで端末内に保存し、開くとき続きから復元する。
+  final String? progressKey;
   final void Function(QuizTarget target, ReviewGrade grade) onAnswer;
 
   @override
@@ -46,11 +55,13 @@ class _QuizScreenState extends State<QuizScreen> {
   final Map<String, bool> _answers = {};
   final List<QuizTarget> _wrong = [];
   Timer? _studyTimer;
+  int _roundNo = 0;
 
   @override
   void initState() {
     super.initState();
     _round = List.of(widget.targets);
+    _restore();
     // ストリーク判定用に、暗記モードを操作していた時間を15秒おきに積算する。
     _studyTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       context.read<StreakService>().addStudySeconds(15);
@@ -60,11 +71,65 @@ class _QuizScreenState extends State<QuizScreen> {
   @override
   void dispose() {
     _studyTimer?.cancel();
+    final key = widget.progressKey;
+    if (key != null) {
+      // 結果の画面から閉じたら終わり。途中ならいまの状態を残す。
+      if (_finished) {
+        QuizProgress.clear(key);
+      } else {
+        _persist();
+      }
+    }
     super.dispose();
   }
 
-  void _startRound(List<QuizTarget> targets) {
+  void _restore() {
+    final key = widget.progressKey;
+    if (key == null) return;
+    try {
+      final restored = QuizProgress.read(key)?.resolve(widget.targets);
+      if (restored == null) return;
+      _round = restored.round;
+      _answers.addAll(restored.answers);
+      _wrong.addAll(restored.wrong);
+      _index = restored.index;
+      _roundNo = restored.roundNo;
+      _finished = restored.finished;
+      if (_finished && _wrong.isEmpty) QuizProgress.clear(key);
+    } catch (_) {
+      // 壊れた保存は黙って捨て、最初から始める。
+      _round = List.of(widget.targets);
+      _answers.clear();
+      _wrong.clear();
+      _index = 0;
+      _roundNo = 0;
+      _finished = false;
+    }
+  }
+
+  void _persist() {
+    final key = widget.progressKey;
+    if (key == null) return;
+    if (_finished && _wrong.isEmpty) {
+      QuizProgress.clear(key);
+      return;
+    }
+    QuizProgress.write(
+      key,
+      QuizProgress(
+        round: [for (final t in _round) t.sticker.id],
+        answers: Map.of(_answers),
+        wrong: [for (final t in _wrong) t.sticker.id],
+        index: _index,
+        roundNo: _roundNo,
+        savedAt: DateTime.now(),
+      ),
+    );
+  }
+
+  void _startRound(List<QuizTarget> targets, {required bool retry}) {
     final copy = List.of(targets);
+    _roundNo = retry ? _roundNo + 1 : 0;
     setState(() {
       _round = copy;
       _index = 0;
@@ -73,6 +138,7 @@ class _QuizScreenState extends State<QuizScreen> {
       _answers.clear();
       _wrong.clear();
     });
+    _persist();
   }
 
   void _answer(ReviewGrade grade) {
@@ -90,6 +156,7 @@ class _QuizScreenState extends State<QuizScreen> {
         _revealed = false;
       }
     });
+    _persist();
   }
 
   /// [from]から巡回して次の未回答ターゲットの位置を返す。全て回答済みならnull。
@@ -283,7 +350,7 @@ class _QuizScreenState extends State<QuizScreen> {
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
-                  onPressed: () => _startRound(_wrong),
+                  onPressed: () => _startRound(_wrong, retry: true),
                   icon: const Icon(Icons.replay),
                   label: Text('間違えた付箋だけもう一度 (${_wrong.length}枚)'),
                   style: FilledButton.styleFrom(
@@ -294,7 +361,7 @@ class _QuizScreenState extends State<QuizScreen> {
             SizedBox(
               width: double.infinity,
               child: OutlinedButton(
-                onPressed: () => _startRound(widget.targets),
+                onPressed: () => _startRound(widget.targets, retry: false),
                 style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 16)),
                 child: const Text('最初からもう一度'),

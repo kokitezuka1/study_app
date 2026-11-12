@@ -14,6 +14,7 @@ import 'agenda_service.dart';
 import 'brief_service.dart';
 import 'flashcards.dart';
 import 'folder_store.dart';
+import 'quiz_progress.dart';
 import 'recording_sync.dart';
 import 'study_goals.dart';
 import 'study_log.dart';
@@ -140,6 +141,7 @@ class StudyRepository implements HomeSyncLocal {
       // 2つ目以降のウィンドウ: 送受信はホストが行う。ここでは各機能の
       // 受け取り口だけつなぎ、手元の表示に使う。
       FolderStore.instance.attach(homeSync);
+      QuizProgress.attach(homeSync);
       AgendaService.instance.attach(homeSync);
       BriefService.instance.attach(homeSync);
       StudyLog.instance.attach(homeSync);
@@ -153,6 +155,8 @@ class StudyRepository implements HomeSyncLocal {
     await RecordingSync.instance.attach(homeSync);
     // 空のフォルダやフォルダの色も同期する。
     FolderStore.instance.attach(homeSync);
+    // 暗記モードの途中の進み具合(続きから)。
+    QuizProgress.attach(homeSync);
     // 学習マネージャーの予定と、勉強の記録。
     AgendaService.instance.attach(homeSync);
     BriefService.instance.attach(homeSync);
