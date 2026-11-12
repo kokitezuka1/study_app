@@ -60,4 +60,41 @@ void main() {
     await _paint(strokes, revision: 5);
     expect(pagePainterPictureBuilds, builds + 1);
   });
+
+  test('線を選んでいる間も、選んでいない線の絵は使い回し、選んだ線だけが変換どおりに動く', () async {
+    final keep = _stroke('keep', 20);
+    final moved = _stroke('moved', 60);
+    final strokes = [keep, moved];
+
+    Future<Uint8List> paintSelected(Matrix4? transform) async {
+      final recorder = ui.PictureRecorder();
+      PagePainter(
+        imageSize: const Size(120, 90),
+        strokes: strokes,
+        drawImage: false,
+        selected: {moved},
+        selectionTransformBuilder: () => transform,
+      ).paint(Canvas(recorder), const Size(120, 90));
+      final image = await recorder.endRecording().toImage(120, 90);
+      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      image.dispose();
+      return data!.buffer.asUint8List();
+    }
+
+    int alphaAt(Uint8List px, int x, int y) => px[(y * 120 + x) * 4 + 3];
+
+    final base = pagePainterPictureBuilds;
+    final rest = await paintSelected(null);
+    final shifted = await paintSelected(Matrix4.translationValues(0, -25, 0));
+    final shiftedMore =
+        await paintSelected(Matrix4.translationValues(0, -30, 0));
+    expect(pagePainterPictureBuilds - base, 1, reason: '動かす間、選んでいない線は1回だけ記録する');
+    // 選んでいない線(y≈20)はそのまま、選んだ線は y≈60 から y≈35 へ動く。
+    expect(alphaAt(rest, 60, 22), greaterThan(0));
+    expect(alphaAt(shifted, 60, 22), greaterThan(0));
+    expect(alphaAt(rest, 60, 65), greaterThan(0));
+    expect(alphaAt(shifted, 60, 65), 0);
+    expect(alphaAt(shifted, 60, 40), greaterThan(0));
+    expect(shiftedMore, isNot(shifted));
+  });
 }

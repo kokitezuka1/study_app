@@ -36,6 +36,11 @@ import '../data/perf_log.dart';
 
 /// 1ページ分の編集キャンバス。
 /// 表示モード: 1本指パン+ピンチズーム / 描画モード: 1本指描画+2本指ズーム
+/// 選択のドラッグで動いたことを知らせるだけの通知(値は持たない)。
+class _SelectionDragTick extends ChangeNotifier {
+  void fire() => notifyListeners();
+}
+
 /// キャンバスを作り直した回数(テストで「他のページの手書きで作り直さない」を確かめる用)。
 @visibleForTesting
 int editorCanvasBuilds = 0;
@@ -327,6 +332,12 @@ class _EditorCanvasState extends State<EditorCanvas>
   FrameHandle? _selHandle;
   FrameGeometry? _selDragFrame;
   Offset? _selDragStartPoint;
+
+  /// 選択をドラッグしている間、動いたことだけを知らせる(値は [_selDragFrame] を読む)。
+  /// 画面全体は作り直さず、選んだ線の描き直し・枠・そろえ線・選んだ画像/テキストの位置だけを更新する。
+  final _SelectionDragTick _selDragTick = _SelectionDragTick();
+  late final Listenable _strokesRepaint =
+      Listenable.merge([_eraseRepaint, _selDragTick]);
 
   /// 選んだときの [DocumentController.contentRevision]。元に戻す・やり直しで中身が変わったら枠を作り直す。
   int _selRevision = 0;
@@ -845,6 +856,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     _disposeEraseBitmap();
     _liveStrokeRepaint.dispose();
     _eraseRepaint.dispose();
+    _selDragTick.dispose();
     _image?.dispose();
     super.dispose();
   }
@@ -2377,9 +2389,10 @@ class _EditorCanvasState extends State<EditorCanvas>
           if (start != null && handle != null && from != null) {
             // ドラッグ中は見た目だけ変える。データは離したときに1回で確定する。
             final to = handle == FrameHandle.move ? p : _clampToBoard(p);
-            setState(() => _selDragFrame = _dragFrameSnapped(
-                start, handle, from, to, scale,
-                excludeSelection: _sel));
+            // 画面全体は作り直さず、選んだものの見た目だけを更新する。
+            _selDragFrame = _dragFrameSnapped(start, handle, from, to, scale,
+                excludeSelection: _sel);
+            _selDragTick.fire();
           }
         } else if (_lasso != null) {
           final imgP = _clampToBoard(p);
@@ -3166,7 +3179,7 @@ class _EditorCanvasState extends State<EditorCanvas>
                           child: CustomPaint(
                             painter: EraseAwareStrokesPainter(
                               holder: _eraseHolder,
-                              repaint: _eraseRepaint,
+                              repaint: _strokesRepaint,
                               normal: PagePainter(
                                 night: _night(ctrl),
                                 image: image,
@@ -3180,10 +3193,13 @@ class _EditorCanvasState extends State<EditorCanvas>
                                 lassoPoints: _lasso,
                                 selected:
                                     _sel.strokes.isEmpty ? null : _sel.strokes,
-                                selectionTransform: _selDragFrame == null
-                                    ? null
-                                    : FrameTransform(_selFrame!, _selDragFrame!)
-                                        .matrix,
+                                selectionTransformBuilder: () {
+                                  final drag = _selDragFrame;
+                                  final frame = _selFrame;
+                                  return drag == null || frame == null
+                                      ? null
+                                      : FrameTransform(frame, drag).matrix;
+                                },
                                 workspaceInsets: _boardInsets,
                                 multiplyHighlights: ctrl.multiplyHighlights,
                               ),
@@ -3196,7 +3212,12 @@ class _EditorCanvasState extends State<EditorCanvas>
                           widget.page.layerSettings.isVisible(PageLayer.text))
                         for (final t in widget.page.textNotes)
                           _textNoteOverlay(ctrl, t, scale),
-                      if (_guides.isNotEmpty) _guideLinesOverlay(scale),
+                      ListenableBuilder(
+                        listenable: _selDragTick,
+                        builder: (context, _) => _guides.isEmpty
+                            ? const SizedBox.shrink()
+                            : _guideLinesOverlay(scale),
+                      ),
                       if (!ctrl.redoMode &&
                           widget.page.layerSettings
                               .isVisible(PageLayer.studyMarks))
@@ -3255,8 +3276,16 @@ class _EditorCanvasState extends State<EditorCanvas>
                       for (final s in ctrl.markerSuggestionsFor(widget.page))
                         _suggestionControls(ctrl, s, scale),
                       if (ctrl.tool == EditorTool.lasso && _selFrame != null)
-                        _selectionFrame(_selDragFrame ?? _selFrame!, scale,
-                            thin: _draggingSelection),
+                        ListenableBuilder(
+                          listenable: _selDragTick,
+                          builder: (context, _) {
+                            final frame = _selDragFrame ?? _selFrame;
+                            return frame == null
+                                ? const SizedBox.shrink()
+                                : _selectionFrame(frame, scale,
+                                    thin: _draggingSelection);
+                          },
+                        ),
                       if (ctrl.tool == EditorTool.text &&
                           _selectedTextNote != null)
                         _selectionFrame(
@@ -3693,20 +3722,28 @@ class _EditorCanvasState extends State<EditorCanvas>
   /// (データは離したときに1回で変える)。[canvasRect] はそのもののキャンバス上の枠。
   Widget _selectionDragTransform(
       bool picked, Rect canvasRect, double scale, Widget child) {
-    final from = _selFrame;
-    final to = _selDragFrame;
-    if (!picked || from == null || to == null) return child;
-    final m = FrameTransform(
-      FrameGeometry(_toCanvasRect(from.rect, scale), from.rotation),
-      FrameGeometry(_toCanvasRect(to.rect, scale), to.rotation),
-    ).matrix;
-    // 変換はキャンバスの座標で組んであるので、このウィジェットの左上を原点にした座標へ直す。
-    final tl = canvasRect.topLeft;
-    return Transform(
-      transform: Matrix4.translationValues(-tl.dx, -tl.dy, 0) *
-          m *
-          Matrix4.translationValues(tl.dx, tl.dy, 0),
+    if (!picked) return child;
+    // ドラッグ中は、画面全体を作り直さずに、この動かす部分だけを更新する。
+    return ListenableBuilder(
+      listenable: _selDragTick,
       child: child,
+      builder: (context, child) {
+        final from = _selFrame;
+        final to = _selDragFrame;
+        if (from == null || to == null) return child!;
+        final m = FrameTransform(
+          FrameGeometry(_toCanvasRect(from.rect, scale), from.rotation),
+          FrameGeometry(_toCanvasRect(to.rect, scale), to.rotation),
+        ).matrix;
+        // 変換はキャンバスの座標で組んであるので、このウィジェットの左上を原点にした座標へ直す。
+        final tl = canvasRect.topLeft;
+        return Transform(
+          transform: Matrix4.translationValues(-tl.dx, -tl.dy, 0) *
+              m *
+              Matrix4.translationValues(tl.dx, tl.dy, 0),
+          child: child,
+        );
+      },
     );
   }
 

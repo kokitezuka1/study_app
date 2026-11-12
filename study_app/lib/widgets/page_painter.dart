@@ -22,6 +22,7 @@ class PagePainter extends CustomPainter {
     this.selected,
     this.selectionRect,
     this.selectionTransform,
+    this.selectionTransformBuilder,
     this.workspaceInsets = EdgeInsets.zero,
     this.boardColor,
     this.pageImageVisible = true,
@@ -59,6 +60,13 @@ class PagePainter extends CustomPainter {
   /// 選択ストロークのドラッグ中(移動・拡大縮小・回転)の変換。データは動かさず
   /// 描画だけ変え、指を離した時点でまとめて座標を確定する。
   final Matrix4? selectionTransform;
+
+  /// [selectionTransform] を、描くたびに求める版(ドラッグ中は画面を作り直さず、
+  /// [repaint] だけで描き直すため、変換は描く瞬間の値を使う)。あればこちらを優先する。
+  final Matrix4? Function()? selectionTransformBuilder;
+
+  /// 今描いている間だけの、選択中の線の変換。
+  Matrix4? _transformNow;
 
   /// ページ画像の周囲に追加する編集領域(画像ピクセル単位)。
   /// ストローク座標の原点は従来どおりページ画像の左上に保つ。
@@ -180,16 +188,32 @@ class PagePainter extends CustomPainter {
     canvas.save();
     canvas.scale(scale);
     canvas.translate(workspaceInsets.left, workspaceInsets.top);
-    final cached = _committedPicture();
-    if (cached != null) {
-      canvas.drawPicture(cached);
-    } else {
-      // マーカーを先に、ペンを上に描く
+    final picked = selected;
+    if (picked != null && picked.isNotEmpty && strokes.isNotEmpty) {
+      // 選んでいる線がある間も、選んでいない線は記録した絵を使い回す。
+      // 選んだ線だけを(ドラッグ中の変換つきで)その上に毎回描く。
+      _transformNow = selectionTransformBuilder?.call() ?? selectionTransform;
+      final rest = _unselectedPicture(picked);
+      if (rest != null) canvas.drawPicture(rest);
       for (final s in strokes) {
-        if (s.isMarker) _drawStroke(canvas, s);
+        if (s.isMarker && picked.contains(s)) _drawStroke(canvas, s);
       }
       for (final s in strokes) {
-        if (!s.isMarker) _drawStroke(canvas, s);
+        if (!s.isMarker && picked.contains(s)) _drawStroke(canvas, s);
+      }
+    } else {
+      _transformNow = null;
+      final cached = _committedPicture();
+      if (cached != null) {
+        canvas.drawPicture(cached);
+      } else {
+        // マーカーを先に、ペンを上に描く
+        for (final s in strokes) {
+          if (s.isMarker) _drawStroke(canvas, s);
+        }
+        for (final s in strokes) {
+          if (!s.isMarker) _drawStroke(canvas, s);
+        }
       }
     }
     final active = activeStroke;
@@ -214,23 +238,53 @@ class PagePainter extends CustomPainter {
     final entry = _pictureCache[strokes];
     if (entry != null && entry.key == key) return entry.picture;
     entry?.picture.dispose();
-    final recorder = ui.PictureRecorder();
-    final c = Canvas(recorder);
-    for (final s in strokes) {
-      if (s.isMarker) _drawStroke(c, s);
-    }
-    for (final s in strokes) {
-      if (!s.isMarker) _drawStroke(c, s);
-    }
-    final picture = recorder.endRecording();
+    final picture = _recordStrokes(strokes, null);
     _pictureCache[strokes] = _CachedPicture(key, picture);
     return picture;
+  }
+
+  /// 選んでいる線 [picked] を除いた線の絵(選んだ線を動かしている間も、残りは記録を使い回す)。
+  /// 選んでいない線が1本もなければ null。
+  ui.Picture? _unselectedPicture(Set<Stroke> picked) {
+    if (!strokes.any((s) => !picked.contains(s))) return null;
+    final signature = _strokesSignature(strokes, exclude: picked);
+    final key = (revision, night, multiplyHighlights, signature, _imageWidth);
+    final entry = _unselectedPictureCache[strokes];
+    if (entry != null && entry.key == key) return entry.picture;
+    entry?.picture.dispose();
+    final picture = _recordStrokes(strokes, picked);
+    _unselectedPictureCache[strokes] = _CachedPicture(key, picture);
+    return picture;
+  }
+
+  ui.Picture _recordStrokes(List<Stroke> list, Set<Stroke>? exclude) {
+    final recorder = ui.PictureRecorder();
+    final c = Canvas(recorder);
+    // 記録には選択の変換もハイライトも入れない(選んでいない線だけを描く)。
+    final plain = PagePainter(
+      strokes: const [],
+      drawImage: false,
+      imageSize: Size(_imageWidth, _imageHeight),
+      night: night,
+      multiplyHighlights: multiplyHighlights,
+    );
+    for (final s in list) {
+      if (s.isMarker && !(exclude?.contains(s) ?? false)) {
+        plain._drawStroke(c, s);
+      }
+    }
+    for (final s in list) {
+      if (!s.isMarker && !(exclude?.contains(s) ?? false)) {
+        plain._drawStroke(c, s);
+      }
+    }
+    return recorder.endRecording();
   }
 
   void _drawStroke(Canvas canvas, Stroke s) {
     if (s.points.isEmpty) return;
     final isSelected = selected?.contains(s) ?? false;
-    final transform = selectionTransform;
+    final transform = _transformNow ?? selectionTransform;
     if (isSelected && transform != null) {
       canvas.save();
       canvas.transform(transform.storage);
@@ -651,10 +705,15 @@ class _CachedPicture {
 
 final Expando<_CachedPicture> _pictureCache = Expando('strokePicture');
 
+/// 選んでいる線を除いた線の絵のキャッシュ(線のリストごと)。
+final Expando<_CachedPicture> _unselectedPictureCache =
+    Expando('unselectedStrokePicture');
+
 /// 線のリストの中身を安く見分けるための値(線の同一性・点の数・端点・太さ・色・形)。
-int _strokesSignature(List<Stroke> strokes) {
+int _strokesSignature(List<Stroke> strokes, {Set<Stroke>? exclude}) {
   var h = strokes.length;
   for (final s in strokes) {
+    if (exclude != null && exclude.contains(s)) continue;
     final pts = s.points;
     h = Object.hash(
       h,

@@ -17,6 +17,7 @@ import 'package:study_app/state/document_controller.dart';
 import 'package:study_app/state/note_clipboard.dart';
 import 'package:study_app/widgets/editor_canvas.dart';
 import 'package:study_app/widgets/image_note_thumb.dart';
+import 'package:study_app/widgets/page_painter.dart';
 import 'package:study_app/widgets/selection_frame.dart';
 
 class _CanvasRepository extends StudyRepository {
@@ -1082,6 +1083,61 @@ void main() {
     expect(note.rect.top, closeTo(53, 0.01));
     expect(_guideLines(tester), isEmpty, reason: '離すとそろえ線は消える');
     await controller.flush();
+  });
+
+  testWidgets('投げ縄で選んだ線をドラッグしている間は、画面を作り直さず、選んでいない線の絵も作り直さない', (tester) async {
+    final repository = _CanvasRepository();
+    final document = _canvasDocument();
+    final page = document.pages.single;
+    final controller = DocumentController(repository, document);
+    final picked = _selectionTestStroke();
+    final other = Stroke(
+      id: 'other-stroke',
+      color: 0xFF1A73E8,
+      width: 2,
+      isMarker: false,
+      points: const [Offset(220, 30), Offset(260, 40), Offset(250, 70)],
+    );
+    controller
+      ..addStroke(page, picked)
+      ..addStroke(page, other)
+      ..setTool(EditorTool.lasso);
+    addTearDown(controller.dispose);
+    await _pumpCanvas(tester, repository, controller);
+    await _lassoAround(tester, page, const Rect.fromLTRB(70, 50, 180, 140));
+    expect(find.byKey(const ValueKey('selection-frame')), findsOneWidget);
+    final startX = picked.points.first.dx;
+    final otherPoints = List.of(other.points);
+
+    final from = _imagePointOnScreen(tester, page, const Offset(120, 95));
+    final gesture =
+        await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+    await gesture.down(from);
+    await tester.pump();
+    // 押した直後(ドラッグの始まり)に1回作り直した後の数を基準にする。
+    final canvasBuilds = editorCanvasBuilds;
+    final pictureBuilds = pagePainterPictureBuilds;
+    for (var i = 1; i <= 12; i++) {
+      await gesture.moveTo(from + Offset(i * 3.0, i * 2.0));
+      await tester.pump();
+    }
+    expect(editorCanvasBuilds, canvasBuilds, reason: '動かしている間はキャンバスを作り直さない');
+    expect(pagePainterPictureBuilds - pictureBuilds, lessThanOrEqualTo(1),
+        reason: '選んでいない線の絵は、動くたびに作り直さない(最初に1回だけ)');
+    // 動かしている間はデータは変えない(離したときに1回で確定)。
+    expect(picked.points.first.dx, startX);
+    // 枠は指についてくる。
+    final frame = tester.getRect(find.byKey(const ValueKey('selection-frame')));
+    expect(frame.center.dx, greaterThan(from.dx));
+
+    await gesture.up();
+    await tester.pump();
+    expect(picked.points.first.dx, greaterThan(startX));
+    expect(other.points, otherPoints);
+    controller.undo();
+    await tester.pump();
+    expect(picked.points.first.dx, startX);
+    await tester.pump(DocumentController.saveDelay * 2);
   });
 
   testWidgets('投げ縄で選ぶと枠が出て、右下のつまみを引くと左上が止まったまま比率を保って大きくなり、undo 1回で戻る',
