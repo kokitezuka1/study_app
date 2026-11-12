@@ -29,6 +29,16 @@ class LibraryProvider extends ChangeNotifier {
   List<GroupQuizBatch> groupQuizBatches = [];
   bool loading = true;
 
+  /// 通知のたびに増える番号。ノートやフォルダが変わったかを、画面側が
+  /// 「この番号が前と同じなら、前の集計をそのまま使う」と判断するのに使う。
+  int revision = 0;
+
+  @override
+  void notifyListeners() {
+    revision++;
+    super.notifyListeners();
+  }
+
   void _start() {
     _docsSub?.cancel();
     _groupQuizzesSub?.cancel();

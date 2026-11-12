@@ -208,6 +208,27 @@ class _LibraryScreenState extends State<LibraryScreen>
   List<StudyDocument> _sorted(Iterable<StudyDocument> docs) =>
       _sort.apply(docs.toList());
 
+  // ---- build のたびに全ノートを走査・並べ替えしないためのメモ ----
+  // LibraryProvider の revision(通知のたびに増える)・ノート一覧そのもの・並び順が
+  // 変わったときだけ、集計を捨てて作り直す。
+
+  int _memoRevision = -1;
+  List<StudyDocument>? _memoDocs;
+  _LibrarySort? _memoSort;
+  final Map<String, Object?> _memoValues = {};
+
+  T _memo<T>(LibraryProvider lib, String key, T Function() compute) {
+    if (_memoRevision != lib.revision ||
+        !identical(_memoDocs, lib.documents) ||
+        _memoSort != _sort) {
+      _memoRevision = lib.revision;
+      _memoDocs = lib.documents;
+      _memoSort = _sort;
+      _memoValues.clear();
+    }
+    return (_memoValues[key] ??= compute()) as T;
+  }
+
   void _setSort(_LibrarySort sort) {
     setState(() => _sort = sort);
     sort.save();
@@ -657,6 +678,13 @@ class _LibraryScreenState extends State<LibraryScreen>
 
   List<StudyDocument>? _snapshotDocs;
 
+  // ウィジェット用の合計ページ数・最終更新(ノートが変わったときだけ数え直す)。
+  List<StudyDocument>? _totalsDocs;
+  int _totalsRevision = -1;
+  int _totalPages = 0;
+  DateTime _totalsUpdatedAt =
+      DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+
   @override
   void dispose() {
     _searchFocus.dispose();
@@ -1012,7 +1040,31 @@ class _LibraryScreenState extends State<LibraryScreen>
   /// 全プリントを横断して、忘却曲線ベースで復習期限が来ている付箋を集める
   /// (「今日の復習」用)。期限切れが古い(=一番放置されている)順に出題する。
   List<QuizTarget> _dueTargets(List<StudyDocument> docs) {
+    // 期限は時刻で変わるので、ノートが変わったときと、分が変わったときだけ数え直す。
     final now = DateTime.now();
+    final rev = context.read<LibraryProvider>().revision;
+    final minute = now.millisecondsSinceEpoch ~/ 60000;
+    final cached = _dueCache;
+    if (cached != null &&
+        identical(_dueCacheDocs, docs) &&
+        _dueCacheRevision == rev &&
+        _dueCacheMinute == minute) {
+      return cached;
+    }
+    final result = _computeDueTargets(docs, now);
+    _dueCache = result;
+    _dueCacheDocs = docs;
+    _dueCacheRevision = rev;
+    _dueCacheMinute = minute;
+    return result;
+  }
+
+  List<QuizTarget>? _dueCache;
+  List<StudyDocument>? _dueCacheDocs;
+  int _dueCacheRevision = -1;
+  int _dueCacheMinute = -1;
+
+  List<QuizTarget> _computeDueTargets(List<StudyDocument> docs, DateTime now) {
     final targets = <QuizTarget>[];
     for (final doc in docs) {
       for (final page in doc.pages) {
@@ -1075,14 +1127,21 @@ class _LibraryScreenState extends State<LibraryScreen>
     _snapshotDocs = documents;
     final integration = context.read<IosIntegrationService>();
     if (!integration.isAvailable) return;
-    var totalPages = 0;
-    DateTime updatedAt = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
-    for (final document in documents) {
-      totalPages += document.pages.length;
-      if (document.updatedAt.isAfter(updatedAt)) {
-        updatedAt = document.updatedAt;
+    final rev = context.read<LibraryProvider>().revision;
+    if (!identical(_totalsDocs, documents) || _totalsRevision != rev) {
+      var pages = 0;
+      var latest = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+      for (final document in documents) {
+        pages += document.pages.length;
+        if (document.updatedAt.isAfter(latest)) latest = document.updatedAt;
       }
+      _totalPages = pages;
+      _totalsUpdatedAt = latest;
+      _totalsDocs = documents;
+      _totalsRevision = rev;
     }
+    final totalPages = _totalPages;
+    final updatedAt = _totalsUpdatedAt;
     final lastNote = documents.isEmpty ? null : documents.first;
     final goal = StudyGoals.instance.main;
     final snapshot = IosWidgetSnapshot(
@@ -1510,7 +1569,8 @@ class _LibraryScreenState extends State<LibraryScreen>
   Widget _sidebar(BuildContext context, LibraryProvider lib,
       {required bool inDrawer}) {
     final theme = Theme.of(context);
-    final unfiled = lib.documents.where((d) => d.group.isEmpty).length;
+    final unfiled = _memo(lib, 'unfiledCount',
+        () => lib.documents.where((d) => d.group.isEmpty).length);
     return AnimatedBuilder(
       animation:
           Listenable.merge([FolderStore.instance, AssignmentService.instance]),
@@ -1702,8 +1762,12 @@ class _LibraryScreenState extends State<LibraryScreen>
     final children = FolderStore.instance.childrenOf(path, lib.documents);
     final expanded = _expandedFolders.contains(path);
     final selected = _page == _LibraryPage.folder && _folder == path;
-    final count =
-        lib.documents.where((d) => FolderStore.isWithin(d.group, path)).length;
+    final count = _memo(
+        lib,
+        'count:$path',
+        () => lib.documents
+            .where((d) => FolderStore.isWithin(d.group, path))
+            .length);
     return [
       _sidebarRow(
         context,
@@ -2079,10 +2143,13 @@ class _LibraryScreenState extends State<LibraryScreen>
   Widget _unfiledView(
       BuildContext context, StudyRepository repo, LibraryProvider lib,
       {required bool compact}) {
-    final docs = _sorted([
-      for (final d in lib.documents)
-        if (d.group.isEmpty) d
-    ]);
+    final docs = _memo(
+        lib,
+        'unfiledDocs',
+        () => _sorted([
+              for (final d in lib.documents)
+                if (d.group.isEmpty) d
+            ]));
     if (docs.isEmpty) {
       return _emptyMessage(context, 'フォルダに入っていないノートはありません。');
     }
@@ -2699,14 +2766,21 @@ class _LibraryScreenState extends State<LibraryScreen>
       });
     }
     final folders = store.childrenOf(_folder, lib.documents);
-    final docs = _sorted([
-      for (final d in lib.documents)
-        if (d.group == _folder) d
-    ]);
+    final folderPath = _folder;
+    final docs = _memo(
+        lib,
+        'folderDocs:$folderPath',
+        () => _sorted([
+              for (final d in lib.documents)
+                if (d.group == folderPath) d
+            ]));
     final theme = Theme.of(context);
     final pad = compact ? 12.0 : 16.0;
-    final batches =
-        lib.groupQuizBatches.where((b) => b.group == _folder).toList();
+    final batches = _memo(
+        lib,
+        'batches:$folderPath',
+        () =>
+            lib.groupQuizBatches.where((b) => b.group == folderPath).toList());
     Widget label(String text) => SectionLabel(text,
         padding: EdgeInsets.fromLTRB(4, compact ? 14 : 20, 4, 10));
     return CustomScrollView(
@@ -2895,8 +2969,12 @@ class _LibraryScreenState extends State<LibraryScreen>
   /// フォルダ1つ。押すと開き、ノートをドラッグして入れられる。長押しで操作。
   Widget _folderCard(BuildContext context, LibraryProvider lib, String path) {
     final theme = Theme.of(context);
-    final count =
-        lib.documents.where((d) => FolderStore.isWithin(d.group, path)).length;
+    final count = _memo(
+        lib,
+        'count:$path',
+        () => lib.documents
+            .where((d) => FolderStore.isWithin(d.group, path))
+            .length);
     final sub = FolderStore.instance.childrenOf(path, lib.documents).length;
     final color = _folderColor(context, path);
     final docTarget = DragTarget<StudyDocument>(
