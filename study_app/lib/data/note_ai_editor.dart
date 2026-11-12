@@ -234,8 +234,6 @@ class NoteAiContext {
   final Map<String, PageTextLayout> _layouts = {};
   String text = '';
 
-  PageTextLayout? layoutOf(StudyPage page) => _layouts[page.id];
-
   String labelOf(String id) {
     final t = _texts[id];
     if (t != null) return 'テキスト「${_short(t.$2.text, 12)}」';

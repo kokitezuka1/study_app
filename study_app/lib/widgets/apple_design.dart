@@ -33,18 +33,8 @@ abstract final class AppleDesign {
   static const sageDeep = Color(0xFF4F7A6E);
   static const sageLight = Color(0xFF86AE9F);
 
-  /// 補助の淡い青・くすんだピンク(ごく一部だけ)。
-  static const mist = Color(0xFFA7C7E7);
-  static const rose = Color(0xFFE8AEB7);
-
   // 昔の名前(zinc)も残す。値はスレートの濃淡に合わせた。
-  static const zinc50 = offWhite;
-  static const zinc100 = slate10;
-  static const zinc150 = Color(0xFFD7DFE0);
-  static const zinc200 = slate20;
   static const zinc300 = Color(0xFFB4C0C3);
-  static const zinc400 = slate40;
-  static const zinc500 = slate60;
   static const zinc600 = slate80;
   static const zinc700 = Color(0xFF3B4A51);
   static const zinc800 = Color(0xFF2A363C);
@@ -58,7 +48,6 @@ abstract final class AppleDesign {
   static const surfaceDark = Color(0xFF1E282D);
   static const surface2Light = slate10;
   static const surface2Dark = zinc850;
-  static const surface3Dark = zinc800;
 
   static const accent = sage;
   static const accentDark = sageLight;
@@ -66,21 +55,14 @@ abstract final class AppleDesign {
   // 意味のある所だけに使う色。
   static const red = Color(0xFFC25E68);
   static const orange = Color(0xFFC8935A);
-  static const yellow = Color(0xFFC9A75A);
   static const green = sage;
 
   // 飾りに使っていた色は、すべてスレートの灰色に寄せる。
   static const gray = slate60;
-  static const mint = slate60;
   static const teal = slate60;
-  static const cyan = slate60;
   static const indigo = slate60;
   static const purple = slate60;
-  static const pink = slate60;
-  static const brown = slate60;
 
-  static const radiusSm = 8.0;
-  static const radiusMd = 12.0;
   static const radius2xl = 16.0;
   static const radius3xl = 20.0;
   static const radiusXl = 24.0;
@@ -269,9 +251,6 @@ abstract final class Motion {
 
   /// きびきびしたばね(押したボタンが戻る・つまみが動く)。
   static const snappy = SpringDescription(mass: 1, stiffness: 560, damping: 34);
-
-  /// やわらかいばね(カード・パネルが収まる)。
-  static const gentle = SpringDescription(mass: 1, stiffness: 280, damping: 28);
 
   /// 「視差効果を減らす」がオンなら、動きを止める。
   static bool reduced(BuildContext context) =>

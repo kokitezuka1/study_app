@@ -352,9 +352,6 @@ class AgendaService extends ChangeNotifier {
   /// 作り直している途中の、書き終わった時間帯までの予定(作り直しが終わると消す)。
   final Map<String, Agenda> _previews = {};
 
-  /// [date] の予定が、作り直しの途中の下書きか。
-  bool isPreview(String date) => _previews.containsKey(date);
-
   Agenda? agendaFor(String date) {
     final preview = _previews[date];
     if (preview != null) return preview;

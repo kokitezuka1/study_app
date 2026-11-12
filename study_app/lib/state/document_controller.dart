@@ -661,24 +661,6 @@ class DocumentController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 投げ縄で選択したストロークをまとめて平行移動する(移動確定時に呼ぶ)。
-  void translateStrokes(StudyPage page, List<Stroke> strokes, Offset delta) {
-    if (strokes.isEmpty || delta == Offset.zero) return;
-    page.handwrittenText = null;
-    _shiftPoints(strokes, delta);
-    _pushUndo(() => _shiftPoints(strokes, -delta));
-    _save();
-    notifyListeners();
-  }
-
-  void _shiftPoints(List<Stroke> strokes, Offset delta) {
-    for (final s in strokes) {
-      for (var i = 0; i < s.points.length; i++) {
-        s.points[i] += delta;
-      }
-    }
-  }
-
   void transformStrokes(
     StudyPage page,
     List<Stroke> strokes, {
@@ -790,14 +772,6 @@ class DocumentController extends ChangeNotifier {
     });
     _save();
     notifyListeners();
-  }
-
-  /// 選んだものをまとめて [delta] だけ動かす(元に戻すは1回)。
-  void moveSelection(StudyPage page, SelectionSet selection, Offset delta) {
-    final bounds = selection.bounds();
-    if (bounds == null || delta == Offset.zero) return;
-    transformSelection(page, selection, FrameGeometry(bounds),
-        FrameGeometry(bounds.shift(delta)));
   }
 
   /// 選んだ手書き・画像・テキストを少しずらして複製する(元に戻すは1回)。
@@ -918,33 +892,6 @@ class DocumentController extends ChangeNotifier {
     _pushUndo(() => page.strokes.addAll(strokes));
     _save();
     notifyListeners();
-  }
-
-  /// 投げ縄で選択したストロークを少しずらして複製する。
-  /// 戻り値のコピーを新しい選択にできるよう返す。
-  List<Stroke> duplicateStrokes(StudyPage page, List<Stroke> strokes) {
-    if (strokes.isEmpty) return const [];
-    page.handwrittenText = null;
-    final delta = Offset(page.imageWidth * 0.02, page.imageWidth * 0.02);
-    final copies = [
-      for (final s in strokes)
-        Stroke(
-          id: newId(),
-          color: s.color,
-          width: s.width,
-          isMarker: s.isMarker,
-          points: [for (final p in s.points) p + delta],
-          pressures: s.pressures == null ? null : List.of(s.pressures!),
-          shape: s.shape,
-          kind: s.kind,
-          ink: s.ink,
-        ),
-    ];
-    page.strokes.addAll(copies);
-    _pushUndo(() => page.strokes.removeWhere(copies.contains));
-    _save();
-    notifyListeners();
-    return copies;
   }
 
   /// 指定座標付近のストロークを消す(ストローク単位の消しゴム)
@@ -1313,11 +1260,6 @@ class DocumentController extends ChangeNotifier {
   /// 暗記マーカーの色(付箋ツールのパレットで選ぶ)。
   int markerStickerColor = stickerColors.first;
 
-  void setMarkerStickerColor(int color) {
-    markerStickerColor = color;
-    notifyListeners();
-  }
-
   /// 暗記マーカーの線幅(画像座標)。付箋ツールの太さスライダーで調整する。
   double markerStickerWidth(StudyPage page) =>
       page.imageWidth * 0.022 * (_widthFactors[EditorTool.sticker] ?? 1.0);
@@ -1338,16 +1280,6 @@ class DocumentController extends ChangeNotifier {
     );
     sticker.hints.add(hint);
     _pushUndo(() => sticker.hints.remove(hint));
-    _save();
-    notifyListeners();
-  }
-
-  /// 付箋のヒントをすべて消す。
-  void clearStickerHints(Sticker sticker) {
-    if (sticker.hints.isEmpty) return;
-    final before = List.of(sticker.hints);
-    sticker.hints.clear();
-    _pushUndo(() => sticker.hints.addAll(before));
     _save();
     notifyListeners();
   }

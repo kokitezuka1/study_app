@@ -101,18 +101,6 @@ class ImportService {
     return [await x.readAsBytes()];
   }
 
-  /// ギャラリーから写真を1枚選ぶ(画像メモ挿入用)。
-  Future<List<Uint8List>> pickSingleImage() async {
-    final x = await _picker.pickImage(
-      source: ImageSource.gallery,
-      maxWidth: _maxSide,
-      maxHeight: _maxSide,
-      imageQuality: _quality,
-    );
-    if (x == null) return [];
-    return [await x.readAsBytes()];
-  }
-
   Future<List<Uint8List>> fromGallery() async {
     final xs = await _picker.pickMultiImage(
       maxWidth: _maxSide,
