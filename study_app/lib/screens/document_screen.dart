@@ -441,6 +441,8 @@ class _DocumentScreenState extends State<DocumentScreen>
       widget.doc,
       pencilInput: context.read<PencilInputService>(),
     );
+    // 開いたらすぐ他の端末の最新を取り込む(定期の受信を待たない)。
+    context.read<StudyRepository>().homeSync.noteOpened();
     final maxIndex = widget.doc.pages.isEmpty ? 0 : widget.doc.pages.length - 1;
     final initial =
         (widget.initialPageIndex ?? DocumentController.lastPageOf(widget.doc))

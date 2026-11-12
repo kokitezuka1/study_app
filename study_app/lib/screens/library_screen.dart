@@ -426,7 +426,17 @@ class _LibraryScreenState extends State<LibraryScreen>
     // オフラインや旧版のStorage未作成で保留になった写真同期も、
     // アプリへ戻ったタイミングで再開する。
     unawaited(context.read<StudyRepository>().repairImageSync());
-    unawaited(_refreshAssignments());
+    // 予定・秘書の声かけは、同期(repairImageSync の syncNow)で届くので、読みに行かない。
+    // 同期の対象でない課題と、朝の音声の案内だけ読む。
+    unawaited(_refreshOnResume());
+  }
+
+  Future<void> _refreshOnResume() async {
+    final repo = context.read<StudyRepository>();
+    await Future.wait([
+      AssignmentService.instance.refresh(repo),
+      _offerMorningAudio(repo),
+    ]);
   }
 
   void _bindIosIntegration() {
@@ -3617,6 +3627,25 @@ class _LibraryScreenState extends State<LibraryScreen>
                         left: 8,
                         child: _glassDot(const Icon(Icons.cloud_off,
                             size: 13, color: Colors.white)),
+                      ),
+                    if (doc.syncEnabled)
+                      Positioned(
+                        top: 8,
+                        right: 8,
+                        // 2分以上送れていない変更があるノートだけに、小さく出す。
+                        child: ListenableBuilder(
+                          listenable: repo.homeSync,
+                          builder: (context, _) =>
+                              repo.homeSync.hasLongUnsent(doc.id)
+                                  ? Tooltip(
+                                      message: 'まだ他の端末に送れていません',
+                                      child: _glassDot(const Icon(
+                                          Icons.cloud_off,
+                                          size: 13,
+                                          color: Colors.orangeAccent)),
+                                    )
+                                  : const SizedBox.shrink(),
+                        ),
                       ),
                     if (doc.weakCount > 0 || doc.unresolvedQuestionCount > 0)
                       Positioned(

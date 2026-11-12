@@ -86,7 +86,8 @@ class _HomeServerSheetState extends State<HomeServerSheet> {
       animation: sync,
       builder: (context, _) {
         final last = sync.lastSyncAt;
-        final status = !sync.enabled
+        final pending = sync.pendingPushCount;
+        final base = !sync.enabled
             ? '同期は使えません(サーバーの設定がありません)'
             : sync.busy
                 ? '同期しています…'
@@ -95,6 +96,11 @@ class _HomeServerSheetState extends State<HomeServerSheet> {
                         ? 'まだ同期していません'
                         : '最終同期 ${last.hour}:${last.minute.toString().padLeft(2, '0')}'
                             ':${last.second.toString().padLeft(2, '0')}');
+        // まだ送れていないノートの数(うまく送れないノートがあれば、その数も)。
+        final errors = sync.pushErrors.length;
+        final status = !sync.enabled || pending == 0
+            ? base
+            : '$base ・ 未送信 $pending件${errors > 0 ? '(うち送信失敗 $errors件)' : ''}';
         final ok = sync.enabled && sync.lastError == null;
         return Container(
           padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
