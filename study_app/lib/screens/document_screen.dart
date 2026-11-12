@@ -3929,8 +3929,13 @@ class _DocumentScreenState extends State<DocumentScreen>
   Widget _noteView(BuildContext context) {
     return ChangeNotifierProvider.value(
       value: _ctrl,
-      child: Consumer<DocumentController>(
-        builder: (context, ctrl, _) {
+      // 手書き・消しゴム・選んだものの移動(1ページの中身だけが変わる操作)では
+      // 作り直さない。ツール・ページ・設定などが変わったときだけ、枠を作り直す。
+      // ページの中身は、各ページのキャンバスが自分で聞いている。
+      child: ListenableBuilder(
+        listenable: _ctrl.shell,
+        builder: (context, _) {
+          final ctrl = _ctrl;
           final doc = ctrl.doc;
           final screenWidth = MediaQuery.sizeOf(context).width;
           final phoneLayout = screenWidth < 600;

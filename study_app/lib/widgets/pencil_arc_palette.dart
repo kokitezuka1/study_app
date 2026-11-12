@@ -129,7 +129,7 @@ class _PencilArcPaletteState extends State<PencilArcPalette> {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: ctrl,
+      animation: ctrl.shell,
       builder: (context, _) => SizedBox.fromSize(
         size: PencilArcPalette.size,
         // Pencilでタップしたときに先が少し横に動いただけでスクロールにならないよう、

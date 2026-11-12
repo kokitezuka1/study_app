@@ -36,6 +36,10 @@ import '../data/perf_log.dart';
 
 /// 1ページ分の編集キャンバス。
 /// 表示モード: 1本指パン+ピンチズーム / 描画モード: 1本指描画+2本指ズーム
+/// キャンバスを作り直した回数(テストで「他のページの手書きで作り直さない」を確かめる用)。
+@visibleForTesting
+int editorCanvasBuilds = 0;
+
 class EditorCanvas extends StatefulWidget {
   const EditorCanvas({
     super.key,
@@ -136,6 +140,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     _glassBusy = busy;
     LiquidGlassShader.busy.value += busy ? 1 : -1;
   }
+
   final Set<int> _rejectedPalmPointers = {};
   final Set<int> _pendingStylusPointers = {};
   final Set<int> _navigationTouchPointers = {};
@@ -729,7 +734,7 @@ class _EditorCanvasState extends State<EditorCanvas>
       _ownTransform.value = Matrix4.copy(_ctrl.pageView.value);
       _ownTransform.addListener(_pushPageView);
       _ctrl.pageView.addListener(_pullPageView);
-      _ctrl.addListener(_onCurrentPageChanged);
+      _ctrl.canvasShell.addListener(_onCurrentPageChanged);
       _wasCurrentPage = _isCurrentPage;
       _pullPageView();
     }
@@ -833,7 +838,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     widget.sharedZoom?._inkMembers.remove(this);
     _ownTransform.removeListener(_pushPageView);
     _ctrl.pageView.removeListener(_pullPageView);
-    _ctrl.removeListener(_onCurrentPageChanged);
+    _ctrl.canvasShell.removeListener(_onCurrentPageChanged);
     _ownTransform.dispose();
     _pointerCount = 0;
     _endErase();
@@ -2952,9 +2957,32 @@ class _EditorCanvasState extends State<EditorCanvas>
     setState(() {});
   }
 
+  /// このページのキャンバスが作り直されるきっかけ: 画面の枠([DocumentController.canvasShell]。
+  /// ツールや設定の変更を含む)と、このページの中身の変更。
+  /// ほかのページの手書き・消しゴム・移動では作り直さない。
+  Listenable? _changes;
+  String? _changesPageId;
+
+  Listenable _changesFor(DocumentController ctrl) {
+    final id = widget.page.id;
+    if (_changes == null || _changesPageId != id) {
+      _changesPageId = id;
+      _changes = Listenable.merge([ctrl.canvasShell, ctrl.pageContent(id)]);
+    }
+    return _changes!;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final ctrl = context.watch<DocumentController>();
+    final ctrl = _ctrl;
+    return ListenableBuilder(
+      listenable: _changesFor(ctrl),
+      builder: (context, _) => _buildCanvas(context, ctrl),
+    );
+  }
+
+  Widget _buildCanvas(BuildContext context, DocumentController ctrl) {
+    editorCanvasBuilds++;
     _routeIsCurrent = ModalRoute.of(context)?.isCurrent ?? true;
     _scheduleNativeInkConfig();
     if ((_sel.isNotEmpty || _lasso != null) &&
@@ -3148,7 +3176,7 @@ class _EditorCanvasState extends State<EditorCanvas>
                                     ? const []
                                     : widget.page.strokes,
                                 drawImage: false,
-                                revision: ctrl.contentRevision,
+                                revision: ctrl.pageRevision(widget.page.id),
                                 lassoPoints: _lasso,
                                 selected:
                                     _sel.strokes.isEmpty ? null : _sel.strokes,

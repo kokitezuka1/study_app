@@ -46,7 +46,7 @@ class LassoSettings extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return AnimatedBuilder(
-      animation: ctrl,
+      animation: ctrl.shell,
       builder: (context, _) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,

@@ -20,7 +20,7 @@ class PenStyleSettings extends StatelessWidget {
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
           child: AnimatedBuilder(
-            animation: ctrl,
+            animation: ctrl.shell,
             builder: (context, _) => PenStyleSettings(ctrl: ctrl),
           ),
         ),

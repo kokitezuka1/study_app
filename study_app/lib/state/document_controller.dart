@@ -137,6 +137,11 @@ class TextDefaults {
   }
 }
 
+/// 外から鳴らせる、中身のない通知役(画面の一部だけが聞く用)。
+class _Signal extends ChangeNotifier {
+  void fire() => notifyListeners();
+}
+
 class DocumentController extends ChangeNotifier {
   /// アプリ内スプリットスクリーンで、Pencil のネイティブ描画を受け持つノート
   /// (最後に触った側)。null ならどのノートでもよい。
@@ -157,7 +162,9 @@ class DocumentController extends ChangeNotifier {
         // 取り込んだときは、画面が追いつくまで「この画面が知っている内容」=手元の内容を基準にする。
         // (取り込んだ内容を基準にすると、追いつく前の次の保存で他の端末の分を消してしまう)
         // updated を外して、次の保存でも必ず見比べさせる。
-        _basis = merged ? (Map<String, dynamic>.of(own)..remove('updated')) : written;
+        _basis = merged
+            ? (Map<String, dynamic>.of(own)..remove('updated'))
+            : written;
         // 他の端末・ウィンドウの書き込みを取り込んで書いた。画面の内容も追いつかせる。
         if (merged) _onRemoteChange(doc.id);
       },
@@ -203,6 +210,92 @@ class DocumentController extends ChangeNotifier {
   StrokeShape shapeTool = StrokeShape.rectangle;
   double rulerAngleDegrees = 0;
   int contentRevision = 0;
+
+  // ---- 通知の2系統(1画ごとに画面全体を作り直さないため) ----
+  //
+  // [notifyListeners] は従来どおり「何かが変わった」を全員に知らせる。
+  // それに加えて、聞く側が絞れるよう次の2つを用意する。
+  //  * [shell]  ツールバー・ペンケース・タブ・ページ送りなど画面の枠。手書き・消しゴム・
+  //             選択の移動など「1ページの中身だけが変わる」操作([_notifyPageContent])では鳴らさない
+  //             (「元に戻す」「やり直し」ができるかどうかが変わったときだけは鳴らす)。
+  //  * [pageContent] そのページの中身が変わったとき。[shell] が鳴るときは、
+  //             キャンバスは [shell] も一緒に聞いているので、そちらでも作り直される。
+  // 中身だけの通知を使うのは、下の「手書き・消す・選んだものの移動」系の操作だけ。
+  // 迷う操作は従来の [notifyListeners](全員が作り直す=古い表示が残らない側)にしてある。
+  final _Signal _shell = _Signal();
+  final _Signal _canvasShell = _Signal();
+  final Map<String, _Signal> _pageSignals = {};
+  bool _shellCanUndo = false;
+  bool _shellCanRedo = false;
+  int _globalRevision = 0;
+  final Map<String, int> _pageRevisions = {};
+
+  /// ツールバーなど画面の枠が聞く通知。1ページの中身だけの変更では鳴らない。
+  Listenable get shell => _shell;
+
+  /// 各ページのキャンバスが聞く通知。[shell] と同じだが、「元に戻す/やり直しができるか」
+  /// だけが変わったときは鳴らない(キャンバスはそれを使わない)。
+  Listenable get canvasShell => _canvasShell;
+
+  /// [pageId] のページの中身だけが変わったときに鳴る通知。
+  Listenable pageContent(String pageId) =>
+      _pageSignals.putIfAbsent(pageId, _Signal.new);
+
+  /// ページの描き直しの目印。そのページを直したとき、またはノート全体に関わる
+  /// 変更(元に戻す・他の端末の取り込みなど)があったときに増える。
+  int pageRevision(String pageId) =>
+      _globalRevision + (_pageRevisions[pageId] ?? 0);
+
+  void _bumpContent([StudyPage? page]) {
+    contentRevision++;
+    if (page == null) {
+      _globalRevision++;
+    } else {
+      _pageRevisions[page.id] = (_pageRevisions[page.id] ?? 0) + 1;
+    }
+  }
+
+  @override
+  void notifyListeners() {
+    _shellCanUndo = canUndo;
+    _shellCanRedo = canRedo;
+    _shell.fire();
+    _canvasShell.fire();
+    super.notifyListeners();
+  }
+
+  /// [page] の手書き・画像・テキストの中身だけが変わったことを知らせる。
+  /// 画面の枠([shell])は、元に戻す/やり直しの可否が変わったときだけ作り直す。
+  void _notifyPageContent(StudyPage page) {
+    if (!doc.pages.contains(page)) {
+      notifyListeners();
+      return;
+    }
+    if (canUndo != _shellCanUndo || canRedo != _shellCanRedo) {
+      _shellCanUndo = canUndo;
+      _shellCanRedo = canRedo;
+      _shell.fire();
+    }
+    _pageSignals[page.id]?.fire();
+    // 無限ボードは、保存のとき「いま開いているページ」の広さを変えることがある。
+    final current = currentPage;
+    if (!identical(current, page) && current.infiniteBoard) {
+      _pageSignals[current.id]?.fire();
+    }
+    super.notifyListeners();
+  }
+
+  /// 画像メモ・テキストボックスが載っているページ(無ければ null)。
+  StudyPage? _pageHolding(Object note) {
+    for (final p in doc.pages) {
+      if (note is ImageNote
+          ? p.imageNotes.contains(note)
+          : p.textNotes.contains(note as TextNote)) {
+        return p;
+      }
+    }
+    return null;
+  }
 
   final List<VoidCallback> _undoStack = [];
   Timer? _saveTimer;
@@ -638,8 +731,8 @@ class DocumentController extends ChangeNotifier {
     _pushUndo(() => page.strokes.remove(stroke));
     _lastAddedStroke = stroke;
     _lastAddedUndoDepth = _undoStack.length;
-    _save();
-    notifyListeners();
+    _save(page);
+    _notifyPageContent(page);
   }
 
   Stroke? _lastAddedStroke;
@@ -656,9 +749,9 @@ class DocumentController extends ChangeNotifier {
     }
     _lastAddedStroke = null;
     page.handwrittenText = null;
-    contentRevision++;
-    _save();
-    notifyListeners();
+    _bumpContent(page);
+    _save(page);
+    _notifyPageContent(page);
   }
 
   void transformStrokes(
@@ -702,8 +795,8 @@ class DocumentController extends ChangeNotifier {
         stroke.width = oldWidths[stroke]!;
       }
     });
-    _save();
-    notifyListeners();
+    _save(page);
+    _notifyPageContent(page);
   }
 
   /// 選んだものを、枠 [from] から枠 [to] へ写す(移動・拡大縮小・回転をまとめて)。
@@ -770,8 +863,8 @@ class DocumentController extends ChangeNotifier {
         n.rotation = rotation;
       }
     });
-    _save();
-    notifyListeners();
+    _save(page);
+    _notifyPageContent(page);
   }
 
   /// 選んだ手書き・画像・テキストを少しずらして複製する(元に戻すは1回)。
@@ -800,8 +893,8 @@ class DocumentController extends ChangeNotifier {
       page.imageNotes.removeWhere(images.contains);
       page.textNotes.removeWhere(texts.contains);
     });
-    _save();
-    notifyListeners();
+    _save(page);
+    _notifyPageContent(page);
     return SelectionSet(strokes: strokes, images: images, texts: texts);
   }
 
@@ -834,8 +927,8 @@ class DocumentController extends ChangeNotifier {
       restore(page.imageNotes, images);
       restore(page.textNotes, texts);
     });
-    _save();
-    notifyListeners();
+    _save(page);
+    _notifyPageContent(page);
   }
 
   /// 選んだ手書きとテキストの色を変える(画像は変わらない。元に戻すは1回)。
@@ -862,8 +955,8 @@ class DocumentController extends ChangeNotifier {
       oldStroke.forEach((s, c) => s.color = c);
       oldText.forEach((t, c) => t.color = c);
     });
-    _save();
-    notifyListeners();
+    _save(page);
+    _notifyPageContent(page);
   }
 
   void recolorStrokes(StudyPage page, List<Stroke> strokes, int color) {
@@ -880,8 +973,8 @@ class DocumentController extends ChangeNotifier {
         stroke.color = oldColors[stroke]!;
       }
     });
-    _save();
-    notifyListeners();
+    _save(page);
+    _notifyPageContent(page);
   }
 
   /// 投げ縄で選択したストロークをまとめて削除する。
@@ -890,8 +983,8 @@ class DocumentController extends ChangeNotifier {
     page.handwrittenText = null;
     page.strokes.removeWhere(strokes.contains);
     _pushUndo(() => page.strokes.addAll(strokes));
-    _save();
-    notifyListeners();
+    _save(page);
+    _notifyPageContent(page);
   }
 
   /// 指定座標付近のストロークを消す(ストローク単位の消しゴム)
@@ -963,8 +1056,8 @@ class DocumentController extends ChangeNotifier {
         ..clear()
         ..addAll(before);
     });
-    _save();
-    notifyListeners();
+    _save(page);
+    _notifyPageContent(page);
   }
 
   /// ストロークの外接する四角(画像座標)。
@@ -1657,8 +1750,13 @@ class DocumentController extends ChangeNotifier {
       note.rotation = rotation;
       note.fontSize = fontSize;
     });
-    _save();
-    notifyListeners();
+    final page = _pageHolding(note);
+    _save(page);
+    if (page == null) {
+      notifyListeners();
+    } else {
+      _notifyPageContent(page);
+    }
   }
 
   /// 文字の大きさを変える(元に戻せる)。
@@ -2014,16 +2112,26 @@ class DocumentController extends ChangeNotifier {
     final old = note.rotation;
     note.rotation = (old + degrees) % 360;
     _pushUndo(() => note.rotation = old);
-    _save();
-    notifyListeners();
+    final page = _pageHolding(note);
+    _save(page);
+    if (page == null) {
+      notifyListeners();
+    } else {
+      _notifyPageContent(page);
+    }
   }
 
   /// 回転のつまみで回し終えたときに確定する([oldRotation]は回し始めの角度)。
   void commitImageNoteRotation(ImageNote note, double oldRotation) {
     if (note.rotation == oldRotation) return;
     _pushUndo(() => note.rotation = oldRotation);
-    _save();
-    notifyListeners();
+    final page = _pageHolding(note);
+    _save(page);
+    if (page == null) {
+      notifyListeners();
+    } else {
+      _notifyPageContent(page);
+    }
   }
 
   /// 画像メモの位置・サイズを確定する(ドラッグ/リサイズ操作の完了時に呼ぶ)。
@@ -2032,8 +2140,13 @@ class DocumentController extends ChangeNotifier {
   void commitImageNoteRect(ImageNote note, Rect oldRect) {
     if (note.rect == oldRect) return;
     _pushUndo(() => note.rect = oldRect);
-    _save();
-    notifyListeners();
+    final page = _pageHolding(note);
+    _save(page);
+    if (page == null) {
+      notifyListeners();
+    } else {
+      _notifyPageContent(page);
+    }
   }
 
   /// 取り消せる操作を記録する。新しい操作をしたら、やり直しの履歴は消える。
@@ -2116,7 +2229,7 @@ class DocumentController extends ChangeNotifier {
       page.backgroundTemplateStyle = saved.backgroundTemplateStyle;
       page.backgroundSpacingMm = saved.backgroundSpacingMm;
       page.handwrittenText = null;
-      contentRevision++;
+      _bumpContent();
     }
   }
 
@@ -2127,7 +2240,7 @@ class DocumentController extends ChangeNotifier {
     _undoStack.removeLast()();
     _redoStack.add(before);
     currentPage.handwrittenText = null;
-    contentRevision++;
+    _bumpContent();
     _save();
     notifyListeners();
   }
@@ -2487,7 +2600,7 @@ class DocumentController extends ChangeNotifier {
     _undoStack.clear();
     _redoStack.clear();
     _markerSuggestions.clear();
-    contentRevision++;
+    _bumpContent();
   }
 
   // ---- 他の端末での変更 ----
@@ -2690,7 +2803,9 @@ class DocumentController extends ChangeNotifier {
   /// 最後の変更から保存までの待ち時間。
   static const saveDelay = Duration(milliseconds: 700);
 
-  void _save() {
+  /// [changed] を渡すと、そのページだけの変更として描き直しの目印を進める
+  /// (渡さなければノート全体)。
+  void _save([StudyPage? changed]) {
     // 無限フリーボードは、書いたものが端に近づいたらその向きへ広げる。
     final page = currentPage;
     if (page.infiniteBoard) {
@@ -2698,7 +2813,11 @@ class DocumentController extends ChangeNotifier {
       if (content != null) growBoardFor(page, content);
     }
     _lastLocalEdit = DateTime.now();
-    contentRevision++;
+    _bumpContent(changed);
+    if (changed != null && !identical(changed, page) && page.infiniteBoard) {
+      // 開いているページの広さを変えたかもしれないので、そちらの目印も進める。
+      _bumpContent(page);
+    }
     _savePending = true;
     _saveTimer?.cancel();
     // 書く・消す手が止まってからまとめて1回保存する。ノート全体を書き出すので、
@@ -2734,6 +2853,11 @@ class DocumentController extends ChangeNotifier {
     // 最後の保存が済んだあとに外す(保存は順番待ちで後から走る)。
     _saveTail = _saveTail.whenComplete(() => _repo.unregisterSaveHook(doc));
     pageView.dispose();
+    _shell.dispose();
+    _canvasShell.dispose();
+    for (final signal in _pageSignals.values) {
+      signal.dispose();
+    }
     super.dispose();
   }
 }

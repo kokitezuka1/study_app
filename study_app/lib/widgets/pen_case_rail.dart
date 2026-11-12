@@ -32,7 +32,7 @@ class PenCaseRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: ctrl,
+      animation: ctrl.shell,
       builder: (context, _) => LiquidGlass(
         borderRadius: width / 2,
         child: SizedBox(

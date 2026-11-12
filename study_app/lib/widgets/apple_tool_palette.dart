@@ -449,7 +449,7 @@ class AppleToolPalette extends StatelessWidget {
                   Text('Apple Pencil', style: theme.textTheme.titleMedium),
                   const SizedBox(height: 4),
                   AnimatedBuilder(
-                    animation: ctrl,
+                    animation: ctrl.shell,
                     builder: (context, _) => SwitchListTile.adaptive(
                       contentPadding: EdgeInsets.zero,
                       secondary: Icon(
@@ -553,7 +553,7 @@ class AppleToolPalette extends StatelessWidget {
       builder: (sheetContext) => SafeArea(
         top: false,
         child: AnimatedBuilder(
-          animation: ctrl,
+          animation: ctrl.shell,
           builder: (context, _) {
             final theme = Theme.of(context);
             final showColors = isDrawingTool(ctrl.tool) ||

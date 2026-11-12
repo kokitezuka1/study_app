@@ -151,7 +151,7 @@ class _NoteSettingsPopoverState extends State<NoteSettingsPopover> {
   Widget build(BuildContext context) {
     final maxHeight = MediaQuery.sizeOf(context).height * 0.78;
     return AnimatedBuilder(
-      animation: ctrl,
+      animation: ctrl.shell,
       builder: (context, _) => ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight),
         child: Column(

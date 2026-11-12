@@ -54,7 +54,7 @@ class _PenSlotPanelState extends State<PenSlotPanel> {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: ctrl,
+      animation: ctrl.shell,
       builder: (context, _) {
         final index = _index;
         if (index < 0) return const SizedBox.shrink();
@@ -372,8 +372,8 @@ class _PenSlotPanelState extends State<PenSlotPanel> {
           dividerBefore: true,
           onTap: () {
             ctrl.removeCustomColor(color);
-            showUndoSnackBar(context, '色を削除しました',
-                () => ctrl.addCustomColor(color));
+            showUndoSnackBar(
+                context, '色を削除しました', () => ctrl.addCustomColor(color));
           },
         ),
       ],
