@@ -13,6 +13,11 @@ abstract final class LiquidGlassShader {
   static ui.FragmentProgram? get program =>
       ui.ImageFilter.isShaderFilterSupported ? _program : null;
 
+  /// 書く・拡大するなどでキャンバスを操作している間は 0 より大きくなる。
+  /// その間、ガラスは屈折をやめてぼかしだけにする(毎フレームのシェーダー処理を省く)。
+  /// 指を離したら元の見た目に戻る。
+  static final ValueNotifier<int> busy = ValueNotifier<int>(0);
+
   static Future<void> load() => _loading ??= () async {
         try {
           _program =
@@ -125,12 +130,14 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
   void attach(PipelineOwner owner) {
     super.attach(owner);
     _watching = true;
+    LiquidGlassShader.busy.addListener(markNeedsPaint);
     _watch();
   }
 
   @override
   void detach() {
     _watching = false;
+    LiquidGlassShader.busy.removeListener(markNeedsPaint);
     super.detach();
   }
 
@@ -144,7 +151,8 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
   void _watch() {
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (!_watching || !attached) return;
-      if (_paintedAt != null && hasSize) {
+      // 操作中は屈折を止めているので、位置の確認も要らない(終わったら描き直す)。
+      if (_paintedAt != null && hasSize && LiquidGlassShader.busy.value == 0) {
         final now = localToGlobal(Offset.zero);
         if ((now - _paintedAt!).distanceSquared > 0.25) markNeedsPaint();
       }
@@ -175,7 +183,8 @@ class RenderLiquidGlassBackdrop extends RenderProxyBox {
           sigmaX: _blur, sigmaY: _blur, tileMode: TileMode.mirror),
     );
     ui.ImageFilter filter = blur;
-    final program = LiquidGlassShader.program;
+    final program =
+        LiquidGlassShader.busy.value > 0 ? null : LiquidGlassShader.program;
     if (program != null && hasSize) {
       final global = localToGlobal(Offset.zero);
       _paintedAt = global;

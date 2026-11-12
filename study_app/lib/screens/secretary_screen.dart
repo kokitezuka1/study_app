@@ -450,11 +450,12 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
         children.add(_DeliveryLine(delivery: delivery));
       }
     }
-    return ListView(
+    return ListView.builder(
       key: const ValueKey('secretary-conversation'),
       controller: _scroll,
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-      children: children,
+      itemCount: children.length,
+      itemBuilder: (context, i) => children[i],
     );
   }
 

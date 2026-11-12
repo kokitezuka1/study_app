@@ -2839,13 +2839,16 @@ class _DocumentScreenState extends State<DocumentScreen>
           if (recordingHere)
             Padding(
               padding: const EdgeInsets.only(right: 4),
-              child: Text(
-                NoteRecorder.format(recorder.elapsed),
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFFFF3B30),
-                  fontFeatures: [FontFeature.tabularFigures()],
+              child: ValueListenableBuilder<int>(
+                valueListenable: recorder.secondTick,
+                builder: (context, _, __) => Text(
+                  NoteRecorder.format(recorder.elapsed),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFFFF3B30),
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
             ),
@@ -3590,33 +3593,49 @@ class _DocumentScreenState extends State<DocumentScreen>
   /// 広い画面では、画面上端に開いているノートのタブを並べる。
   Widget _withTabs(DocumentController ctrl, bool phoneLayout, Widget body) {
     if (phoneLayout || !_tabsEnabled || _presenting) return body;
-    final library = context.watch<LibraryProvider>();
-    final tabs = [
-      for (final id in NoteTabs.load())
-        if (id == ctrl.doc.id)
-          ctrl.doc
-        else
-          ...library.documents.where((d) => d.id == id),
-    ];
-    return Column(
-      children: [
-        SafeArea(
-          bottom: false,
-          child: NoteTabBar(
-            tabs: tabs,
-            activeId: ctrl.doc.id,
-            onSelect: _switchToNote,
-            onClose: _closeTab,
-          ),
-        ),
-        Expanded(
-          child: MediaQuery.removePadding(
-            context: context,
-            removeTop: true,
-            child: body,
-          ),
-        ),
-      ],
+    final activeDoc = ctrl.doc;
+    // ライブラリの変更(ほかのノートの保存・同期)のたびに画面全体を作り直さないよう、
+    // タブに出すノートが変わったときだけ、タブの帯を作り直す(本体はchildで使い回す)。
+    return Selector<LibraryProvider, int>(
+      selector: (_, library) => Object.hashAll([
+        for (final id in NoteTabs.load())
+          if (id == activeDoc.id)
+            activeDoc.id
+          else
+            for (final d in library.documents.where((d) => d.id == id))
+              identityHashCode(d),
+      ]),
+      builder: (context, _, child) {
+        final library = context.read<LibraryProvider>();
+        final tabs = [
+          for (final id in NoteTabs.load())
+            if (id == activeDoc.id)
+              activeDoc
+            else
+              ...library.documents.where((d) => d.id == id),
+        ];
+        return Column(
+          children: [
+            SafeArea(
+              bottom: false,
+              child: NoteTabBar(
+                tabs: tabs,
+                activeId: activeDoc.id,
+                onSelect: _switchToNote,
+                onClose: _closeTab,
+              ),
+            ),
+            Expanded(
+              child: MediaQuery.removePadding(
+                context: context,
+                removeTop: true,
+                child: child!,
+              ),
+            ),
+          ],
+        );
+      },
+      child: body,
     );
   }
 

@@ -59,10 +59,10 @@ class _PageContentThumbnailState extends State<PageContentThumbnail> {
   }
 
   void _readLocalOrLoad() {
-    final bytes = widget.repository.imageBytes(widget.page.imageKey);
-    _backgroundBytes = bytes;
-    _loading = bytes == null;
-    if (bytes == null) _loadBackground();
+    // ファイルの読み込みは非同期で行う(一覧の描画中に、全ノート分の大きな画像を
+    // 同期で読んで画面を止めない)。
+    _loading = _backgroundBytes == null;
+    _loadBackground();
   }
 
   Future<void> _loadBackground({bool showLoading = false}) async {
@@ -103,54 +103,58 @@ class _PageContentThumbnailState extends State<PageContentThumbnail> {
     final handwritingVisible =
         page.layerSettings.isVisible(PageLayer.handwriting);
 
-    return Semantics(
-      image: true,
-      label: 'ページ内容のサムネイル',
-      child: ColoredBox(
-        color: theme.colorScheme.surfaceContainerHighest,
-        child: Center(
-          child: FittedBox(
-            fit: BoxFit.contain,
-            clipBehavior: Clip.hardEdge,
-            child: SizedBox(
-              width: boardWidth,
-              height: boardHeight,
-              child: Stack(
-                clipBehavior: Clip.hardEdge,
-                children: [
-                  const Positioned.fill(
-                    child: ColoredBox(color: Colors.white),
-                  ),
-                  Positioned.fromRect(
-                    rect: pageRect,
-                    child: _backgroundPage(page, insets),
-                  ),
-                  // 重ね順: 画像 → 手書き → テキスト(画像の上から書いた線が見える)
-                  if (page.layerSettings.isVisible(PageLayer.images))
-                    for (final note in page.imageNotes)
-                      _imageNote(note, insets),
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: CustomPaint(
-                        painter: PagePainter(
-                          imageSize: Size(page.imageWidth, page.imageHeight),
-                          strokes: handwritingVisible ? page.strokes : const [],
-                          drawImage: false,
-                          revision: widget.revision,
-                          workspaceInsets: insets,
+    return RepaintBoundary(
+      child: Semantics(
+        image: true,
+        label: 'ページ内容のサムネイル',
+        child: ColoredBox(
+          color: theme.colorScheme.surfaceContainerHighest,
+          child: Center(
+            child: FittedBox(
+              fit: BoxFit.contain,
+              clipBehavior: Clip.hardEdge,
+              child: SizedBox(
+                width: boardWidth,
+                height: boardHeight,
+                child: Stack(
+                  clipBehavior: Clip.hardEdge,
+                  children: [
+                    const Positioned.fill(
+                      child: ColoredBox(color: Colors.white),
+                    ),
+                    Positioned.fromRect(
+                      rect: pageRect,
+                      child: _backgroundPage(page, insets),
+                    ),
+                    // 重ね順: 画像 → 手書き → テキスト(画像の上から書いた線が見える)
+                    if (page.layerSettings.isVisible(PageLayer.images))
+                      for (final note in page.imageNotes)
+                        _imageNote(note, insets),
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: CustomPaint(
+                          painter: PagePainter(
+                            imageSize: Size(page.imageWidth, page.imageHeight),
+                            strokes:
+                                handwritingVisible ? page.strokes : const [],
+                            drawImage: false,
+                            revision: widget.revision,
+                            workspaceInsets: insets,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  if (page.layerSettings.isVisible(PageLayer.text))
-                    for (final note in page.textNotes) _textNote(note, insets),
-                  if (page.layerSettings.isVisible(PageLayer.studyMarks)) ...[
-                    for (final (index, sticker) in page.stickers.indexed)
-                      _sticker(page, sticker, index, insets),
-                    for (final marker in page.questionMarkers)
-                      _questionMarker(page, marker, insets),
+                    if (page.layerSettings.isVisible(PageLayer.text))
+                      for (final note in page.textNotes)
+                        _textNote(note, insets),
+                    if (page.layerSettings.isVisible(PageLayer.studyMarks)) ...[
+                      for (final (index, sticker) in page.stickers.indexed)
+                        _sticker(page, sticker, index, insets),
+                      for (final marker in page.questionMarkers)
+                        _questionMarker(page, marker, insets),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

@@ -52,11 +52,19 @@ Future<void> main() async {
     // ペン先への追従を優先する。
     binding.resamplingEnabled = false;
   }
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
-  FirebaseFirestore.instance.settings =
-      const Settings(persistenceEnabled: true);
-  // iPadの複数ウィンドウ: 保存データを持つのは最初のウィンドウだけ。
-  await AppWindows.init();
+  // 互いに関係しない起動処理は並べて待つ(1つずつ待つと、その合計だけ最初の画面が遅れる)。
+  await Future.wait<void>([
+    Future<void>(() async {
+      await Firebase.initializeApp(
+          options: DefaultFirebaseOptions.currentPlatform);
+      FirebaseFirestore.instance.settings =
+          const Settings(persistenceEnabled: true);
+    }),
+    // iPadの複数ウィンドウ: 保存データを持つのは最初のウィンドウだけ。
+    AppWindows.init(),
+    // Hive はどの Box を開くより前に一度だけ初期化する。
+    Hive.initFlutter('study_app'),
+  ]);
   AppBoxes.start();
   // 複数ウィンドウ: ほかのウィンドウで変わった値(カード・予定のチェックなど)を
   // 読み直し、どのウィンドウとウィジェットでも同じ内容を出す。
@@ -67,23 +75,28 @@ Future<void> main() async {
   AssignmentService.instance.watchWindows();
   ClassQuestions.instance.watchWindows();
   SecretaryService.instance.watchWindows();
-  // Hive はどの Box を開くより前に一度だけ初期化する。
-  await Hive.initFlutter('study_app');
   final sync = SyncIdentity();
-  await sync.init();
   final repo = StudyRepository();
-  await repo.init();
-  repo.setSyncId(sync.id);
   final pencilInput = PencilInputService();
-  await pencilInput.init();
   final reviewDone = ReviewDoneService();
-  await reviewDone.init();
   final notifications = NotificationService();
-  await notifications.init();
   final themeService = ThemeService();
-  await themeService.init();
   final iosIntegration = IosIntegrationService();
-  await iosIntegration.initialize();
+  await Future.wait<void>([
+    Future<void>(() async {
+      await sync.init();
+      await repo.init();
+      repo.setSyncId(sync.id);
+    }),
+    // 予定の通知の予約は、設定のbox(pencilInput が開く)を読むので、そのあとに行う。
+    Future<void>(() async {
+      await pencilInput.init();
+      await notifications.init();
+    }),
+    reviewDone.init(),
+    themeService.init(),
+    iosIntegration.initialize(),
+  ]);
   // 前回の起動で作っていたPodcastの続きを待つ(ホストのウィンドウだけ)。
   if (AppWindows.isHost) PodcastService.instance.resume();
   FolderStore.instance.load();

@@ -85,6 +85,9 @@ class NoteRecorder extends ChangeNotifier {
   int _pageIndex = 0;
   Timer? _ticker;
 
+  /// 1秒ごとに進む。経過時間の表示だけがこれを見る(画面全体を毎秒描き直さない)。
+  final ValueNotifier<int> secondTick = ValueNotifier<int>(0);
+
   bool get recording => _startedAt != null;
 
   /// 録音しているノート(別のノートを開いていても録音は続く)。
@@ -134,7 +137,7 @@ class NoteRecorder extends ChangeNotifier {
     _startedAt = now;
     _pageIndex = pageIndex;
     _ticker =
-        Timer.periodic(const Duration(seconds: 1), (_) => notifyListeners());
+        Timer.periodic(const Duration(seconds: 1), (_) => secondTick.value++);
     notifyListeners();
     return true;
   }

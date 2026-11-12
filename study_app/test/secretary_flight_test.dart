@@ -138,8 +138,9 @@ void main() {
   testWidgets('考え中のあいだだけ、アイコンが控えめに動く', (tester) async {
     await pumpNote(tester);
     double opacity() => tester
-        .widget<Opacity>(find.byKey(const ValueKey('secretary-icon')))
-        .opacity;
+        .widget<FadeTransition>(find.byKey(const ValueKey('secretary-icon')))
+        .opacity
+        .value;
     expect(opacity(), 1);
     await svc.send('こんにちは', device: 'mac');
     await tester.pump();

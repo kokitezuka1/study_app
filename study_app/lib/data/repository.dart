@@ -85,6 +85,9 @@ class StudyRepository implements HomeSyncLocal {
 
   String _syncId = '';
 
+  @visibleForTesting
+  void attachDocumentsBoxForTest(Box<dynamic> box) => _documents = box;
+
   /// Hive は呼び出し側(main)で initFlutter 済みである前提。
   Future<void> init() async {
     final docs = await getApplicationDocumentsDirectory();
@@ -221,11 +224,28 @@ class StudyRepository implements HomeSyncLocal {
 
   @override
   Set<String> imageKeysOfJson(Map<String, dynamic> json) {
-    try {
-      return referencedImageKeys(StudyDocument.fromJson(json));
-    } catch (_) {
-      return const {};
+    // 全ストロークを作り直す fromJson は通さず、JSONから画像のキーだけ拾う
+    // (`referencedImageKeys` と同じ範囲: 背景・元画像・配置画像)。
+    final keys = <String>{};
+    final pages = json['pages'];
+    if (pages is! List) return keys;
+    for (final page in pages) {
+      if (page is! Map) continue;
+      final img = page['img'];
+      if (img is String) keys.add(img);
+      final original = page['originalImageKey'];
+      if (original is String) keys.add(original);
+      final notes = page['imageNotes'];
+      if (notes is List) {
+        for (final n in notes) {
+          if (n is Map && n['imageKey'] is String) {
+            keys.add(n['imageKey'] as String);
+          }
+        }
+      }
     }
+    keys.remove('');
+    return keys;
   }
 
   @override
@@ -273,18 +293,17 @@ class StudyRepository implements HomeSyncLocal {
     return FirebaseStorage.instance.ref('users/$syncId/images/$key.jpg');
   }
 
-  List<StudyDocument> _localDocs() {
-    final docs = <StudyDocument>[];
-    for (final v in _documents.values) {
-      try {
-        docs.add(StudyDocument.fromJson(Map<String, dynamic>.from(v as Map)));
-      } catch (_) {
-        // 壊れたデータは読み飛ばす
-      }
+  StudyDocument? _parseDoc(Object? v) {
+    try {
+      return StudyDocument.fromJson(Map<String, dynamic>.from(v as Map));
+    } catch (_) {
+      // 壊れたデータは読み飛ばす
+      return null;
     }
-    docs.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    return docs;
   }
+
+  List<StudyDocument> _sortedDocs(Iterable<StudyDocument> docs) =>
+      docs.toList()..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
 
   /// Share Extensionなど、一覧の購読開始前にID指定で保存先を解決する用。
   /// 壊れたデータや削除済みIDはnullとし、別の既存ノートへは返さない。
@@ -301,8 +320,27 @@ class StudyRepository implements HomeSyncLocal {
   /// ドキュメント一覧をリアルタイム購読する。ローカルboxが読み取りの
   /// 単一ソース(同期中の変更もsetSyncIdのリスナー経由でboxに反映される)。
   Stream<List<StudyDocument>> watchAll() async* {
-    yield _localDocs();
-    yield* _documents.watch().map((_) => _localDocs());
+    // 初回だけ全件を読み、あとは変わったkeyの1件だけ読み直す
+    // (保存のたびに全ノートの全ストロークを変換し直さない)。
+    final cache = <dynamic, StudyDocument>{};
+    for (final k in _documents.keys) {
+      final d = _parseDoc(_documents.get(k));
+      if (d != null) cache[k] = d;
+    }
+    yield _sortedDocs(cache.values);
+    yield* _documents.watch().map((event) {
+      if (event.deleted) {
+        cache.remove(event.key);
+      } else {
+        final d = _parseDoc(_documents.get(event.key));
+        if (d == null) {
+          cache.remove(event.key);
+        } else {
+          cache[event.key] = d;
+        }
+      }
+      return _sortedDocs(cache.values);
+    });
   }
 
   /// 編集画面が、保存の直前の統合に使う口を登録する(`save`の形を変えないため、別に持つ)。
@@ -541,7 +579,8 @@ class StudyRepository implements HomeSyncLocal {
   /// ローカルキャッシュに無ければStorage、Firestore分割画像、旧単一Blobの
   /// 順で取得して補う。送信直後の一時的な未反映を短い再試行で吸収する。
   Future<Uint8List?> ensureImageBytes(String key) async {
-    final cached = imageBytes(key);
+    // ファイルは非同期で読む(画面の描画を止めない)。
+    final cached = await _images.readAsync(key);
     if (cached != null) return cached;
     if (AppWindows.isHost) {
       // まだ古いboxに残っている画像なら、ファイルにしてから返す。
