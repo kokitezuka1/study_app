@@ -204,6 +204,39 @@ void main() {
         isTrue);
   });
 
+  test('取り込んだ直後、画面が追いつく前の次の保存でも、他の端末の線を消さない', () {
+    Map<String, dynamic> doc(int updated, List<String> strokes) => {
+          'id': 'd',
+          'updated': updated,
+          'pages': [
+            {
+              'id': 'p1',
+              'strokes': [for (final s in strokes) {'id': s}],
+            },
+          ],
+        };
+    final basis0 = doc(1, ['a']);
+    final own1 = doc(2, ['a', 'mine1']);
+    final latest = doc(3, ['a', 'theirs']);
+    final merged = HomeSyncEngine.mergeLatestAdditions(own1, latest, basis0);
+    // DocumentController は取り込んだとき、手元の内容(updated なし)を次の基準にする。
+    final basis1 = Map<String, dynamic>.of(own1)..remove('updated');
+    final own2 = doc(4, ['a', 'mine1', 'mine2']);
+    final merged2 = HomeSyncEngine.mergeLatestAdditions(own2, merged, basis1);
+    expect(
+        ((merged2['pages'] as List).single['strokes'] as List)
+            .map((s) => (s as Map)['id']),
+        containsAll(['a', 'mine1', 'mine2', 'theirs']));
+    // 手元で消した線(mine1)は戻さない。
+    final own3 = doc(5, ['a', 'theirs']);
+    final basis2 = Map<String, dynamic>.of(own2)..remove('updated');
+    final merged3 = HomeSyncEngine.mergeLatestAdditions(own3, merged2, basis2);
+    expect(
+        ((merged3['pages'] as List).single['strokes'] as List)
+            .map((s) => (s as Map)['id']),
+        isNot(contains('mine1')));
+  });
+
   test('自分が送った内容の返りで、手元の直し(消した線)を戻さない', () {
     // 送ったのは hashA。そのあと手元で線を消して hashB。サーバーからは自分の hashA が返ってくる。
     expect(

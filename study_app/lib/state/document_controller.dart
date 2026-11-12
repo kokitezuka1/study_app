@@ -153,8 +153,11 @@ class DocumentController extends ChangeNotifier {
     _repo.registerSaveHook(
       doc,
       basis: () => _basis,
-      onWritten: (written, merged) {
-        _basis = written;
+      onWritten: (written, own, merged) {
+        // 取り込んだときは、画面が追いつくまで「この画面が知っている内容」=手元の内容を基準にする。
+        // (取り込んだ内容を基準にすると、追いつく前の次の保存で他の端末の分を消してしまう)
+        // updated を外して、次の保存でも必ず見比べさせる。
+        _basis = merged ? (Map<String, dynamic>.of(own)..remove('updated')) : written;
         // 他の端末・ウィンドウの書き込みを取り込んで書いた。画面の内容も追いつかせる。
         if (merged) _onRemoteChange(doc.id);
       },

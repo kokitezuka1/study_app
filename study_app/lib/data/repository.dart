@@ -313,7 +313,9 @@ class StudyRepository implements HomeSyncLocal {
   void registerSaveHook(
     StudyDocument doc, {
     required Map<String, dynamic>? Function() basis,
-    required void Function(Map<String, dynamic> written, bool merged) onWritten,
+    required void Function(
+        Map<String, dynamic> written, Map<String, dynamic> own, bool merged)
+        onWritten,
   }) =>
       _saveHooks[doc] = (basis: basis, onWritten: onWritten);
 
@@ -322,7 +324,7 @@ class StudyRepository implements HomeSyncLocal {
   final Expando<
       ({
         Map<String, dynamic>? Function() basis,
-        void Function(Map<String, dynamic>, bool) onWritten,
+        void Function(Map<String, dynamic>, Map<String, dynamic>, bool) onWritten,
       })> _saveHooks = Expando();
 
   Future<void> save(StudyDocument doc) async {
@@ -339,7 +341,7 @@ class StudyRepository implements HomeSyncLocal {
         }
       }
       await _documents.put(doc.id, data);
-      hook?.onWritten(data, !identical(data, own));
+      hook?.onWritten(data, own, !identical(data, own));
     });
     if (data['sync'] == true) {
       // ローカル保存は待たせず、変更をまとめて自宅サーバーへ送る。
