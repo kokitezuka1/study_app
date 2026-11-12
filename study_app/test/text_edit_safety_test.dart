@@ -21,6 +21,10 @@ class _Repo extends StudyRepository {
   @override
   StudyDocument? documentById(String id) => stored;
 
+  // 開いているノートへの反映は、Hive の最新の JSON を読むので、Hive の代わりに返す。
+  @override
+  Map<String, dynamic>? localDocumentJson(String id) => stored?.toJson();
+
   @override
   Future<void> save(StudyDocument doc) async {
     saved.add(StudyDocument.fromJson(

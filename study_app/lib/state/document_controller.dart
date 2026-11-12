@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show TransformationController;
 
 import '../data/app_boxes.dart';
+import '../data/doc_crdt.dart';
+import '../data/hlc.dart';
 import '../data/freeboard_layout.dart';
 import '../data/marker_suggestion_service.dart';
 import '../data/pen_style_store.dart';
@@ -154,16 +156,26 @@ class DocumentController extends ChangeNotifier {
     PencilInputService? pencilInput,
   }) : _pencilInput = pencilInput ?? PencilInputService.inMemory() {
     _remoteSub = _repo.remoteDocumentChanges.listen(_onRemoteChange);
-    _basis = _safeToJson();
+    // この画面が最初に知っている内容: 画面の内容に、Hive の版・墓石を足したもの。
+    final model = _safeToJson();
+    Map<String, dynamic>? hive;
+    try {
+      hive = _repo.localDocumentJson(doc.id);
+    } catch (_) {
+      hive = null; // Hive が無い環境(テスト)では、画面の内容だけ。
+    }
+    _basis = model == null ? null : DocCrdt.alignBasis(model, hive);
+    final seen = hive == null ? null : DocCrdt.maxVersion(hive);
+    Hlc.shared.observe(seen);
     _repo.registerSaveHook(
       doc,
       basis: () => _basis,
-      onWritten: (written, own, merged) {
-        // 取り込んだときは、画面が追いつくまで「この画面が知っている内容」=手元の内容を基準にする。
-        // (取り込んだ内容を基準にすると、追いつく前の次の保存で他の端末の分を消してしまう)
-        // updated を外して、次の保存でも必ず見比べさせる。
+      onWritten: (written, stamped, merged) {
+        // 取り込んだときは、画面が追いつくまで「この画面が知っている内容」=自分が書いた内容を基準にする。
+        // (取り込んだ内容を基準にすると、追いつく前の次の保存で他の端末の分を墓石にしてしまう)
+        // updated を外して、次の保存でも必ず Hive の最新と見比べさせる。
         _basis = merged
-            ? (Map<String, dynamic>.of(own)..remove('updated'))
+            ? (Map<String, dynamic>.of(stamped)..remove('updated'))
             : written;
         // 他の端末・ウィンドウの書き込みを取り込んで書いた。画面の内容も追いつかせる。
         if (merged) _onRemoteChange(doc.id);
@@ -171,8 +183,8 @@ class DocumentController extends ChangeNotifier {
     );
   }
 
-  /// この画面が最後に読んだ/書いたノートの内容。保存の直前に Hive の最新と見比べ、
-  /// 他の端末・ウィンドウが足した分を取り込むための基準。
+  /// この画面が最後に読んだ/書いたノートの内容(版・墓石つき)。保存のとき、今の内容との差から
+  /// 版を付ける基準になる。
   Map<String, dynamic>? _basis;
 
   Map<String, dynamic>? _safeToJson() {
@@ -2606,32 +2618,328 @@ class DocumentController extends ChangeNotifier {
   // ---- 他の端末での変更 ----
 
   StreamSubscription<String>? _remoteSub;
-  DateTime _lastLocalEdit = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _remoteRetry;
+  bool _remoteDirty = false;
+  int _saveRunning = 0;
+  final Map<int, DateTime> _pointers = {};
 
-  /// 開いているノートを他の端末で直したら、その内容に入れ替える。
-  /// 書いている最中(直前2秒以内に編集した)なら、手が止まってから入れ替える。
+  /// 画面(キャンバス)から、指・ペンが触れている/離れたことを知らせる。
+  /// 触れている間は、他の端末の変更の反映を後回しにし、離れたらすぐ反映する。
+  void pointerContact(int pointer, {required bool down}) {
+    if (down) {
+      _pointers[pointer] = DateTime.now();
+    } else if (_pointers.remove(pointer) != null && _pointers.isEmpty) {
+      _tryApplyRemote();
+    }
+  }
+
+  /// 開いているノートを他の端末で直したら、変わった部品だけを反映する。
+  /// 書いている最中(ペンが触れている・保存の途中)は後回しにし、終わったらすぐ反映する。
   void _onRemoteChange(String id) {
     if (id != doc.id) return;
-    final quietFor = DateTime.now().difference(_lastLocalEdit);
-    // 文字を入力中の間も入れ替えない(入力中の箱が消えて、打った文字が失われるのを防ぐ)。
-    if (quietFor < const Duration(seconds: 2) ||
-        _savePending ||
-        _editingTextNoteId != null) {
+    _remoteDirty = true;
+    _tryApplyRemote();
+  }
+
+  bool _disposed = false;
+
+  void _tryApplyRemote() {
+    if (!_remoteDirty || _disposed) return;
+    // 画面が消えるなどで「離れた」が届かなかった触れ(30秒以上前)は数えない。
+    final now = DateTime.now();
+    _pointers.removeWhere(
+        (_, at) => now.difference(at) > const Duration(seconds: 30));
+    if (_pointers.isNotEmpty || _savePending || _saveRunning > 0) {
       _remoteRetry?.cancel();
-      _remoteRetry =
-          Timer(const Duration(seconds: 2), () => _onRemoteChange(id));
+      _remoteRetry = Timer(const Duration(milliseconds: 500), _tryApplyRemote);
       return;
     }
-    final fresh = _repo.documentById(doc.id);
+    _remoteRetry?.cancel();
+    _remoteDirty = false;
+    Map<String, dynamic>? fresh;
+    try {
+      fresh = _repo.localDocumentJson(doc.id);
+    } catch (_) {
+      fresh = null;
+    }
     if (fresh == null) return;
-    final currentPageId = currentPage.id;
-    _replaceContent(fresh);
-    doc.updatedAt = fresh.updatedAt;
-    _basis = _safeToJson();
-    final index = doc.pages.indexWhere((p) => p.id == currentPageId);
-    if (index >= 0) pageIndex = index;
-    notifyListeners();
+    applyRemotePatch(fresh);
+  }
+
+  /// Hive の最新の内容[fresh]のうち、この画面が知っている内容(基準)から変わった部品だけを
+  /// 画面に反映する。変わっていない部品は同じオブジェクトのまま(選択・編集中の状態が切れない)。
+  /// 入力中のテキストボックスは触らない(確定後の保存で版が新しくなり、そちらが勝つ)。
+  /// 反映したページだけ [pageContent] を鳴らす。
+  void applyRemotePatch(Map<String, dynamic> fresh) {
+    final basis = _basis ?? const <String, dynamic>{};
+    final protectedId = _editingTextNoteId;
+    final touched = <StudyPage>[];
+    var structural = false; // ページの増減・並び、ノート全体の欄が変わった
+    var destructive = false; // 差し替え・削除があった(取り消しの履歴を使えなくする)
+
+    // ノート全体の欄。
+    bool differs(String key) => !DocCrdt.deepEq(fresh[key], basis[key]);
+    if (differs('title') && fresh['title'] is String) {
+      doc.title = fresh['title'] as String;
+      structural = true;
+    }
+    if (differs('subject')) {
+      doc.subject = fresh['subject'] as String? ?? '';
+      structural = true;
+    }
+    if (differs('group')) {
+      doc.group = fresh['group'] as String? ?? '';
+      structural = true;
+    }
+    if (differs('pageTurn')) {
+      doc.pageTurn = PageTurnMode.fromName(fresh['pageTurn']);
+      structural = true;
+    }
+    if (differs('trashed')) {
+      doc.trashedAt = fresh['trashed'] is String
+          ? DateTime.tryParse(fresh['trashed'] as String)
+          : null;
+      structural = true;
+    }
+    if (differs('sync')) {
+      doc.syncEnabled = fresh['sync'] as bool? ?? true;
+    }
+    final lists = StudyDocument.fromJson({...fresh, 'pages': const []});
+    void replaceList<T>(String key, List<T> target, List<T> source) {
+      if (!differs(key)) return;
+      target
+        ..clear()
+        ..addAll(source);
+      structural = true;
+      destructive = true;
+    }
+
+    replaceList('reviews', doc.reviews, lists.reviews);
+    replaceList('aiQuizzes', doc.aiQuizBatches, lists.aiQuizBatches);
+    replaceList('aiWritten', doc.aiWrittenBatches, lists.aiWrittenBatches);
+    replaceList('studyGuides', doc.studyGuides, lists.studyGuides);
+    replaceList('chat', doc.chatHistory, lists.chatHistory);
+    replaceList('vocabulary', doc.vocabulary, lists.vocabulary);
+    replaceList('outline', doc.outline, lists.outline);
+
+    // ページ。
+    final currentPageId =
+        doc.pages.isEmpty ? null : currentPage.id;
+    final basisPages = {
+      for (final p in (basis['pages'] as List? ?? const []))
+        if (p is Map) '${p['id']}': p,
+    };
+    final freshPages = [
+      for (final p in (fresh['pages'] as List? ?? const []))
+        if (p is Map) p,
+    ];
+    final modelById = {for (final p in doc.pages) p.id: p};
+    final freshIds = {for (final p in freshPages) '${p['id']}'};
+    final ordered = <StudyPage>[];
+    for (final fp in freshPages) {
+      final id = '${fp['id']}';
+      final model = modelById[id];
+      if (model == null) {
+        if (basisPages.containsKey(id)) continue; // こちらで消した(まだ墓石にしていない)
+        ordered.add(StudyPage.fromJson(fp.cast<String, dynamic>()));
+        structural = true;
+        continue;
+      }
+      ordered.add(model);
+      final r = _patchPage(model, fp, basisPages[id], protectedId);
+      if (r.changed) touched.add(model);
+      if (r.destructive) destructive = true;
+    }
+    // この画面だけにあるページ(まだ保存していない)は、前のページの後ろに残す。
+    // 相手が消した(基準にあって、最新に無い)ページは外す。
+    for (var i = 0; i < doc.pages.length; i++) {
+      final page = doc.pages[i];
+      if (freshIds.contains(page.id)) continue;
+      if (basisPages.containsKey(page.id)) {
+        structural = true;
+        destructive = true;
+        continue;
+      }
+      final before = i == 0 ? -1 : ordered.indexOf(doc.pages[i - 1]);
+      ordered.insert(before + 1, page);
+    }
+    var pagesChanged = ordered.length != doc.pages.length;
+    for (var i = 0; !pagesChanged && i < ordered.length; i++) {
+      pagesChanged = !identical(ordered[i], doc.pages[i]);
+    }
+    if (pagesChanged) {
+      doc.pages
+        ..clear()
+        ..addAll(ordered);
+      structural = true;
+    }
+
+    final updated = DateTime.tryParse('${fresh['updated']}');
+    if (updated != null) doc.updatedAt = updated;
+    _basis = fresh;
+    if (destructive) {
+      _undoStack.clear();
+      _redoStack.clear();
+      _markerSuggestions.clear();
+    }
+    if (!structural && touched.isEmpty) return;
+    if (doc.pages.isNotEmpty) {
+      final index = doc.pages.indexWhere((p) => p.id == currentPageId);
+      pageIndex = index >= 0
+          ? index
+          : pageIndex.clamp(0, math.max(0, doc.pages.length - 1));
+    }
+    if (structural) {
+      _bumpContent();
+      notifyListeners();
+      return;
+    }
+    for (final page in touched) {
+      _bumpContent(page);
+    }
+    for (final page in touched) {
+      _notifyPageContent(page);
+    }
+  }
+
+  ({bool changed, bool destructive}) _patchPage(
+    StudyPage page,
+    Map fresh,
+    Map? basis,
+    String? protectedId,
+  ) {
+    var changed = false;
+    var destructive = false;
+    if (basis == null || !DocCrdt.samePageSettings(fresh, basis)) {
+      final next = StudyPage.fromJson(fresh.cast<String, dynamic>());
+      if (page.imageKey != next.imageKey ||
+          page.freeboardExpansion != next.freeboardExpansion ||
+          page.infiniteBoard != next.infiniteBoard ||
+          page.boardLeft != next.boardLeft ||
+          page.boardTop != next.boardTop ||
+          page.boardRight != next.boardRight ||
+          page.boardBottom != next.boardBottom ||
+          page.extractedText != next.extractedText ||
+          page.handwrittenText != next.handwrittenText ||
+          page.originalImageKey != next.originalImageKey ||
+          page.backgroundTemplateStyle != next.backgroundTemplateStyle ||
+          page.backgroundSpacingMm != next.backgroundSpacingMm ||
+          !DocCrdt.deepEq(
+              page.layerSettings.toJson(), next.layerSettings.toJson())) {
+        page.imageKey = next.imageKey;
+        page.freeboardExpansion = next.freeboardExpansion;
+        page.infiniteBoard = next.infiniteBoard;
+        page.boardLeft = next.boardLeft;
+        page.boardTop = next.boardTop;
+        page.boardRight = next.boardRight;
+        page.boardBottom = next.boardBottom;
+        page.extractedText = next.extractedText;
+        page.handwrittenText = next.handwrittenText;
+        page.originalImageKey = next.originalImageKey;
+        page.backgroundTemplateStyle = next.backgroundTemplateStyle;
+        page.backgroundSpacingMm = next.backgroundSpacingMm;
+        page.layerSettings.visible
+          ..clear()
+          ..addAll(next.layerSettings.visible);
+        page.layerSettings.locked
+          ..clear()
+          ..addAll(next.layerSettings.locked);
+        changed = true;
+      }
+    }
+    void patch<T>(
+      List<T> model,
+      Object? freshList,
+      Object? basisList,
+      String Function(T) idOf,
+      Map<String, dynamic> Function(T) toJson,
+      T Function(Map<String, dynamic>) parse, {
+      String? protect,
+    }) {
+      final r = _patchList<T>(model, freshList, basisList, idOf, toJson, parse,
+          protect: protect);
+      changed = changed || r.changed;
+      destructive = destructive || r.destructive;
+    }
+
+    patch<Stroke>(page.strokes, fresh['strokes'], basis?['strokes'],
+        (e) => e.id, (e) => e.toJson(), Stroke.fromJson);
+    patch<Sticker>(page.stickers, fresh['stickers'], basis?['stickers'],
+        (e) => e.id, (e) => e.toJson(), Sticker.fromJson);
+    patch<TextNote>(page.textNotes, fresh['textNotes'], basis?['textNotes'],
+        (e) => e.id, (e) => e.toJson(), TextNote.fromJson,
+        protect: protectedId);
+    patch<ImageNote>(page.imageNotes, fresh['imageNotes'], basis?['imageNotes'],
+        (e) => e.id, (e) => e.toJson(), ImageNote.fromJson);
+    patch<QuestionMarker>(page.questionMarkers, fresh['questions'],
+        basis?['questions'], (e) => e.id, (e) => e.toJson(),
+        QuestionMarker.fromJson);
+    return (changed: changed, destructive: destructive);
+  }
+
+  /// 部品の一覧を最新の内容に合わせる。変わっていない部品は同じオブジェクトのまま使う。
+  ({bool changed, bool destructive}) _patchList<T>(
+    List<T> model,
+    Object? freshList,
+    Object? basisList,
+    String Function(T) idOf,
+    Map<String, dynamic> Function(T) toJson,
+    T Function(Map<String, dynamic>) parse, {
+    String? protect,
+  }) {
+    final freshMaps = [
+      for (final e in (freshList as List? ?? const []))
+        if (e is Map) e,
+    ];
+    final basisById = {
+      for (final e in (basisList as List? ?? const []))
+        if (e is Map) '${e['id']}': e,
+    };
+    final modelById = {for (final e in model) idOf(e): e};
+    final freshIds = {for (final e in freshMaps) '${e['id']}'};
+    final result = <T>[];
+    var destructive = false;
+    for (final fm in freshMaps) {
+      final id = '${fm['id']}';
+      final mine = modelById[id];
+      final known = basisById[id];
+      if (mine != null) {
+        if (id == protect ||
+            (known != null && DocCrdt.sameElement(fm, known)) ||
+            DocCrdt.sameElement(fm, toJson(mine))) {
+          result.add(mine);
+        } else {
+          result.add(parse(fm.cast<String, dynamic>()));
+          destructive = true;
+        }
+      } else if (known != null && DocCrdt.sameElement(fm, known)) {
+        continue; // こちらで消した(まだ墓石にしていない)ものは戻さない。
+      } else {
+        result.add(parse(fm.cast<String, dynamic>()));
+      }
+    }
+    // この画面だけにあるもの(まだ保存していない)と入力中の箱は、前の部品の後ろに残す。
+    // 相手が消した(基準にあって、最新に無い)ものは外す。
+    for (var i = 0; i < model.length; i++) {
+      final id = idOf(model[i]);
+      if (freshIds.contains(id)) continue;
+      if (basisById.containsKey(id) && id != protect) {
+        destructive = true;
+        continue;
+      }
+      final before = i == 0 ? -1 : result.indexOf(model[i - 1]);
+      result.insert(before + 1, model[i]);
+    }
+    var changed = result.length != model.length;
+    for (var i = 0; !changed && i < result.length; i++) {
+      changed = !identical(result[i], model[i]);
+    }
+    if (changed) {
+      model
+        ..clear()
+        ..addAll(result);
+    }
+    return (changed: changed, destructive: destructive);
   }
 
   // ---- アウトライン(目次) ----
@@ -2812,7 +3120,6 @@ class DocumentController extends ChangeNotifier {
       final content = pageContentBounds(page);
       if (content != null) growBoardFor(page, content);
     }
-    _lastLocalEdit = DateTime.now();
     _bumpContent(changed);
     if (changed != null && !identical(changed, page) && page.infiniteBoard) {
       // 開いているページの広さを変えたかもしれないので、そちらの目印も進める。
@@ -2831,12 +3138,20 @@ class DocumentController extends ChangeNotifier {
     _saveTimer = null;
     if (!_savePending) return;
     _savePending = false;
-    _saveTail = _saveTail.then((_) => _repo.save(doc)).catchError(
-      (Object error, StackTrace stackTrace) {
-        // UI操作は継続させる。次の保存は切れたチェーンの後ろで再試行できる。
-        debugPrint('Document save failed: $error\n$stackTrace');
-      },
-    );
+    _saveRunning++;
+    _saveTail = _saveTail
+        .then((_) => _repo.save(doc))
+        .catchError(
+          (Object error, StackTrace stackTrace) {
+            // UI操作は継続させる。次の保存は切れたチェーンの後ろで再試行できる。
+            debugPrint('Document save failed: $error\n$stackTrace');
+          },
+        )
+        .whenComplete(() {
+          _saveRunning--;
+          // 保存の途中で届いていた他の端末の変更を、終わったらすぐ反映する。
+          _tryApplyRemote();
+        });
   }
 
   /// 画面離脱・バックグラウンド移行前に保留中の編集を永続化する。
@@ -2847,6 +3162,7 @@ class DocumentController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _remoteSub?.cancel();
     _remoteRetry?.cancel();
     _enqueueSave();

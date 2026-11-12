@@ -3133,6 +3133,7 @@ class _EditorCanvasState extends State<EditorCanvas>
                   behavior: HitTestBehavior.opaque,
                   onPointerHover: (e) => _onPointerHover(e, ctrl),
                   onPointerDown: (e) {
+                    ctrl.pointerContact(e.pointer, down: true);
                     _hideHover();
                     _onPointerDown(e, ctrl, scale);
                     _followEraser(e, ctrl);
@@ -3142,10 +3143,12 @@ class _EditorCanvasState extends State<EditorCanvas>
                     _followEraser(e, ctrl);
                   },
                   onPointerUp: (e) {
+                    ctrl.pointerContact(e.pointer, down: false);
                     _onPointerEnd(e, ctrl, scale);
                     if (e.pointer == _eraserPointer) _stopFollowingEraser();
                   },
                   onPointerCancel: (e) {
+                    ctrl.pointerContact(e.pointer, down: false);
                     _onPointerEnd(e, ctrl, scale);
                     if (e.pointer == _eraserPointer) _stopFollowingEraser();
                   },
