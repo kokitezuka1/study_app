@@ -99,6 +99,8 @@ class _SecretaryFlightButtonState extends State<SecretaryFlightButton>
     vsync: this,
     duration: const Duration(milliseconds: 1400),
   );
+  late final Animation<double> _pulseOpacity =
+      Tween<double>(begin: 1, end: 0.55).animate(_pulse);
   final _stylus = _StylusWatcher();
   Set<String> _knownNotes = {};
   String? _banner;
@@ -248,18 +250,17 @@ class _SecretaryFlightButtonState extends State<SecretaryFlightButton>
                   child: Stack(
                     clipBehavior: Clip.none,
                     children: [
-                      LiquidGlass(
+                      // ガラスは動かさず、点滅する絵だけをその上に重ねる
+                      // (ガラスの中で毎フレーム不透明度を変えると、ガラスごと描き直しになる)。
+                      const LiquidGlass(
                         borderRadius: 28,
-                        child: SizedBox(
-                          width: 56,
-                          height: 56,
-                          child: AnimatedBuilder(
-                            animation: _pulse,
-                            builder: (context, child) => Opacity(
-                              key: const ValueKey('secretary-icon'),
-                              opacity: 1 - 0.45 * _pulse.value,
-                              child: child,
-                            ),
+                        child: SizedBox(width: 56, height: 56),
+                      ),
+                      Positioned.fill(
+                        child: Center(
+                          child: FadeTransition(
+                            key: const ValueKey('secretary-icon'),
+                            opacity: _pulseOpacity,
                             child: Icon(
                               LucideIcons.messageCircle300,
                               size: 24,
