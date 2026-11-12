@@ -180,12 +180,17 @@ class PagePainter extends CustomPainter {
     canvas.save();
     canvas.scale(scale);
     canvas.translate(workspaceInsets.left, workspaceInsets.top);
-    // マーカーを先に、ペンを上に描く
-    for (final s in strokes) {
-      if (s.isMarker) _drawStroke(canvas, s);
-    }
-    for (final s in strokes) {
-      if (!s.isMarker) _drawStroke(canvas, s);
+    final cached = _committedPicture();
+    if (cached != null) {
+      canvas.drawPicture(cached);
+    } else {
+      // マーカーを先に、ペンを上に描く
+      for (final s in strokes) {
+        if (s.isMarker) _drawStroke(canvas, s);
+      }
+      for (final s in strokes) {
+        if (!s.isMarker) _drawStroke(canvas, s);
+      }
     }
     final active = activeStroke;
     if (active != null) _drawActiveStroke(canvas, active);
@@ -195,6 +200,31 @@ class PagePainter extends CustomPainter {
     final selRect = selectionRect;
     if (selRect != null) _drawSelectionRect(canvas, selRect);
     canvas.restore();
+  }
+
+  /// 確定済みの線(選択中のものが無いとき)を、画像座標のまま1枚の絵に記録して使い回す。
+  /// ページを拡大・移動したり、ほかの層が描き直されたりしても、線の経路を作り直さない。
+  /// 線の数・中身・色などが変わったとき(世代番号か[_strokesSignature]が変わったとき)に作り直す。
+  ui.Picture? _committedPicture() {
+    if (strokes.isEmpty || (selected != null && selected!.isNotEmpty)) {
+      return null;
+    }
+    final signature = _strokesSignature(strokes);
+    final key = (revision, night, multiplyHighlights, signature, _imageWidth);
+    final entry = _pictureCache[strokes];
+    if (entry != null && entry.key == key) return entry.picture;
+    entry?.picture.dispose();
+    final recorder = ui.PictureRecorder();
+    final c = Canvas(recorder);
+    for (final s in strokes) {
+      if (s.isMarker) _drawStroke(c, s);
+    }
+    for (final s in strokes) {
+      if (!s.isMarker) _drawStroke(c, s);
+    }
+    final picture = recorder.endRecording();
+    _pictureCache[strokes] = _CachedPicture(key, picture);
+    return picture;
   }
 
   void _drawStroke(Canvas canvas, Stroke s) {
@@ -285,7 +315,7 @@ class PagePainter extends CustomPainter {
     if (s.isMarker) {
       paint.blendMode = _highlightBlend;
     }
-    canvas.drawPath(_smoothPath(s.points), paint);
+    canvas.drawPath(_smoothPathFor(s), paint);
   }
 
   /// 中心線+筆圧から作った輪郭を塗る(ネイティブのライブ描画と同じ形)。
@@ -357,6 +387,21 @@ class PagePainter extends CustomPainter {
     canvas.drawLine(to, to - direction * head - normal * head * 0.48, paint);
   }
 
+  /// 確定済みの固定幅の線のパス(点の数・端点が同じなら使い回す)。
+  Path _smoothPathFor(Stroke s) {
+    final key = (
+      s.points.length,
+      s.points.first,
+      s.points[s.points.length ~/ 2],
+      s.points.last
+    );
+    final cached = _smoothPathCache[s];
+    if (cached != null && cached.$1 == key) return cached.$2;
+    final path = _smoothPath(s.points);
+    _smoothPathCache[s] = (key, path);
+    return path;
+  }
+
   /// 中間点を通る2次ベジェの滑らかなパス(固定幅ストローク用)。
   Path _smoothPath(List<Offset> points) {
     final path = Path()..moveTo(points.first.dx, points.first.dy);
@@ -382,24 +427,37 @@ class PagePainter extends CustomPainter {
       canvas.drawCircle(s.points.first, width / 2, Paint()..color = _c(color));
       return;
     }
-    var length = 0.0;
-    for (var i = 1; i < s.points.length; i++) {
-      length += (s.points[i] - s.points[i - 1]).distance;
-    }
-    final spacing = s.ink?.spacing ?? math.max(length / s.points.length, 0.5);
-    final polygons = inkOutline(
-      [for (final p in s.points) InkSample(p.dx, p.dy, 0.5)],
-      InkOutlineStyle(
-        width: width,
-        sensitivity: 0,
-        pressureGain: 1,
-        sharpness: 0,
-        pattern: InkPattern.solid,
-        spacing: spacing,
-      ),
-      finished: true,
+    final key = (
+      s.points.length,
+      s.points.first,
+      s.points[s.points.length ~/ 2],
+      s.points.last,
+      width,
     );
-    canvas.drawPath(inkPolygonsToPath(polygons), Paint()..color = _c(color));
+    var path = _highlightPathCache[s];
+    if (path == null || path.$1 != key) {
+      // 輪郭の計算は重いので、選んだ線の形が変わらない間(ドラッグ中など)は使い回す。
+      var length = 0.0;
+      for (var i = 1; i < s.points.length; i++) {
+        length += (s.points[i] - s.points[i - 1]).distance;
+      }
+      final spacing = s.ink?.spacing ?? math.max(length / s.points.length, 0.5);
+      final polygons = inkOutline(
+        [for (final p in s.points) InkSample(p.dx, p.dy, 0.5)],
+        InkOutlineStyle(
+          width: width,
+          sensitivity: 0,
+          pressureGain: 1,
+          sharpness: 0,
+          pattern: InkPattern.solid,
+          spacing: spacing,
+        ),
+        finished: true,
+      );
+      path = (key, inkPolygonsToPath(polygons));
+      _highlightPathCache[s] = path;
+    }
+    canvas.drawPath(path.$2, Paint()..color = _c(color));
   }
 
   /// 投げ縄ドラッグ中の破線プレビュー。
@@ -578,3 +636,42 @@ class _CachedInkPath {
 }
 
 final _inkPathCache = _InkPathCache();
+
+/// 確定済みの線の絵のキャッシュ(線のリストごと)。
+int pagePainterPictureBuilds = 0;
+
+class _CachedPicture {
+  _CachedPicture(this.key, this.picture) {
+    pagePainterPictureBuilds++;
+  }
+
+  final Object key;
+  final ui.Picture picture;
+}
+
+final Expando<_CachedPicture> _pictureCache = Expando('strokePicture');
+
+/// 線のリストの中身を安く見分けるための値(線の同一性・点の数・端点・太さ・色・形)。
+int _strokesSignature(List<Stroke> strokes) {
+  var h = strokes.length;
+  for (final s in strokes) {
+    final pts = s.points;
+    h = Object.hash(
+      h,
+      identityHashCode(s),
+      pts.length,
+      pts.isEmpty ? null : pts.first,
+      pts.isEmpty ? null : pts.last,
+      s.width,
+      s.color,
+      s.shape,
+    );
+  }
+  return h;
+}
+
+final Expando<((int, Offset, Offset, Offset), Path)> _smoothPathCache =
+    Expando('smoothPath');
+
+final Expando<((int, Offset, Offset, Offset, double), Path)>
+    _highlightPathCache = Expando('highlightPath');
