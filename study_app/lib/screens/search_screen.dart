@@ -19,6 +19,34 @@ class SearchScreen extends StatefulWidget {
 }
 
 /// 検索結果1件分(ヒットしたページ)。
+/// 認識・抽出した文字を、ノートの最新の内容に書き込んで保存する。
+/// 認識には時間がかかるので、手元に持っている古いノートをそのまま保存すると、
+/// その間にノート側で書いた分を消してしまう。保存の直前に読み直し、
+/// 文字の欄だけを書き換える。
+Future<void> saveIndexedText(
+  StudyRepository repo,
+  String documentId, {
+  Map<String, String> handwritten = const {},
+  Map<String, String> extracted = const {},
+}) async {
+  final latest = repo.documentById(documentId);
+  if (latest == null) return;
+  var changed = false;
+  for (final page in latest.pages) {
+    final h = handwritten[page.id];
+    if (h != null) {
+      page.handwrittenText = h;
+      changed = true;
+    }
+    final e = extracted[page.id];
+    if (e != null) {
+      page.extractedText = e;
+      changed = true;
+    }
+  }
+  if (changed) await repo.save(latest);
+}
+
 class _SearchHit {
   _SearchHit({
     required this.doc,
@@ -90,7 +118,7 @@ class _SearchScreenState extends State<SearchScreen> {
     });
     try {
       for (final doc in docs) {
-        var changed = false;
+        final handwritten = <String, String>{};
         for (final page in doc.pages) {
           if (page.handwrittenText != null ||
               !page.strokes.any((stroke) => !stroke.isMarker)) {
@@ -101,14 +129,16 @@ class _SearchScreenState extends State<SearchScreen> {
             final text = await service.recognizePage(page, image);
             if (text != null) {
               page.handwrittenText = text;
-              changed = true;
+              handwritten[page.id] = text;
             }
           } finally {
             image.dispose();
           }
           if (mounted) setState(() => _handwritingDone++);
         }
-        if (changed) await repo.save(doc);
+        if (handwritten.isNotEmpty) {
+          await saveIndexedText(repo, doc.id, handwritten: handwritten);
+        }
       }
     } catch (error) {
       if (mounted) {
@@ -139,7 +169,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
     try {
       for (final doc in docs) {
-        var docChanged = false;
+        final extracted = <String, String>{};
         for (final page in doc.pages) {
           if (page.extractedText != null) continue;
           final bytes = await repo.ensureImageBytes(page.imageKey);
@@ -151,11 +181,13 @@ class _SearchScreenState extends State<SearchScreen> {
           final text = await claude.extractPageText(bytes);
           if (text != null) {
             page.extractedText = text;
-            docChanged = true;
+            extracted[page.id] = text;
           }
           if (mounted) setState(() => _indexDone++);
         }
-        if (docChanged) await repo.save(doc);
+        if (extracted.isNotEmpty) {
+          await saveIndexedText(repo, doc.id, extracted: extracted);
+        }
       }
     } catch (e) {
       if (mounted) setState(() => _indexError = 'テキストの取り込みに失敗しました: $e');

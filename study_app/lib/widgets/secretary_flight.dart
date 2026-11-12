@@ -353,7 +353,10 @@ class SecretaryPanel extends StatefulWidget {
 class _SecretaryPanelState extends State<SecretaryPanel> {
   SecretaryService get _service => widget.service ?? SecretaryService.instance;
 
-  final _controller = TextEditingController();
+  /// 送らずに閉じたときの入力。次に開いたとき戻す(送ったら空にする)。
+  static String _draft = '';
+
+  late final _controller = TextEditingController(text: _draft);
 
   @override
   void initState() {
@@ -372,6 +375,7 @@ class _SecretaryPanelState extends State<SecretaryPanel> {
   void dispose() {
     _service.removeListener(_markSeen);
     _service.stopWatching();
+    _draft = _controller.text;
     _controller.dispose();
     super.dispose();
   }
@@ -392,6 +396,7 @@ class _SecretaryPanelState extends State<SecretaryPanel> {
     final text = _controller.text;
     if (text.trim().isEmpty) return;
     _controller.clear();
+    _draft = '';
     await _service.send(text, device: _device);
   }
 

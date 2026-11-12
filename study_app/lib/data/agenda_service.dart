@@ -264,6 +264,9 @@ class AgendaService extends ChangeNotifier {
 
   final Map<String, Agenda> _agendas = {};
   final Map<String, Map<String, String>> _checks = {};
+
+  /// 外した記録(項目id → 外した時刻)。2台で付ける・外すが食い違ったとき、新しい方に合わせる。
+  final Map<String, Map<String, String>> _unchecks = {};
   HomeSyncEngine? _engine;
   bool loading = false;
   String? lastError;
@@ -280,6 +283,8 @@ class AgendaService extends ChangeNotifier {
     _external ??= AppBoxes.watchExternal('settings', (key) {
       if (key.startsWith('agendaChecks:')) {
         _checks.remove(key.substring('agendaChecks:'.length));
+      } else if (key.startsWith('agendaUnchecks:')) {
+        _unchecks.remove(key.substring('agendaUnchecks:'.length));
       } else if (key.startsWith('agenda:')) {
         _agendas.remove(key.substring('agenda:'.length));
       } else if (key != 'diaryStatus') {
@@ -328,6 +333,82 @@ class AgendaService extends ChangeNotifier {
     return _checks[date] = map;
   }
 
+  Map<String, String> unchecksFor(String date) {
+    final cached = _unchecks[date];
+    if (cached != null) return cached;
+    final raw = _box?.get('agendaUnchecks:$date');
+    return _unchecks[date] = <String, String>{
+      if (raw is Map)
+        for (final e in raw.entries) '${e.key}': '${e.value}',
+    };
+  }
+
+  static int _ms(String? iso) =>
+      iso == null ? -1 : (DateTime.tryParse(iso)?.millisecondsSinceEpoch ?? 0);
+
+  /// 手元と受け取ったチェックを、項目ごとに合わせる。付けた時刻と外した時刻の
+  /// 新しい方が勝つ(片方が付けた項目を、もう片方の古い内容で消さない)。
+  @visibleForTesting
+  static ({Map<String, String> checked, Map<String, String> unchecked})
+      mergeChecks({
+    required Map<String, String> localChecked,
+    required Map<String, String> localUnchecked,
+    required Map<String, String> remoteChecked,
+    required Map<String, String> remoteUnchecked,
+  }) {
+    String? later(String? a, String? b) => _ms(a) >= _ms(b) ? a : b;
+    final checked = <String, String>{};
+    final unchecked = <String, String>{};
+    final ids = {
+      ...localChecked.keys,
+      ...localUnchecked.keys,
+      ...remoteChecked.keys,
+      ...remoteUnchecked.keys,
+    };
+    for (final id in ids) {
+      final on = later(localChecked[id], remoteChecked[id]);
+      final off = later(localUnchecked[id], remoteUnchecked[id]);
+      if (off != null) unchecked[id] = off;
+      // 付けた時刻が外した時刻より新しい(または外した記録がない)なら付いたまま。
+      if (on != null && (off == null || _ms(on) > _ms(off))) checked[id] = on;
+    }
+    return (checked: checked, unchecked: unchecked);
+  }
+
+  Map<String, String> _stringMap(Object? raw) => {
+        if (raw is Map)
+          for (final e in raw.entries) '${e.key}': '${e.value}',
+      };
+
+  /// サーバーから受け取ったチェックを手元に合わせる。結果が受け取った内容と違えば true
+  /// (手元にしかない変更があるので、送り返す)。
+  bool _mergeRemoteChecks(String date, Object? checked, Object? unchecked) {
+    final remoteChecked = _stringMap(checked);
+    final remoteUnchecked = _stringMap(unchecked);
+    final merged = mergeChecks(
+      localChecked: checksFor(date),
+      localUnchecked: unchecksFor(date),
+      remoteChecked: remoteChecked,
+      remoteUnchecked: remoteUnchecked,
+    );
+    _checks[date] = merged.checked;
+    _unchecks[date] = merged.unchecked;
+    _persistChecks(date);
+    return merged.checked.length != remoteChecked.length ||
+        merged.unchecked.length != remoteUnchecked.length ||
+        merged.checked.entries.any((e) => remoteChecked[e.key] != e.value);
+  }
+
+  void _persistChecks(String date) {
+    unawaited(_box?.put('agendaChecks:$date', _checks[date]));
+    unawaited(_box?.put('agendaUnchecks:$date', _unchecks[date]));
+  }
+
+  Map<String, dynamic> _checksPayload(String date) => {
+        'checked': checksFor(date),
+        if (unchecksFor(date).isNotEmpty) 'unchecked': unchecksFor(date),
+      };
+
   /// 予定を作った後に、日記(前日・今日)が書き足されたか。
   bool diaryChangedSince(String date) {
     final agenda = agendaFor(date);
@@ -354,12 +435,12 @@ class AgendaService extends ChangeNotifier {
       notifyListeners();
     });
     engine.onKv('agendaChecks:', (date, value, _) async {
-      final checked = value?['checked'];
-      _checks[date] = {
-        if (checked is Map)
-          for (final e in checked.entries) '${e.key}': '${e.value}',
-      };
-      unawaited(_box?.put('agendaChecks:$date', _checks[date]));
+      // 丸ごと入れ替えず、項目ごとに合わせる(手元で付けた分を消さない)。
+      final differs =
+          _mergeRemoteChecks(date, value?['checked'], value?['unchecked']);
+      if (differs) {
+        unawaited(_engine?.putKv('agendaChecks:$date', _checksPayload(date)));
+      }
       notifyListeners();
     });
   }
@@ -395,13 +476,13 @@ class AgendaService extends ChangeNotifier {
       }
       final checks =
           await api.get('kv', HomeSyncApi.recordId('k:agendaChecks:$date'));
-      final checked = (checks?['data'] as Map?)?['checked'];
-      if (checked is Map) {
-        _checks[date] = {
-          ...checksFor(date),
-          for (final e in checked.entries) '${e.key}': '${e.value}',
-        };
-        unawaited(_box?.put('agendaChecks:$date', _checks[date]));
+      final checkData = checks?['data'];
+      if (checkData is Map && checks?['deleted'] != true) {
+        final differs = _mergeRemoteChecks(
+            date, checkData['checked'], checkData['unchecked']);
+        if (differs) {
+          unawaited(_engine?.putKv('agendaChecks:$date', _checksPayload(date)));
+        }
       }
       lastError = null;
     } catch (error) {
@@ -414,11 +495,15 @@ class AgendaService extends ChangeNotifier {
 
   void toggle(String date, String itemId) {
     final checks = checksFor(date);
+    final now = DateTime.now().toIso8601String();
     if (checks.remove(itemId) == null) {
-      checks[itemId] = DateTime.now().toIso8601String();
+      checks[itemId] = now;
+    } else {
+      // 外した記録を残す(別の端末の古い「付けた」で戻らないように)。
+      unchecksFor(date)[itemId] = now;
     }
-    unawaited(_box?.put('agendaChecks:$date', checks));
-    unawaited(_engine?.putKv('agendaChecks:$date', {'checked': checks}));
+    _persistChecks(date);
+    unawaited(_engine?.putKv('agendaChecks:$date', _checksPayload(date)));
     notifyListeners();
   }
 

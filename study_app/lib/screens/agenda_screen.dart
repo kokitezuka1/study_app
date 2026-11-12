@@ -85,8 +85,11 @@ class _AgendaScreenState extends State<AgendaScreen> {
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
+  /// 閉じても消さない要望欄の下書き(作ったら空にする)。
+  static String _requestDraft = '';
+
   Future<void> _regenerate() async {
-    final controller = TextEditingController();
+    final controller = TextEditingController(text: _requestDraft);
     final request = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -127,6 +130,8 @@ class _AgendaScreenState extends State<AgendaScreen> {
         ),
       ),
     );
+    // スワイプなどで閉じたときは下書きを残し、「作る」を押したら空にする。
+    _requestDraft = request == null ? controller.text : '';
     WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
     if (request == null || !mounted) return;
     final repo = context.read<StudyRepository>();

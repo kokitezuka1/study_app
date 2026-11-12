@@ -328,6 +328,43 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Pencilで書いた直後の2本指タップでは元に戻さない(手のひらの誤タップ)。時間がたてば戻す',
+      (tester) async {
+    final repository = _CanvasRepository();
+    final controller = DocumentController(
+      repository,
+      _canvasDocument(),
+      pencilInput: PencilInputService.inMemory(pencilDetected: true),
+    );
+    addTearDown(controller.dispose);
+    await _pumpCanvas(tester, repository, controller);
+    final center = tester.getCenter(find.byType(EditorCanvas));
+
+    Future<void> twoFingerTap() async {
+      final a = await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+      final b = await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+      await a.down(center + const Offset(-40, 60));
+      await b.down(center + const Offset(40, 60));
+      await a.up();
+      await b.up();
+      await tester.pump();
+    }
+
+    await _draw(tester, ui.PointerDeviceKind.stylus, center);
+    expect(controller.currentPage.strokes, hasLength(1));
+
+    await twoFingerTap();
+    expect(controller.currentPage.strokes, hasLength(1),
+        reason: 'Pencilの直後の2本指タップは、手のひらとみなして無視する');
+
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 1200)));
+    await twoFingerTap();
+    expect(controller.currentPage.strokes, isEmpty,
+        reason: '時間がたてば2本指タップで元に戻る');
+    await controller.flush();
+  });
+
   testWidgets('Pencil Proのhoverで先に始まった指ストロークを破棄する', (tester) async {
     final repository = _CanvasRepository();
     final document = _canvasDocument();
@@ -776,6 +813,58 @@ void main() {
       await tapAtImage(tester, page, const Offset(240, 170));
       expect(page.textNotes, hasLength(2));
       expect(find.byType(TextField), findsOneWidget);
+      controller.setTool(EditorTool.view);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await controller.flush();
+    });
+
+    testWidgets('文字を打つたびに箱へ反映され、他の端末の変更で入力中の箱が入れ替わっても消えない', (tester) async {
+      final (controller, page, note) = await pumpText(tester);
+      await tapAtImage(tester, page, original.center);
+      await tapAtImage(tester, page, original.center);
+      expect(find.byType(TextField), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'こんにちは');
+      await tester.pump();
+      expect(note.text, 'こんにちは', reason: '確定前でも箱の文字に反映される(保存の対象になる)');
+      expect(controller.editingTextNoteId, note.id);
+
+      // 受信で箱が別のオブジェクトに入れ替わっても、idで入力をつなぎ直す。
+      final replacement = TextNote.fromJson(note.toJson());
+      page.textNotes
+        ..clear()
+        ..add(replacement);
+      controller.notifyListeners();
+      await tester.pump();
+      expect(find.byType(TextField), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'こんにちは世界');
+      await tester.pump();
+      expect(replacement.text, 'こんにちは世界');
+
+      controller.setTool(EditorTool.view);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(page.textNotes.single.text, 'こんにちは世界');
+      await controller.flush();
+    });
+
+    testWidgets('入力中に元に戻すと文字が1手戻り、入力欄にも反映され、入力は続く', (tester) async {
+      final (controller, page, note) = await pumpText(tester);
+      await tapAtImage(tester, page, original.center);
+      await tapAtImage(tester, page, original.center);
+      final before = note.text;
+      await tester.enterText(find.byType(TextField), '$before追加');
+      await tester.pump();
+      expect(controller.canUndo, isTrue);
+
+      controller.undo();
+      await tester.pump();
+      await tester.pump();
+      expect(page.textNotes.single.text, before);
+      expect(find.byType(TextField), findsOneWidget);
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          before);
       controller.setTool(EditorTool.view);
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));

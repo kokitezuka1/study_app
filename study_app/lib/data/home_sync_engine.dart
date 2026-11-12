@@ -16,6 +16,13 @@ abstract class HomeSyncLocal {
   Iterable<String> localDocumentIds();
   Map<String, dynamic>? localDocumentJson(String id);
   Future<void> putLocalDocumentJson(String id, Map<String, dynamic> json);
+
+  /// ノートの読み込み・統合・書き込みを、ほかの書き込みと並ばないよう一続きで行う。
+  /// [merge]は書く直前の最新の内容を受け取り、書く内容を返す(nullなら書かない)。
+  Future<void> mergeLocalDocumentJson(
+    String id,
+    Future<Map<String, dynamic>?> Function(Map<String, dynamic>? current) merge,
+  );
   Future<void> removeLocalDocument(String id);
   Set<String> imageKeysOfJson(Map<String, dynamic> json);
   Uint8List? imageBytes(String key);
@@ -360,10 +367,164 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
         for (final item in l)
           if (item is Map && !ids.contains(item['id'])) item,
       ];
-      if (extra.isEmpty) continue;
-      merged[key] = [...r, ...extra];
+      var list = r;
+      if (key == 'textNotes') {
+        // 同じ箱の文字が食い違うとき、手元がまだ送っていない直しなら手元を残す。
+        // 直した時刻('ed')が両方にあれば新しい方、片方でも無ければ手元を優先する。
+        final localById = {
+          for (final item in l)
+            if (item is Map) item['id']: item,
+        };
+        Object? pick(Object? item) {
+          if (item is! Map) return item;
+          final mine = localById[item['id']];
+          if (mine is Map &&
+              mine['text'] != item['text'] &&
+              _editedOf(mine) >= _editedOf(item)) {
+            return mine;
+          }
+          return item;
+        }
+
+        list = [for (final item in r) pick(item)];
+      }
+      if (extra.isEmpty && identical(list, r)) continue;
+      merged[key] = [...list, ...extra];
     }
     return merged;
+  }
+
+  static int _editedOf(Object? note) =>
+      note is Map ? ((note['ed'] as num?)?.toInt() ?? 0) : 0;
+
+  /// ページの並びの合わせ方。[primary]を基準に、[other]にしかないページを
+  /// [other]での位置(直前のページの後ろ)に入れる。[keepOther]がfalseのページは入れない。
+  /// 両方の端末で同時にページを足しても、どちらも消えないようにする。
+  @visibleForTesting
+  static List<String> unionPageOrder(List<String> primary, List<String> other,
+      {bool Function(String id)? keepOther}) {
+    final result = List<String>.of(primary);
+    for (var i = 0; i < other.length; i++) {
+      final id = other[i];
+      if (result.contains(id)) continue;
+      if (keepOther != null && !keepOther(id)) continue;
+      var at = 0;
+      for (var j = i - 1; j >= 0; j--) {
+        final k = result.indexOf(other[j]);
+        if (k >= 0) {
+          at = k + 1;
+          break;
+        }
+      }
+      result.insert(at, id);
+    }
+    return result;
+  }
+
+  /// ノート情報の中の、idで区別できる一覧(単語帳・目次・AI問題など)。
+  static const _idListKeys = [
+    'vocabulary',
+    'outline',
+    'aiQuizzes',
+    'aiWritten',
+    'studyGuides',
+  ];
+
+  /// 2台が同時にノート情報を直したとき、[base]に無いidの要素を[other]から足す。
+  @visibleForTesting
+  static Map<String, dynamic> unionMetaLists(
+      Map<String, dynamic> base, Map<String, dynamic> other) {
+    final merged = Map<String, dynamic>.of(base);
+    for (final key in _idListKeys) {
+      final b = (base[key] as List?) ?? const [];
+      final o = (other[key] as List?) ?? const [];
+      final ids = {
+        for (final item in b)
+          if (item is Map) item['id'],
+      };
+      final extra = [
+        for (final item in o)
+          if (item is Map && item['id'] != null && !ids.contains(item['id']))
+            item,
+      ];
+      if (extra.isEmpty) continue;
+      merged[key] = [...b, ...extra];
+    }
+    return merged;
+  }
+
+  /// 手元の保存内容[local]を書く直前に、Hive の最新[latest]へ他の端末・ウィンドウが
+  /// 足した分([basis]=この画面が最後に読んだ/書いた内容に無かったページ・手書き・文字など)を
+  /// 取り込む。手元で消したものは戻さない。変わっていなければ[local]のまま返す。
+  static Map<String, dynamic> mergeLatestAdditions(
+    Map<String, dynamic> local,
+    Map<String, dynamic> latest,
+    Map<String, dynamic> basis,
+  ) {
+    if (latest['updated'] == basis['updated']) return local;
+    Map<String, Map<String, dynamic>> byId(Map<String, dynamic> doc) => {
+          for (final page in doc['pages'] as List? ?? const [])
+            if (page is Map) page['id'] as String: page.cast<String, dynamic>(),
+        };
+    final latestPages = byId(latest);
+    final basisPages = byId(basis);
+    final localPages = byId(local);
+    final localOrder = localPages.keys.toList();
+    final latestOrder = latestPages.keys.toList();
+    var changed = false;
+    final pages = <String, Map<String, dynamic>>{...localPages};
+    // 他の端末で足されたページ(この画面が知らず、手元にも無い)。
+    final order = unionPageOrder(localOrder, latestOrder,
+        keepOther: (id) => !basisPages.containsKey(id));
+    for (final id in order) {
+      if (pages.containsKey(id)) continue;
+      pages[id] = latestPages[id]!;
+      changed = true;
+    }
+    // 既にあるページに、他で足された手書き・付箋・文字などを足す。
+    for (final id in localPages.keys) {
+      final theirs = latestPages[id];
+      final base = basisPages[id];
+      if (theirs == null || base == null) continue;
+      final mine = pages[id]!;
+      Map<String, dynamic>? updated;
+      for (final key in const [
+        'strokes',
+        'stickers',
+        'textNotes',
+        'imageNotes',
+        'questions',
+      ]) {
+        final baseIds = {
+          for (final item in (base[key] as List?) ?? const [])
+            if (item is Map) item['id'],
+        };
+        final myIds = {
+          for (final item in (mine[key] as List?) ?? const [])
+            if (item is Map) item['id'],
+        };
+        final added = [
+          for (final item in (theirs[key] as List?) ?? const [])
+            if (item is Map &&
+                !baseIds.contains(item['id']) &&
+                !myIds.contains(item['id']))
+              item,
+        ];
+        if (added.isEmpty) continue;
+        updated ??= Map<String, dynamic>.of(mine);
+        updated[key] = [...((mine[key] as List?) ?? const []), ...added];
+      }
+      if (updated != null) {
+        pages[id] = updated;
+        changed = true;
+      }
+    }
+    if (!changed) return local;
+    return Map<String, dynamic>.of(local)
+      ..['pages'] = [
+        for (final id in order)
+          if (pages[id] != null) pages[id],
+      ];
   }
 
   static int _ms(Object? iso) =>
@@ -611,6 +772,61 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       if (metaRecord == null || metaRecord['deleted'] == true) return;
     }
 
+    // 通信が要る分(手元に無いページの取得)は、書き込みの順番待ちに入る前に済ませる。
+    final prefetched = <String, Map<String, dynamic>>{};
+    if (metaRecord != null) {
+      final meta =
+          (metaRecord['meta'] as Map? ?? const {}).cast<String, dynamic>();
+      final haveLocal = {
+        for (final page in localJson?['pages'] as List? ?? const [])
+          if (page is Map) page['id'],
+        for (final record in pageRecords) record['page_id'],
+      };
+      for (final id in (meta['pageIds'] as List? ?? const []).cast<String>()) {
+        if (haveLocal.contains(id)) continue;
+        final record = await api.get('pages', HomeSyncApi.recordId('p:$id'));
+        final data = record?['data'];
+        if (record == null || record['deleted'] == true || data is! Map) {
+          continue;
+        }
+        prefetched[id] = record;
+      }
+    }
+
+    // 読み込み・統合・書き込みを一続きにする(その間に自分が保存した分を、古い内容で消さない)。
+    var wrote = false;
+    var mergedLocalEdits = false;
+    await local.mergeLocalDocumentJson(noteId, (fresh) async {
+      final result = await _mergeRemote(
+        state,
+        noteId,
+        fresh,
+        metaRecord,
+        pageRecords,
+        prefetched,
+      );
+      if (result == null) return null;
+      wrote = true;
+      mergedLocalEdits = result.mergedLocalEdits;
+      return result.json;
+    });
+    if (!wrote) return;
+    _remoteChanges.add(noteId);
+    // 合わせた内容(この端末の未送信分を含む)をほかの端末へ送る。
+    if (mergedLocalEdits) schedulePush(noteId);
+  }
+
+  /// 受け取った内容を、手元の最新の内容[localJson]に統合する。書くべき内容を返す(変化なしならnull)。
+  Future<({Map<String, dynamic> json, bool mergedLocalEdits})?> _mergeRemote(
+    Box<dynamic> state,
+    String noteId,
+    Map<String, dynamic>? localJson,
+    Map<String, dynamic>? metaRecord,
+    List<Map<String, dynamic>> pageRecords,
+    Map<String, Map<String, dynamic>> prefetched,
+  ) async {
+    if (localJson != null && localJson['sync'] == false) return null;
+    if (metaRecord == null && localJson == null) return null;
     final localUpdated = _ms(localJson?['updated']);
     final pages = <String, Map<String, dynamic>>{
       for (final page in localJson?['pages'] as List? ?? const [])
@@ -674,34 +890,49 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       final localMeta = localJson == null ? null : metaOf(localJson);
       final localMetaHash =
           localMeta == null ? null : jsonFingerprint(localMeta);
-      final useRemote = localMeta == null ||
-          localMetaHash ==
+      final localMetaUnsent = localMeta != null &&
+          localMetaHash !=
               normalizeSynced(state.get('meta:$noteId'), [
                 (meta, metaHash),
                 (localMeta, localMetaHash!),
-              ]) ||
-          edited >= localUpdated;
+              ]);
+      final useRemote =
+          localMeta == null || !localMetaUnsent || edited >= localUpdated;
+      final remoteIds = (meta['pageIds'] as List? ?? const []).cast<String>();
+      final syncedIds = (state.get('pages:$noteId') as List?)?.cast<String>() ??
+          const <String>[];
       if (useRemote) {
         if (localMetaHash != metaHash) changed = true;
         await state.put('meta:$noteId', metaHash);
         base = Map<String, dynamic>.of(meta);
+        order = remoteIds;
+        // サーバーにまだ無い、この端末で足したページは残す。
+        order = unionPageOrder(order, localOrder,
+            keepOther: (id) => state.get('page:$id') == null);
       } else {
         base = Map<String, dynamic>.of(localMeta);
+        order = (base['pageIds'] as List? ?? const []).cast<String>();
+        // 手元の方が新しくても、他の端末が足したページ(前回合わせたときに無かったもの)は残す。
+        order = unionPageOrder(order, remoteIds,
+            keepOther: (id) => !syncedIds.contains(id));
       }
-      order = (base.remove('pageIds') as List? ?? const []).cast<String>();
-      // サーバーにまだ無い、この端末で足したページは残す。
-      for (final id in localOrder) {
-        if (!order.contains(id) && state.get('page:$id') == null) {
-          order.add(id);
+      base.remove('pageIds');
+      if (localMeta != null && localMetaUnsent && localMetaHash != metaHash) {
+        // 両方で直したときは、単語帳・目次などのidのある一覧を和集合にする。
+        final unioned = useRemote
+            ? unionMetaLists(base, localMeta)
+            : unionMetaLists(base, meta);
+        if (jsonFingerprint(unioned) != jsonFingerprint(base)) {
+          base = unioned;
+          mergedLocalEdits = true;
+          changed = true;
         }
       }
       for (final id in order) {
         if (pages.containsKey(id)) continue;
-        final record = await api.get('pages', HomeSyncApi.recordId('p:$id'));
+        final record = prefetched[id];
         final data = record?['data'];
-        if (record == null || record['deleted'] == true || data is! Map) {
-          continue;
-        }
+        if (record == null || data is! Map) continue;
         pages[id] = data.cast<String, dynamic>();
         await state.put('page:$id', jsonFingerprint(data));
         changed = true;
@@ -710,22 +941,20 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
       base = Map<String, dynamic>.of(localJson!)..remove('pages');
       order = localOrder;
     }
-    if (!changed) return;
+    if (!changed) return null;
 
     final merged = base
       ..['pages'] = [
         for (final id in order)
           if (pages[id] != null) pages[id],
       ]
-      ..['updated'] =
-          DateTime.fromMillisecondsSinceEpoch(max(localUpdated, remoteEdited))
-              .toIso8601String();
-    if (merged['id'] == null || merged['title'] == null) return;
+      // 手元の保存時刻と同じにならないよう、取り込みのたびに進める(保存側が「他で変わった」と気づける)。
+      ..['updated'] = DateTime.fromMillisecondsSinceEpoch(
+              max(localUpdated + (localJson == null ? 0 : 1), remoteEdited))
+          .toIso8601String();
+    if (merged['id'] == null || merged['title'] == null) return null;
     await state.put('pages:$noteId', order.where(pages.containsKey).toList());
-    await local.putLocalDocumentJson(noteId, merged);
-    _remoteChanges.add(noteId);
-    // 合わせた内容(この端末の未送信分を含む)をほかの端末へ送る。
-    if (mergedLocalEdits) schedulePush(noteId);
+    return (json: merged, mergedLocalEdits: mergedLocalEdits);
   }
 
   // ---- グループ問題などの小さなデータ ----

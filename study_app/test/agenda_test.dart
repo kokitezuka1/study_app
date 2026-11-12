@@ -86,6 +86,29 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  test('予定のチェックは項目ごとに合わせる(片方で付けた分を消さず、外した記録は時刻で勝つ)', () {
+    final merged = AgendaService.mergeChecks(
+      // 手元: a を付けた(まだ送っていない)。c は新しく外した。
+      localChecked: {'a': '2026-10-05T09:00:00', 'c': '2026-10-05T07:00:00'},
+      localUnchecked: {'c': '2026-10-05T10:00:00'},
+      // 相手: b を付けた。c は古い時刻のまま付いている。d は後から外された記録。
+      remoteChecked: {'b': '2026-10-05T08:00:00', 'c': '2026-10-05T07:00:00'},
+      remoteUnchecked: {'d': '2026-10-05T11:00:00'},
+    );
+    expect(merged.checked.keys.toSet(), {'a', 'b'},
+        reason: 'a(手元)とb(相手)は両方残り、c は外した方が新しいので外れたまま');
+    expect(merged.unchecked.keys.toSet(), {'c', 'd'});
+
+    // 外したあとにもう一度付けたら、付けた時刻の方が新しいので付く。
+    final again = AgendaService.mergeChecks(
+      localChecked: {'c': '2026-10-05T12:00:00'},
+      localUnchecked: const {},
+      remoteChecked: const {},
+      remoteUnchecked: {'c': '2026-10-05T10:00:00'},
+    );
+    expect(again.checked.keys, ['c']);
+  });
+
   test('サーバーの予定を読む(足りないIDは補う)', () {
     final a = Agenda.fromJson(Map<String, dynamic>.from(_sample))!;
     expect(a.blocks.length, 2);

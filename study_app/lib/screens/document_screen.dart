@@ -143,20 +143,35 @@ class _StickerEditSheet extends StatefulWidget {
 }
 
 class _StickerEditSheetState extends State<_StickerEditSheet> {
+  /// 保存せずに閉じた(スワイプなど)ときの入力。次に同じ付箋を開いたとき戻す。
+  static final Map<String, ({String label, int color})> _drafts = {};
+
   late final TextEditingController _label;
   late int _color;
+  bool _finished = false;
 
   @override
   void initState() {
     super.initState();
-    _label = TextEditingController(text: widget.sticker.label);
-    _color = widget.sticker.color;
+    final draft = _drafts[widget.sticker.id];
+    _label = TextEditingController(text: draft?.label ?? widget.sticker.label);
+    _color = draft?.color ?? widget.sticker.color;
   }
 
   @override
   void dispose() {
+    if (!_finished &&
+        (_label.text != widget.sticker.label ||
+            _color != widget.sticker.color)) {
+      _drafts[widget.sticker.id] = (label: _label.text, color: _color);
+    }
     _label.dispose();
     super.dispose();
+  }
+
+  void _finish() {
+    _finished = true;
+    _drafts.remove(widget.sticker.id);
   }
 
   @override
@@ -220,6 +235,7 @@ class _StickerEditSheetState extends State<_StickerEditSheet> {
                 children: [
                   TextButton.icon(
                     onPressed: () {
+                      _finish();
                       widget.ctrl.deleteSticker(widget.page, sticker);
                       Navigator.pop(context);
                     },
@@ -231,6 +247,7 @@ class _StickerEditSheetState extends State<_StickerEditSheet> {
                   const Spacer(),
                   FilledButton(
                     onPressed: () {
+                      _finish();
                       widget.ctrl.updateSticker(sticker,
                           label: _label.text.trim(), color: _color);
                       Navigator.pop(context);
@@ -595,6 +612,8 @@ class _DocumentScreenState extends State<DocumentScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) {
+      // 入力中の文字の箱を確定してから保存する(裏に回す・強制終了で消えないように)。
+      _ctrl.textEditCommitter?.call();
       unawaited(_ctrl.flush());
     }
   }

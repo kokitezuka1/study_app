@@ -346,9 +346,14 @@ class TextNote {
     this.align = 0,
     this.boxStyle = 0,
     this.boxColor = 0xFFFFF59D,
+    this.editedAt = 0,
   });
 
   final String id;
+
+  /// 文字を最後に直した時刻(エポックミリ秒)。0なら記録なし(古いデータ)。
+  /// 2台で同じ箱を直したとき、新しい方の文字を残すために使う。
+  int editedAt;
 
   /// 回転する前の枠(画像座標)。回転は枠の中心まわり。
   Rect rect;
@@ -397,6 +402,7 @@ class TextNote {
         if (align != 0) 'al': align,
         if (boxStyle != 0) 'bs': boxStyle,
         if (boxStyle != 0 || boxColor != 0xFFFFF59D) 'bc': boxColor,
+        if (editedAt != 0) 'ed': editedAt,
       };
 
   factory TextNote.fromJson(Map<String, dynamic> j) {
@@ -415,6 +421,7 @@ class TextNote {
       align: (j['al'] as num?)?.toInt() ?? 0,
       boxStyle: (j['bs'] as num?)?.toInt() ?? 0,
       boxColor: (j['bc'] as num?)?.toInt() ?? 0xFFFFF59D,
+      editedAt: (j['ed'] as num?)?.toInt() ?? 0,
     );
   }
 

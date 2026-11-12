@@ -468,6 +468,15 @@ class _EditorCanvasState extends State<EditorCanvas>
       return;
     }
     final ctrl = _ctrl;
+    // 手のひらが付いただけのタップで、直前の線を消さない:
+    // Pencilを使った直後(1秒以内。浮かせている間も含む)・文字の入力中は無視する。
+    // (palmRejectionActive は「Pencil使用歴あり」で常時trueのため条件に使わない。)
+    final pencilAt = _lastPencilAt;
+    if (pencilAt != null &&
+        DateTime.now().difference(pencilAt) < const Duration(seconds: 1)) {
+      return;
+    }
+    if (_editingTextNoteId != null) return;
     if (_fingerTapCount == 2 &&
         ctrl.writingFlag('gesture2Undo', fallback: true) &&
         ctrl.canUndo) {
@@ -678,7 +687,19 @@ class _EditorCanvasState extends State<EditorCanvas>
   final Set<int> _overlayPointers = {};
 
   late final DocumentController _ctrl;
-  TextNote? _editingTextNote;
+
+  /// 入力中の箱は、idで探す(他の端末の変更ややり直しで箱が入れ替わっても、つなぎ直せる)。
+  String? _editingTextNoteId;
+  TextNote? _editingTextNoteRef;
+  TextNote? get _editingTextNote {
+    final id = _editingTextNoteId;
+    if (id == null) return null;
+    for (final t in widget.page.textNotes) {
+      if (t.id == id) return _editingTextNoteRef = t;
+    }
+    return _editingTextNoteRef;
+  }
+
   TextEditingController? _textEditController;
   FocusNode? _textFocusNode;
   bool _newTextNoteWasEmpty = false;
@@ -812,16 +833,23 @@ class _EditorCanvasState extends State<EditorCanvas>
 
   void _startEditingTextNote(TextNote note, {required bool isNew}) {
     _commitEditingTextNote();
-    _editingTextNote = note;
+    _editingTextNoteId = note.id;
+    _editingTextNoteRef = note;
     _selectedTextNote = note;
     _textFormatOpen = false;
+    _ctrl.beginTextEdit(note, isNew: isNew);
+    _ctrl.textEditCommitter = _commitEditingTextNote;
+    _ctrl.textEditCheckpoint = _checkpointEditingTextNote;
     final controller = TextEditingController(text: note.text);
     _textEditController = controller;
     // 文字を打つたびに、枠の高さを文字に合わせる(Googleスライドの「テキストに合わせてサイズを変更」)。
+    // あわせて、打った文字を箱に反映して保存を予約する(変換中でも入力欄は書き換えず、読むだけ)。
     controller.addListener(() {
-      if (_editingTextNote != note) return;
-      final fitted = _fittedTextRect(note, note.rect, controller.text);
-      if (fitted != note.rect) setState(() => note.rect = fitted);
+      final current = _editingTextNote;
+      if (current == null || _textEditController != controller) return;
+      _ctrl.markTextEdited(current, controller.text);
+      final fitted = _fittedTextRect(current, current.rect, controller.text);
+      if (fitted != current.rect) setState(() => current.rect = fitted);
     });
     final focusNode = FocusNode();
     _textFocusNode = focusNode;
@@ -832,9 +860,37 @@ class _EditorCanvasState extends State<EditorCanvas>
     // 画面全体をラップするFocus(ページ送り用)が既にフォーカスを持っているため、
     // autofocusだけでは奪えない。次フレームで明示的にフォーカスを移す。
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _editingTextNote == note) {
+      if (mounted && _editingTextNoteId == note.id) {
         focusNode.requestFocus();
       }
+    });
+  }
+
+  /// 元に戻す/やり直しの直前: 入力中の文字を1手として履歴に積む(入力は続ける)。
+  void _checkpointEditingTextNote() {
+    final note = _editingTextNote;
+    final controller = _textEditController;
+    if (note == null || controller == null) return;
+    _ctrl.checkpointTextEdit(note, controller.text);
+  }
+
+  /// 元に戻す/やり直し・他の端末の変更で箱の文字が変わったとき、入力欄を合わせる。
+  /// 変換中は入力欄を書き換えない(日本語入力の途中を壊さない)。
+  void _syncEditorToNote(TextNote note) {
+    final controller = _textEditController;
+    if (controller == null || controller.text == note.text) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _textEditController != controller) return;
+      final current = _editingTextNote;
+      if (current == null ||
+          controller.text == current.text ||
+          controller.value.composing.isValid) {
+        return;
+      }
+      controller.value = TextEditingValue(
+        text: current.text,
+        selection: TextSelection.collapsed(offset: current.text.length),
+      );
     });
   }
 
@@ -843,16 +899,19 @@ class _EditorCanvasState extends State<EditorCanvas>
     final controller = _textEditController;
     final focusNode = _textFocusNode;
     if (note == null || controller == null) return;
-    _editingTextNote = null;
+    _editingTextNoteId = null;
+    _editingTextNoteRef = null;
     _textEditController = null;
     _textFocusNode = null;
+    if (identical(_ctrl.textEditCommitter, _commitEditingTextNote)) {
+      _ctrl.textEditCommitter = null;
+      _ctrl.textEditCheckpoint = null;
+    }
     final text = controller.text;
     if (_newTextNoteWasEmpty && text.trim().isEmpty) {
-      if (_selectedTextNote == note) _selectedTextNote = null;
-      _ctrl.deleteTextNote(widget.page, note);
-    } else if (text != note.text) {
-      _ctrl.updateTextNote(note, text: text);
+      if (_selectedTextNote?.id == note.id) _selectedTextNote = null;
     }
+    _ctrl.endTextEdit(widget.page, note, text);
     controller.dispose();
     focusNode?.dispose();
     if (notify && mounted) setState(() {});
@@ -860,12 +919,19 @@ class _EditorCanvasState extends State<EditorCanvas>
 
   void _deleteEditingTextNote(TextNote note) {
     if (_selectedTextNote == note) _selectedTextNote = null;
-    if (_editingTextNote == note) {
-      _editingTextNote = null;
+    if (_editingTextNoteId == note.id) {
+      _editingTextNoteId = null;
+      _editingTextNoteRef = null;
       _textEditController?.dispose();
       _textFocusNode?.dispose();
       _textEditController = null;
       _textFocusNode = null;
+      if (identical(_ctrl.textEditCommitter, _commitEditingTextNote)) {
+        _ctrl.textEditCommitter = null;
+        _ctrl.textEditCheckpoint = null;
+      }
+      // 入力の記録だけ閉じる(箱はこのあと削除する)。
+      _ctrl.endTextEditDiscard();
     }
     _ctrl.deleteTextNote(widget.page, note);
     setState(() {});
@@ -3529,13 +3595,17 @@ class _EditorCanvasState extends State<EditorCanvas>
   Widget _textNoteOverlay(DocumentController ctrl, TextNote t, double scale) {
     final r = _toCanvasRect(t.rect, scale);
     if (t == _editingTextNote) {
-      return _editingTextOverlay(t, r, scale);
+      _syncEditorToNote(t);
+      return KeyedSubtree(
+          key: ValueKey('text-${t.id}'),
+          child: _editingTextOverlay(t, r, scale));
     }
     final textMode = ctrl.tool == EditorTool.text;
     final lassoPicked = ctrl.tool == EditorTool.lasso && _sel.texts.contains(t);
     // テキストツールで選んでいる箱の枠は、共通の選択の枠(_selectionFrame)で描く。
     final outlined = (textMode && t != _selectedTextNote) || lassoPicked;
     return Positioned.fromRect(
+      key: ValueKey('text-${t.id}'),
       rect: r,
       child: IgnorePointer(
         child: _selectionDragTransform(
@@ -3956,6 +4026,7 @@ class _EditorCanvasState extends State<EditorCanvas>
         ctrl.tool == EditorTool.lasso && _sel.images.contains(note);
     final color = Theme.of(context).colorScheme.primary;
     return Positioned.fromRect(
+      key: ValueKey('image-${note.id}'),
       rect: r,
       child: IgnorePointer(
         child: _selectionDragTransform(

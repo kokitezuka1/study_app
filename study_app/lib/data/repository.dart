@@ -205,6 +205,17 @@ class StudyRepository implements HomeSyncLocal {
       _enqueueDocumentWrite(() => _documents.put(id, json));
 
   @override
+  Future<void> mergeLocalDocumentJson(
+    String id,
+    Future<Map<String, dynamic>?> Function(Map<String, dynamic>? current) merge,
+  ) =>
+      _enqueueDocumentWrite(() async {
+        final current = localDocumentJson(id);
+        final next = await merge(current);
+        if (next != null) await _documents.put(id, next);
+      });
+
+  @override
   Future<void> removeLocalDocument(String id) =>
       _enqueueDocumentWrite(() => _documents.delete(id));
 
@@ -294,11 +305,41 @@ class StudyRepository implements HomeSyncLocal {
     yield* _documents.watch().map((_) => _localDocs());
   }
 
+  /// 編集画面が、保存の直前の統合に使う口を登録する(`save`の形を変えないため、別に持つ)。
+  /// [basis]は、その画面が最後に読んだ/書いたノートの内容。登録すると、書く直前に
+  /// Hive の最新を読み、その後に他の端末・ウィンドウが足したページ・手書き・文字を取り込んでから書く
+  /// (古い内容で相手の書き込みを消さない)。書いた内容は[onWritten]へ渡す
+  /// ([merged]は他の端末の分を取り込んだとき true)。
+  void registerSaveHook(
+    StudyDocument doc, {
+    required Map<String, dynamic>? Function() basis,
+    required void Function(Map<String, dynamic> written, bool merged) onWritten,
+  }) =>
+      _saveHooks[doc] = (basis: basis, onWritten: onWritten);
+
+  void unregisterSaveHook(StudyDocument doc) => _saveHooks[doc] = null;
+
+  final Expando<
+      ({
+        Map<String, dynamic>? Function() basis,
+        void Function(Map<String, dynamic>, bool) onWritten,
+      })> _saveHooks = Expando();
+
   Future<void> save(StudyDocument doc) async {
     doc.updatedAt = DateTime.now();
-    final data = doc.toJson();
+    final hook = _saveHooks[doc];
+    final own = doc.toJson();
+    var data = own;
     await _enqueueDocumentWrite(() async {
+      final basis = hook?.basis();
+      if (basis != null) {
+        final latest = localDocumentJson(doc.id);
+        if (latest != null) {
+          data = HomeSyncEngine.mergeLatestAdditions(data, latest, basis);
+        }
+      }
       await _documents.put(doc.id, data);
+      hook?.onWritten(data, !identical(data, own));
     });
     if (data['sync'] == true) {
       // ローカル保存は待たせず、変更をまとめて自宅サーバーへ送る。

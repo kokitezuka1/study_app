@@ -149,6 +149,28 @@ class DocumentController extends ChangeNotifier {
     PencilInputService? pencilInput,
   }) : _pencilInput = pencilInput ?? PencilInputService.inMemory() {
     _remoteSub = _repo.remoteDocumentChanges.listen(_onRemoteChange);
+    _basis = _safeToJson();
+    _repo.registerSaveHook(
+      doc,
+      basis: () => _basis,
+      onWritten: (written, merged) {
+        _basis = written;
+        // 他の端末・ウィンドウの書き込みを取り込んで書いた。画面の内容も追いつかせる。
+        if (merged) _onRemoteChange(doc.id);
+      },
+    );
+  }
+
+  /// この画面が最後に読んだ/書いたノートの内容。保存の直前に Hive の最新と見比べ、
+  /// 他の端末・ウィンドウが足した分を取り込むための基準。
+  Map<String, dynamic>? _basis;
+
+  Map<String, dynamic>? _safeToJson() {
+    try {
+      return doc.toJson();
+    } catch (_) {
+      return null;
+    }
   }
 
   final StudyRepository _repo;
@@ -188,7 +210,7 @@ class DocumentController extends ChangeNotifier {
   SelectionSet? _pendingSelection;
   StudyPage? _pendingSelectionPage;
 
-  bool get canUndo => _undoStack.isNotEmpty;
+  bool get canUndo => _undoStack.isNotEmpty || _editDirty;
 
   /// 「元に戻す」で戻せる操作の数(AIの変更を入れた直後と比べて、その後に編集したかを調べる)。
   int get undoDepth => _undoStack.length;
@@ -1536,9 +1558,135 @@ class DocumentController extends ChangeNotifier {
   }
 
   void updateTextNote(TextNote note, {String? text, int? color}) {
-    if (text != null) note.text = text;
+    if (text != null && text != note.text) {
+      note.text = text;
+      note.editedAt = DateTime.now().millisecondsSinceEpoch;
+    }
     if (color != null) note.color = color;
     _save();
+    notifyListeners();
+  }
+
+  // ---- テキストボックスの入力中 ----
+
+  String? _editingTextNoteId;
+  String _editStartText = '';
+  bool _editIsNew = false;
+
+  /// 入力中で、まだ「元に戻す」の履歴に積んでいない文字があるか。
+  bool _editDirty = false;
+  VoidCallback? _editNewNoteUndo;
+
+  /// 画面(キャンバス)が、入力中の箱を確定するために登録する口。バックグラウンドへ回る前などに呼ぶ。
+  VoidCallback? textEditCommitter;
+
+  /// 入力中の文字を「元に戻せる1手」として確定するが、入力は続ける口。
+  /// 元に戻す/やり直しの前に呼ぶ(打った文字が、無言で消える・巻き込まれるのを防ぐ)。
+  VoidCallback? textEditCheckpoint;
+
+  /// 入力中の箱の、ここまでの文字を取り消しの履歴に積む(入力は続く)。
+  void checkpointTextEdit(TextNote note, String text) {
+    if (_editingTextNoteId == null || text == _editStartText) return;
+    final start = _editStartText;
+    final id = note.id;
+    _editStartText = text;
+    _editDirty = false;
+    markTextEdited(note, text);
+    _pushUndo(() {
+      for (final p in doc.pages) {
+        for (final t in p.textNotes) {
+          if (t.id == id) {
+            t.text = start;
+            t.editedAt = DateTime.now().millisecondsSinceEpoch;
+          }
+        }
+      }
+    });
+  }
+
+  /// いま文字を入力中の箱のid(なければnull)。入力中は他の端末の変更の取り込みを後回しにする。
+  String? get editingTextNoteId => _editingTextNoteId;
+
+  /// [note]の入力を始める。新しい箱なら[isNew]。
+  void beginTextEdit(TextNote note, {required bool isNew}) {
+    _editingTextNoteId = note.id;
+    _editStartText = note.text;
+    _editDirty = false;
+    _editIsNew = isNew;
+    _editNewNoteUndo = isNew && _undoStack.isNotEmpty ? _undoStack.last : null;
+  }
+
+  /// 入力の途中経過を箱に反映して保存を予約する(裏に回す・強制終了でも失われないように)。
+  /// 変換中の文字も含めて読むだけで、入力欄の中身は書き換えない。
+  void markTextEdited(TextNote note, String text) {
+    if (note.text == text) return;
+    note.text = text;
+    note.editedAt = DateTime.now().millisecondsSinceEpoch;
+    _save();
+    final dirty = _editingTextNoteId != null && text != _editStartText;
+    if (dirty != _editDirty) {
+      _editDirty = dirty;
+      // 「元に戻す」ボタンの有効・無効だけ更新する(1文字ごとには通知しない)。
+      notifyListeners();
+    }
+  }
+
+  /// 入力の記録だけ閉じる(箱を削除するときなど)。
+  void endTextEditDiscard() {
+    _editDirty = false;
+    _editingTextNoteId = null;
+    _editNewNoteUndo = null;
+    _editIsNew = false;
+  }
+
+  /// 入力を終える。確定した文字[text]を箱に書き、「前の文字に戻す」を取り消しの履歴に積む。
+  /// 新しい箱を空のまま閉じたときは、箱ごと(作成の履歴も)なかったことにする。
+  void endTextEdit(StudyPage page, TextNote note, String text) {
+    final start = _editStartText;
+    final isNew = _editIsNew;
+    final newUndo = _editNewNoteUndo;
+    _editDirty = false;
+    _editingTextNoteId = null;
+    _editNewNoteUndo = null;
+    _editIsNew = false;
+    // 他の端末の変更で箱が入れ替わっていても、idで今の箱を探す。
+    var target = note;
+    for (final candidate in page.textNotes) {
+      if (candidate.id == note.id) target = candidate;
+    }
+    if (isNew && text.trim().isEmpty) {
+      final index = page.textNotes.indexWhere((t) => t.id == note.id);
+      if (index >= 0) page.textNotes.removeAt(index);
+      if (newUndo != null && _undoStack.isNotEmpty) {
+        if (identical(_undoStack.last, newUndo)) _undoStack.removeLast();
+      }
+      _save();
+      notifyListeners();
+      return;
+    }
+    if (!page.textNotes.any((t) => t.id == note.id)) {
+      // 入力中に箱が消えていた(想定外)。打った文字を失わないよう戻す。
+      page.textNotes.add(target);
+    }
+    final changed = text != start || target.text != text;
+    if (target.text != text) {
+      target.text = text;
+      target.editedAt = DateTime.now().millisecondsSinceEpoch;
+    }
+    if (changed && text != start) {
+      final id = note.id;
+      _pushUndo(() {
+        for (final p in doc.pages) {
+          for (final t in p.textNotes) {
+            if (t.id == id) {
+              t.text = start;
+              t.editedAt = DateTime.now().millisecondsSinceEpoch;
+            }
+          }
+        }
+      });
+    }
+    if (changed) _save();
     notifyListeners();
   }
 
@@ -2038,6 +2186,7 @@ class DocumentController extends ChangeNotifier {
   }
 
   void undo() {
+    textEditCheckpoint?.call();
     if (_undoStack.isEmpty) return;
     final before = _snapshotPages();
     _undoStack.removeLast()();
@@ -2050,6 +2199,7 @@ class DocumentController extends ChangeNotifier {
 
   /// 取り消した操作をやり直す。
   void redo() {
+    textEditCheckpoint?.call();
     if (_redoStack.isEmpty) return;
     final after = _snapshotPages();
     _restorePages(_redoStack.removeLast());
@@ -2416,7 +2566,10 @@ class DocumentController extends ChangeNotifier {
   void _onRemoteChange(String id) {
     if (id != doc.id) return;
     final quietFor = DateTime.now().difference(_lastLocalEdit);
-    if (quietFor < const Duration(seconds: 2) || _savePending) {
+    // 文字を入力中の間も入れ替えない(入力中の箱が消えて、打った文字が失われるのを防ぐ)。
+    if (quietFor < const Duration(seconds: 2) ||
+        _savePending ||
+        _editingTextNoteId != null) {
       _remoteRetry?.cancel();
       _remoteRetry =
           Timer(const Duration(seconds: 2), () => _onRemoteChange(id));
@@ -2427,6 +2580,7 @@ class DocumentController extends ChangeNotifier {
     final currentPageId = currentPage.id;
     _replaceContent(fresh);
     doc.updatedAt = fresh.updatedAt;
+    _basis = _safeToJson();
     final index = doc.pages.indexWhere((p) => p.id == currentPageId);
     if (index >= 0) pageIndex = index;
     notifyListeners();
@@ -2642,6 +2796,8 @@ class DocumentController extends ChangeNotifier {
     _remoteSub?.cancel();
     _remoteRetry?.cancel();
     _enqueueSave();
+    // 最後の保存が済んだあとに外す(保存は順番待ちで後から走る)。
+    _saveTail = _saveTail.whenComplete(() => _repo.unregisterSaveHook(doc));
     pageView.dispose();
     super.dispose();
   }

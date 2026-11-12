@@ -79,13 +79,129 @@ void main() {
     final merged = HomeSyncEngine.unionPages(remote, local);
     expect((merged['strokes'] as List).map((s) => (s as Map)['id']),
         ['s1', 's2', 's3']);
-    // 同じ ID のものは受け取った側(remote)の内容。
-    expect((merged['textNotes'] as List).single['text'], 'Macで直した');
+    // 同じ ID で文字が違うとき、直した時刻が無ければ手元(まだ送っていない直し)を残す。
+    expect((merged['textNotes'] as List).single['text'], 'iPadで直した');
     expect((merged['stickers'] as List).single['id'], 'k1');
     // 設定などの値は受け取った側。
     expect(merged['infiniteBoard'], true);
     // 元のデータは書き換えない。
     expect((remote['strokes'] as List).length, 2);
+  });
+
+  test('同じテキストボックスを両方で直したとき、直した時刻が新しい方の文字を残す', () {
+    Map<String, dynamic> page(String text, int? ed) => {
+          'id': 'p1',
+          'textNotes': [
+            {'id': 't1', 'text': text, if (ed != null) 'ed': ed}
+          ],
+        };
+    String textOf(Map<String, dynamic> m) =>
+        (m['textNotes'] as List).single['text'] as String;
+    // 手元の方が新しい。
+    expect(textOf(HomeSyncEngine.unionPages(page('相手', 100), page('手元', 200))),
+        '手元');
+    // 相手の方が新しい。
+    expect(textOf(HomeSyncEngine.unionPages(page('相手', 300), page('手元', 200))),
+        '相手');
+    // 手元にだけ時刻がある(相手は古いデータ)なら手元。
+    expect(textOf(HomeSyncEngine.unionPages(page('相手', null), page('手元', 5))),
+        '手元');
+    // 文字が同じなら相手の内容のまま。
+    expect(
+        textOf(HomeSyncEngine.unionPages(page('同じ', 1), page('同じ', 9))), '同じ');
+  });
+
+  test('ページの並びは和集合: 両方で同時に足したページが消えない', () {
+    // 相手の並び a,b,d(dは相手が足した)に、手元にしかない c(bの後ろ)を手元の位置に入れる。
+    expect(
+      HomeSyncEngine.unionPageOrder(['a', 'b', 'd'], ['a', 'b', 'c']),
+      ['a', 'b', 'c', 'd'],
+    );
+    // 手元で消したページ(keepOtherがfalse)は戻さない。
+    expect(
+      HomeSyncEngine.unionPageOrder(['a', 'd'], ['a', 'b', 'c'],
+          keepOther: (id) => id != 'b'),
+      ['a', 'c', 'd'],
+    );
+    // 先頭に足したページは先頭へ。
+    expect(HomeSyncEngine.unionPageOrder(['b'], ['x', 'b']), ['x', 'b']);
+  });
+
+  test('ノート情報の単語帳・目次などは、idで和集合にする', () {
+    final merged = HomeSyncEngine.unionMetaLists({
+      'title': 'T',
+      'vocabulary': [
+        {'id': 'v1', 'word': 'a'}
+      ],
+    }, {
+      'vocabulary': [
+        {'id': 'v1', 'word': 'a2'},
+        {'id': 'v2', 'word': 'b'},
+      ],
+      'outline': [
+        {'id': 'o1'}
+      ],
+    });
+    expect((merged['vocabulary'] as List).map((v) => (v as Map)['id']),
+        ['v1', 'v2']);
+    // 同じidは基準側の内容。
+    expect((merged['vocabulary'] as List).first['word'], 'a');
+    expect((merged['outline'] as List).single['id'], 'o1');
+    expect(merged['title'], 'T');
+  });
+
+  test('保存の直前に、他で足されたページ・手書き・文字を取り込む(手元で消したものは戻さない)', () {
+    Map<String, dynamic> doc(
+            String updated, List<Map<String, dynamic>> pages) =>
+        {'id': 'n', 'title': 't', 'updated': updated, 'pages': pages};
+    final basis = doc('1', [
+      {
+        'id': 'p1',
+        'strokes': [
+          {'id': 's1'},
+          {'id': 's2'}
+        ],
+        'textNotes': [],
+      },
+    ]);
+    // 手元: s2を消し、s3を足した。
+    final local = doc('2', [
+      {
+        'id': 'p1',
+        'strokes': [
+          {'id': 's1'},
+          {'id': 's3'}
+        ],
+        'textNotes': [],
+      },
+    ]);
+    // 他の端末: s4と文字t1とページp2を足した(s2は残っている)。
+    final latest = doc('9', [
+      {
+        'id': 'p1',
+        'strokes': [
+          {'id': 's1'},
+          {'id': 's2'},
+          {'id': 's4'}
+        ],
+        'textNotes': [
+          {'id': 't1', 'text': '相手の文字'}
+        ],
+      },
+      {'id': 'p2', 'strokes': []},
+    ]);
+    final merged = HomeSyncEngine.mergeLatestAdditions(local, latest, basis);
+    final pages = merged['pages'] as List;
+    expect(pages.map((p) => (p as Map)['id']), ['p1', 'p2']);
+    expect((pages.first['strokes'] as List).map((s) => (s as Map)['id']),
+        ['s1', 's3', 's4'],
+        reason: '消したs2は戻さず、相手のs4は足す');
+    expect((pages.first['textNotes'] as List).single['text'], '相手の文字');
+    // 他で変わっていなければ(updatedが同じ)そのまま。
+    expect(
+        identical(
+            HomeSyncEngine.mergeLatestAdditions(local, basis, basis), local),
+        isTrue);
   });
 
   test('自分が送った内容の返りで、手元の直し(消した線)を戻さない', () {
