@@ -38,18 +38,6 @@ struct OpenLastNoteIntent: AppIntent {
 }
 
 @available(iOS 16.0, *)
-struct AddStudyTimeIntent: AppIntent {
-  static var title: LocalizedStringResource = "勉強時間を記録"
-  static var description = IntentDescription("勉強時間を記録する画面を開きます。")
-  static var openAppWhenRun = true
-
-  func perform() async throws -> some IntentResult {
-    try PrintNoteSharedStore().setPendingQuickAction(.addStudy)
-    return .result()
-  }
-}
-
-@available(iOS 16.0, *)
 struct PlayMorningAudioIntent: AppIntent {
   static var title: LocalizedStringResource = "今朝の音声を聞く"
   static var description = IntentDescription("今朝の学校連絡の音声を再生します。")
@@ -91,15 +79,6 @@ struct PrintNoteAppShortcuts: AppShortcutsProvider {
       ],
       shortTitle: "最後のノート",
       systemImageName: "clock.arrow.circlepath"
-    )
-    AppShortcut(
-      intent: AddStudyTimeIntent(),
-      phrases: [
-        "\(.applicationName)で勉強時間を記録",
-        "\(.applicationName)に勉強時間をつける",
-      ],
-      shortTitle: "勉強時間を記録",
-      systemImageName: "timer"
     )
     AppShortcut(
       intent: PlayMorningAudioIntent(),

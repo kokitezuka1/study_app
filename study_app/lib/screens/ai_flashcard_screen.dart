@@ -1,10 +1,7 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 
-import '../data/streak_service.dart';
 import '../models/models.dart';
 import '../widgets/ai_quiz_result_view.dart';
 import '../widgets/dots_indicator.dart';
@@ -32,23 +29,17 @@ class _AiFlashcardScreenState extends State<AiFlashcardScreen> {
   final List<AiQuizItem> _wrong = [];
   int _index = 0;
   bool _finished = false;
-  Timer? _studyTimer;
 
   @override
   void initState() {
     super.initState();
     _round = List.of(widget.items);
     _pageController = PageController(viewportFraction: 0.9);
-    // ストリーク判定用に、フラッシュカード画面を操作していた時間を15秒おきに積算する。
-    _studyTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      context.read<StreakService>().addStudySeconds(15);
-    });
   }
 
   @override
   void dispose() {
     _pageController.dispose();
-    _studyTimer?.cancel();
     super.dispose();
   }
 

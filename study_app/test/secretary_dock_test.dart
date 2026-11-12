@@ -86,16 +86,14 @@ void main() {
     }
   });
 
-  testWidgets('ノートではタイマーの左隣に出て、二重にならない', (tester) async {
+  testWidgets('ノートでは右下の隅(ノートが空けた場所)に出て、二重にならない', (tester) async {
     await pumpApp(tester, size: const Size(900, 700));
     await tester.tap(find.byKey(const ValueKey('go-note')));
     await tester.pumpAndSettle();
     expect(button, findsOneWidget);
     final s = tester.getRect(button);
-    final t = tester.getRect(find.byTooltip('タイマー'));
-    expect(s.right, lessThan(t.left));
-    expect(t.right, closeTo(900 - 28, 0.5));
-    expect(s.bottom, closeTo(t.bottom, 0.5));
+    expect(s.right, closeTo(900 - 28, 0.5));
+    expect(s.bottom, closeTo(700 - 20, 0.5));
     // ノートを出たら、また右下の角へ。
     await tester.tap(find.byKey(const ValueKey('back')));
     await tester.pumpAndSettle();
@@ -340,7 +338,7 @@ class _Note extends StatelessWidget {
             bottom: 20,
             right: 28,
             child: FlightDock(
-                showTimer: true, showSecretary: true, secretarySlot: true),
+                showSecretary: true, secretarySlot: true),
           ),
         ]),
       );

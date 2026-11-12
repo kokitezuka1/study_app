@@ -13,8 +13,6 @@ import '../data/flashcards.dart';
 import '../data/fsrs.dart';
 import '../data/handwriting_recognition_service.dart';
 import '../data/pencil_input_service.dart';
-import '../data/streak_service.dart';
-import '../data/study_log.dart';
 import '../widgets/answer_pad.dart';
 import '../widgets/apple_design.dart';
 import '../widgets/secretary_dock.dart';
@@ -924,7 +922,6 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
   final Set<String> _missed = {};
   int _index = 0;
   bool _revealed = false;
-  Timer? _studyTimer;
 
   /// 「もう一度」を押したカード。今のカードを全部めくり終えてから、まとめてやり直す。
   final List<(String, Flashcard)> _waiting = [];
@@ -983,12 +980,6 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
     // はじめは、Apple Pencil を使っている端末なら手書きで答える。
     _write = saved is bool ? saved : (_pencil?.pencilDetected ?? false);
     _resumed = _restore();
-    _studyTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      try {
-        context.read<StreakService>().addStudySeconds(15);
-      } catch (_) {}
-      StudyLog.instance.cardSeconds(_currentDeckTitle(), _currentSubject(), 15);
-    });
   }
 
   /// 途中で閉じたときの続き(同じ題名の束を開き直したら、そこから始める)。
@@ -1069,21 +1060,10 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
   void dispose() {
     _saveResume();
     _share();
-    _studyTimer?.cancel();
     _focus.dispose();
     _pad.dispose();
     unawaited(_store.flush());
     super.dispose();
-  }
-
-  String _currentDeckTitle() {
-    final deck = _onCard ? _queue[_index].$1 : _queue.last.$1;
-    return _store.deck(deck)?.title ?? deck;
-  }
-
-  String _currentSubject() {
-    final deck = _onCard ? _queue[_index].$1 : _queue.last.$1;
-    return _store.deck(deck)?.subject ?? '';
   }
 
   void _reveal() {
@@ -1119,9 +1099,6 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
     if (!_onCard || !_revealed) return;
     final (deck, card) = _queue[_index];
     _store.answer(deck, card.id, grade);
-    StudyLog.instance.card(
-        _store.deck(deck)?.title ?? deck, _store.deck(deck)?.subject ?? '',
-        recalled: grade.recalled);
     setState(() {
       _counts[grade] = (_counts[grade] ?? 0) + 1;
       if (grade == ReviewGrade.again) {

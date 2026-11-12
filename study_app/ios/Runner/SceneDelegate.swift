@@ -187,7 +187,7 @@ final class WindowHub {
     guard let entry = entry(of: controller) else { return }
     if entry.id == hostId {
       parkedHost = controller
-      // 裏に回ったホストは、開いていたノートを閉じて一覧に戻る(勉強時間を数えないように)。
+      // 裏に回ったホストは、開いていたノートを閉じて一覧に戻る。
       entry.channel.invokeMethod("parked", arguments: nil)
     } else {
       entries[entry.id] = nil

@@ -99,7 +99,6 @@ class RunnerTests: XCTestCase {
       "totalNotes": 4,
       "totalPages": 12,
       "dueReviews": 7,
-      "streakDays": 5,
       "lastNoteId": "private-note",
       "lastNoteTitle": "非公開ノート",
       "updatedAt": "2026-07-19T12:00:00.000Z",
@@ -118,7 +117,6 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(fallback.totalNotes, 0)
     XCTAssertEqual(fallback.totalPages, 0)
     XCTAssertEqual(fallback.dueReviews, 0)
-    XCTAssertEqual(fallback.streakDays, 0)
     XCTAssertNil(fallback.lastNoteId)
     XCTAssertNil(fallback.lastNoteTitle)
     XCTAssertTrue(fallback.recentNotes.isEmpty)

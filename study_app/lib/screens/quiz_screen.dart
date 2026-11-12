@@ -9,7 +9,6 @@ import '../data/fsrs.dart';
 import '../data/quiz_progress.dart';
 import '../data/repository.dart';
 import '../data/srs.dart';
-import '../data/streak_service.dart';
 import '../models/models.dart';
 import '../widgets/image_note_thumb.dart';
 import '../widgets/page_painter.dart';
@@ -54,7 +53,6 @@ class _QuizScreenState extends State<QuizScreen> {
   bool _finished = false;
   final Map<String, bool> _answers = {};
   final List<QuizTarget> _wrong = [];
-  Timer? _studyTimer;
   int _roundNo = 0;
 
   @override
@@ -62,15 +60,10 @@ class _QuizScreenState extends State<QuizScreen> {
     super.initState();
     _round = List.of(widget.targets);
     _restore();
-    // ストリーク判定用に、暗記モードを操作していた時間を15秒おきに積算する。
-    _studyTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      context.read<StreakService>().addStudySeconds(15);
-    });
   }
 
   @override
   void dispose() {
-    _studyTimer?.cancel();
     final key = widget.progressKey;
     if (key != null) {
       // 結果の画面から閉じたら終わり。途中ならいまの状態を残す。

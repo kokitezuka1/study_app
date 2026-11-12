@@ -1,10 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
 
 import '../data/claude_service.dart';
-import '../data/streak_service.dart';
 import '../models/models.dart';
 import '../widgets/ai_quiz_result_view.dart';
 
@@ -35,21 +33,15 @@ class _AiWrittenScreenState extends State<AiWrittenScreen> {
   final List<AiWrittenItem> _wrong = [];
   int _index = 0;
   bool _finished = false;
-  Timer? _studyTimer;
 
   @override
   void initState() {
     super.initState();
     _round = List.of(widget.items);
-    // ストリーク判定用に、記述問題画面を操作していた時間を15秒おきに積算する。
-    _studyTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      context.read<StreakService>().addStudySeconds(15);
-    });
   }
 
   @override
   void dispose() {
-    _studyTimer?.cancel();
     super.dispose();
   }
 

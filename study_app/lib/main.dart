@@ -20,7 +20,6 @@ import 'data/assignment_service.dart';
 import 'data/class_questions.dart';
 import 'data/secretary_service.dart';
 import 'data/study_goals.dart';
-import 'data/study_log.dart';
 import 'data/app_boxes.dart';
 import 'data/app_windows.dart';
 import 'data/folder_store.dart';
@@ -32,7 +31,7 @@ import 'data/pencil_input_service.dart';
 import 'data/podcast_service.dart';
 import 'data/repository.dart';
 import 'data/shared_content_import_service.dart';
-import 'data/streak_service.dart';
+import 'data/review_done_service.dart';
 import 'data/sync_identity.dart';
 import 'data/theme_service.dart';
 import 'firebase_options.dart';
@@ -59,11 +58,10 @@ Future<void> main() async {
   // iPadの複数ウィンドウ: 保存データを持つのは最初のウィンドウだけ。
   await AppWindows.init();
   AppBoxes.start();
-  // 複数ウィンドウ: ほかのウィンドウで変わった値(カード・予定のチェック・勉強時間など)を
+  // 複数ウィンドウ: ほかのウィンドウで変わった値(カード・予定のチェックなど)を
   // 読み直し、どのウィンドウとウィジェットでも同じ内容を出す。
   AgendaService.instance.watchWindows();
   BriefService.instance.watchWindows();
-  StudyLog.instance.watchWindows();
   StudyGoals.instance.watchWindows();
   FolderStore.instance.watchWindows();
   AssignmentService.instance.watchWindows();
@@ -78,8 +76,8 @@ Future<void> main() async {
   repo.setSyncId(sync.id);
   final pencilInput = PencilInputService();
   await pencilInput.init();
-  final streak = StreakService();
-  await streak.init();
+  final reviewDone = ReviewDoneService();
+  await reviewDone.init();
   final notifications = NotificationService();
   await notifications.init();
   final themeService = ThemeService();
@@ -147,7 +145,7 @@ Future<void> main() async {
       repository: repo,
       sync: sync,
       pencilInput: pencilInput,
-      streak: streak,
+      reviewDone: reviewDone,
       notifications: notifications,
       themeService: themeService,
       iosIntegration: iosIntegration,
@@ -162,7 +160,7 @@ class StudyApp extends StatelessWidget {
       required this.repository,
       required this.sync,
       required this.pencilInput,
-      required this.streak,
+      required this.reviewDone,
       required this.notifications,
       required this.themeService,
       required this.iosIntegration,
@@ -171,7 +169,7 @@ class StudyApp extends StatelessWidget {
   final StudyRepository repository;
   final SyncIdentity sync;
   final PencilInputService pencilInput;
-  final StreakService streak;
+  final ReviewDoneService reviewDone;
   final NotificationService notifications;
   final ThemeService themeService;
   final IosIntegrationService iosIntegration;
@@ -185,7 +183,7 @@ class StudyApp extends StatelessWidget {
         Provider<SyncIdentity>.value(value: sync),
         Provider<PencilInputService>.value(value: pencilInput),
         ChangeNotifierProvider(create: (_) => LibraryProvider(repository)),
-        ChangeNotifierProvider<StreakService>.value(value: streak),
+        ChangeNotifierProvider<ReviewDoneService>.value(value: reviewDone),
         ChangeNotifierProvider<NotificationService>.value(value: notifications),
         ChangeNotifierProvider<ThemeService>.value(value: themeService),
         Provider<IosIntegrationService>.value(value: iosIntegration),

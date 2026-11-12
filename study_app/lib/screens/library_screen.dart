@@ -22,9 +22,8 @@ import '../data/raw_import_service.dart';
 import '../data/repository.dart';
 import '../data/shared_content_import_service.dart';
 import '../data/srs.dart';
-import '../data/streak_service.dart';
+import '../data/review_done_service.dart';
 import '../data/study_goals.dart';
-import '../data/study_log.dart';
 import '../data/sync_identity.dart';
 import '../data/theme_service.dart';
 import '../models/models.dart';
@@ -50,7 +49,6 @@ import 'document_screen.dart';
 import 'quiz_screen.dart';
 import 'search_screen.dart';
 import 'goals_screen.dart';
-import 'study_time_screen.dart';
 import 'weak_point_dashboard_screen.dart';
 import '../data/app_boxes.dart';
 import '../data/app_windows.dart';
@@ -227,7 +225,6 @@ class _LibraryScreenState extends State<LibraryScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     AgendaService.instance.addListener(_onAgendaChanged);
-    StudyLog.instance.addListener(_onStudyChanged);
     StudyGoals.instance.addListener(_onStudyChanged);
     // カードを答えたら、ウィジェットの「復習」の数も書き直す。
     FlashcardStore.instance.addListener(_onStudyChanged);
@@ -375,12 +372,6 @@ class _LibraryScreenState extends State<LibraryScreen>
         if (!AgendaService.instance.isChecked(today, i.id)) i,
     ];
   }
-
-  Future<void> _openStudyTime({bool openEntry = false}) => Navigator.push(
-        context,
-        MaterialPageRoute(
-            builder: (_) => StudyTimeScreen(openEntry: openEntry)),
-      );
 
   Future<void> _openGoals() => Navigator.push(
         context,
@@ -585,10 +576,6 @@ class _LibraryScreenState extends State<LibraryScreen>
       case IosQuickAction.agenda:
         // ウィジェットの「次にやること」から: いま・次の時間帯まで送る。
         await _openAgenda(focusBlock: '');
-      case IosQuickAction.studyTime:
-        await _openStudyTime();
-      case IosQuickAction.addStudy:
-        await _openStudyTime(openEntry: true);
       case IosQuickAction.goals:
         await _openGoals();
       case IosQuickAction.morningAudio:
@@ -658,21 +645,19 @@ class _LibraryScreenState extends State<LibraryScreen>
     if (mounted) setState(() {});
   }
 
-  /// 勉強時間・目標が変わったら、ウィジェットだけ書き直す(ライブラリ全体は作り直さない。
-  /// ノートを開いている間も30秒ごとに変わるため)。ダッシュボードは自分で聞いている。
+  /// 目標・カードが変わったら、ウィジェットだけ書き直す(ライブラリ全体は作り直さない)。
+  /// ダッシュボードは自分で聞いている。
   void _onStudyChanged() {
     final docs = _snapshotDocs;
     if (!mounted || docs == null) return;
-    _scheduleWidgetSnapshot(docs, _snapshotStreak);
+    _scheduleWidgetSnapshot(docs);
   }
 
   List<StudyDocument>? _snapshotDocs;
-  int _snapshotStreak = 0;
 
   @override
   void dispose() {
     AgendaService.instance.removeListener(_onAgendaChanged);
-    StudyLog.instance.removeListener(_onStudyChanged);
     StudyGoals.instance.removeListener(_onStudyChanged);
     FlashcardStore.instance.removeListener(_onStudyChanged);
     unawaited(_notificationTaps?.cancel());
@@ -1062,18 +1047,14 @@ class _LibraryScreenState extends State<LibraryScreen>
   /// ウィジェットの「復習」: ホームの「暗記マーカー」と「カード」の今日の復習の合計
   /// (アプリの表示と同じ数え方。暗記マーカーは今日の分を済ませたら0)。
   int _reviewCountForWidget(List<StudyDocument> docs) {
-    final markers = context.read<StreakService>().todayReviewDone
+    final markers = context.read<ReviewDoneService>().todayReviewDone
         ? 0
         : _dueTargets(docs).length;
     return markers + _cardsDue();
   }
 
-  void _scheduleWidgetSnapshot(
-    List<StudyDocument> documents,
-    int streakDays,
-  ) {
+  void _scheduleWidgetSnapshot(List<StudyDocument> documents) {
     _snapshotDocs = documents;
-    _snapshotStreak = streakDays;
     final integration = context.read<IosIntegrationService>();
     if (!integration.isAvailable) return;
     var totalPages = 0;
@@ -1085,28 +1066,15 @@ class _LibraryScreenState extends State<LibraryScreen>
       }
     }
     final lastNote = documents.isEmpty ? null : documents.first;
-    final log = StudyLog.instance;
     final goal = StudyGoals.instance.main;
-    final now = DateTime.now();
     final snapshot = IosWidgetSnapshot(
       agenda: _agendaSnapshot(),
       goal: goal == null
           ? null
           : IosGoalSnapshot(title: goal.title, date: goal.date),
-      study: IosStudySnapshot(
-        date: now,
-        minutes: (log.secondsOn(now) / 60).round(),
-        week: [for (final d in log.weekMinutes(now: now)) d.$2],
-        subjects: log.minutesBySubject(now).entries.take(3).toList(),
-        timerBase: log.timerBase,
-        timerElapsedMinutes:
-            log.timerActive ? log.timerElapsed.inMinutes : null,
-        timerSubject: log.timerActive ? log.timerSubject : null,
-      ),
       totalNotes: documents.length,
       totalPages: totalPages,
       dueReviews: _reviewCountForWidget(documents),
-      streakDays: streakDays,
       lastNoteId: lastNote?.id,
       lastNoteTitle: lastNote?.title,
       updatedAt: updatedAt,
@@ -1126,7 +1094,7 @@ class _LibraryScreenState extends State<LibraryScreen>
 
   Future<void> _startTodayReview(List<QuizTarget> targets) async {
     final repo = context.read<StudyRepository>();
-    final streak = context.read<StreakService>();
+    final reviewDone = context.read<ReviewDoneService>();
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -1138,7 +1106,7 @@ class _LibraryScreenState extends State<LibraryScreen>
         ),
       ),
     );
-    if (mounted) streak.markReviewDone();
+    if (mounted) reviewDone.markReviewDone();
   }
 
   Future<void> _generateGroupQuiz(
@@ -1215,7 +1183,6 @@ class _LibraryScreenState extends State<LibraryScreen>
   @override
   Widget build(BuildContext context) {
     final lib = context.watch<LibraryProvider>();
-    final streak = context.watch<StreakService>();
     final repo = context.read<StudyRepository>();
     final width = MediaQuery.sizeOf(context).width;
     final compact = width < 600;
@@ -1223,7 +1190,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     final wide = width >= 900;
     final showSidebar = wide && _sidebarOpen;
     final todayTargets = _dueTargets(lib.documents);
-    _scheduleWidgetSnapshot(lib.documents, streak.current);
+    _scheduleWidgetSnapshot(lib.documents);
     final query = _libraryQuery.trim().toLowerCase();
     final visibleDocuments = query.isEmpty
         ? lib.documents
@@ -1583,17 +1550,6 @@ class _LibraryScreenState extends State<LibraryScreen>
               onTap: () {
                 if (inDrawer) Navigator.maybePop(context);
                 _openMorningAudio();
-              },
-            ),
-            _sidebarRow(
-              context,
-              icon: CupertinoIcons.timer,
-              label: '勉強時間',
-              count: 0,
-              selected: false,
-              onTap: () {
-                if (inDrawer) Navigator.maybePop(context);
-                _openStudyTime();
               },
             ),
             _sidebarRow(
@@ -2281,12 +2237,11 @@ class _LibraryScreenState extends State<LibraryScreen>
         AgendaService.instance,
         AssignmentService.instance,
         FlashcardStore.instance,
-        StudyLog.instance,
         StudyGoals.instance,
       ]),
       builder: (context, _) {
         final theme = Theme.of(context);
-        final streak = context.watch<StreakService>();
+        final reviewDone = context.watch<ReviewDoneService>();
         final today = AgendaService.today;
         final agenda = AgendaService.instance.agendaFor(today);
         final items = agenda?.items ?? const <AgendaItem>[];
@@ -2296,7 +2251,7 @@ class _LibraryScreenState extends State<LibraryScreen>
             ? _nextReviewInfo(context.read<LibraryProvider>().documents)
             : null;
         final problems = AssignmentService.instance.todoCount;
-        final reviewCount = streak.todayReviewDone ? 0 : targets.length;
+        final reviewCount = reviewDone.todayReviewDone ? 0 : targets.length;
         String startOf(AgendaItem item) {
           for (final b in agenda?.blocks ?? const <AgendaBlock>[]) {
             if (b.items.contains(item)) return b.start;
@@ -2330,7 +2285,7 @@ class _LibraryScreenState extends State<LibraryScreen>
             label: '暗記マーカー',
             value: '$reviewCount',
             unit: '問',
-            detail: streak.todayReviewDone && targets.isNotEmpty
+            detail: reviewDone.todayReviewDone && targets.isNotEmpty
                 ? '今日は完了'
                 : nextReview != null
                     ? '次は ${nextReview.$1.month}/${nextReview.$1.day}'
@@ -2366,17 +2321,8 @@ class _LibraryScreenState extends State<LibraryScreen>
         final hair = AppleDesign.hairline(context);
         final upcoming = left.take(compact ? 2 : 3).toList();
 
-        final week = StudyLog.instance.weekMinutes();
-        final progressCard = _WeekProgressCard(
-          streak: streak.current,
-          longest: streak.longest,
-          week: week,
-          goalMet: streak.todayGoalMet,
-          goalProgress: streak.todayGoalMet ? 1 : streak.todayProgress,
+        final progressCard = _GoalCard(
           goal: StudyGoals.instance.main,
-          timerRunning: StudyLog.instance.timerRunning,
-          onOpen: _openStudyTime,
-          onRecord: () => _openStudyTime(openEntry: true),
           onGoal: _openGoals,
         );
         final todayPanel = AppSurface(
@@ -3797,7 +3743,7 @@ class _DashAgendaRowState extends State<_DashAgendaRow> {
 
 /// 面の右上などに置く、控えめな文字のリンク(青い文字と小さな矢印)。
 class _DashLink extends StatelessWidget {
-  const _DashLink({super.key, required this.label, required this.onTap});
+  const _DashLink({required this.label, required this.onTap});
 
   final String label;
   final VoidCallback onTap;
@@ -3926,175 +3872,35 @@ class _NewNoteButton extends StatelessWidget {
   }
 }
 
-/// 連続日数と、1週間の勉強時間の棒グラフ(今日の棒だけ強調の色)。
-class _WeekProgressCard extends StatelessWidget {
-  const _WeekProgressCard({
-    required this.streak,
-    required this.longest,
-    required this.week,
-    required this.goalMet,
-    required this.goalProgress,
-    required this.goal,
-    required this.timerRunning,
-    required this.onOpen,
-    required this.onRecord,
-    required this.onGoal,
-  });
+/// 目標の日までの日数(目標の画面への入口)。
+class _GoalCard extends StatelessWidget {
+  const _GoalCard({required this.goal, required this.onGoal});
 
   final StudyGoal? goal;
-  final bool timerRunning;
-  final VoidCallback onOpen;
-  final VoidCallback onRecord;
   final VoidCallback onGoal;
-  final int streak;
-  final int longest;
-  final List<(DateTime, int)> week;
-  final bool goalMet;
-  final double goalProgress;
-
-  static String _hm(int minutes) => minutes >= 60
-      ? '${minutes ~/ 60}時間${minutes % 60 == 0 ? '' : '${minutes % 60}分'}'
-      : '$minutes分';
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    const weekdays = ['月', '火', '水', '木', '金', '土', '日'];
-    final maxMinutes =
-        week.fold(0, (m, e) => e.$2 > m ? e.$2 : m).clamp(30, 1 << 30);
-    final total = week.fold(0, (s, e) => s + e.$2);
-    final today = week.isEmpty ? 0 : week.last.$2;
     final g = goal;
     return AppSurface(
-      onTap: onOpen,
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      onTap: onGoal,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: Row(
         children: [
-          Row(
-            children: [
-              Text('進み具合', style: theme.textTheme.titleMedium),
-              const Spacer(),
-              Pressable(
-                key: const ValueKey('dash-goal'),
-                onTap: onGoal,
-                child: TagPill(
-                  g == null
-                      ? '目標の日'
-                      : g.daysLeft() == 0
-                          ? '${g.title} 当日'
-                          : '${g.title}まで ${g.daysLeft()}日',
-                  icon: CupertinoIcons.flag,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Text('$streak',
-                  style: theme.textTheme.headlineLarge?.copyWith(
-                      fontSize: 34,
-                      height: 1.0,
-                      fontWeight: FontWeight.w600,
-                      fontFeatures: const [FontFeature.tabularFigures()])),
-              const SizedBox(width: 6),
-              Text('日連続',
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(fontWeight: FontWeight.w500)),
-              const Spacer(),
-              Text(goalMet ? '今日は達成' : '今日 ${_hm(today)}',
-                  style: theme.textTheme.labelMedium?.copyWith(
-                      color: goalMet
-                          ? AppleDesign.tint(context)
-                          : AppleDesign.secondaryLabel(context))),
-            ],
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            height: 92,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                for (var i = 0; i < week.length; i++)
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          Expanded(
-                            child: Align(
-                              alignment: Alignment.bottomCenter,
-                              child: TweenAnimationBuilder<double>(
-                                tween: Tween(
-                                    end: (week[i].$2 / maxMinutes)
-                                        .clamp(0.04, 1.0)),
-                                duration: Motion.of(context, Motion.slow),
-                                curve: Motion.enter,
-                                builder: (context, v, _) =>
-                                    FractionallySizedBox(
-                                  heightFactor: v,
-                                  child: Tooltip(
-                                    message: _hm(week[i].$2),
-                                    child: Container(
-                                      decoration: ShapeDecoration(
-                                        color: i == week.length - 1
-                                            ? AppleDesign.tint(context)
-                                            : AppleDesign.tint(context)
-                                                .withValues(alpha: 0.28),
-                                        shape: AppleDesign.shape(4),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(weekdays[week[i].$1.weekday - 1],
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                  color: i == week.length - 1
-                                      ? AppleDesign.label(context)
-                                      : AppleDesign.tertiaryLabel(context),
-                                  fontWeight: i == week.length - 1
-                                      ? FontWeight.w700
-                                      : FontWeight.w500)),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
+          Text('目標', style: theme.textTheme.titleMedium),
+          const Spacer(),
+          Pressable(
+            key: const ValueKey('dash-goal'),
+            onTap: onGoal,
+            child: TagPill(
+              g == null
+                  ? '目標の日'
+                  : g.daysLeft() == 0
+                      ? '${g.title} 当日'
+                      : '${g.title}まで ${g.daysLeft()}日',
+              icon: CupertinoIcons.flag,
             ),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Text('今日の目標',
-                  style: theme.textTheme.labelSmall
-                      ?.copyWith(color: AppleDesign.secondaryLabel(context))),
-              const SizedBox(width: 8),
-              Expanded(child: ThinProgress(value: goalProgress, height: 3)),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                    '合計 ${_hm(total)}'
-                    '${longest > streak ? ' ・ 最長 $longest日' : ''}',
-                    style: theme.textTheme.labelSmall
-                        ?.copyWith(color: AppleDesign.tertiaryLabel(context))),
-              ),
-              _DashLink(
-                key: const ValueKey('dash-record'),
-                label: timerRunning ? 'タイマー計測中' : '記録する',
-                onTap: timerRunning ? onOpen : onRecord,
-              ),
-            ],
           ),
         ],
       ),

@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:study_app/data/note_lock.dart';
 import 'package:study_app/data/page_text_layout.dart';
-import 'package:study_app/data/pomodoro_timer.dart';
 import 'package:study_app/data/repository.dart';
 import 'package:study_app/models/models.dart';
 import 'package:study_app/state/document_controller.dart';
@@ -124,19 +123,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(choice, isA<AddTemplatePage>());
     expect((choice! as AddTemplatePage).template.style.name, 'horizontalLines');
-  });
-
-  test('ポモドーロ: 次へで集中と休憩が入れ替わり、回数が増える', () {
-    final timer = PomodoroTimer.instance..setMinutes(focus: 25, rest: 5);
-    timer.reset();
-    expect(timer.phase, PomodoroPhase.focus);
-    expect(timer.label, '25:00');
-    timer.skip();
-    expect(timer.phase, PomodoroPhase.rest);
-    expect(timer.label, '05:00');
-    expect(timer.completedFocus, 1);
-    timer.skip();
-    expect(timer.phase, PomodoroPhase.focus);
   });
 
   test('ノートのロック: 正しいパスコードだけで開ける', () {

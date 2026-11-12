@@ -6,7 +6,6 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:provider/provider.dart';
 import 'package:study_app/data/agenda_service.dart';
 import 'package:study_app/data/repository.dart';
-import 'package:study_app/data/study_log.dart';
 import 'package:study_app/models/models.dart';
 import 'package:study_app/screens/agenda_screen.dart';
 import 'package:study_app/state/library_provider.dart';
@@ -133,53 +132,6 @@ void main() {
     expect(find.text('1'), findsOneWidget);
     expect(find.text('25 / 70 分'), findsOneWidget);
     await tester.pump(const Duration(seconds: 1));
-  });
-
-  test('ノートを開いている時間は数えず、過去のnotesの記録も合計から外す', () async {
-    final log = StudyLog.instance;
-    final doc = StudyDocument(
-      id: 'n1',
-      title: '英単語',
-      subject: '英語',
-      createdAt: DateTime(2026),
-      updatedAt: DateTime(2026),
-    );
-    log.open(doc);
-    log.activity();
-    await Future<void>.delayed(const Duration(milliseconds: 1200));
-    log.close(doc);
-    expect(log.secondsOn(DateTime.now()), 0);
-    expect(log.todayMinutesBySubject(), isEmpty);
-    final raw =
-        Hive.box<dynamic>('settings').get('studyLog:${AgendaService.today}');
-    expect(raw is Map ? raw['notes'] : null, isNull);
-
-    // 過去に記録された notes は合計・一覧に入れない。cards・手入力は入れる。
-    await Hive.box<dynamic>('settings').put('studyLog:2026-11-01', {
-      'notes': {
-        'n1': {'title': '英単語', 'subject': '英語', 'seconds': 1800},
-      },
-      'cards': {
-        '単語帳': {'subject': '英語', 'seconds': 300},
-      },
-      'manual': [
-        {'id': 'm', 'subject': '数学', 'title': '問題集', 'seconds': 600},
-      ],
-    });
-    final d = DateTime(2026, 11, 1);
-    expect(log.secondsOn(d), 900);
-    expect(log.minutesBySubject(d), {'数学': 10, '英語': 5});
-    expect(log.entriesOn(d, minSeconds: 0).any((e) => e.source == 'note'),
-        isFalse);
-
-    log.review(doc, correct: true);
-    log.review(doc, correct: false);
-    log.review(doc, correct: true);
-    final after = Hive.box<dynamic>('settings')
-        .get('studyLog:${AgendaService.today}') as Map;
-    final review = (after['reviews'] as Map)['n1'] as Map;
-    expect(review['correct'], 2);
-    expect(review['wrong'], 1);
   });
 }
 

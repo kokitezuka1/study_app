@@ -7,7 +7,6 @@ void main() {
       totalNotes: 3,
       totalPages: 10,
       dueReviews: 2,
-      streakDays: 5,
       updatedAt: DateTime.utc(2026, 10, 5),
       recentNotes: const [],
       agenda: const IosAgendaSnapshot(
@@ -31,7 +30,6 @@ void main() {
       totalNotes: 0,
       totalPages: 0,
       dueReviews: 0,
-      streakDays: 0,
       updatedAt: DateTime.utc(2026),
       recentNotes: const [],
     ).toMap();

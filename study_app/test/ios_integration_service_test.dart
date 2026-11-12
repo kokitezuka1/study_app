@@ -147,7 +147,6 @@ void main() {
       totalNotes: 4,
       totalPages: 12,
       dueReviews: 7,
-      streakDays: 5,
       lastNoteId: 'note-2',
       lastNoteTitle: '物理',
       updatedAt: DateTime.parse('2026-07-19T21:00:00+09:00'),
@@ -176,7 +175,6 @@ void main() {
       'totalNotes': 4,
       'totalPages': 12,
       'dueReviews': 7,
-      'streakDays': 5,
       'lastNoteId': 'note-2',
       'lastNoteTitle': '物理',
       'updatedAt': '2026-07-19T12:00:00.000Z',
@@ -204,7 +202,6 @@ void main() {
       totalNotes: 1,
       totalPages: 1,
       dueReviews: 0,
-      streakDays: 0,
       updatedAt: DateTime.utc(2026, 7, 19),
       recentNotes: const [],
     );

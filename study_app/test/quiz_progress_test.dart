@@ -8,7 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:study_app/data/fsrs.dart';
 import 'package:study_app/data/quiz_progress.dart';
 import 'package:study_app/data/repository.dart';
-import 'package:study_app/data/streak_service.dart';
+import 'package:study_app/data/review_done_service.dart';
 import 'package:study_app/models/models.dart';
 import 'package:study_app/screens/quiz_screen.dart';
 
@@ -65,7 +65,7 @@ void main() {
     await tester.pumpWidget(MultiProvider(
       providers: [
         Provider<StudyRepository>.value(value: _Repo()),
-        ChangeNotifierProvider(create: (_) => StreakService()),
+        ChangeNotifierProvider(create: (_) => ReviewDoneService()),
       ],
       child: MaterialApp(
         home: QuizScreen(

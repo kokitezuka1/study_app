@@ -12,7 +12,6 @@ import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../data/study_log.dart';
 import '../data/recording_insights.dart';
 import '../data/assignment_service.dart';
 import '../data/export_service.dart';
@@ -62,7 +61,6 @@ import '../widgets/note_settings_popover.dart';
 import '../widgets/note_popovers.dart';
 import '../widgets/note_search_panel.dart';
 import '../widgets/note_tab_bar.dart';
-import '../widgets/pomodoro_panel.dart';
 import '../widgets/secretary_dock.dart';
 import '../widgets/secretary_flight.dart';
 import '../widgets/podcast_sheet.dart';
@@ -443,8 +441,6 @@ class _DocumentScreenState extends State<DocumentScreen>
       if (mounted) unawaited(_backfillVocabularyLocations());
     });
     NoteTabs.open(widget.doc.id);
-    // 勉強時間の記録(学習マネージャー・Study Record)。
-    StudyLog.instance.open(widget.doc);
     _podcastSub = PodcastService.instance.completed.listen((job) {
       if (!mounted || job.docId != widget.doc.id) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -462,7 +458,6 @@ class _DocumentScreenState extends State<DocumentScreen>
 
   @override
   void dispose() {
-    StudyLog.instance.close(widget.doc);
     _podcastSub?.cancel();
     _unlockInput.dispose();
     WidgetsBinding.instance.removeObserver(this);
@@ -3249,8 +3244,6 @@ class _DocumentScreenState extends State<DocumentScreen>
             '${insights.auto ? '。文字起こしと要約を始めます' : ''}'),
       ));
       unawaited(insights.onRecordingSaved(saved, noteTitle: _ctrl.doc.title));
-      StudyLog.instance.recording(
-          '「${_ctrl.doc.title}」の録音(${NoteRecorder.format(saved.duration)})');
       return;
     }
     try {
@@ -3669,16 +3662,6 @@ class _DocumentScreenState extends State<DocumentScreen>
         questions: _openQuestions,
         aiMarkers: _suggestStickerLocations,
         addImage: _addImageToCurrentPage,
-        timer: () {
-          final size = MediaQuery.sizeOf(context);
-          PomodoroPanel.show(
-            context,
-            anchor: Rect.fromLTWH(size.width - 160, size.height - 90, 44, 44),
-          );
-        },
-        pomoflightVisible: ctrl.writingFlag('pomoflight', fallback: true),
-        setPomoflightVisible: (value) =>
-            ctrl.setWritingFlag('pomoflight', value),
         secretaryVisible: SecretaryDock.instance.enabled,
         setSecretaryVisible: (value) => SecretaryDock.instance.enabled = value,
         lock: _toggleLock,
@@ -3915,10 +3898,8 @@ class _DocumentScreenState extends State<DocumentScreen>
           final phoneLayout = screenWidth < 600;
           final compactTopBar = screenWidth < 760;
           return Listener(
-              // 書く・めくるなどの操作があれば、勉強している時間として数える。
               behavior: HitTestBehavior.translucent,
               onPointerDown: (_) {
-                StudyLog.instance.activity();
                 // スプリットスクリーン: 触った側のノートが Pencil の描画を受け持つ。
                 DocumentController.inkFocus.value = _ctrl;
               },
@@ -4395,9 +4376,6 @@ class _DocumentScreenState extends State<DocumentScreen>
                                               // 秘書はアプリの根元の1つ。ここは場所だけ空ける。
                                               builder: (context, _) =>
                                                   FlightDock(
-                                                showTimer: ctrl.writingFlag(
-                                                    'pomoflight',
-                                                    fallback: true),
                                                 showSecretary: SecretaryDock
                                                     .instance.enabled,
                                                 secretarySlot: true,

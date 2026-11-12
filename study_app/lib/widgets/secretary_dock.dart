@@ -144,7 +144,7 @@ class _SecretaryDockOverlayState extends State<SecretaryDockOverlay> {
         );
         final link = _dock.slotLink;
         if (link != null) {
-          // ノート: タイマーの左隣(ノートが空けた場所)にぴったり重ねる。
+          // ノート: 右下の隅(ノートが空けた場所)にぴったり重ねる。
           return Align(
             alignment: Alignment.topLeft,
             child: CompositedTransformFollower(
@@ -215,7 +215,7 @@ class _SecretaryDockOverlayState extends State<SecretaryDockOverlay> {
   }
 }
 
-/// ノートのタイマーの左隣に、秘書ボタンの場所を空けておく目印。
+/// ノートの右下に、秘書ボタンの場所を空けておく目印。
 /// 根元のボタンは、ここに重なって表示される。
 class SecretarySlot extends StatefulWidget {
   const SecretarySlot({super.key});

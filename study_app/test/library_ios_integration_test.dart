@@ -9,7 +9,7 @@ import 'package:provider/provider.dart';
 import 'package:study_app/data/ios_integration_service.dart';
 import 'package:study_app/data/repository.dart';
 import 'package:study_app/data/shared_content_import_service.dart';
-import 'package:study_app/data/streak_service.dart';
+import 'package:study_app/data/review_done_service.dart';
 import 'package:study_app/models/models.dart';
 import 'package:study_app/screens/library_screen.dart';
 import 'package:study_app/state/library_provider.dart';
@@ -87,7 +87,7 @@ Future<void> _pumpLibrary(
   WidgetTester tester, {
   required StudyRepository repository,
   required LibraryProvider library,
-  required StreakService streak,
+  required ReviewDoneService reviewDone,
   required IosIntegrationService integration,
   required SharedContentImportService sharedImporter,
 }) async {
@@ -96,7 +96,7 @@ Future<void> _pumpLibrary(
       providers: [
         Provider<StudyRepository>.value(value: repository),
         ChangeNotifierProvider<LibraryProvider>.value(value: library),
-        ChangeNotifierProvider<StreakService>.value(value: streak),
+        ChangeNotifierProvider<ReviewDoneService>.value(value: reviewDone),
         Provider<IosIntegrationService>.value(value: integration),
         Provider<SharedContentImportService>.value(value: sharedImporter),
       ],
@@ -136,7 +136,7 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  testWidgets('一覧・復習期限・ストリークからWidgetスナップショットを構築する', (tester) async {
+  testWidgets('一覧・復習期限からWidgetスナップショットを構築する', (tester) async {
     final due = Sticker(
       id: 'due',
       rect: const Rect.fromLTWH(0, 0, 10, 10),
@@ -168,7 +168,7 @@ void main() {
     );
     final repository = _LibraryRepository([recent, older]);
     final library = LibraryProvider(repository);
-    final streak = StreakService()..current = 5;
+    final reviewDone = ReviewDoneService();
     final integration = IosIntegrationService(channel: channel);
     final importer = _RecordingSharedImporter(repository: repository);
     final snapshots = <Map<String, dynamic>>[];
@@ -186,13 +186,13 @@ void main() {
     integration.initialize();
     addTearDown(integration.dispose);
     addTearDown(library.dispose);
-    addTearDown(streak.dispose);
+    addTearDown(reviewDone.dispose);
 
     await _pumpLibrary(
       tester,
       repository: repository,
       library: library,
-      streak: streak,
+      reviewDone: reviewDone,
       integration: integration,
       sharedImporter: importer,
     );
@@ -204,14 +204,14 @@ void main() {
 
     final snapshot = Map<String, dynamic>.of(
         snapshots.lastWhere((value) => value['totalNotes'] == 2));
-    // 今日の勉強時間(ウィジェット用)は別に確かめる。
-    expect(snapshot.remove('study'), isA<Map>());
+    // 勉強時間はウィジェットに出さない。
+    expect(snapshot.containsKey('study'), isFalse);
+    expect(snapshot.containsKey('streakDays'), isFalse);
     expect(snapshot, {
       'version': 1,
       'totalNotes': 2,
       'totalPages': 3,
       'dueReviews': 1,
-      'streakDays': 5,
       'lastNoteId': 'recent',
       'lastNoteTitle': '物理',
       'updatedAt': '2026-07-19T12:00:00.000Z',
@@ -235,7 +235,7 @@ void main() {
     );
     final repository = _LibraryRepository([destination]);
     final library = LibraryProvider(repository);
-    final streak = StreakService();
+    final reviewDone = ReviewDoneService();
     final integration = IosIntegrationService(channel: channel);
     final importer = _RecordingSharedImporter(repository: repository);
     final completions = <Map<String, dynamic>>[];
@@ -266,13 +266,13 @@ void main() {
     integration.initialize();
     addTearDown(integration.dispose);
     addTearDown(library.dispose);
-    addTearDown(streak.dispose);
+    addTearDown(reviewDone.dispose);
 
     await _pumpLibrary(
       tester,
       repository: repository,
       library: library,
-      streak: streak,
+      reviewDone: reviewDone,
       integration: integration,
       sharedImporter: importer,
     );
@@ -299,7 +299,7 @@ void main() {
   testWidgets('同じQuick Actionの連続通知は2秒以内なら一度だけ実行する', (tester) async {
     final repository = _LibraryRepository(const []);
     final library = LibraryProvider(repository);
-    final streak = StreakService();
+    final reviewDone = ReviewDoneService();
     final integration = IosIntegrationService(channel: channel);
     final importer = _RecordingSharedImporter(repository: repository);
     var returnLastNote = false;
@@ -317,13 +317,13 @@ void main() {
     integration.initialize();
     addTearDown(integration.dispose);
     addTearDown(library.dispose);
-    addTearDown(streak.dispose);
+    addTearDown(reviewDone.dispose);
 
     await _pumpLibrary(
       tester,
       repository: repository,
       library: library,
-      streak: streak,
+      reviewDone: reviewDone,
       integration: integration,
       sharedImporter: importer,
     );
@@ -350,7 +350,7 @@ void main() {
   testWidgets('Share Extensionから前面復帰したらpendingを再取得する', (tester) async {
     final repository = _LibraryRepository(const []);
     final library = LibraryProvider(repository);
-    final streak = StreakService();
+    final reviewDone = ReviewDoneService();
     final integration = IosIntegrationService(channel: channel);
     final importer = _RecordingSharedImporter(repository: repository);
     var inboxReads = 0;
@@ -371,13 +371,13 @@ void main() {
     integration.initialize();
     addTearDown(integration.dispose);
     addTearDown(library.dispose);
-    addTearDown(streak.dispose);
+    addTearDown(reviewDone.dispose);
 
     await _pumpLibrary(
       tester,
       repository: repository,
       library: library,
-      streak: streak,
+      reviewDone: reviewDone,
       integration: integration,
       sharedImporter: importer,
     );

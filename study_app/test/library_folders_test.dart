@@ -13,7 +13,7 @@ import 'package:study_app/data/folder_store.dart';
 import 'package:study_app/data/ios_integration_service.dart';
 import 'package:study_app/data/repository.dart';
 import 'package:study_app/data/shared_content_import_service.dart';
-import 'package:study_app/data/streak_service.dart';
+import 'package:study_app/data/review_done_service.dart';
 import 'package:study_app/models/models.dart';
 import 'package:study_app/screens/library_screen.dart';
 import 'package:study_app/state/library_provider.dart';
@@ -88,10 +88,10 @@ void main() {
     ];
     final repository = _Repository(docs);
     final library = LibraryProvider(repository);
-    final streak = StreakService();
+    final reviewDone = ReviewDoneService();
     final integration = IosIntegrationService(channel: channel);
     addTearDown(library.dispose);
-    addTearDown(streak.dispose);
+    addTearDown(reviewDone.dispose);
     addTearDown(integration.dispose);
     final key = GlobalKey();
 
@@ -99,7 +99,7 @@ void main() {
       providers: [
         Provider<StudyRepository>.value(value: repository),
         ChangeNotifierProvider<LibraryProvider>.value(value: library),
-        ChangeNotifierProvider<StreakService>.value(value: streak),
+        ChangeNotifierProvider<ReviewDoneService>.value(value: reviewDone),
         Provider<IosIntegrationService>.value(value: integration),
         Provider<SharedContentImportService>.value(
             value: SharedContentImportService(repository: repository)),
@@ -211,10 +211,10 @@ void main() {
     ];
     final repository = _Repository(docs);
     final library = LibraryProvider(repository);
-    final streak = StreakService();
+    final reviewDone = ReviewDoneService();
     final integration = IosIntegrationService(channel: channel);
     addTearDown(library.dispose);
-    addTearDown(streak.dispose);
+    addTearDown(reviewDone.dispose);
     addTearDown(integration.dispose);
     FolderStore.instance.create('', '英語');
 
@@ -222,7 +222,7 @@ void main() {
       providers: [
         Provider<StudyRepository>.value(value: repository),
         ChangeNotifierProvider<LibraryProvider>.value(value: library),
-        ChangeNotifierProvider<StreakService>.value(value: streak),
+        ChangeNotifierProvider<ReviewDoneService>.value(value: reviewDone),
         Provider<IosIntegrationService>.value(value: integration),
         Provider<SharedContentImportService>.value(
             value: SharedContentImportService(repository: repository)),

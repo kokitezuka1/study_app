@@ -506,10 +506,6 @@ private struct AgendaWidget: View {
               Text("復習")
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(.secondary)
-              PNHairline().padding(.vertical, 2)
-              Text("\(snapshot.streakDays)日 継続")
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary)
             }
             .padding(11)
             .frame(width: 96, alignment: .leading)
@@ -558,12 +554,12 @@ private struct InlinePrintNoteWidget: View {
 
   var body: some View {
     Label(
-      "復習 \(snapshot.dueReviews)件・\(snapshot.streakDays)日継続",
+      "復習 \(snapshot.dueReviews)件",
       systemImage: "checkmark.circle"
     )
     .widgetURL(URL(string: "printnote://quick-action/lastNote"))
     .accessibilityLabel(
-      "復習 \(snapshot.dueReviews)件、\(snapshot.streakDays)日継続"
+      "復習 \(snapshot.dueReviews)件"
     )
   }
 }
@@ -577,7 +573,7 @@ private struct SmallPrintNoteWidget: View {
       VStack(alignment: .leading, spacing: 2) {
         Spacer(minLength: 0)
         PNNumber(value: snapshot.dueReviews, unit: "件", size: 34)
-        Text("復習 · \(snapshot.streakDays)日継続")
+        Text("復習")
           .font(.caption2.weight(.medium))
           .foregroundStyle(.secondary)
           .lineLimit(1)
@@ -599,7 +595,7 @@ private struct MediumPrintNoteWidget: View {
 
   var body: some View {
     VStack(spacing: 8) {
-      PNHeader(title: "今日の学習", icon: "checkmark.circle", trailing: "\(snapshot.streakDays)日 継続中")
+      PNHeader(title: "今日の学習", icon: "checkmark.circle")
       HStack(spacing: 8) {
         VStack(alignment: .leading, spacing: 3) {
           Spacer(minLength: 0)
@@ -633,7 +629,7 @@ private struct LargePrintNoteWidget: View {
 
   var body: some View {
     VStack(spacing: 8) {
-      PNHeader(title: "プリントノート", icon: "note.text", trailing: "\(snapshot.streakDays)日 継続中")
+      PNHeader(title: "プリントノート", icon: "note.text")
 
       HStack(spacing: 0) {
         MetricTile(value: snapshot.dueReviews, label: "復習")
@@ -641,8 +637,6 @@ private struct LargePrintNoteWidget: View {
         MetricTile(value: snapshot.totalNotes, label: "ノート")
         PNHairline(vertical: true).padding(.vertical, 10)
         MetricTile(value: snapshot.totalPages, label: "ページ")
-        PNHairline(vertical: true).padding(.vertical, 10)
-        MetricTile(value: snapshot.streakDays, label: "継続日")
       }
       .fixedSize(horizontal: false, vertical: true)
       .background(PNGlass())
@@ -737,13 +731,6 @@ private struct RectangularPrintNoteWidget: View {
         Text("\(snapshot.dueReviews)件")
           .font(.headline.monospacedDigit())
       }
-      Divider()
-      VStack(alignment: .leading, spacing: 1) {
-        Label("継続", systemImage: "flame")
-          .font(.caption.weight(.semibold))
-        Text("\(snapshot.streakDays)日")
-          .font(.headline.monospacedDigit())
-      }
     }
     .widgetURL(URL(string: "printnote://quick-action/lastNote"))
     .accessibilityElement(children: .combine)
@@ -827,7 +814,7 @@ private struct WidgetActionLabel: View {
 }
 
 
-// MARK: - 目標の日・今日の勉強時間(1マスのウィジェット)
+// MARK: - 目標の日(1マスのウィジェット)
 
 /// 日付が変わると中身が変わるウィジェットの時刻表(今と、次の2回の0時)。
 struct PrintNoteDailyProvider: TimelineProvider {
@@ -869,12 +856,6 @@ private func pnDateLabel(_ iso: String) -> String {
   else { return iso }
   let w = Calendar(identifier: .gregorian).component(.weekday, from: d)
   return "\(p[1])月\(p[2])日(\(pnWeekdays[w - 1]))"
-}
-
-private func pnHM(_ minutes: Int) -> String {
-  minutes >= 60
-    ? "\(minutes / 60)時間" + (minutes % 60 == 0 ? "" : "\(minutes % 60)分")
-    : "\(minutes)分"
 }
 
 /// 目標の日まで、あと何日。
@@ -992,144 +973,6 @@ struct PrintNoteCountdownContent: View {
   }
 }
 
-/// 今日の勉強時間(すべての端末の合計)。タイマーが進んでいれば、その秒数も出す。
-struct PrintNoteStudyTimeContent: View {
-  let snapshot: PrintNoteWidgetSnapshot
-  let family: WidgetFamily
-  let fullColor: Bool
-  let date: Date
-
-  private var minutes: Int { snapshot.study?.minutes(on: date) ?? 0 }
-  private var today: Bool { snapshot.study.map { $0.date == PrintNoteStudySnapshot.dayKey(date) } ?? false }
-  private var timerBase: Date? { snapshot.study?.timerBase }
-
-  var body: some View {
-    Group {
-      #if os(iOS)
-      switch family {
-      case .accessoryInline:
-        Label("今日 \(pnHM(minutes))", systemImage: "timer")
-      case .accessoryCircular:
-        ZStack {
-          AccessoryWidgetBackground()
-          VStack(spacing: -1) {
-            Image(systemName: "timer").font(.system(size: 10, weight: .semibold))
-            Text(String(format: "%d:%02d", minutes / 60, minutes % 60))
-              .font(.system(size: 17, weight: .semibold).monospacedDigit())
-              .minimumScaleFactor(0.5)
-          }
-          .padding(.horizontal, 4)
-        }
-      case .accessoryRectangular:
-        VStack(alignment: .leading, spacing: 1) {
-          Label("今日の勉強", systemImage: "timer").font(.caption.weight(.semibold))
-          Text(pnHM(minutes)).font(.headline.monospacedDigit())
-          if let base = timerBase {
-            Text(base, style: .timer).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-          } else if today, let top = snapshot.study?.subjects.first {
-            Text("\(top.name) \(pnHM(top.minutes))").font(.caption2).foregroundStyle(.secondary)
-          }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-      default:
-        stage
-      }
-      #else
-      stage
-      #endif
-    }
-    .widgetURL(URL(string: "printnote://quick-action/studyTime"))
-  }
-
-  private var stage: some View {
-    PNStage(fullColor: fullColor) {
-      VStack(spacing: 8) {
-        HStack(spacing: 5) {
-          PNHeader(title: "今日の勉強", icon: "timer")
-          Button(intent: AddStudyTimeIntent()) {
-            Image(systemName: "plus")
-              .font(.caption.weight(.bold))
-              .foregroundStyle(.white)
-              .frame(width: 26, height: 26)
-              .background(PNGlass(radius: 13, tint: Color.pnSage))
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel("勉強時間を記録")
-        }
-        VStack(alignment: .leading, spacing: 3) {
-          HStack(alignment: .firstTextBaseline, spacing: 1) {
-            if minutes >= 60 {
-              Text("\(minutes / 60)")
-                .font(.system(size: 34, weight: .semibold).monospacedDigit())
-                .tracking(-1)
-              Text("時間")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.trailing, 3)
-            }
-            Text("\(minutes % 60)")
-              .font(.system(size: 34, weight: .semibold).monospacedDigit())
-              .tracking(-1)
-            Text("分")
-              .font(.caption.weight(.semibold))
-              .foregroundStyle(.secondary)
-          }
-          .lineLimit(1)
-          .minimumScaleFactor(0.7)
-          if let base = timerBase {
-            HStack(spacing: 4) {
-              Circle().fill(Color.pnSage).frame(width: 6, height: 6).widgetAccentable()
-              Text(base, style: .timer)
-                .font(.caption2.weight(.semibold).monospacedDigit())
-                .foregroundStyle(Color.pnSage)
-              Text(snapshot.study?.timerSubject ?? "")
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            }
-          } else {
-            Text(subjectLine)
-              .font(.caption2.weight(.medium))
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
-          }
-          Spacer(minLength: 0)
-          weekBars
-        }
-        .padding(11)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(PNGlass())
-      }
-    }
-  }
-
-  private var subjectLine: String {
-    guard today, let subjects = snapshot.study?.subjects, !subjects.isEmpty else {
-      return "まだ記録がありません"
-    }
-    return subjects.prefix(2).map { "\($0.name) \(pnHM($0.minutes))" }.joined(separator: " · ")
-  }
-
-  /// 直近7日の棒(今日だけセージ)。日付が変わっていたら、ずらして今日を 0 にする。
-  private var weekBars: some View {
-    var week = snapshot.study?.week ?? []
-    if !today { week = Array((week + [0]).suffix(7)) }
-    while week.count < 7 { week.insert(0, at: 0) }
-    week[6] = minutes
-    let top = max(week.max() ?? 0, 30)
-    return HStack(alignment: .bottom, spacing: 4) {
-      ForEach(0..<7, id: \.self) { i in
-        RoundedRectangle(cornerRadius: 2, style: .continuous)
-          .fill(i == 6 ? Color.pnSage : Color.pnSage.opacity(0.3))
-          .frame(height: max(3, 20 * CGFloat(week[i]) / CGFloat(top)))
-          .frame(maxWidth: .infinity)
-      }
-    }
-    .frame(height: 20, alignment: .bottom)
-    .widgetAccentable()
-  }
-}
-
 #if !PRINTNOTE_WIDGET_PREVIEW
 private struct DailyWidgetView<Content: View>: View {
   @Environment(\.widgetFamily) private var family
@@ -1164,23 +1007,6 @@ struct PrintNoteCountdownWidget: Widget {
     .contentMarginsDisabled()
   }
 }
-
-struct PrintNoteStudyTimeWidget: Widget {
-  let kind = "PrintNoteStudyTime"
-
-  var body: some WidgetConfiguration {
-    StaticConfiguration(kind: kind, provider: PrintNoteDailyProvider()) { entry in
-      DailyWidgetView { family, fullColor in
-        PrintNoteStudyTimeContent(
-          snapshot: entry.snapshot, family: family, fullColor: fullColor, date: entry.date)
-      }
-    }
-    .configurationDisplayName("今日の勉強時間")
-    .description("今日の勉強時間(すべての端末の合計)と、記録ボタン。")
-    .supportedFamilies([.systemSmall, .accessoryCircular, .accessoryRectangular, .accessoryInline])
-    .contentMarginsDisabled()
-  }
-}
 #endif
 
 #if !PRINTNOTE_WIDGET_PREVIEW
@@ -1202,7 +1028,6 @@ struct PrintNoteWidgetBundle: WidgetBundle {
   var body: some Widget {
     PrintNoteWidget()
     PrintNoteCountdownWidget()
-    PrintNoteStudyTimeWidget()
     if #available(iOS 18.0, *) {
       PrintNoteScanControl()
     }

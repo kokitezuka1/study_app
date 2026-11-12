@@ -10,24 +10,20 @@ import '../data/secretary_service.dart';
 import '../screens/secretary_screen.dart';
 import 'apple_design.dart';
 import 'liquid_glass.dart';
-import 'pomodoro_panel.dart';
 import 'secretary_dock.dart';
 
 /// ノートの右下に浮かぶ常駐ボタンの並び。
 ///
-/// 右端(タイマーの定位置)から、タイマー → その左に秘書 → さらに左に声かけの1行。
-/// 両方出ているときも重ならず、タイマーの位置は秘書の有無で動かない。
+/// 右端に秘書、その左に声かけの1行。
 /// キャンバスの上に重ねる Stack の兄弟として置くので、ペンの入力は奪わない。
 class FlightDock extends StatelessWidget {
   const FlightDock({
     super.key,
-    required this.showTimer,
     required this.showSecretary,
     this.api,
     this.secretarySlot = false,
   });
 
-  final bool showTimer;
   final bool showSecretary;
   final HomeSyncApi? api;
 
@@ -37,19 +33,10 @@ class FlightDock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!showTimer && !showSecretary) return const SizedBox.shrink();
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        if (showSecretary)
-          secretarySlot
-              ? const SecretarySlot()
-              : SecretaryFlightButton(api: api),
-        if (showSecretary && showTimer) const SizedBox(width: 10),
-        if (showTimer) const PomoflightButton(),
-      ],
-    );
+    if (!showSecretary) return const SizedBox.shrink();
+    return secretarySlot
+        ? const SecretarySlot()
+        : SecretaryFlightButton(api: api);
   }
 }
 

@@ -37,7 +37,6 @@ void main() {
   /// ノート画面と同じく、キャンバス(下)の上に右下のドックを重ねる。
   Future<List<PointerEvent>> pumpNote(
     WidgetTester tester, {
-    bool showTimer = true,
     bool showSecretary = true,
   }) async {
     await tester.binding.setSurfaceSize(const Size(900, 700));
@@ -60,8 +59,7 @@ void main() {
             Positioned(
               bottom: 20,
               right: 28,
-              child: FlightDock(
-                  showTimer: showTimer, showSecretary: showSecretary),
+              child: FlightDock(showSecretary: showSecretary),
             ),
           ],
         ),
@@ -75,28 +73,23 @@ void main() {
   final badge = find.byKey(const ValueKey('secretary-badge'));
   final openAll = find.byKey(const ValueKey('secretary-open-all'));
 
-  testWidgets('右下に出て、タイマーの左に並んで重ならない', (tester) async {
+  testWidgets('右下の隅に出る', (tester) async {
     await pumpNote(tester);
     expect(button, findsOneWidget);
     final s = tester.getRect(button);
-    final t = tester.getRect(find.byTooltip('タイマー'));
-    expect(s.right, lessThan(t.left));
-    expect(t.right, closeTo(900 - 28, 0.5));
-    expect(t.bottom, closeTo(700 - 20, 0.5));
-    expect(s.bottom, closeTo(t.bottom, 0.5));
+    expect(s.right, closeTo(900 - 28, 0.5));
+    expect(s.bottom, closeTo(700 - 20, 0.5));
     // 手書きの邪魔にならない大きさ。
     expect(s.width, lessThanOrEqualTo(60));
   });
 
-  testWidgets('切り替えで消え、タイマーの位置は動かない', (tester) async {
+  testWidgets('切り替えで消え、もう一度出せる', (tester) async {
     await pumpNote(tester);
-    final before = tester.getRect(find.byTooltip('タイマー'));
+    final before = tester.getRect(button);
     await pumpNote(tester, showSecretary: false);
     expect(button, findsNothing);
-    expect(tester.getRect(find.byTooltip('タイマー')), before);
-    await pumpNote(tester, showTimer: false);
-    expect(button, findsOneWidget);
-    expect(find.byTooltip('タイマー'), findsNothing);
+    await pumpNote(tester);
+    expect(tester.getRect(button), before);
   });
 
   testWidgets('バッジは未読の声かけ + 承認待ちの数', (tester) async {
@@ -134,7 +127,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('提出が近いです'), findsOneWidget);
-    // 1行はボタンの左側(タイマーとは反対)。
+    // 1行はボタンの左側。
     expect(tester.getRect(find.text('提出が近いです')).right,
         lessThan(tester.getRect(button).left));
     await tester.pump(SecretaryFlightButton.bannerDuration);

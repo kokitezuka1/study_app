@@ -17,7 +17,6 @@ import 'folder_store.dart';
 import 'quiz_progress.dart';
 import 'recording_sync.dart';
 import 'study_goals.dart';
-import 'study_log.dart';
 import 'home_sync_engine.dart';
 import 'image_sync.dart';
 import 'srs.dart';
@@ -144,7 +143,6 @@ class StudyRepository implements HomeSyncLocal {
       QuizProgress.attach(homeSync);
       AgendaService.instance.attach(homeSync);
       BriefService.instance.attach(homeSync);
-      StudyLog.instance.attach(homeSync);
       StudyGoals.instance.attach(homeSync);
       ClassQuestions.instance.attach(homeSync);
       SecretaryService.instance.attach(homeSync);
@@ -157,10 +155,9 @@ class StudyRepository implements HomeSyncLocal {
     FolderStore.instance.attach(homeSync);
     // 暗記モードの途中の進み具合(続きから)。
     QuizProgress.attach(homeSync);
-    // 学習マネージャーの予定と、勉強の記録。
+    // 学習マネージャーの予定と目標。
     AgendaService.instance.attach(homeSync);
     BriefService.instance.attach(homeSync);
-    StudyLog.instance.attach(homeSync);
     StudyGoals.instance.attach(homeSync);
     // 授業でわからなかったこと(予定づくりで振り返りのタスクになる)。
     ClassQuestions.instance.attach(homeSync);
@@ -354,7 +351,6 @@ class StudyRepository implements HomeSyncLocal {
       correct: grade.recalled,
       grade: grade,
     ));
-    StudyLog.instance.review(doc, correct: grade.recalled);
     await save(doc);
   }
 

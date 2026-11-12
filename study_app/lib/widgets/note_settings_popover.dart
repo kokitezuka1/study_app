@@ -24,9 +24,6 @@ class NoteSettingsActions {
     required this.setAiAssistantVisible,
     this.restoreBackground,
     this.takePhoto,
-    this.timer,
-    this.pomoflightVisible,
-    this.setPomoflightVisible,
     this.secretaryVisible,
     this.setSecretaryVisible,
     this.vocabulary,
@@ -63,9 +60,6 @@ class NoteSettingsActions {
   final ValueChanged<bool> setAiAssistantVisible;
   final VoidCallback? restoreBackground;
   final VoidCallback? takePhoto;
-  final VoidCallback? timer;
-  final bool? pomoflightVisible;
-  final ValueChanged<bool>? setPomoflightVisible;
 
   /// 右下の秘書(常駐ボタン)を出すか。
   final bool? secretaryVisible;
@@ -139,7 +133,6 @@ class _NoteSettingsPopoverState extends State<NoteSettingsPopover> {
   static _SettingsTab _lastTab = _SettingsTab.general;
   late _SettingsTab _tab = _lastTab;
   late bool _aiAssistant = widget.actions.aiAssistantVisible;
-  late bool? _pomoflight = widget.actions.pomoflightVisible;
   late bool? _secretary = widget.actions.secretaryVisible;
   late bool? _tabs = widget.actions.tabsVisible;
 
@@ -277,12 +270,6 @@ class _NoteSettingsPopoverState extends State<NoteSettingsPopover> {
             onToggle: (value) =>
                 setState(() => RecordingInsights.instance.auto = value),
           ),
-          if (actions.timer != null)
-            GlassRow(
-              icon: LucideIcons.alarmClock300,
-              label: 'タイマー',
-              onTap: _close(actions.timer),
-            ),
           GlassRow(
             icon: LucideIcons.messageSquareText300,
             label: 'ノート内にAIアシスタントを表示',
@@ -292,16 +279,6 @@ class _NoteSettingsPopoverState extends State<NoteSettingsPopover> {
               actions.setAiAssistantVisible(value);
             },
           ),
-          if (_pomoflight != null)
-            GlassRow(
-              icon: LucideIcons.clock300,
-              label: 'ポモフライト',
-              toggle: _pomoflight,
-              onToggle: (value) {
-                setState(() => _pomoflight = value);
-                actions.setPomoflightVisible?.call(value);
-              },
-            ),
           if (_secretary != null)
             GlassRow(
               icon: LucideIcons.messageCircle300,

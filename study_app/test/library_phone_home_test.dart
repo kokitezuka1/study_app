@@ -10,7 +10,7 @@ import 'package:study_app/data/agenda_service.dart';
 import 'package:study_app/data/ios_integration_service.dart';
 import 'package:study_app/data/repository.dart';
 import 'package:study_app/data/shared_content_import_service.dart';
-import 'package:study_app/data/streak_service.dart';
+import 'package:study_app/data/review_done_service.dart';
 import 'package:study_app/models/models.dart';
 import 'package:study_app/screens/library_screen.dart';
 import 'package:study_app/state/library_provider.dart';
@@ -81,17 +81,17 @@ void main() {
       _doc('b', '数学ノート'),
     ]);
     final library = LibraryProvider(repo);
-    final streak = StreakService();
+    final reviewDone = ReviewDoneService();
     final integration = IosIntegrationService(
         channel: const MethodChannel('study_app/library_phone_home_test'));
     addTearDown(integration.dispose);
     addTearDown(library.dispose);
-    addTearDown(streak.dispose);
+    addTearDown(reviewDone.dispose);
     await tester.pumpWidget(MultiProvider(
       providers: [
         Provider<StudyRepository>.value(value: repo),
         ChangeNotifierProvider<LibraryProvider>.value(value: library),
-        ChangeNotifierProvider<StreakService>.value(value: streak),
+        ChangeNotifierProvider<ReviewDoneService>.value(value: reviewDone),
         Provider<IosIntegrationService>.value(value: integration),
         Provider<SharedContentImportService>.value(
             value: SharedContentImportService(repository: repo)),
