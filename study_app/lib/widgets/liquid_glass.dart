@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'apple_design.dart';
@@ -46,6 +48,7 @@ Future<T?> showGlassPopover<T>({
   required WidgetBuilder builder,
   AxisDirection side = AxisDirection.left,
   double width = 300,
+  bool fitAnchor = false,
 }) {
   return showGeneralDialog<T>(
     context: context,
@@ -59,7 +62,19 @@ Future<T?> showGlassPopover<T>({
         anchor: anchor,
         side: side,
         width: width,
-        padding: MediaQuery.paddingOf(context),
+        // キーボードが出ているときは、その上までを使える範囲にする。
+        // アンカーが秘書ボタンのように画面に常駐するものは、キーボードの上に
+        // 逃げて来るので、その分(ボタンの高さと余白)も空ける。
+        padding: MediaQuery.paddingOf(context).copyWith(
+          bottom: math.max(
+            MediaQuery.paddingOf(context).bottom,
+            MediaQuery.viewInsetsOf(context).bottom == 0
+                ? 0
+                : MediaQuery.viewInsetsOf(context).bottom +
+                    (fitAnchor ? 12 + 56 + 12 : 0),
+          ),
+        ),
+        fitAnchor: fitAnchor,
       ),
       child: LiquidGlass(
         borderRadius: AppleDesign.radius3xl,
@@ -99,7 +114,11 @@ class _PopoverLayout extends SingleChildLayoutDelegate {
     required this.side,
     required this.width,
     required this.padding,
+    this.fitAnchor = false,
   });
+
+  /// 上か下に出すとき、高さをアンカーとの間に収める(はみ出す中身は子が自分でスクロールする)。
+  final bool fitAnchor;
 
   final Rect anchor;
   final AxisDirection side;
@@ -111,16 +130,39 @@ class _PopoverLayout extends SingleChildLayoutDelegate {
   static const _margin = 12.0;
 
   @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
-      BoxConstraints(
-        maxWidth: (constraints.maxWidth - _margin * 2).clamp(0, width),
-        maxHeight: constraints.maxHeight - padding.vertical - _margin * 2,
-      );
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
+    final full = constraints.maxHeight - padding.vertical - _margin * 2;
+    var maxHeight = full;
+    if (fitAnchor) {
+      final room = switch (side) {
+        AxisDirection.up => anchor.top - _gap - (padding.top + _margin),
+        AxisDirection.down => constraints.maxHeight -
+            padding.bottom -
+            _margin -
+            anchor.bottom -
+            _gap,
+        _ => full,
+      };
+      // 狭すぎるときは(横向きなど)アンカーに少し重なっても読める高さを優先する。
+      maxHeight = math.min(full, math.max(room, math.min(full, 160)));
+    }
+    return BoxConstraints(
+      maxWidth: (constraints.maxWidth -
+              math.max(_margin, padding.left) -
+              math.max(_margin, padding.right))
+          .clamp(0, width),
+      maxHeight: math.max(0, maxHeight),
+    );
+  }
 
   @override
   Offset getPositionForChild(Size size, Size childSize) {
-    double clampX(double x) =>
-        x.clamp(_margin, size.width - childSize.width - _margin).toDouble();
+    double clampX(double x) => x
+        .clamp(
+          math.max(_margin, padding.left),
+          size.width - childSize.width - math.max(_margin, padding.right),
+        )
+        .toDouble();
     double clampY(double y) => y
         .clamp(padding.top + _margin,
             size.height - padding.bottom - childSize.height - _margin)
@@ -150,7 +192,8 @@ class _PopoverLayout extends SingleChildLayoutDelegate {
       old.anchor != anchor ||
       old.side != side ||
       old.width != width ||
-      old.padding != padding;
+      old.padding != padding ||
+      old.fitAnchor != fitAnchor;
 }
 
 /// ウィジェットの画面上の矩形(ポップアップのアンカー用)。

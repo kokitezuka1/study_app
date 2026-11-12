@@ -201,11 +201,28 @@ class _SecretaryScreenState extends State<SecretaryScreen> {
               );
             }
           }
+          // 上の知らせ(状態・報告・声かけ・承認)は、画面の半分までに収め、
+          // 多いときはその中でスクロールする(会話と入力欄を押し出さない)。
+          // キーボードが出ている間は、さらに狭くして会話を残す。
+          final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
           return Column(
             children: [
-              _banners(context),
-              SecretaryReportCard(service: _service),
-              _topPanel(context),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(context).height *
+                      (keyboard ? 0.22 : 0.4),
+                ),
+                child: SingleChildScrollView(
+                  key: const ValueKey('secretary-top-scroll'),
+                  child: Column(
+                    children: [
+                      _banners(context),
+                      SecretaryReportCard(service: _service),
+                      _topPanel(context),
+                    ],
+                  ),
+                ),
+              ),
               _tabSwitch(context),
               if (_tab == 0) ...[
                 Expanded(child: _conversation(context, all)),

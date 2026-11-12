@@ -342,6 +342,7 @@ class SecretaryPanel extends StatefulWidget {
       anchor: anchor,
       side: AxisDirection.up,
       width: 340,
+      fitAnchor: true,
       builder: (popoverContext) => SecretaryPanel(
         api: api,
         service: service,
@@ -428,181 +429,202 @@ class _SecretaryPanelState extends State<SecretaryPanel> {
         final thinking = last != null &&
             last.isUser &&
             _service.deliveryOf(last, all: all) == SecretaryDelivery.thinking;
+        // 画面が狭く中身が多いときは、上の部分(報告・やったこと・会話)だけがスクロールし、
+        // 入力欄と「全部を開く」は下に残る。
         return Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text('秘書', style: theme.textTheme.titleMedium),
-                  ),
-                  if (thinking)
-                    Row(
-                      key: const ValueKey('secretary-thinking'),
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const SizedBox.square(
-                          dimension: 12,
-                          child: CircularProgressIndicator(strokeWidth: 1.5),
-                        ),
-                        const SizedBox(width: 6),
-                        Text('考え中…', style: AppleDesign.caption(context)),
-                      ],
-                    ),
-                ],
-              ),
-              for (final l in logins) ...[
-                const SizedBox(height: 8),
-                SecretaryLoginCard(service: _service, approval: l),
-              ],
-              if (approvals > 0) ...[
-                const SizedBox(height: 6),
-                Text(
-                  '承認待ち $approvals 件(「全部を開く」で確認)',
-                  key: const ValueKey('secretary-approvals'),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: AppleDesign.red,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-              if (reportBad.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                GestureDetector(
-                  key: const ValueKey('panel-report-alert'),
-                  behavior: HitTestBehavior.opaque,
-                  onTap: widget.onOpenAll,
-                  child: Text(
-                    '報告: ${reportBad.map((s) => s.title).join('・')} に問題',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: AppleDesign.red,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-              if (lastDid != null) ...[
-                const SizedBox(height: 8),
-                Container(
-                  key: const ValueKey('panel-did'),
-                  padding: const EdgeInsets.fromLTRB(10, 8, 6, 6),
-                  decoration: BoxDecoration(
-                    color: AppleDesign.label(context).withValues(alpha: 0.06),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
+              Flexible(
+                child: SingleChildScrollView(
+                  key: const ValueKey('secretary-panel-scroll'),
                   child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         children: [
-                          Icon(
-                            secretaryUndoIcon(lastDid.kind),
-                            size: 15,
-                            color: AppleDesign.tint(context),
-                          ),
-                          const SizedBox(width: 6),
                           Expanded(
-                            child: Text(
-                              'やったこと: ${lastDid.title}',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
+                            child:
+                                Text('秘書', style: theme.textTheme.titleMedium),
                           ),
+                          if (thinking)
+                            Row(
+                              key: const ValueKey('secretary-thinking'),
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const SizedBox.square(
+                                  dimension: 12,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 1.5),
+                                ),
+                                const SizedBox(width: 6),
+                                Text('考え中…',
+                                    style: AppleDesign.caption(context)),
+                              ],
+                            ),
                         ],
                       ),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: SecretaryUndoControl(
-                          key: ValueKey('panel-undo-${lastDid.id}'),
-                          service: _service,
-                          undoId: lastDid.id,
-                          title: lastDid.title,
+                      for (final l in logins) ...[
+                        const SizedBox(height: 8),
+                        SecretaryLoginCard(service: _service, approval: l),
+                      ],
+                      if (approvals > 0) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          '承認待ち $approvals 件(「全部を開く」で確認)',
+                          key: const ValueKey('secretary-approvals'),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: AppleDesign.red,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-              if (notes.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                for (final n in notes)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Container(
-                      key: ValueKey('panel-note-${n.id}'),
-                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-                      decoration: BoxDecoration(
-                        color: secretaryLevelColor(
-                          context,
-                          n.level,
-                        ).withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            n.title.isEmpty ? n.body : n.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyMedium?.copyWith(
+                      ],
+                      if (reportBad.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        GestureDetector(
+                          key: const ValueKey('panel-report-alert'),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: widget.onOpenAll,
+                          child: Text(
+                            '報告: ${reportBad.map((s) => s.title).join('・')} に問題',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: AppleDesign.red,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
-                          if (n.title.isNotEmpty && n.body.isNotEmpty)
-                            Text(
-                              n.body,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: AppleDesign.secondaryLabel(context),
+                        ),
+                      ],
+                      if (lastDid != null) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          key: const ValueKey('panel-did'),
+                          padding: const EdgeInsets.fromLTRB(10, 8, 6, 6),
+                          decoration: BoxDecoration(
+                            color: AppleDesign.label(context)
+                                .withValues(alpha: 0.06),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(
+                                    secretaryUndoIcon(lastDid.kind),
+                                    size: 15,
+                                    color: AppleDesign.tint(context),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      'やったこと: ${lastDid.title}',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style:
+                                          theme.textTheme.bodySmall?.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: SecretaryUndoControl(
+                                  key: ValueKey('panel-undo-${lastDid.id}'),
+                                  service: _service,
+                                  undoId: lastDid.id,
+                                  title: lastDid.title,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (notes.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        for (final n in notes)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Container(
+                              key: ValueKey('panel-note-${n.id}'),
+                              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                              decoration: BoxDecoration(
+                                color: secretaryLevelColor(
+                                  context,
+                                  n.level,
+                                ).withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    n.title.isEmpty ? n.body : n.title,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (n.title.isNotEmpty && n.body.isNotEmpty)
+                                    Text(
+                                      n.body,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style:
+                                          theme.textTheme.bodySmall?.copyWith(
+                                        color:
+                                            AppleDesign.secondaryLabel(context),
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
-                        ],
-                      ),
-                    ),
+                          ),
+                      ],
+                      if (recent.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        for (final m in recent)
+                          Align(
+                            alignment: m.isUser
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
+                            child: Container(
+                              key: ValueKey('panel-msg-${m.id}'),
+                              margin: const EdgeInsets.only(bottom: 5),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 11,
+                                vertical: 7,
+                              ),
+                              constraints: const BoxConstraints(maxWidth: 260),
+                              decoration: BoxDecoration(
+                                color: m.isUser
+                                    ? AppleDesign.accent.withValues(alpha: 0.85)
+                                    : AppleDesign.label(context)
+                                        .withValues(alpha: 0.08),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Text(
+                                m.isVoice ? '音声 ・ ${m.text}' : m.text,
+                                maxLines: 4,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: m.isUser
+                                      ? Colors.white
+                                      : AppleDesign.label(context),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ],
                   ),
-              ],
-              if (recent.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                for (final m in recent)
-                  Align(
-                    alignment:
-                        m.isUser ? Alignment.centerRight : Alignment.centerLeft,
-                    child: Container(
-                      key: ValueKey('panel-msg-${m.id}'),
-                      margin: const EdgeInsets.only(bottom: 5),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 11,
-                        vertical: 7,
-                      ),
-                      constraints: const BoxConstraints(maxWidth: 260),
-                      decoration: BoxDecoration(
-                        color: m.isUser
-                            ? AppleDesign.accent.withValues(alpha: 0.85)
-                            : AppleDesign.label(context)
-                                .withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Text(
-                        m.isVoice ? '音声 ・ ${m.text}' : m.text,
-                        maxLines: 4,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: m.isUser
-                              ? Colors.white
-                              : AppleDesign.label(context),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
+                ),
+              ),
               const SizedBox(height: 8),
               TextField(
                 key: const ValueKey('secretary-input'),
