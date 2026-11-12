@@ -71,15 +71,7 @@ Rect? pageContentBounds(StudyPage page) {
   void add(Rect r) => out = out == null ? r : out!.expandToInclude(r);
   for (final stroke in page.strokes) {
     if (stroke.points.isEmpty) continue;
-    var minX = stroke.points.first.dx, maxX = minX;
-    var minY = stroke.points.first.dy, maxY = minY;
-    for (final p in stroke.points) {
-      if (p.dx < minX) minX = p.dx;
-      if (p.dx > maxX) maxX = p.dx;
-      if (p.dy < minY) minY = p.dy;
-      if (p.dy > maxY) maxY = p.dy;
-    }
-    add(Rect.fromLTRB(minX, minY, maxX, maxY).inflate(stroke.width));
+    add(_strokeBounds(stroke));
   }
   for (final s in page.stickers) {
     add(s.rect);
@@ -94,4 +86,33 @@ Rect? pageContentBounds(StudyPage page) {
     add(q.rect);
   }
   return out;
+}
+
+/// 線ごとの範囲(太さ込み)。書くたびに全部の線の全部の点を数え直さないよう、
+/// 点の数・端点・太さが同じ間は使い回す(投げ縄で動かすと端点が変わるので作り直す)。
+final Expando<((int, Offset, Offset, Offset, double), Rect)>
+    _strokeBoundsCache = Expando('strokeBounds');
+
+Rect _strokeBounds(Stroke stroke) {
+  final pts = stroke.points;
+  final key = (
+    pts.length,
+    pts.first,
+    pts[pts.length ~/ 2],
+    pts.last,
+    stroke.width,
+  );
+  final cached = _strokeBoundsCache[stroke];
+  if (cached != null && cached.$1 == key) return cached.$2;
+  var minX = pts.first.dx, maxX = minX;
+  var minY = pts.first.dy, maxY = minY;
+  for (final p in pts) {
+    if (p.dx < minX) minX = p.dx;
+    if (p.dx > maxX) maxX = p.dx;
+    if (p.dy < minY) minY = p.dy;
+    if (p.dy > maxY) maxY = p.dy;
+  }
+  final rect = Rect.fromLTRB(minX, minY, maxX, maxY).inflate(stroke.width);
+  _strokeBoundsCache[stroke] = (key, rect);
+  return rect;
 }
