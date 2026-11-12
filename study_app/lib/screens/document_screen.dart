@@ -3934,7 +3934,6 @@ class _DocumentScreenState extends State<DocumentScreen>
           final doc = ctrl.doc;
           final screenWidth = MediaQuery.sizeOf(context).width;
           final phoneLayout = screenWidth < 600;
-          final compactTopBar = screenWidth < 760;
           return Listener(
               behavior: HitTestBehavior.translucent,
               onPointerDown: (_) {
@@ -3949,7 +3948,7 @@ class _DocumentScreenState extends State<DocumentScreen>
                 appBar: !phoneLayout
                     ? null
                     : AppBar(
-                        toolbarHeight: phoneLayout ? 54 : null,
+                        toolbarHeight: 54,
                         title: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
@@ -3958,9 +3957,7 @@ class _DocumentScreenState extends State<DocumentScreen>
                               doc.title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: phoneLayout
-                                  ? Theme.of(context).textTheme.titleSmall
-                                  : Theme.of(context).textTheme.titleMedium,
+                              style: Theme.of(context).textTheme.titleSmall,
                             ),
                             Text(
                               [
@@ -3997,66 +3994,6 @@ class _DocumentScreenState extends State<DocumentScreen>
                                 !ctrl.stickersHidden(ctrl.currentPage),
                               ),
                             ),
-                          if (!compactTopBar)
-                            IconButton(
-                              tooltip: '暗記モード',
-                              icon: const Icon(Icons.style_outlined),
-                              onPressed:
-                                  doc.stickerCount > 0 ? _startQuiz : null,
-                            ),
-                          if (!phoneLayout)
-                            Builder(
-                              builder: (buttonContext) => IconButton(
-                                tooltip:
-                                    'ページめくりの方法: ${ctrl.pageTurnMode.label}',
-                                icon: Icon(switch (ctrl.pageTurnMode) {
-                                  PageTurnMode.horizontal =>
-                                    LucideIcons.galleryHorizontal300,
-                                  PageTurnMode.vertical =>
-                                    LucideIcons.galleryVertical300,
-                                  PageTurnMode.twoPage =>
-                                    LucideIcons.bookOpen300,
-                                }),
-                                onPressed: () async {
-                                  await PageTurnSettings.show(
-                                    buttonContext,
-                                    ctrl: ctrl,
-                                    anchor: globalRectOf(buttonContext),
-                                  );
-                                  // めくり方が変わったら、今のページへ表示を合わせる。
-                                  WidgetsBinding.instance
-                                      .addPostFrameCallback((_) {
-                                    if (_pageController.hasClients) {
-                                      _pageController
-                                          .jumpToPage(ctrl.pageIndex);
-                                    }
-                                  });
-                                },
-                              ),
-                            ),
-                          if (!compactTopBar)
-                            IconButton(
-                              tooltip: 'ページ一覧',
-                              icon: const Icon(CupertinoIcons.square_grid_2x2),
-                              onPressed:
-                                  doc.pages.length > 1 ? _openOverview : null,
-                            ),
-                          if (!phoneLayout)
-                            IconButton(
-                              tooltip: '学習アシスタント',
-                              isSelected: !compactTopBar && _sidebarVisible,
-                              selectedIcon:
-                                  const Icon(CupertinoIcons.text_bubble_fill),
-                              icon: const Icon(CupertinoIcons.text_bubble),
-                              onPressed: _toggleAiPanel,
-                            ),
-                          if (!phoneLayout)
-                            IconButton(
-                              tooltip: 'ページを追加',
-                              icon: const Icon(
-                                  CupertinoIcons.rectangle_stack_badge_plus),
-                              onPressed: _addPages,
-                            ),
                           PopupMenuButton<String>(
                             onSelected: (v) {
                               if (v == 'study') _startQuiz();
@@ -4076,24 +4013,22 @@ class _DocumentScreenState extends State<DocumentScreen>
                               if (v == 'deletePage') _deletePage();
                             },
                             itemBuilder: (context) => [
-                              if (compactTopBar)
-                                PopupMenuItem(
-                                  value: 'study',
-                                  enabled: doc.stickerCount > 0,
-                                  child: const _MenuRow(
-                                    icon: Icons.style_outlined,
-                                    label: '暗記モード',
-                                  ),
+                              PopupMenuItem(
+                                value: 'study',
+                                enabled: doc.stickerCount > 0,
+                                child: const _MenuRow(
+                                  icon: Icons.style_outlined,
+                                  label: '暗記モード',
                                 ),
-                              if (compactTopBar)
-                                PopupMenuItem(
-                                  value: 'overview',
-                                  enabled: doc.pages.length > 1,
-                                  child: const _MenuRow(
-                                    icon: CupertinoIcons.square_grid_2x2,
-                                    label: 'ページ一覧',
-                                  ),
+                              ),
+                              PopupMenuItem(
+                                value: 'overview',
+                                enabled: doc.pages.length > 1,
+                                child: const _MenuRow(
+                                  icon: CupertinoIcons.square_grid_2x2,
+                                  label: 'ページ一覧',
                                 ),
+                              ),
                               if (LiveTextService.isAvailablePlatform)
                                 PopupMenuItem(
                                   value: 'liveText',
@@ -4626,23 +4561,33 @@ class _DocumentScreenState extends State<DocumentScreen>
   }
 
   Widget _toolbar(DocumentController ctrl, {bool penCaseRail = false}) {
-    if (penCaseRail && ctrl.spreadView) {
-      final last = ctrl.doc.pages.length - 1;
-      return AppleToolPalette(
-        ctrl: ctrl,
-        penCaseRail: true,
-        onShowAi: _toggleAiPanel,
-        onAddPage: _addPages,
-        onSuggestStickers: _suggestStickerLocations,
-        aiStickerSuggesting: _aiStickerSuggesting,
-        onPickImage: _onImageToolPressed,
-        onPrevPage: ctrl.spreadStart > 0
-            ? () => ctrl.setPageIndex(ctrl.spreadStart - 2)
-            : null,
-        onNextPage: ctrl.spreadStart + 2 <= last
-            ? () => ctrl.setPageIndex(ctrl.spreadStart + 2)
-            : null,
-      );
+    // 見開き+ペンケースレールのときは、見開き単位でページを送る。
+    final spreadRail = penCaseRail && ctrl.spreadView;
+    final last = ctrl.doc.pages.length - 1;
+    VoidCallback? prev;
+    VoidCallback? next;
+    if (spreadRail) {
+      if (ctrl.spreadStart > 0) {
+        prev = () => ctrl.setPageIndex(ctrl.spreadStart - 2);
+      }
+      if (ctrl.spreadStart + 2 <= last) {
+        next = () => ctrl.setPageIndex(ctrl.spreadStart + 2);
+      }
+    } else {
+      if (ctrl.pageIndex > 0) {
+        prev = () => _pageController.animateToPage(
+              ctrl.pageIndex - 1,
+              duration: Motion.medium,
+              curve: Motion.enter,
+            );
+      }
+      if (ctrl.pageIndex < last) {
+        next = () => _pageController.animateToPage(
+              ctrl.pageIndex + 1,
+              duration: Motion.medium,
+              curve: Motion.enter,
+            );
+      }
     }
     return AppleToolPalette(
       ctrl: ctrl,
@@ -4652,20 +4597,8 @@ class _DocumentScreenState extends State<DocumentScreen>
       onSuggestStickers: _suggestStickerLocations,
       aiStickerSuggesting: _aiStickerSuggesting,
       onPickImage: _onImageToolPressed,
-      onPrevPage: ctrl.pageIndex > 0
-          ? () => _pageController.animateToPage(
-                ctrl.pageIndex - 1,
-                duration: Motion.medium,
-                curve: Motion.enter,
-              )
-          : null,
-      onNextPage: ctrl.pageIndex < ctrl.doc.pages.length - 1
-          ? () => _pageController.animateToPage(
-                ctrl.pageIndex + 1,
-                duration: Motion.medium,
-                curve: Motion.enter,
-              )
-          : null,
+      onPrevPage: prev,
+      onNextPage: next,
     );
   }
 
