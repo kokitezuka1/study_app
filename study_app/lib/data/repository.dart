@@ -413,7 +413,11 @@ class StudyRepository implements HomeSyncLocal {
   Iterable<String> _imageKeysOf(StudyDocument doc) => referencedImageKeys(doc);
 
   /// 起動・前面復帰時など、今すぐ自宅サーバーと送受信する。
-  Future<void> repairImageSync() => homeSync.syncNow();
+  Future<void> repairImageSync() async {
+    await homeSync.syncNow();
+    // サーバーから消えている画像は、送り済みの印を外して送り直す。
+    await homeSync.repairBlobs();
+  }
 
   Future<void> deleteDocument(StudyDocument doc) async {
     await _enqueueDocumentWrite(() => _documents.delete(doc.id));
@@ -421,9 +425,23 @@ class StudyRepository implements HomeSyncLocal {
     if (doc.syncEnabled) {
       unawaited(homeSync.removeRemote(doc.id, keys));
     }
+    // 貼り付けで他のノートと共有している画像は消さない(他のノートから画像が消えるため)。
+    final shared = _imageKeysUsedByOthers(doc.id);
     for (final key in keys) {
+      if (shared.contains(key)) continue;
       await deleteImage(key);
     }
+  }
+
+  /// [exceptId] 以外のノート(ゴミ箱の中も含む)が参照している画像のキー。
+  Set<String> _imageKeysUsedByOthers(String exceptId) {
+    final keys = <String>{};
+    for (final id in localDocumentIds()) {
+      if (id == exceptId) continue;
+      final json = localDocumentJson(id);
+      if (json != null) keys.addAll(imageKeysOfJson(json));
+    }
+    return keys;
   }
 
   /// プリントごとのクラウド同期ON/OFFを切り替える。
