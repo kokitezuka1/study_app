@@ -11,7 +11,7 @@ import 'pen_slot_panel.dart';
 /// 画面右端の縦ツールバー(自由ノートの配置)。
 ///
 /// 上から、描画モード・図形・暗記マーカー・画像・テキスト・あとで質問・
-/// 単語帳・図形補正のアイコン、その下にペンケース、最下部にペンの追加。
+/// 単語帳のアイコン、その下にペンケース、最下部にペンの追加。
 class PenCaseRail extends StatelessWidget {
   const PenCaseRail({
     super.key,
@@ -55,15 +55,6 @@ class PenCaseRail extends StatelessWidget {
                 icon: LucideIcons.bookOpen300,
                 tooltip: '単語帳',
                 onTap: onOpenVocabulary,
-              ),
-              _RailIcon(
-                icon: LucideIcons.wandSparkles300,
-                tooltip: ctrl.shapeCorrectionEnabled
-                    ? '図形補正: ON(描いて止めると整える)'
-                    : '図形補正: OFF',
-                selected: ctrl.shapeCorrectionEnabled,
-                badge: ctrl.shapeCorrectionEnabled ? 'ON' : null,
-                onTap: ctrl.toggleShapeCorrection,
               ),
               const SizedBox(height: 6),
               Flexible(child: _penList(context)),
@@ -371,7 +362,6 @@ class _RailIcon extends StatelessWidget {
     required this.onTap,
     this.selected = false,
     this.filled = false,
-    this.badge,
     this.onSettings,
   });
 
@@ -385,7 +375,6 @@ class _RailIcon extends StatelessWidget {
 
   /// 選択中に青い丸で塗る(描画モードのボタン)。
   final bool filled;
-  final String? badge;
 
   @override
   Widget build(BuildContext context) {
@@ -419,19 +408,6 @@ class _RailIcon extends StatelessWidget {
                   ),
                   child: Icon(icon, size: 22, color: color),
                 ),
-                if (badge != null)
-                  Positioned(
-                    right: 0,
-                    bottom: 2,
-                    child: Text(
-                      badge!,
-                      style: TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.w700,
-                        color: accent,
-                      ),
-                    ),
-                  ),
               ],
             ),
           ),

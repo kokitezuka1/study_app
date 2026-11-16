@@ -265,4 +265,22 @@ void main() {
     expect(line?.points, const [Offset(0, 0), Offset(100, 40)]);
     expect(line?.isMarker, isTrue);
   });
+
+  testWidgets('レールに「図形補正」のON/OFFボタンはない(設定はペン設定の描いて止める)', (tester) async {
+    final ctrl = _controller();
+    addTearDown(ctrl.dispose);
+    tester.view.physicalSize = const Size(1180, 820);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Align(
+          alignment: Alignment.centerRight,
+          child: PenCaseRail(ctrl: ctrl),
+        ),
+      ),
+    ));
+    expect(find.byIcon(LucideIcons.wandSparkles300), findsNothing);
+    expect(find.byTooltip(RegExp('図形補正')), findsNothing);
+  });
 }
