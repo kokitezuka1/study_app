@@ -24,6 +24,7 @@ import '../ink/ink_geometry.dart';
 import '../ink/native_ink_bridge.dart';
 import '../models/models.dart';
 import '../state/document_controller.dart';
+import '../state/finger_double_tap.dart';
 import 'erase_bitmap.dart';
 import 'image_note_thumb.dart';
 import 'liquid_glass_backdrop.dart';
@@ -466,6 +467,8 @@ class _EditorCanvasState extends State<EditorCanvas>
   int _fingerTapCount = 0;
   Duration? _fingerTapStart;
   bool _fingerTapMoved = false;
+  Offset _fingerTapCenter = Offset.zero;
+  final FingerDoubleTap _fingerDoubleTap = FingerDoubleTap();
 
   void _fingerGestureDown(PointerDownEvent e) {
     if (e.kind != ui.PointerDeviceKind.touch) return;
@@ -476,6 +479,8 @@ class _EditorCanvasState extends State<EditorCanvas>
     }
     _fingerDowns[e.pointer] = e.position;
     _fingerTapCount = math.max(_fingerTapCount, _fingerDowns.length);
+    _fingerTapCenter = _fingerDowns.values.fold(Offset.zero, (a, b) => a + b) /
+        _fingerDowns.length.toDouble();
   }
 
   void _fingerGestureMove(PointerMoveEvent e) {
@@ -505,12 +510,17 @@ class _EditorCanvasState extends State<EditorCanvas>
       return;
     }
     if (_editingTextNoteId != null) return;
-    if (_fingerTapCount == 2 &&
+    // Goodnotes と同じ: 2本指のダブルタップで元に戻す、3本指のダブルタップでやり直す。
+    // 1回目のタップは記録するだけ。
+    final fingers = _fingerTapCount;
+    if (fingers != 2 && fingers != 3) return;
+    if (!_fingerDoubleTap.tap(fingers, e.timeStamp, _fingerTapCenter)) return;
+    if (fingers == 2 &&
         ctrl.writingFlag('gesture2Undo', fallback: true) &&
         ctrl.canUndo) {
       ctrl.undo();
       HapticFeedback.selectionClick();
-    } else if (_fingerTapCount == 3 &&
+    } else if (fingers == 3 &&
         ctrl.writingFlag('gesture3Redo', fallback: true) &&
         ctrl.canRedo) {
       ctrl.redo();
