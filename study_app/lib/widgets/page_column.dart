@@ -3,7 +3,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/physics.dart';
 
 /// 縦スクロール表示(ページが上下につながる表示)の、表示位置と拡大率。
 ///
