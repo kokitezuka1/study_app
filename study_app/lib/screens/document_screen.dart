@@ -59,6 +59,8 @@ import '../widgets/apple_tool_palette.dart';
 import '../widgets/editor_canvas.dart';
 import '../widgets/note_settings_popover.dart';
 import '../widgets/note_popovers.dart';
+import '../widgets/toc_panel.dart';
+import '../state/toc_coordinator.dart';
 import '../widgets/note_search_panel.dart';
 import '../widgets/note_tab_bar.dart';
 import '../widgets/secretary_dock.dart';
@@ -363,6 +365,7 @@ class _ImageNoteEditSheet extends StatelessWidget {
 class _DocumentScreenState extends State<DocumentScreen>
     with WidgetsBindingObserver {
   late final DocumentController _ctrl;
+  late final TocCoordinator _toc;
   late final PageController _pageController;
 
   /// アプリ内スプリットスクリーン: 右側に並べて開いている別のノート。
@@ -441,6 +444,12 @@ class _DocumentScreenState extends State<DocumentScreen>
       widget.doc,
       pencilInput: context.read<PencilInputService>(),
     );
+    // 目次づくり: 開いている間、見ていないときにページの文字を1ページずつ集める。
+    _toc = TocCoordinator(_ctrl, context.read<StudyRepository>());
+    _ctrl.addListener(_toc.pagesMayHaveChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _toc.startCollecting();
+    });
     // 開いたらすぐ他の端末の最新を取り込む(定期の受信を待たない)。
     context.read<StudyRepository>().homeSync.noteOpened();
     final maxIndex = widget.doc.pages.isEmpty ? 0 : widget.doc.pages.length - 1;
@@ -488,6 +497,8 @@ class _DocumentScreenState extends State<DocumentScreen>
     _functionGraphTimer?.cancel();
     _hidePencilPalette();
     unawaited(_ctrl.flush());
+    _ctrl.removeListener(_toc.pagesMayHaveChanged);
+    _toc.dispose();
     _pageController.dispose();
     _spreadZoom.dispose();
     _ctrl.dispose();
@@ -2638,16 +2649,57 @@ class _DocumentScreenState extends State<DocumentScreen>
                   actions: _settingsActions(ctrl),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Text(
-                  '${ctrl.pageIndex + 1} / ${doc.pages.length}',
-                  style: AppleDesign.caption(context).copyWith(
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
+              _pageLabel(ctrl, doc),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// ページ番号。いまの章があれば、その題を小さく添える(タップで目次を開く)。
+  Widget _pageLabel(DocumentController ctrl, StudyDocument doc) {
+    final caption = AppleDesign.caption(context).copyWith(
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final chapter = ctrl.currentToc;
+    final number = Text('${ctrl.pageIndex + 1} / ${doc.pages.length}',
+        style: caption);
+    if (chapter == null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: number,
+      );
+    }
+    return Builder(
+      builder: (labelContext) => Tooltip(
+        message: '目次を開く',
+        child: GestureDetector(
+          key: const ValueKey('toc-chapter-label'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            final box = labelContext.findRenderObject() as RenderBox?;
+            if (box == null) return;
+            _showOutline(box.localToGlobal(Offset.zero) & box.size);
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 150),
+                  child: Text(chapter.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: caption.copyWith(
+                          color: AppleDesign.tint(context),
+                          fontWeight: FontWeight.w600)),
+                ),
+                Text(' · ', style: caption),
+                number,
+              ],
+            ),
           ),
         ),
       ),
@@ -3211,13 +3263,23 @@ class _DocumentScreenState extends State<DocumentScreen>
     );
   }
 
-  Future<void> _showOutline(Rect anchor) => OutlinePopover.show(
-        context,
-        anchor: anchor,
-        ctrl: _ctrl,
-        onOpenPage: _goToPage,
-        onAddCurrent: _addOutlineForCurrentPage,
-      );
+  /// 目次(自動の章+しおり)。iPhone は下からのシート、iPad・Mac はポップオーバー。
+  Future<void> _showOutline(Rect anchor) => TocPanel.isNarrow(context)
+      ? TocPanel.showSheet(
+          context,
+          ctrl: _ctrl,
+          coordinator: _toc,
+          onOpenPage: _goToPage,
+          onAddCurrent: _addOutlineForCurrentPage,
+        )
+      : TocPanel.showPopover(
+          context,
+          anchor: anchor,
+          ctrl: _ctrl,
+          coordinator: _toc,
+          onOpenPage: _goToPage,
+          onAddCurrent: _addOutlineForCurrentPage,
+        );
 
   Future<void> _addOutlineForCurrentPage() async {
     final controller = TextEditingController(text: '${_ctrl.pageIndex + 1}ページ');

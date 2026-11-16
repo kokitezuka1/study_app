@@ -16,6 +16,7 @@ import '../data/pencil_input_service.dart';
 import '../data/notebook_template.dart';
 import '../data/import_service.dart';
 import '../data/repository.dart';
+import '../data/toc_service.dart';
 import '../data/selection_render.dart';
 import '../data/fsrs.dart';
 import '../data/srs.dart';
@@ -2373,6 +2374,7 @@ class DocumentController extends ChangeNotifier {
             ? pageIndex + 1
             : doc.pages.length;
     final added = <StudyPage>[];
+    final pdf = PdfImportInfo.takeFor(images);
     for (final bytes in images) {
       final img = await decodeUiImage(bytes);
       final key = await _repo.saveImage(bytes, sync: doc.syncEnabled);
@@ -2391,6 +2393,20 @@ class DocumentController extends ChangeNotifier {
       img.dispose();
     }
     pageIndex = insertAt - 1;
+    if (pdf != null && added.isNotEmpty) {
+      pdf.applyTo(added);
+      final entries = pdf.tocEntries(added);
+      if (entries.isNotEmpty) {
+        doc.toc.addAll(entries);
+        _tocMeta((m) {
+          final based = Map<String, dynamic>.of(
+              (m['basedOn'] as Map?)?.cast<String, dynamic>() ?? const {});
+          based.addAll((pdf.tocMeta(added)['basedOn'] as Map).cast());
+          m['basedOn'] = based;
+          m['at'] = DateTime.now().toIso8601String();
+        });
+      }
+    }
     if (undoable && added.isNotEmpty) _pushPagesAddedUndo(added);
     _save();
     notifyListeners();
@@ -2608,6 +2624,8 @@ class DocumentController extends ChangeNotifier {
     replace(doc.chatHistory, saved.chatHistory);
     replace(doc.vocabulary, saved.vocabulary);
     replace(doc.outline, saved.outline);
+    replace(doc.toc, saved.toc);
+    doc.tocMeta = saved.tocMeta;
     pageIndex = pageIndex.clamp(0, math.max(0, doc.pages.length - 1));
     _undoStack.clear();
     _redoStack.clear();
@@ -2622,6 +2640,10 @@ class DocumentController extends ChangeNotifier {
   bool _remoteDirty = false;
   int _saveRunning = 0;
   final Map<int, DateTime> _pointers = {};
+
+  /// ペンが触れている・保存の途中。裏の処理(文字集めなど)は、この間は進めない。
+  bool get isInteracting =>
+      _pointers.isNotEmpty || _savePending || _saveRunning > 0;
 
   /// 画面(キャンバス)から、指・ペンが触れている/離れたことを知らせる。
   /// 触れている間は、他の端末の変更の反映を後回しにし、離れたらすぐ反映する。
@@ -2721,6 +2743,11 @@ class DocumentController extends ChangeNotifier {
     replaceList('chat', doc.chatHistory, lists.chatHistory);
     replaceList('vocabulary', doc.vocabulary, lists.vocabulary);
     replaceList('outline', doc.outline, lists.outline);
+    replaceList('toc', doc.toc, lists.toc);
+    if (differs('tocMeta')) {
+      doc.tocMeta = lists.tocMeta;
+      structural = true;
+    }
 
     // ページ。
     final currentPageId =
@@ -2821,6 +2848,7 @@ class DocumentController extends ChangeNotifier {
           page.boardBottom != next.boardBottom ||
           page.extractedText != next.extractedText ||
           page.handwrittenText != next.handwrittenText ||
+          !DocCrdt.deepEq(page.headings, next.headings) ||
           page.originalImageKey != next.originalImageKey ||
           page.backgroundTemplateStyle != next.backgroundTemplateStyle ||
           page.backgroundSpacingMm != next.backgroundSpacingMm ||
@@ -2835,6 +2863,7 @@ class DocumentController extends ChangeNotifier {
         page.boardBottom = next.boardBottom;
         page.extractedText = next.extractedText;
         page.handwrittenText = next.handwrittenText;
+        page.headings = next.headings;
         page.originalImageKey = next.originalImageKey;
         page.backgroundTemplateStyle = next.backgroundTemplateStyle;
         page.backgroundSpacingMm = next.backgroundSpacingMm;
@@ -2969,6 +2998,94 @@ class DocumentController extends ChangeNotifier {
     doc.outline.remove(entry);
     _save();
     notifyListeners();
+  }
+
+  // ---- 自動の目次 ----
+
+  /// いまの章(いまのページ以前で最後に始まった目次の項目)。
+  TocEntry? get currentToc => TocNav.current(doc.toc, doc.pages, pageIndex);
+
+  void _tocMeta(void Function(Map<String, dynamic> meta) edit) {
+    final meta = Map<String, dynamic>.of(doc.tocMeta ?? const {});
+    edit(meta);
+    doc.tocMeta = meta;
+  }
+
+  /// 章の名前を変える。本人が直した章になる(作り直しでも上書きしない)。
+  void renameToc(TocEntry entry, String title) {
+    final t = title.trim();
+    if (t.isEmpty) return;
+    entry.title = t;
+    entry.source = TocEntry.sourceUser;
+    _save();
+    notifyListeners();
+  }
+
+  /// 章を消す。AI・規則の章は「消した章」に記録して、作り直しでも戻さない。
+  /// 戻すときは [restoreToc]。
+  int removeToc(TocEntry entry) {
+    final index = doc.toc.indexOf(entry);
+    if (index < 0) return -1;
+    doc.toc.removeAt(index);
+    if (entry.source != TocEntry.sourceUser) {
+      _tocMeta((m) => m['dismissed'] = TocService.addDismissed(m, entry.id));
+    }
+    _save();
+    notifyListeners();
+    return index;
+  }
+
+  void restoreToc(TocEntry entry, int index) {
+    if (doc.toc.any((e) => e.id == entry.id)) return;
+    doc.toc.insert(index.clamp(0, doc.toc.length), entry);
+    final dismissed = doc.tocMeta?['dismissed'];
+    if (dismissed is List && dismissed.contains(entry.id)) {
+      _tocMeta((m) => m['dismissed'] = [
+            for (final x in dismissed)
+              if (x != entry.id) x,
+          ]);
+    }
+    _save();
+    notifyListeners();
+  }
+
+  /// ここ(いまのページ)から新しい章を始める。
+  TocEntry splitTocHere(String title) {
+    final here = currentToc;
+    final entry = TocEntry(
+      id: newId(),
+      title: title.trim().isEmpty ? '新しい章' : title.trim(),
+      pageId: currentPage.id,
+      level: here?.level ?? 1,
+      source: TocEntry.sourceUser,
+    );
+    // 同じページの項目のうしろに入れる(ページの並びは表示のときに整える)。
+    doc.toc.add(entry);
+    _save();
+    notifyListeners();
+    return entry;
+  }
+
+  /// この章と、すぐ下の章をまとめる(下の章を消す。範囲は下の章の分だけ広がる)。
+  /// 戻すための、消した項目(なければ null)を返す。
+  ({TocEntry entry, int index})? mergeTocWithNext(TocEntry entry) {
+    final list = TocNav.sorted(doc.toc, doc.pages);
+    final at = list.indexOf(entry);
+    if (at < 0 || at + 1 >= list.length) return null;
+    // 同じ水準の次の章(無ければすぐ下の項目)。
+    TocEntry next = list[at + 1];
+    for (var i = at + 1; i < list.length; i++) {
+      if (list[i].level < entry.level) break;
+      if (list[i].level == entry.level) {
+        next = list[i];
+        break;
+      }
+    }
+    final index = removeToc(next);
+    entry.source = TocEntry.sourceUser;
+    _save();
+    notifyListeners();
+    return (entry: next, index: index);
   }
 
   // ---- 暗記結果の記録 ----

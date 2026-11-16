@@ -1,5 +1,10 @@
+#if os(iOS)
 import Flutter
 import UIKit
+#else
+import FlutterMacOS
+import AppKit
+#endif
 import Vision
 
 /// ページ画像(プリント+手書き)の文字を、行ごとの文字列と1文字ごとの位置として
@@ -7,13 +12,14 @@ import Vision
 ///
 /// 戻り値: [{ "text": String, "box": [l, t, w, h], "chars": [l, t, w, h, ...] }]
 /// 座標は画像左上を原点とする0〜1の正規化値。chars は Character ごとに4つずつ。
+/// `lite: true` を渡すと chars を省く(目次づくりで、行の文字と大きさだけ欲しいとき)。
+/// iOS と macOS で同じファイルを使う(macos/Runner にも同じ内容を置く)。
 enum TextLayoutRecognizer {
   static func recognize(call: FlutterMethodCall, result: @escaping FlutterResult) {
     guard
       let arguments = call.arguments as? [String: Any],
       let typedData = arguments["image"] as? FlutterStandardTypedData,
-      let image = UIImage(data: typedData.data),
-      let cgImage = image.cgImage
+      let cgImage = cgImage(from: typedData.data)
     else {
       result(FlutterError(
         code: "invalid_image",
@@ -40,7 +46,8 @@ enum TextLayoutRecognizer {
       }
       do {
         try VNImageRequestHandler(cgImage: cgImage, options: [:]).perform([request])
-        let lines = (request.results ?? []).compactMap(Self.line(from:))
+        let lite = (arguments["lite"] as? Bool) ?? false
+        let lines = (request.results ?? []).compactMap { Self.line(from: $0, lite: lite) }
         DispatchQueue.main.async { result(lines) }
       } catch {
         DispatchQueue.main.async {
@@ -54,13 +61,32 @@ enum TextLayoutRecognizer {
     }
   }
 
-  private static func line(from observation: VNRecognizedTextObservation) -> [String: Any]? {
+  private static func cgImage(from data: Data) -> CGImage? {
+    #if os(iOS)
+    return UIImage(data: data)?.cgImage
+    #else
+    guard let image = NSImage(data: data) else { return nil }
+    var rect = CGRect(origin: .zero, size: image.size)
+    return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+    #endif
+  }
+
+  private static func line(
+    from observation: VNRecognizedTextObservation, lite: Bool = false
+  ) -> [String: Any]? {
     guard let candidate = observation.topCandidates(1).first else { return nil }
     let text = candidate.string
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       return nil
     }
     let lineBox = observation.boundingBox
+    if lite {
+      return [
+        "text": text,
+        "box": topLeftOrigin(lineBox),
+        "confidence": Double(candidate.confidence),
+      ]
+    }
     var boxes: [CGRect] = []
     var degenerate = 0
     var index = text.startIndex

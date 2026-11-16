@@ -5,6 +5,7 @@ class MainFlutterWindow: NSWindow {
   private var speechBridge: SpeechTranscriptionBridge?
   private var pdfRenderer: PdfPageRenderer?
   private var clipboardChannel: FlutterMethodChannel?
+  private var liveTextChannel: FlutterMethodChannel?
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -19,6 +20,20 @@ class MainFlutterWindow: NSWindow {
     // PDFの取り込み(PdfPageRenderer.swift)。
     pdfRenderer = PdfPageRenderer(
       messenger: flutterViewController.engine.binaryMessenger)
+
+    // ページ画像の文字認識(行ごとの文字・位置・大きさ。目次づくりで使う。TextLayoutRecognizer.swift)。
+    let liveText = FlutterMethodChannel(
+      name: "study_app/live_text",
+      binaryMessenger: flutterViewController.engine.binaryMessenger)
+    liveText.setMethodCallHandler { call, result in
+      switch call.method {
+      case "recognizeLayout":
+        TextLayoutRecognizer.recognize(call: call, result: result)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    liveTextChannel = liveText
 
     // ほかのアプリでコピーした画像を、ノートに貼り付ける(画像メモ)。
     let clipboard = FlutterMethodChannel(

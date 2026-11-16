@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../data/folder_store.dart';
 import '../data/image_sync.dart';
+import '../data/import_service.dart' show PdfImportInfo;
 import '../data/repository.dart';
 import '../models/models.dart';
 
@@ -91,6 +92,10 @@ class LibraryProvider extends ChangeNotifier {
       return page;
     }));
     final now = DateTime.now();
+    // PDFなら、文字の層を各ページに入れ、しおりをそのまま目次にする。
+    final pdf = PdfImportInfo.takeFor(images);
+    pdf?.applyTo(pages);
+    final pdfToc = pdf?.tocEntries(pages) ?? const <TocEntry>[];
     final doc = StudyDocument(
       id: newId(),
       title: title,
@@ -100,6 +105,8 @@ class LibraryProvider extends ChangeNotifier {
       createdAt: now,
       updatedAt: now,
       pages: pages,
+      toc: pdfToc,
+      tocMeta: pdfToc.isEmpty ? null : pdf!.tocMeta(pages),
     );
     await _repo.save(doc);
     return doc;

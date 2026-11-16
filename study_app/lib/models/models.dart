@@ -543,6 +543,7 @@ class StudyPage {
     List<QuestionMarker>? questionMarkers,
     this.extractedText,
     this.handwrittenText,
+    this.headings,
     this.freeboardExpansion = 0,
     this.infiniteBoard = false,
     this.boardLeft = 0,
@@ -591,6 +592,10 @@ class StudyPage {
   /// 手書きレイヤーだけを文字認識した検索用テキスト。
   String? handwrittenText;
 
+  /// 目次用: 端末の文字認識(印刷)で拾った、このページの見出しの候補(最大3つ)。
+  /// null=まだ調べていない。空=見出しらしい行がなかった。
+  List<String>? headings;
+
   /// 背景テンプレートへ変更する前の画像。いつでも元ページへ戻せる。
   String? originalImageKey;
   String? backgroundTemplateStyle;
@@ -612,6 +617,7 @@ class StudyPage {
           ],
         if (extractedText != null) 'txt': extractedText,
         if (handwrittenText != null) 'handwrittenText': handwrittenText,
+        if (headings != null) 'hd': headings,
         'layers': layerSettings.toJson(),
         if (originalImageKey != null) 'originalImageKey': originalImageKey,
         if (backgroundTemplateStyle != null)
@@ -638,6 +644,9 @@ class StudyPage {
         boardBottom: _boardSide(j['board'], 3),
         extractedText: j['txt'] as String?,
         handwrittenText: j['handwrittenText'] as String?,
+        headings: j['hd'] is List
+            ? [for (final h in j['hd'] as List) '$h']
+            : null,
         layerSettings: PageLayerSettings.fromJson(
           (j['layers'] as Map?)?.cast<String, dynamic>(),
         ),
@@ -1112,8 +1121,11 @@ class StudyDocument {
     List<ChatMessage>? chatHistory,
     List<VocabularyEntry>? vocabulary,
     List<OutlineEntry>? outline,
+    List<TocEntry>? toc,
+    this.tocMeta,
   })  : pages = pages ?? [],
         outline = outline ?? [],
+        toc = toc ?? [],
         reviews = reviews ?? [],
         aiQuizBatches = aiQuizBatches ?? [],
         aiWrittenBatches = aiWrittenBatches ?? [],
@@ -1150,6 +1162,19 @@ class StudyDocument {
   /// アウトライン(目次)。ページへのしおりを並べたもの。
   final List<OutlineEntry> outline;
 
+  /// 自動の目次(章の一覧)。AI・規則・PDFのしおり・本人が直したものが混ざる。
+  final List<TocEntry> toc;
+
+  /// 目次の作り方の記録: `{basedOn: {pageId: 文字の指紋}, at: 時刻}`。
+  /// 指紋が載っているページは、目次に取り込み済み(増えたページだけを足すため)。
+  Map<String, dynamic>? tocMeta;
+
+  /// 目次に取り込み済みのページと、そのときの文字の指紋。
+  Map<String, String> get tocBasedOn {
+    final raw = tocMeta?['basedOn'];
+    return raw is Map ? {for (final e in raw.entries) '${e.key}': '${e.value}'} : {};
+  }
+
   int get stickerCount => pages.fold(0, (sum, p) => sum + p.stickers.length);
 
   int get weakCount => pages.fold(
@@ -1177,6 +1202,8 @@ class StudyDocument {
         'vocabulary': [for (final v in vocabulary) v.toJson()],
         if (outline.isNotEmpty)
           'outline': [for (final o in outline) o.toJson()],
+        if (toc.isNotEmpty) 'toc': [for (final t in toc) t.toJson()],
+        if (tocMeta != null) 'tocMeta': tocMeta,
       };
 
   factory StudyDocument.fromJson(Map<String, dynamic> j) => StudyDocument(
@@ -1223,6 +1250,61 @@ class StudyDocument {
           for (final o in (j['outline'] as List? ?? []))
             if (o is Map) OutlineEntry.fromJson(o.cast<String, dynamic>()),
         ],
+        toc: [
+          for (final t in (j['toc'] as List? ?? []))
+            if (t is Map) TocEntry.fromJson(t.cast<String, dynamic>()),
+        ],
+        tocMeta: j['tocMeta'] is Map
+            ? (j['tocMeta'] as Map).cast<String, dynamic>()
+            : null,
+      );
+}
+
+/// 自動の目次の1項目(章・節)。
+class TocEntry {
+  TocEntry({
+    required this.id,
+    required this.title,
+    required this.pageId,
+    this.level = 1,
+    this.summary = '',
+    this.source = TocEntry.sourceAi,
+  });
+
+  static const sourceAi = 'ai';
+  static const sourceRule = 'rule';
+  static const sourcePdf = 'pdf';
+  static const sourceUser = 'user';
+
+  final String id;
+  String title;
+
+  /// 1=章、2=節(字下げして出す)。
+  int level;
+  String pageId;
+  String summary;
+
+  /// ai / rule / pdf / user。user(本人が直した・足した)は、作り直しでも上書きしない。
+  String source;
+
+  bool get isUser => source == sourceUser;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'lv': level,
+        'page': pageId,
+        if (summary.isNotEmpty) 'sum': summary,
+        'src': source,
+      };
+
+  factory TocEntry.fromJson(Map<String, dynamic> j) => TocEntry(
+        id: j['id'] as String? ?? '',
+        title: j['title'] as String? ?? '',
+        level: ((j['lv'] as num?)?.toInt() ?? 1).clamp(1, 2),
+        pageId: j['page'] as String? ?? '',
+        summary: j['sum'] as String? ?? '',
+        source: j['src'] as String? ?? sourceAi,
       );
 }
 

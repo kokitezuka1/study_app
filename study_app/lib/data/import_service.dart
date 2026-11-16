@@ -12,8 +12,10 @@ import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'package:printing/printing.dart';
 
+import '../models/models.dart';
 import 'notebook_template.dart';
 import 'scan_correction_service.dart';
+import 'toc_rules.dart';
 
 enum PdfImportPhase { reading, rendering }
 
@@ -27,6 +29,91 @@ class PdfImportProgress {
 
   /// 全部のページ数(分からなければ0)。
   final int totalPages;
+}
+
+/// PDFの取り込みで一緒に読んだ、文字の層としおり(アウトライン)。目次づくりに使う。
+/// 画像のページ一覧([ImportService.fromPdfBytes] の戻り値)と同じ順・同じページ数。
+class PdfImportInfo {
+  PdfImportInfo({
+    required this.images,
+    required this.texts,
+    required this.headings,
+    required this.outline,
+  });
+
+  /// 取り込んだ画像の一覧(どの取り込みの情報かを見分けるため、同じものを持つ)。
+  final List<Uint8List> images;
+
+  /// ページごとの文字の層(無ければ空)。
+  final List<String> texts;
+
+  /// ページごとの、大きい文字の行(文字の層の字の大きさから)。
+  final List<List<String>> headings;
+
+  /// PDFのしおり。page は 0 から。
+  final List<({String title, int level, int page})> outline;
+
+  /// 直近のPDF取り込みの情報。
+  static PdfImportInfo? _last;
+
+  /// [images] がそのPDFの取り込み結果なら、その情報を一度だけ渡す。
+  static PdfImportInfo? takeFor(List<Uint8List> images) {
+    final info = _last;
+    if (info == null || images.isEmpty || info.images.length != images.length) {
+      return null;
+    }
+    if (!identical(info.images.first, images.first)) return null;
+    _last = null;
+    return info;
+  }
+
+  /// 取り込んだページ [pages] に、文字の層(あるページだけ)と見出しの候補を入れる。
+  /// 文字の層が空のページ(スキャン)は、あとで文字認識に回す。
+  void applyTo(List<StudyPage> pages, {int offset = 0}) {
+    for (var i = 0; i < texts.length && i + offset < pages.length; i++) {
+      final text = texts[i].trim();
+      if (text.isEmpty) continue;
+      final page = pages[i + offset];
+      page.extractedText = text;
+      final big = i < headings.length ? headings[i] : const <String>[];
+      final fromText = [for (final c in TocRules.fromText(text)) c.text];
+      final merged = <String>[];
+      final seen = <String>{};
+      for (final h in [...big, ...fromText]) {
+        if (merged.length < TocRules.maxPerPage && seen.add(TocRules.normalize(h))) {
+          merged.add(h);
+        }
+      }
+      page.headings = merged;
+    }
+  }
+
+  /// しおりを目次の項目にする(PDFのしおりは、そのまま章として使う。水準は章と節の2段まで)。
+  List<TocEntry> tocEntries(List<StudyPage> pages, {int offset = 0}) {
+    final out = <TocEntry>[];
+    for (var i = 0; i < outline.length; i++) {
+      final o = outline[i];
+      final index = o.page + offset;
+      if (o.page < 0 || index >= pages.length) continue;
+      out.add(TocEntry(
+        id: 'pdf-${pages[index].id}-$i',
+        title: o.title.length > 60 ? o.title.substring(0, 60) : o.title,
+        level: o.level >= 2 ? 2 : 1,
+        pageId: pages[index].id,
+        source: TocEntry.sourcePdf,
+      ));
+    }
+    return out;
+  }
+
+  /// しおりから作った目次の「作り方の記録」(しおりで足りるので、AIでの自動作成は走らせない)。
+  Map<String, dynamic> tocMeta(List<StudyPage> pages, {int offset = 0}) => {
+        'basedOn': {
+          for (var i = 0; i < texts.length && i + offset < pages.length; i++)
+            pages[i + offset].id: 'pdf',
+        },
+        'at': DateTime.now().toIso8601String(),
+      };
 }
 
 /// プリント画像の取り込み。カメラ / 写真・ファイル選択 / PDFに対応。
@@ -177,6 +264,61 @@ class ImportService {
     Uint8List bytes, {
     ValueChanged<PdfImportProgress>? onProgress,
   }) async {
+    final images = await _renderPdf(bytes, onProgress);
+    // 目次づくり用に、文字の層としおりも読む(失敗しても取り込みは続ける)。
+    PdfImportInfo._last = await _readPdfInfo(bytes, images);
+    return images;
+  }
+
+  Future<PdfImportInfo?> _readPdfInfo(
+      Uint8List bytes, List<Uint8List> images) async {
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.iOS &&
+            defaultTargetPlatform != TargetPlatform.macOS)) {
+      return null;
+    }
+    try {
+      final raw = await _pdfChannel
+          .invokeMapMethod<Object?, Object?>('info', {'bytes': bytes});
+      if (raw == null) return null;
+      final pages = (raw['pages'] as List?) ?? const [];
+      final texts = <String>[];
+      final headings = <List<String>>[];
+      for (final p in pages) {
+        final m = p is Map ? p : const {};
+        texts.add('${m['text'] ?? ''}');
+        headings.add([for (final h in (m['headings'] as List? ?? const [])) '$h']);
+      }
+      final outline = <({String title, int level, int page})>[];
+      for (final o in (raw['outline'] as List? ?? const [])) {
+        if (o is! Map) continue;
+        final title = '${o['title'] ?? ''}'.trim();
+        final page = (o['page'] as num?)?.toInt();
+        if (title.isEmpty || page == null) continue;
+        outline.add((
+          title: title,
+          level: (o['level'] as num?)?.toInt() ?? 1,
+          page: page,
+        ));
+      }
+      return PdfImportInfo(
+        images: images,
+        texts: texts,
+        headings: headings,
+        outline: outline,
+      );
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (error) {
+      debugPrint('PDF info failed: $error');
+      return null;
+    }
+  }
+
+  Future<List<Uint8List>> _renderPdf(
+    Uint8List bytes,
+    ValueChanged<PdfImportProgress>? onProgress,
+  ) async {
     if (bytes.isEmpty) throw const FormatException('PDFが空です');
 
     onProgress?.call(

@@ -33,6 +33,7 @@
 		D5E29BFFE225F01AD055C80E /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 78189C34F0D4D9C1D61E4505 /* GoogleService-Info.plist */; };
 		5BEEC0DE0000000000000002 /* SpeechTranscriptionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BEEC0DE0000000000000001 /* SpeechTranscriptionBridge.swift */; };
 		5BEEC0DE0000000000000012 /* PdfPageRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BEEC0DE0000000000000011 /* PdfPageRenderer.swift */; };
+		5BEEC0DE0000000000000022 /* TextLayoutRecognizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BEEC0DE0000000000000021 /* TextLayoutRecognizer.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -96,6 +97,7 @@
 		E368C3A624AEA58B5F8C166D /* Pods_RunnerTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RunnerTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		5BEEC0DE0000000000000001 /* SpeechTranscriptionBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechTranscriptionBridge.swift; sourceTree = "<group>"; };
 		5BEEC0DE0000000000000011 /* PdfPageRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PdfPageRenderer.swift; sourceTree = "<group>"; };
+		5BEEC0DE0000000000000021 /* TextLayoutRecognizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextLayoutRecognizer.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -190,6 +192,7 @@
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				5BEEC0DE0000000000000001 /* SpeechTranscriptionBridge.swift */,
 				5BEEC0DE0000000000000011 /* PdfPageRenderer.swift */,
+				5BEEC0DE0000000000000021 /* TextLayoutRecognizer.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
 				33CC11242044D66E0003C045 /* Resources */,
@@ -442,6 +445,7 @@
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
 				5BEEC0DE0000000000000002 /* SpeechTranscriptionBridge.swift in Sources */,
 				5BEEC0DE0000000000000012 /* PdfPageRenderer.swift in Sources */,
+				5BEEC0DE0000000000000022 /* TextLayoutRecognizer.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 			);

@@ -6,7 +6,13 @@ import FlutterMacOS
 import CoreGraphics
 import Foundation
 import ImageIO
+import PDFKit
 import UniformTypeIdentifiers
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
 
 /// PDFのページを、端末の描画(CoreGraphics)で画像にする(lib/data/import_service.dart から使う)。
 ///
@@ -69,6 +75,17 @@ final class PdfPageRenderer {
         }
       }
 
+    case "info":
+      // 目次づくり用: PDFの文字の層(ページごとの文字と大きい文字の行)としおり(アウトライン)。
+      guard let data = (args["bytes"] as? FlutterStandardTypedData)?.data else {
+        result(FlutterError(code: "invalid_args", message: "PDFを読めませんでした", details: nil))
+        return
+      }
+      queue.async {
+        let info = Self.info(data: data)
+        DispatchQueue.main.async { result(info) }
+      }
+
     case "close":
       if let token = args["token"] as? String { documents[token] = nil }
       result(nil)
@@ -119,6 +136,74 @@ final class PdfPageRenderer {
       return png
     }
     return encode(image, type: UTType.jpeg, quality: 0.93)
+  }
+
+  /// PDFKit で、ページごとの文字・大きい文字の行・しおりを取り出す。
+  /// 戻り値: { pages: [{ text, headings: [String] }], outline: [{ title, level, page }] }(page は0から)
+  static func info(data: Data) -> [String: Any] {
+    guard let doc = PDFDocument(data: data) else { return ["pages": [], "outline": []] }
+    if doc.isLocked { _ = doc.unlock(withPassword: "") }
+    var pages: [[String: Any]] = []
+    for i in 0..<doc.pageCount {
+      guard let page = doc.page(at: i) else {
+        pages.append(["text": "", "headings": []])
+        continue
+      }
+      pages.append([
+        "text": page.string ?? "",
+        "headings": largeLines(of: page),
+      ])
+    }
+    var outline: [[String: Any]] = []
+    if let root = doc.outlineRoot {
+      collect(outline: root, level: 0, doc: doc, into: &outline)
+    }
+    return ["pages": pages, "outline": outline]
+  }
+
+  private static func collect(
+    outline node: PDFOutline, level: Int, doc: PDFDocument, into out: inout [[String: Any]]
+  ) {
+    for i in 0..<node.numberOfChildren {
+      guard let child = node.child(at: i) else { continue }
+      if let title = child.label?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty,
+        let page = child.destination?.page
+      {
+        let index = doc.index(for: page)
+        if index != NSNotFound {
+          out.append(["title": title, "level": level + 1, "page": index])
+        }
+      }
+      collect(outline: child, level: level + 1, doc: doc, into: &out)
+    }
+  }
+
+  /// ページの文字の層で、周りより大きい文字(中央値の1.4倍以上)だけでできた短い行。
+  private static func largeLines(of page: PDFPage) -> [String] {
+    guard let attributed = page.attributedString, attributed.length > 0 else { return [] }
+    let whole = attributed.string as NSString
+    var lines: [(text: String, size: CGFloat)] = []
+    var location = 0
+    while location < whole.length {
+      let range = whole.lineRange(for: NSRange(location: location, length: 0))
+      location = NSMaxRange(range)
+      let text = whole.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+      if text.isEmpty { continue }
+      var size: CGFloat = 0
+      attributed.enumerateAttribute(.font, in: range) { value, _, _ in
+        #if os(iOS)
+        if let font = value as? UIFont { size = max(size, font.pointSize) }
+        #else
+        if let font = value as? NSFont { size = max(size, font.pointSize) }
+        #endif
+      }
+      if size > 0 { lines.append((text, size)) }
+    }
+    guard lines.count >= 2 else { return [] }
+    let sorted = lines.map { $0.size }.sorted()
+    let median = sorted[sorted.count / 2]
+    return lines.filter { $0.size >= median * 1.4 && $0.text.count >= 2 && $0.text.count <= 40 }
+      .prefix(3).map { $0.text }
   }
 
   private static func encode(_ image: CGImage, type: UTType, quality: Double?) -> Data? {

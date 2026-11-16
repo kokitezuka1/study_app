@@ -41,6 +41,18 @@ class ClaudeService {
     return trimmed.isEmpty ? null : trimmed;
   }
 
+  /// 目次づくり: 文字だけの依頼(画像なし)を自宅サーバーの `/ai/generate` に送り、返事の文章を返す
+  /// (本人のサブスクリプション。従量課金のAPIは使わない)。JSONの読み取りは呼ぶ側
+  /// ([TocService.parseAi])で行い、壊れていれば規則の目次に戻す。
+  Future<String> generateToc(String prompt) => _ask(
+        prompt,
+        fast: true,
+        json: true,
+        schema:
+            '{"chapters": [{"title": "章の題", "level": 1, "page": 1, "summary": "1行の要約"}]}',
+        timeout: const Duration(minutes: 4),
+      );
+
   /// 画像内の語句の位置(左上原点・0〜1の正規化矩形)。見つからなければnull。
   Future<Rect?> locateTerm(Uint8List imageBytes, String term) async {
     final json = await _askJson(
