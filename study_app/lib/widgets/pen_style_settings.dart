@@ -118,6 +118,14 @@ class PenStyleSettings extends StatelessWidget {
           value: style.holdToShape,
           onChanged: (v) => update(style.copyWith(holdToShape: v)),
         ),
+        if (style.kind == PenKind.highlighter)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('直線で引く'),
+            subtitle: const Text('描き終えた線を、始点と終点を結ぶ直線にします'),
+            value: style.straightLine,
+            onChanged: (v) => update(style.copyWith(straightLine: v)),
+          ),
       ],
     );
   }

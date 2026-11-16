@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:study_app/data/repository.dart';
+import 'package:study_app/data/stroke_shape_recognizer.dart';
 import 'package:study_app/ink/ink_geometry.dart';
 import 'package:study_app/ink/pen_case.dart';
 import 'package:study_app/ink/pen_style.dart';
@@ -239,5 +240,29 @@ void main() {
     expect(ctrl.lassoPicksImages, isFalse);
     expect(ctrl.lassoPicksStrokes, isTrue);
     expect(tester.takeException(), isNull);
+  });
+
+  test('蛍光ペンの「直線で引く」は保存され、描き終えた線が直線になる', () {
+    final slot = PenSlot.defaults(PenType.highlighter, id: 'h')
+        .copyWith(straightLine: true);
+    final back = PenSlot.fromJson(slot.toJson());
+    expect(back.straightLine, isTrue);
+    expect(back.penStyle.straightLine, isTrue);
+    expect(back.penStyle.holdToShape, isTrue);
+    // 蛍光ペン以外では効かない
+    final pen = PenSlot.defaults(PenType.pen, id: 'p')
+        .copyWith(straightLine: true);
+    expect(pen.penStyle.straightLine, isFalse);
+
+    final line = StrokeShapeRecognizer.straightLine(Stroke(
+      id: 's',
+      color: 0xFFFFEB3B,
+      width: 10,
+      isMarker: true,
+      points: const [Offset(0, 0), Offset(30, 20), Offset(50, -10), Offset(100, 40)],
+    ));
+    expect(line?.shape, StrokeShape.line);
+    expect(line?.points, const [Offset(0, 0), Offset(100, 40)]);
+    expect(line?.isMarker, isTrue);
   });
 }

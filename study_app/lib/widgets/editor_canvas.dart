@@ -1349,7 +1349,8 @@ class _EditorCanvasState extends State<EditorCanvas>
       pressures: stroke.pressures,
       ink: style.strokeStyle(stroke.spacing),
     );
-    _commitStroke(ctrl, _nativeShapes.remove(stroke.id) ?? freehand);
+    _commitStroke(ctrl,
+        _nativeShapes.remove(stroke.id) ?? _straightened(ctrl, freehand));
     if (!freehand.isMarker) widget.onHandwritingChanged?.call();
     _commitNativeAfterPresented(stroke.id);
   }
@@ -1433,6 +1434,12 @@ class _EditorCanvasState extends State<EditorCanvas>
       await Future<void>.delayed(const Duration(milliseconds: 17));
       bridge.commit(id);
     });
+  }
+
+  /// 蛍光ペンの「直線で引く」がオンなら、描き終えた線を直線にする。
+  Stroke _straightened(DocumentController ctrl, Stroke stroke) {
+    if (!stroke.isMarker || !ctrl.currentPenStyle.straightLine) return stroke;
+    return StrokeShapeRecognizer.straightLine(stroke) ?? stroke;
   }
 
   @override
@@ -2609,7 +2616,7 @@ class _EditorCanvasState extends State<EditorCanvas>
             )
           : null;
       _lastStrokeMoveTime = null;
-      _commitStroke(ctrl, corrected ?? active);
+      _commitStroke(ctrl, corrected ?? _straightened(ctrl, active));
       if (!active.isMarker) widget.onHandwritingChanged?.call();
     }
 

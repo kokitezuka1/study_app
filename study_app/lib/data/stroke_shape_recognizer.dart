@@ -50,6 +50,22 @@ class StrokeShapeRecognizer {
     return null;
   }
 
+  /// 蛍光ペンの「直線で引く」: 始点と終点を結ぶ直線にする(マーカーのまま)。
+  /// 2点未満・始点と終点が同じ位置なら null。
+  static Stroke? straightLine(Stroke source) {
+    final points = source.points;
+    if (points.length < 2) return null;
+    if ((points.last - points.first).distance < 0.5) return null;
+    return Stroke(
+      id: source.id,
+      color: source.color,
+      width: source.width,
+      isMarker: source.isMarker,
+      points: [points.first, points.last],
+      shape: StrokeShape.line,
+    );
+  }
+
   Stroke _shape(Stroke source, StrokeShape shape, List<Offset> points) =>
       Stroke(
         id: source.id,
