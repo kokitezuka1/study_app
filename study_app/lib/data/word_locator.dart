@@ -1,27 +1,15 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// iOSのVisionKitを使い、画像を標準のLive Text画面で開く。
-class LiveTextService {
-  LiveTextService._();
+/// 単語帳の語句がページ画像のどこにあるかを、端末の文字認識(Vision)で探す。
+/// ネイティブの窓口(study_app/live_text)は、目次の文字集めと共通。
+class WordLocator {
+  WordLocator._();
 
   static const _channel = MethodChannel('study_app/live_text');
 
   static bool get isAvailablePlatform =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
-
-  static Future<String?> open(
-    Uint8List imageBytes, {
-    required String title,
-  }) async {
-    if (!isAvailablePlatform) {
-      throw UnsupportedError('Live TextはiOSでのみ利用できます');
-    }
-    return _channel.invokeMethod<String>('open', {
-      'image': imageBytes,
-      'title': title,
-    });
-  }
 
   /// 画像内の語句の位置を、左上原点・0〜1の正規化矩形で返す。
   static Future<Rect?> locate(Uint8List imageBytes, String text) async {

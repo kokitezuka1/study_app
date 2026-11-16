@@ -23,7 +23,7 @@ import '../data/handwriting_recognition_service.dart';
 import '../data/image_rotation.dart';
 import '../data/home_server.dart';
 import '../data/import_service.dart';
-import '../data/live_text_service.dart';
+import '../data/word_locator.dart';
 import '../data/marker_suggestion_service.dart';
 import '../data/notebook_template.dart';
 import '../data/podcast_service.dart';
@@ -375,7 +375,6 @@ class _DocumentScreenState extends State<DocumentScreen>
   bool _sidebarVisible = false;
   bool _writtenGenerating = false;
   bool _studyGuideGenerating = false;
-  bool _liveTextOpening = false;
   bool _backgroundChanging = false;
   bool _aiStickerSuggesting = false;
 
@@ -1200,36 +1199,6 @@ class _DocumentScreenState extends State<DocumentScreen>
     }
   }
 
-  Future<void> _openLiveText() async {
-    if (_liveTextOpening) return;
-    final messenger = ScaffoldMessenger.of(context);
-    final repo = context.read<StudyRepository>();
-    setState(() => _liveTextOpening = true);
-    try {
-      final bytes = await repo.ensureImageBytes(_ctrl.currentPage.imageKey);
-      if (bytes == null) {
-        throw StateError('プリント画像が見つかりません');
-      }
-      final selected =
-          await LiveTextService.open(bytes, title: _ctrl.doc.title);
-      if (selected != null && selected.trim().isNotEmpty && mounted) {
-        await _editVocabulary(word: selected.trim());
-      }
-    } on PlatformException catch (e) {
-      if (!mounted) return;
-      messenger.showSnackBar(SnackBar(
-        content: Text(e.message ?? 'テキスト認識画面を開けませんでした'),
-      ));
-    } catch (e) {
-      if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(content: Text('テキスト認識画面を開けませんでした: $e')),
-      );
-    } finally {
-      if (mounted) setState(() => _liveTextOpening = false);
-    }
-  }
-
   Future<void> _editVocabulary({String? word, VocabularyEntry? entry}) async {
     final wordController =
         TextEditingController(text: entry?.word ?? word ?? '');
@@ -1327,7 +1296,7 @@ class _DocumentScreenState extends State<DocumentScreen>
   Future<void> _backfillVocabularyLocations() async {
     // 既存データには位置情報がないため、iPad/iPhone上で一度だけローカルOCRする。
     // 保存後は同期され、他端末でも同じマーカー位置を使える。
-    if (!LiveTextService.isAvailablePlatform) return;
+    if (!WordLocator.isAvailablePlatform) return;
     for (final entry in _ctrl.doc.vocabulary) {
       if (!mounted) return;
       if (entry.pageId != null && entry.sourceRect == null) {
@@ -1366,9 +1335,9 @@ class _DocumentScreenState extends State<DocumentScreen>
           await context.read<StudyRepository>().ensureImageBytes(page.imageKey);
       if (bytes == null) return;
       Rect? normalized;
-      if (LiveTextService.isAvailablePlatform) {
+      if (WordLocator.isAvailablePlatform) {
         try {
-          normalized = await LiveTextService.locate(bytes, entry.word);
+          normalized = await WordLocator.locate(bytes, entry.word);
         } on PlatformException {
           // Visionが認識できない手書きや特殊書体はAIへフォールバックする。
         }
@@ -4067,7 +4036,6 @@ class _DocumentScreenState extends State<DocumentScreen>
                             onSelected: (v) {
                               if (v == 'study') _startQuiz();
                               if (v == 'overview') _openOverview();
-                              if (v == 'liveText') _openLiveText();
                               if (v == 'vocabulary') _openVocabulary();
                               if (v == 'aiStickers') _suggestStickerLocations();
                               if (v == 'questions') _openQuestions();
@@ -4098,15 +4066,6 @@ class _DocumentScreenState extends State<DocumentScreen>
                                   label: 'ページ一覧',
                                 ),
                               ),
-                              if (LiveTextService.isAvailablePlatform)
-                                PopupMenuItem(
-                                  value: 'liveText',
-                                  enabled: !_liveTextOpening,
-                                  child: const _MenuRow(
-                                    icon: Icons.text_snippet_outlined,
-                                    label: '文字を選択して調べる',
-                                  ),
-                                ),
                               PopupMenuItem(
                                 value: 'vocabulary',
                                 child: _MenuRow(

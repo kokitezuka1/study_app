@@ -1,7 +1,6 @@
 import Flutter
 import UIKit
 import Vision
-import VisionKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -37,8 +36,6 @@ import VisionKit
     )
     channel.setMethodCallHandler { [weak self] call, result in
       switch call.method {
-      case "open":
-        self?.openLiveText(call: call, presenter: presenter(), result: result)
       case "locateText":
         self?.locateText(call: call, result: result)
       case "recognizeLayout":
@@ -152,47 +149,6 @@ import VisionKit
       performActionFor: shortcutItem,
       completionHandler: completionHandler
     )
-  }
-
-  private func openLiveText(call: FlutterMethodCall, presenter: UIViewController?, result: @escaping FlutterResult) {
-    guard #available(iOS 16.0, *), ImageAnalyzer.isSupported else {
-      result(FlutterError(
-        code: "unsupported",
-        message: "この端末はテキスト認識表示に対応していません。",
-        details: nil
-      ))
-      return
-    }
-    guard
-      let arguments = call.arguments as? [String: Any],
-      let typedData = arguments["image"] as? FlutterStandardTypedData,
-      let image = UIImage(data: typedData.data)
-    else {
-      result(FlutterError(
-        code: "invalid_image",
-        message: "プリント画像を読み込めませんでした。",
-        details: nil
-      ))
-      return
-    }
-    guard let presenter else {
-      result(FlutterError(
-        code: "presentation_failed",
-        message: "テキスト認識画面を開けませんでした。",
-        details: nil
-      ))
-      return
-    }
-
-    let title = arguments["title"] as? String ?? "テキスト認識"
-    let controller = LiveTextViewController(
-      image: image,
-      documentTitle: title,
-      completion: result
-    )
-    let navigation = UINavigationController(rootViewController: controller)
-    navigation.modalPresentationStyle = .fullScreen
-    presenter.present(navigation, animated: true)
   }
 
   /// 単語帳へ保存した語句がページ画像のどこにあるかをVisionで特定する。
@@ -560,164 +516,6 @@ final class PencilInteractionBridge: NSObject, UIPencilInteractionDelegate {
     case .switchPrevious: return "switchPrevious"
     case .showColorPalette: return "showColorPalette"
     default: return "default"
-    }
-  }
-}
-
-@available(iOS 16.0, *)
-private final class LiveTextViewController: UIViewController, UIScrollViewDelegate {
-  private let image: UIImage
-  private let documentTitle: String
-  private var completion: FlutterResult?
-  private let analyzer = ImageAnalyzer()
-  private let interaction = ImageAnalysisInteraction()
-  private let scrollView = UIScrollView()
-  private let imageView = UIImageView()
-  private let activityIndicator = UIActivityIndicatorView(style: .large)
-  private let statusLabel = UILabel()
-
-  init(image: UIImage, documentTitle: String, completion: @escaping FlutterResult) {
-    self.image = image
-    self.documentTitle = documentTitle
-    self.completion = completion
-    super.init(nibName: nil, bundle: nil)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) {
-    fatalError("init(coder:) has not been implemented")
-  }
-
-  override func viewDidLoad() {
-    super.viewDidLoad()
-    title = "テキスト認識"
-    view.backgroundColor = .systemBackground
-    navigationItem.prompt = documentTitle
-    navigationItem.leftBarButtonItem = UIBarButtonItem(
-      barButtonSystemItem: .close,
-      target: self,
-      action: #selector(close)
-    )
-    if #available(iOS 17.0, *) {
-      navigationItem.rightBarButtonItem = UIBarButtonItem(
-        title: "単語帳に追加",
-        style: .done,
-        target: self,
-        action: #selector(addToVocabulary)
-      )
-    }
-
-    configureImageView()
-    configureStatusView()
-    analyzeImage()
-  }
-
-  private func configureImageView() {
-    scrollView.translatesAutoresizingMaskIntoConstraints = false
-    scrollView.delegate = self
-    scrollView.minimumZoomScale = 1
-    scrollView.maximumZoomScale = 5
-    scrollView.showsHorizontalScrollIndicator = true
-    scrollView.showsVerticalScrollIndicator = true
-    view.addSubview(scrollView)
-
-    imageView.translatesAutoresizingMaskIntoConstraints = false
-    imageView.image = image
-    imageView.contentMode = .scaleAspectFit
-    imageView.isUserInteractionEnabled = true
-    imageView.addInteraction(interaction)
-    scrollView.addSubview(imageView)
-
-    let aspectRatio = max(image.size.height / max(image.size.width, 1), 0.1)
-    NSLayoutConstraint.activate([
-      scrollView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-      scrollView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-      scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-      scrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-      imageView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
-      imageView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
-      imageView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
-      imageView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
-      imageView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
-      imageView.heightAnchor.constraint(equalTo: imageView.widthAnchor, multiplier: aspectRatio),
-    ])
-
-    interaction.preferredInteractionTypes = [.textSelection, .dataDetectors]
-    interaction.allowLongPressForDataDetectorsInTextMode = true
-  }
-
-  private func configureStatusView() {
-    activityIndicator.translatesAutoresizingMaskIntoConstraints = false
-    activityIndicator.startAnimating()
-    view.addSubview(activityIndicator)
-
-    statusLabel.translatesAutoresizingMaskIntoConstraints = false
-    statusLabel.text = "文字を認識しています…"
-    statusLabel.textAlignment = .center
-    statusLabel.textColor = .secondaryLabel
-    statusLabel.font = .preferredFont(forTextStyle: .callout)
-    view.addSubview(statusLabel)
-
-    NSLayoutConstraint.activate([
-      activityIndicator.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-      activityIndicator.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-      statusLabel.topAnchor.constraint(equalTo: activityIndicator.bottomAnchor, constant: 12),
-      statusLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-      statusLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 24),
-    ])
-  }
-
-  private func analyzeImage() {
-    var configuration = ImageAnalyzer.Configuration([.text])
-    configuration.locales = ["ja-JP", "en-US"]
-
-    Task { @MainActor [weak self] in
-      guard let self else { return }
-      do {
-        let analysis = try await analyzer.analyze(image, configuration: configuration)
-        interaction.analysis = analysis
-        activityIndicator.stopAnimating()
-        statusLabel.isHidden = analysis.hasResults(for: .text)
-        if !statusLabel.isHidden {
-          statusLabel.text = "このページから文字を認識できませんでした"
-        }
-      } catch {
-        activityIndicator.stopAnimating()
-        statusLabel.text = "文字認識に失敗しました"
-      }
-    }
-  }
-
-  func viewForZooming(in scrollView: UIScrollView) -> UIView? {
-    imageView
-  }
-
-  @objc private func close() {
-    finish(with: nil)
-  }
-
-  @objc private func addToVocabulary() {
-    guard #available(iOS 17.0, *) else { return }
-    let selected = interaction.selectedText
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !selected.isEmpty else {
-      let alert = UIAlertController(
-        title: "文字を選択してください",
-        message: "画像内の単語を長押しして選択してから、もう一度追加してください。",
-        preferredStyle: .alert
-      )
-      alert.addAction(UIAlertAction(title: "OK", style: .default))
-      present(alert, animated: true)
-      return
-    }
-    finish(with: selected)
-  }
-
-  private func finish(with selectedText: String?) {
-    guard let completion else { return }
-    self.completion = nil
-    dismiss(animated: true) {
-      completion(selectedText)
     }
   }
 }
