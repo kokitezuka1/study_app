@@ -48,6 +48,8 @@ import '../data/kobun_grammar.dart';
 import '../data/kobun_table_image.dart';
 import '../widgets/class_question_sheet.dart';
 import '../widgets/kobun_grammar_sheet.dart';
+import '../widgets/page_column.dart';
+import '../widgets/page_snap.dart';
 import '../widgets/page_turn_settings.dart';
 import '../widgets/apple_design.dart';
 import '../widgets/image_source_menu.dart';
@@ -368,6 +370,12 @@ class _DocumentScreenState extends State<DocumentScreen>
   late final TocCoordinator _toc;
   late final PageController _pageController;
 
+  /// 横めくり: 指に合わせて動かし、離したらページに合わせる。
+  late final PageSnapDriver _snap;
+
+  /// 縦スクロール表示の、全ページ共通の拡大率・位置。
+  final PageColumnController _column = PageColumnController();
+
   /// アプリ内スプリットスクリーン: 右側に並べて開いている別のノート。
   StudyDocument? _splitDoc;
   final ImportService _import = ImportService();
@@ -457,6 +465,8 @@ class _DocumentScreenState extends State<DocumentScreen>
             .clamp(0, maxIndex);
     _ctrl.pageIndex = initial;
     _pageController = PageController(initialPage: initial);
+    _snap = PageSnapDriver(_pageController);
+    _column.pageCount = _ctrl.doc.pages.length;
     // 右側に並べたノートは、ドロップの受け口を左(元の画面)に任せる。
     if (!widget.embedded) _dropChannel.setMethodCallHandler(_onDrop);
     DocumentController.inkFocus.value = _ctrl;
@@ -499,6 +509,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     _ctrl.removeListener(_toc.pagesMayHaveChanged);
     _toc.dispose();
     _pageController.dispose();
+    _column.dispose();
     _spreadZoom.dispose();
     _ctrl.dispose();
     super.dispose();
@@ -638,8 +649,8 @@ class _DocumentScreenState extends State<DocumentScreen>
       images.length > 1 ? '${images.length}ページを追加しています…' : 'ページを追加しています…',
       () => _ctrl.addPages(images),
     );
-    if (mounted && _pageController.hasClients) {
-      _pageController.jumpToPage(_ctrl.pageIndex);
+    if (mounted && _hasPageClients) {
+      _jumpToPage(_ctrl.pageIndex);
     }
   }
 
@@ -1194,8 +1205,8 @@ class _DocumentScreenState extends State<DocumentScreen>
     );
     if (ok != true) return;
     await _ctrl.deleteCurrentPage();
-    if (mounted && _pageController.hasClients) {
-      _pageController.jumpToPage(_ctrl.pageIndex);
+    if (mounted && _hasPageClients) {
+      _jumpToPage(_ctrl.pageIndex);
     }
   }
 
@@ -1675,8 +1686,8 @@ class _DocumentScreenState extends State<DocumentScreen>
                             onTap: () async {
                               Navigator.pop(sheetContext);
                               _ctrl.setPageIndex(item.pageIndex);
-                              if (_pageController.hasClients) {
-                                _pageController.jumpToPage(item.pageIndex);
+                              if (_hasPageClients) {
+                                _jumpToPage(item.pageIndex);
                               }
                               await _editQuestion(item.page, item.marker);
                             },
@@ -2761,7 +2772,7 @@ class _DocumentScreenState extends State<DocumentScreen>
       );
       if (!mounted) return;
       ctrl.setPageIndex(start);
-      if (_pageController.hasClients) _pageController.jumpToPage(start);
+      if (_hasPageClients) _jumpToPage(start);
     } catch (error) {
       messenger.showSnackBar(SnackBar(content: Text('解答を取り込めませんでした: $error')));
     }
@@ -3768,10 +3779,34 @@ class _DocumentScreenState extends State<DocumentScreen>
         setTabsVisible: (value) => _ctrl.setWritingFlag('tabsVisible', value),
       );
 
+  bool get _vertical => _ctrl.pageTurnMode == PageTurnMode.vertical;
+
+  bool get _hasPageClients =>
+      _vertical ? _column.hasClients : _pageController.hasClients;
+
+  void _jumpToPage(int index) {
+    if (_vertical) {
+      _column.pageCount = _ctrl.doc.pages.length;
+      _column.jumpToPage(index);
+    } else {
+      _pageController.jumpToPage(index);
+    }
+  }
+
+  void _animateToPage(int index,
+      {Duration duration = Motion.medium, Curve curve = Motion.enter}) {
+    if (_vertical) {
+      unawaited(_column.animateToPage(index, duration: duration, curve: curve));
+    } else {
+      unawaited(_pageController.animateToPage(index,
+          duration: duration, curve: curve));
+    }
+  }
+
   void _syncPageView() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _pageController.hasClients) {
-        _pageController.jumpToPage(_ctrl.pageIndex);
+      if (mounted && _hasPageClients) {
+        _jumpToPage(_ctrl.pageIndex);
       }
     });
   }
@@ -4213,46 +4248,48 @@ class _DocumentScreenState extends State<DocumentScreen>
                                     builder: (context) {
                                       final vertical = ctrl.pageTurnMode ==
                                           PageTurnMode.vertical;
-                                      final pageView = PageView.builder(
-                                        key: ValueKey(vertical),
-                                        controller: _pageController,
-                                        scrollDirection: vertical
-                                            ? Axis.vertical
-                                            : Axis.horizontal,
-                                        // 縦は1ページずつ止まらず、途中で止められる
-                                        // (指の動きはキャンバスから受け取って動かす)。
-                                        pageSnapping: !vertical,
-                                        physics: vertical
-                                            ? const _FlingOnlyPhysics()
-                                            : const NeverScrollableScrollPhysics(),
-                                        itemCount: doc.pages.length,
-                                        onPageChanged: ctrl.setPageIndex,
-                                        itemBuilder: (context, i) => _canvasFor(
-                                          ctrl,
-                                          doc.pages[i],
-                                          swipeAxis: vertical
-                                              ? Axis.vertical
-                                              : Axis.horizontal,
-                                          onScrollBy:
-                                              vertical ? _scrollPagesBy : null,
-                                          onScrollEnd:
-                                              vertical ? _flingPages : null,
-                                          onPageSwipe: (direction) {
-                                            final target = (ctrl.pageIndex +
-                                                    direction)
-                                                .clamp(0, doc.pages.length - 1)
-                                                .toInt();
-                                            if (target != ctrl.pageIndex) {
-                                              _pageController.animateToPage(
-                                                target,
-                                                duration: const Duration(
-                                                    milliseconds: 260),
-                                                curve: Motion.enter,
-                                              );
-                                            }
-                                          },
-                                        ),
-                                      );
+                                      final pageView = vertical
+                                          ? PageColumn(
+                                              key: const ValueKey('column'),
+                                              controller: _column,
+                                              pageCount: doc.pages.length,
+                                              currentIndex: ctrl.pageIndex,
+                                              panEnabled:
+                                                  ctrl.tool == EditorTool.view,
+                                              onPageChanged: ctrl.setPageIndex,
+                                              itemBuilder: (context, i) =>
+                                                  _canvasFor(
+                                                ctrl,
+                                                doc.pages[i],
+                                                swipeAxis: Axis.vertical,
+                                                column: _column,
+                                                onPanBy: _column.scrollBy,
+                                                onPanEnd: _column.fling,
+                                                onPageSwipe: (_) {},
+                                              ),
+                                            )
+                                          : PageView.builder(
+                                              key: const ValueKey('pages'),
+                                              controller: _pageController,
+                                              // ページ合わせは指を離したときに自前で行う
+                                              // (指についてくる・続けてはじける)。
+                                              pageSnapping: false,
+                                              physics:
+                                                  const _FlingOnlyPhysics(),
+                                              itemCount: doc.pages.length,
+                                              onPageChanged: ctrl.setPageIndex,
+                                              itemBuilder: (context, i) =>
+                                                  _canvasFor(
+                                                ctrl,
+                                                doc.pages[i],
+                                                swipeAxis: Axis.horizontal,
+                                                onPanBy: (d) =>
+                                                    _snap.dragBy(d.dx),
+                                                onPanEnd: (v) => _snap.dragEnd(
+                                                    v.dx, doc.pages.length),
+                                                onPageSwipe: (_) {},
+                                              ),
+                                            );
                                       final suggestionBar =
                                           _suggestionBar(ctrl);
                                       if (phoneLayout) {
@@ -4470,8 +4507,8 @@ class _DocumentScreenState extends State<DocumentScreen>
     // PageViewに合わせ直す(movePageでpageIndexが変わっていることがある)。
     final target = selected ?? _ctrl.pageIndex;
     _ctrl.setPageIndex(target);
-    if (_pageController.hasClients) {
-      _pageController.jumpToPage(target);
+    if (_hasPageClients) {
+      _jumpToPage(target);
     }
   }
 
@@ -4567,7 +4604,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
       if (_ctrl.pageIndex > 0) {
-        _pageController.animateToPage(
+        _animateToPage(
           _ctrl.pageIndex - 1,
           duration: Motion.medium,
           curve: Motion.enter,
@@ -4577,7 +4614,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
       if (_ctrl.pageIndex < _ctrl.doc.pages.length - 1) {
-        _pageController.animateToPage(
+        _animateToPage(
           _ctrl.pageIndex + 1,
           duration: Motion.medium,
           curve: Motion.enter,
@@ -4603,14 +4640,14 @@ class _DocumentScreenState extends State<DocumentScreen>
       }
     } else {
       if (ctrl.pageIndex > 0) {
-        prev = () => _pageController.animateToPage(
+        prev = () => _animateToPage(
               ctrl.pageIndex - 1,
               duration: Motion.medium,
               curve: Motion.enter,
             );
       }
       if (ctrl.pageIndex < last) {
-        next = () => _pageController.animateToPage(
+        next = () => _animateToPage(
               ctrl.pageIndex + 1,
               duration: Motion.medium,
               curve: Motion.enter,
@@ -4637,8 +4674,9 @@ class _DocumentScreenState extends State<DocumentScreen>
     required void Function(int direction) onPageSwipe,
     Axis swipeAxis = Axis.horizontal,
     SharedCanvasZoom? sharedZoom,
-    void Function(double delta)? onScrollBy,
-    void Function(double velocity)? onScrollEnd,
+    PageColumnController? column,
+    void Function(Offset delta)? onPanBy,
+    void Function(Offset velocity)? onPanEnd,
   }) {
     final doc = ctrl.doc;
     return EditorCanvas(
@@ -4654,8 +4692,9 @@ class _DocumentScreenState extends State<DocumentScreen>
       onPageSwipe: onPageSwipe,
       pageSwipeAxis: swipeAxis,
       sharedZoom: sharedZoom,
-      onScrollBy: onScrollBy,
-      onScrollEnd: onScrollEnd,
+      column: column,
+      onPanBy: onPanBy,
+      onPanEnd: onPanEnd,
       onPasteAt: (p) => unawaited(pasteFromClipboard(page: page, at: p)),
       onInsertPhotoAt: (p, global) =>
           unawaited(_insertPhotoAt(page, p, global)),
@@ -4679,22 +4718,6 @@ class _DocumentScreenState extends State<DocumentScreen>
       return;
     }
     await _insertImages(page, source: source, at: at);
-  }
-
-  /// 縦スクロール: 指でなぞった分だけページ全体を動かす。
-  void _scrollPagesBy(double delta) {
-    if (!_pageController.hasClients) return;
-    final pos = _pageController.position;
-    pos.jumpTo((pos.pixels - delta)
-        .clamp(pos.minScrollExtent, pos.maxScrollExtent)
-        .toDouble());
-  }
-
-  /// 縦スクロール: 指を離したら、その速さで少し流して止める。
-  void _flingPages(double velocity) {
-    if (!_pageController.hasClients) return;
-    final pos = _pageController.position;
-    if (pos is ScrollPositionWithSingleContext) pos.goBallistic(-velocity);
   }
 
   /// 見開き表示: ノートを開いたときのように、左右に2ページを並べる。

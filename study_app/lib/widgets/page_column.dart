@@ -1,0 +1,526 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
+
+/// 縦スクロール表示(ページが上下につながる表示)の、表示位置と拡大率。
+///
+/// Goodnotesと同じく、拡大縮小は1ページずつではなく、並んだページ全体(1本の紙の帯)
+/// に対して行う。全ページが同じ倍率・同じ横位置を共有し、ページは上下に隙間なくつながる。
+///
+/// 座標はすべて画面の長さ(pt)。ページ1枚の枠は「画面と同じ大きさ × [scale]」で、
+/// その中にページが収まる(従来のPageViewと同じ見た目)。
+/// - [scale]: 今の倍率(1 = 幅いっぱい。これより小さくはならない)
+/// - [tx]: 横の位置(0 以下)
+/// - [y]: 縦のスクロール量(0 以上)
+///
+/// ページのキャンバスは[layoutScale]の大きさでレイアウトする(ピンチ中は
+/// [scale]/[layoutScale] の倍率で表示を拡大縮小するだけで、指を離したら
+/// 新しい大きさでレイアウトし直す)。キャンバスの中の座標変換はふだんの
+/// (拡大していない)ときと同じなので、書く・消す・選ぶ座標は拡大中も正しい。
+class PageColumnController extends ChangeNotifier {
+  PageColumnController({this.maxScale = 8.0});
+
+  final double maxScale;
+
+  /// 見えている範囲(画面の座標)を知るための印。
+  final GlobalKey viewportKey = GlobalKey();
+
+  Size viewport = Size.zero;
+  int pageCount = 0;
+
+  /// ページのキャンバスをレイアウトしている倍率(ピンチを離すたびに今の倍率へ更新)。
+  double layoutScale = 1;
+  double scale = 1;
+  double tx = 0;
+  double y = 0;
+
+  /// 今のページ(画面の真ん中にあるページ)が変わったとき。
+  ValueChanged<int>? onPageChanged;
+
+  _PageColumnState? _state;
+  int _reported = 0;
+
+  bool get hasClients => _state != null && !viewport.isEmpty && pageCount > 0;
+
+  double get slotHeight => viewport.height * scale;
+  double get maxY => math.max(0, pageCount * slotHeight - viewport.height);
+
+  /// 小数つきのページ位置(上端が合っていれば整数)。
+  double get page => slotHeight <= 0 ? 0 : y / slotHeight;
+
+  /// 画面の真ん中にあるページ。
+  int get currentIndex {
+    if (slotHeight <= 0 || pageCount <= 0) return 0;
+    return ((y + viewport.height / 2) / slotHeight)
+        .floor()
+        .clamp(0, pageCount - 1)
+        .toInt();
+  }
+
+  bool get zoomed => scale > 1.01;
+
+  /// 見えている範囲(画面の座標)。
+  Rect? get viewportGlobalRect {
+    final box = viewportKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
+  }
+
+  double _clampX(double x, double s) =>
+      x.clamp(viewport.width * (1 - s), 0.0).toDouble();
+
+  double _clampY(double v, double s) => v
+      .clamp(0.0,
+          math.max(0.0, pageCount * viewport.height * s - viewport.height))
+      .toDouble();
+
+  void _changed() {
+    notifyListeners();
+    final index = currentIndex;
+    if (index != _reported) {
+      _reported = index;
+      onPageChanged?.call(index);
+    }
+  }
+
+  // ---- ページへの移動 ----
+
+  void jumpToPage(int index) {
+    if (!hasClients) return;
+    _state?._stopMotion();
+    y = _clampY(index.clamp(0, pageCount - 1) * slotHeight, scale);
+    _changed();
+  }
+
+  Future<void> animateToPage(int index,
+      {Duration duration = const Duration(milliseconds: 260),
+      Curve curve = Curves.easeOutCubic}) async {
+    if (!hasClients) return;
+    final target = _clampY(index.clamp(0, pageCount - 1) * slotHeight, scale);
+    await _state?._animateY(target, duration, curve);
+  }
+
+  // ---- 指・トラックパッドの動き ----
+
+  /// 指でなぞった分だけ動かす(指と同じ向き)。
+  void scrollBy(Offset delta) {
+    if (!hasClients) return;
+    _state?._stopMotion();
+    final nx = _clampX(tx + delta.dx, scale);
+    final ny = _clampY(y - delta.dy, scale);
+    if (nx == tx && ny == y) return;
+    tx = nx;
+    y = ny;
+    _changed();
+  }
+
+  /// 指を離したら、その速さ(画面上の速度)で少し流して止める。
+  void fling(Offset velocity) {
+    if (!hasClients) return;
+    _state?._flingY(-velocity.dy);
+  }
+
+  Offset? _pinchFocal;
+  double _pinchScale = 1;
+  double _pinchTx = 0;
+  double _pinchY = 0;
+
+  void beginPinch(Offset focal) {
+    if (!hasClients) return;
+    _state?._stopMotion();
+    _pinchFocal = focal;
+    _pinchScale = scale;
+    _pinchTx = tx;
+    _pinchY = y;
+  }
+
+  /// ピンチの途中。[focal]は今の指の中心、[factor]は始めからの拡大率。
+  /// 始めに指の下にあった紙の点が、今の指の中心の下に来るように動かす。
+  void updatePinch(Offset focal, double factor) {
+    final start = _pinchFocal;
+    if (start == null || !hasClients) return;
+    final next = (_pinchScale * factor).clamp(1.0, maxScale).toDouble();
+    final cx = (start.dx - _pinchTx) / _pinchScale;
+    final cy = (start.dy + _pinchY) / _pinchScale;
+    scale = next;
+    tx = _clampX(focal.dx - cx * next, next);
+    y = _clampY(cy * next - focal.dy, next);
+    _changed();
+  }
+
+  /// ピンチを離したら、今の倍率でページを描き直す。
+  void endPinch() {
+    if (_pinchFocal == null) return;
+    _pinchFocal = null;
+    if (layoutScale != scale) {
+      layoutScale = scale;
+      notifyListeners();
+    }
+  }
+
+  /// 倍率と位置をまとめて決める(テスト・倍率を戻す操作用)。
+  void setView({double? scale, double? tx, double? y}) {
+    if (!hasClients) return;
+    _state?._stopMotion();
+    final s = (scale ?? this.scale).clamp(1.0, maxScale).toDouble();
+    this.scale = s;
+    layoutScale = s;
+    this.tx = _clampX(tx ?? this.tx, s);
+    this.y = _clampY(y ?? this.y, s);
+    _changed();
+  }
+
+  /// 幅いっぱいに戻す(今のページの上端に合わせる)。
+  void resetZoom() {
+    if (!hasClients) return;
+    final index = currentIndex;
+    scale = 1;
+    layoutScale = 1;
+    tx = 0;
+    y = _clampY(index * viewport.height, 1);
+    _changed();
+  }
+
+  /// 画面の大きさが変わったとき、見ているページ位置を保つ。
+  void _resize(Size size) {
+    if (size == viewport) return;
+    if (viewport.isEmpty) {
+      // 最初のレイアウト: 今のページの上端から。
+      viewport = size;
+      y = _clampY(_reported * size.height * scale, scale);
+      return;
+    }
+    final fraction = slotHeight > 0 ? y / slotHeight : 0.0;
+    viewport = size;
+    y = _clampY(fraction * slotHeight, scale);
+    tx = _clampX(tx, scale);
+  }
+
+  @override
+  void dispose() {
+    _state = null;
+    super.dispose();
+  }
+}
+
+/// 縦につながったページの帯(縦スクロール表示)。ページ全体を1枚としてまとめて
+/// 拡大縮小・移動できる。ピンチと(表示ツールの)1本指のドラッグはここが受け取り、
+/// 中のキャンバスは自分では拡大しない。
+class PageColumn extends StatefulWidget {
+  const PageColumn({
+    super.key,
+    required this.controller,
+    required this.pageCount,
+    required this.itemBuilder,
+    required this.currentIndex,
+    required this.panEnabled,
+    this.onPageChanged,
+  });
+
+  final PageColumnController controller;
+  final int pageCount;
+
+  /// ページのキャンバス。幅・高さは「画面の大きさ × 今の倍率」に決まっている。
+  final IndexedWidgetBuilder itemBuilder;
+
+  /// ドキュメント側の今のページ。
+  final int currentIndex;
+
+  /// 1本指(マウス)のドラッグで動かすか(表示ツールのとき)。ほかのツールでは
+  /// 指の動きはキャンバスから受け取る。ピンチはどのツールでも使える。
+  final bool panEnabled;
+  final ValueChanged<int>? onPageChanged;
+
+  @override
+  State<PageColumn> createState() => _PageColumnState();
+}
+
+class _PageColumnState extends State<PageColumn>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _motion =
+      AnimationController.unbounded(vsync: this);
+
+  PageColumnController get _c => widget.controller;
+
+  final Map<int, Offset> _pointers = {};
+  int _panPointer = -1;
+  VelocityTracker? _velocity;
+  bool _pinching = false;
+  double _pinchStartDistance = 1;
+
+  // トラックパッドのピンチ・2本指スクロール。
+  bool _padActive = false;
+  Offset _padFocal = Offset.zero;
+  double _padStartTx = 0;
+  double _padStartY = 0;
+
+  // ページの組み立て結果のキャッシュ(スクロールのたびにキャンバスを作り直さない)。
+  Object? _cacheKey;
+  Widget? _cacheStack;
+  int _epoch = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _attach();
+  }
+
+  void _attach() {
+    _c._state = this;
+    // 開くたびに幅いっぱい・今のページから(画面の大きさは次のレイアウトで決まる)。
+    _c.scale = 1;
+    _c.layoutScale = 1;
+    _c.tx = 0;
+    _c.y = 0;
+    _c.viewport = Size.zero;
+    _c.pageCount = widget.pageCount;
+    _c._reported = widget.currentIndex;
+    _c.onPageChanged = widget.onPageChanged;
+  }
+
+  @override
+  void didUpdateWidget(covariant PageColumn oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller._state = null;
+      _attach();
+    }
+    _c.onPageChanged = widget.onPageChanged;
+    if (_c.pageCount != widget.pageCount) {
+      _c.pageCount = widget.pageCount;
+      _c.y = _c._clampY(_c.y, _c.scale);
+    }
+    _c._reported = widget.currentIndex;
+    // 親が作り直された(ツールなどが変わった)ので、ページも作り直す。
+    _epoch++;
+  }
+
+  @override
+  void dispose() {
+    if (identical(_c._state, this)) _c._state = null;
+    _motion.dispose();
+    super.dispose();
+  }
+
+  // ---- 慣性・アニメーション ----
+
+  void _stopMotion() {
+    _motion.removeListener(_onMotion);
+    if (_motion.isAnimating) _motion.stop();
+  }
+
+  void _onMotion() {
+    final next = _c._clampY(_motion.value, _c.scale);
+    final hitEdge = next != _motion.value;
+    if (next != _c.y) {
+      _c.y = next;
+      _c._changed();
+    }
+    if (hitEdge && _motion.isAnimating) _motion.stop();
+  }
+
+  void _flingY(double velocity) {
+    _stopMotion();
+    if (velocity.abs() < 50 || _c.maxY <= 0) return;
+    _motion.value = _c.y;
+    _motion.addListener(_onMotion);
+    _motion.animateWith(ClampingScrollSimulation(
+      position: _c.y,
+      velocity: velocity,
+      tolerance: const Tolerance(velocity: 1, distance: 0.5),
+    ));
+  }
+
+  Future<void> _animateY(double target, Duration duration, Curve curve) async {
+    _stopMotion();
+    if ((target - _c.y).abs() < 0.5) return;
+    _motion.value = _c.y;
+    _motion.addListener(_onMotion);
+    try {
+      await _motion.animateTo(target, duration: duration, curve: curve).orCancel;
+    } on TickerCanceled {
+      // 途中で指が触れたなど。
+    }
+  }
+
+  // ---- 指の動き ----
+
+  static bool _counts(PointerEvent e) =>
+      e.kind != ui.PointerDeviceKind.stylus &&
+      e.kind != ui.PointerDeviceKind.invertedStylus;
+
+  void _down(PointerDownEvent e) {
+    if (!_counts(e)) return;
+    _stopMotion();
+    _pointers[e.pointer] = e.localPosition;
+    if (_pointers.length == 1) {
+      _panPointer = e.pointer;
+      _velocity = VelocityTracker.withKind(e.kind)
+        ..addPosition(e.timeStamp, e.localPosition);
+    } else if (_pointers.length == 2 && !_pinching) {
+      _panPointer = -1;
+      _velocity = null;
+      _pinching = true;
+      final (a, b) = _firstTwo();
+      _pinchStartDistance = math.max(1.0, (a - b).distance);
+      _c.beginPinch((a + b) / 2);
+    }
+  }
+
+  (Offset, Offset) _firstTwo() {
+    final it = _pointers.values.iterator..moveNext();
+    final a = it.current;
+    it.moveNext();
+    return (a, it.current);
+  }
+
+  void _move(PointerMoveEvent e) {
+    if (!_pointers.containsKey(e.pointer)) return;
+    _pointers[e.pointer] = e.localPosition;
+    if (_pinching && _pointers.length >= 2) {
+      final (a, b) = _firstTwo();
+      _c.updatePinch((a + b) / 2, (a - b).distance / _pinchStartDistance);
+    } else if (e.pointer == _panPointer && widget.panEnabled) {
+      _velocity?.addPosition(e.timeStamp, e.localPosition);
+      _c.scrollBy(e.delta);
+    }
+  }
+
+  void _up(PointerEvent e) {
+    if (_pointers.remove(e.pointer) == null) return;
+    if (_pinching) {
+      if (_pointers.length < 2) {
+        _pinching = false;
+        _c.endPinch();
+        // 残った1本の指で、続けて動かせる。
+        if (_pointers.length == 1) {
+          _panPointer = _pointers.keys.first;
+          _velocity = VelocityTracker.withKind(e.kind);
+        }
+      }
+      return;
+    }
+    if (e.pointer == _panPointer) {
+      _panPointer = -1;
+      final tracker = _velocity;
+      _velocity = null;
+      if (widget.panEnabled && e is PointerUpEvent && tracker != null) {
+        _c.fling(tracker.getVelocity().pixelsPerSecond);
+      }
+    }
+  }
+
+  void _padStart(PointerPanZoomStartEvent e) {
+    _padActive = true;
+    _padFocal = e.localPosition;
+    _padStartTx = _c.tx;
+    _padStartY = _c.y;
+    _stopMotion();
+    _c.beginPinch(e.localPosition);
+  }
+
+  void _padUpdate(PointerPanZoomUpdateEvent e) {
+    if (!_padActive) return;
+    if ((e.scale - 1).abs() < 1e-6) {
+      // 2本指スクロール。
+      _c.tx = _c._clampX(_padStartTx + e.pan.dx, _c.scale);
+      _c.y = _c._clampY(_padStartY - e.pan.dy, _c.scale);
+      _c._changed();
+    } else {
+      _c.updatePinch(_padFocal + e.pan, e.scale);
+    }
+  }
+
+  void _padEnd(PointerPanZoomEndEvent e) {
+    if (!_padActive) return;
+    _padActive = false;
+    _c.endPinch();
+  }
+
+  void _signal(PointerSignalEvent e) {
+    if (e is! PointerScrollEvent) return;
+    GestureBinding.instance.pointerSignalResolver.register(e, (event) {
+      final scroll = event as PointerScrollEvent;
+      _c.scrollBy(-scroll.scrollDelta);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final size = constraints.biggest;
+      _c._resize(size);
+      return ClipRect(
+        child: Listener(
+          key: _c.viewportKey,
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: _down,
+          onPointerMove: _move,
+          onPointerUp: _up,
+          onPointerCancel: _up,
+          onPointerPanZoomStart: _padStart,
+          onPointerPanZoomUpdate: _padUpdate,
+          onPointerPanZoomEnd: _padEnd,
+          onPointerSignal: _signal,
+          child: SizedBox.fromSize(
+            size: size,
+            child: ListenableBuilder(
+              listenable: _c,
+              builder: (context, _) => _layer(context, size),
+            ),
+          ),
+        ),
+      );
+    });
+  }
+
+  Widget _layer(BuildContext context, Size size) {
+    final lc = _c.layoutScale;
+    final f = _c.scale / lc;
+    final slot = size.height * lc;
+    final n = widget.pageCount;
+    if (n == 0 || slot <= 0) return const SizedBox.shrink();
+    final top = _c.y / f;
+    final bottom = (_c.y + size.height) / f;
+    final lo = (top / slot).floor().clamp(0, n - 1).toInt();
+    final hi = ((bottom - 0.001) / slot).floor().clamp(lo, n - 1).toInt();
+    final key = (lo, hi, lc, size, n, _epoch);
+    if (_cacheKey != key) {
+      _cacheKey = key;
+      _cacheStack = Stack(
+        clipBehavior: Clip.none,
+        children: [
+          for (var i = lo; i <= hi; i++)
+            Positioned(
+              key: ValueKey('page-column-$i'),
+              left: 0,
+              top: i * slot,
+              width: size.width * lc,
+              height: slot,
+              child: widget.itemBuilder(context, i),
+            ),
+        ],
+      );
+    }
+    return Stack(
+      clipBehavior: Clip.hardEdge,
+      children: [
+        Positioned(
+          left: 0,
+          top: 0,
+          width: size.width * lc,
+          height: n * slot,
+          child: Transform(
+            transform: Matrix4.identity()
+              ..translateByDouble(_c.tx, -_c.y, 0, 1)
+              ..scaleByDouble(f, f, 1, 1),
+            child: _cacheStack,
+          ),
+        ),
+      ],
+    );
+  }
+}

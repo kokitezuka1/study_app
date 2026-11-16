@@ -27,6 +27,7 @@ import '../state/document_controller.dart';
 import 'erase_bitmap.dart';
 import 'image_note_thumb.dart';
 import 'liquid_glass_backdrop.dart';
+import 'page_column.dart';
 import 'page_painter.dart';
 import 'selection_frame.dart';
 import 'sticker_visual.dart';
@@ -59,8 +60,9 @@ class EditorCanvas extends StatefulWidget {
     this.onHandwritingChanged,
     this.pageSwipeAxis = Axis.horizontal,
     this.sharedZoom,
-    this.onScrollBy,
-    this.onScrollEnd,
+    this.column,
+    this.onPanBy,
+    this.onPanEnd,
     this.onPasteAt,
     this.onInsertPhotoAt,
   });
@@ -74,12 +76,16 @@ class EditorCanvas extends StatefulWidget {
 
   final StudyPage page;
 
-  /// 縦に続けてスクロールする表示: 指でなぞった分だけ全体を動かす(ページ単位でめくらない)。
-  /// 値は画面上の移動量(下へなぞると正)。
-  final void Function(double delta)? onScrollBy;
+  /// 縦スクロール表示(ページが上下につながる帯)。あれば、拡大縮小・移動は
+  /// 外側([PageColumn])がページ全体でまとめて行い、このキャンバスは自分では拡大しない。
+  final PageColumnController? column;
 
-  /// 指を離したときの速さ(画面上、毎秒)。慣性で少し流すのに使う。
-  final void Function(double velocity)? onScrollEnd;
+  /// Pencil使用中の指のドラッグ: 画面上の移動量(指と同じ向き)。拡大中のページは
+  /// ページの中を先に動かし、端で動かせなかった残りだけが届く。横めくりでは横方向だけ。
+  final void Function(Offset delta)? onPanBy;
+
+  /// 指を離したときの速さ(画面上、毎秒)。[onPanBy]を呼んだ指のときだけ。
+  final void Function(Offset velocity)? onPanEnd;
 
   /// 見開きのように、ほかのページと一緒に拡大縮小するときの共有のズーム。
   /// あれば、このキャンバスは自分では拡大縮小しない([SharedZoomViewer]が行う)。
@@ -153,6 +159,8 @@ class _EditorCanvasState extends State<EditorCanvas>
   int _navigationPointer = -1;
   Offset? _navigationLast;
   Offset _navigationDelta = Offset.zero;
+  bool _navigationHandedOff = false;
+  bool? _navigationAlong;
   Offset? _rubberStart;
   Offset? _rubberEnd;
   Sticker? _downSticker;
@@ -738,6 +746,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     EditorCanvas._live[widget.page.id] = this;
     _ctrl = context.read<DocumentController>();
     _transformationController.addListener(_scheduleNativeInkConfig);
+    widget.column?.addListener(_scheduleNativeInkConfig);
     DocumentController.inkFocus.addListener(_scheduleNativeInkConfig);
     widget.sharedZoom?._inkMembers.add(this);
     if (_followsPageView) {
@@ -754,12 +763,14 @@ class _EditorCanvasState extends State<EditorCanvas>
 
   /// ノート共通の表示位置(拡大縮小)に合わせるキャンバスか。見開き・無限ボードは除く。
   bool get _followsPageView =>
-      widget.sharedZoom == null && !widget.page.infiniteBoard;
+      widget.sharedZoom == null &&
+      widget.column == null &&
+      !widget.page.infiniteBoard;
 
   bool _wasCurrentPage = false;
 
   /// 縦スクロールで、ページが上下につながって見える表示か。
-  bool get _continuousScroll => widget.onScrollBy != null;
+  bool get _continuousScroll => widget.column != null;
 
   int get _pageOffsetFromCurrent {
     final index = _ctrl.doc.pages.indexWhere((p) => p.id == widget.page.id);
@@ -807,6 +818,10 @@ class _EditorCanvasState extends State<EditorCanvas>
   @override
   void didUpdateWidget(covariant EditorCanvas oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.column != widget.column) {
+      oldWidget.column?.removeListener(_scheduleNativeInkConfig);
+      widget.column?.addListener(_scheduleNativeInkConfig);
+    }
     if (oldWidget.sharedZoom != widget.sharedZoom) {
       (oldWidget.sharedZoom?.controller ?? _ownTransform)
           .removeListener(_scheduleNativeInkConfig);
@@ -845,6 +860,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     _hoverPoint.dispose();
     _settleAnimation.dispose();
     _transformationController.removeListener(_scheduleNativeInkConfig);
+    widget.column?.removeListener(_scheduleNativeInkConfig);
     DocumentController.inkFocus.removeListener(_scheduleNativeInkConfig);
     widget.sharedZoom?._inkMembers.remove(this);
     _ownTransform.removeListener(_pushPageView);
@@ -1267,6 +1283,14 @@ class _EditorCanvasState extends State<EditorCanvas>
   /// このキャンバスのうち、画面に見えている範囲(画面の座標)。
   Rect _visibleGlobalRect(RenderBox viewportBox) {
     final shared = widget.sharedZoom;
+    final column = widget.column;
+    if (column != null) {
+      // 縦スクロール: ページは画面より大きくレイアウトされるので、見えている範囲で切る。
+      final rect = MatrixUtils.transformRect(
+          viewportBox.getTransformTo(null), Offset.zero & viewportBox.size);
+      final outer = column.viewportGlobalRect;
+      return outer == null ? rect : rect.intersect(outer);
+    }
     if (shared == null) {
       return viewportBox.localToGlobal(Offset.zero) & viewportBox.size;
     }
@@ -1672,6 +1696,8 @@ class _EditorCanvasState extends State<EditorCanvas>
       // 中身が動くたびにずれて、指と画面の動きが合わなくなる。
       _navigationLast = event.position;
       _navigationDelta = Offset.zero;
+      _navigationHandedOff = false;
+      _navigationAlong = null;
       _scrollVelocity = VelocityTracker.withKind(event.kind)
         ..addPosition(event.timeStamp, event.position);
     } else {
@@ -1693,13 +1719,36 @@ class _EditorCanvasState extends State<EditorCanvas>
     final delta = event.position - previous;
     _scrollVelocity?.addPosition(event.timeStamp, event.position);
     final zoom = _transformationController.value.getMaxScaleOnAxis();
-    final scroll = widget.onScrollBy;
+    final scroll = widget.onPanBy;
+    void handOff(Offset d) {
+      if (d.distanceSquared < 1e-6) return;
+      _navigationHandedOff = true;
+      scroll!(d);
+    }
+
+    final horizontalTurn = widget.column == null &&
+        widget.pageSwipeAxis == Axis.horizontal;
     if (zoom > 1.01 || widget.page.infiniteBoard) {
       final rest = _panCanvasBy(delta);
-      // ページの端まで動かしたら、残りで次のページへ続けてスクロールする。
-      if (scroll != null && rest.abs() > 0.01) scroll(rest);
+      // ページの端まで動かして残った分は、ページ送り(横)・スクロール(縦)へ回す。
+      if (scroll != null) {
+        handOff(horizontalTurn ? Offset(rest.dx, 0) : rest);
+      }
     } else if (scroll != null) {
-      scroll(delta.dy);
+      if (!horizontalTurn) {
+        handOff(delta);
+      } else {
+        // 横めくり: 横になぞり始めたら指についてくる。縦なぞりは動かさない。
+        _navigationDelta += delta;
+        if (_navigationAlong == null && _navigationDelta.distance > 10) {
+          _navigationAlong =
+              _navigationDelta.dx.abs() >= _navigationDelta.dy.abs() &&
+                  _ctrl.writingFlag('gestureSwipePage', fallback: true);
+          if (_navigationAlong!) handOff(Offset(_navigationDelta.dx, 0));
+        } else if (_navigationAlong == true) {
+          handOff(Offset(delta.dx, 0));
+        }
+      }
     } else {
       _navigationDelta += delta;
     }
@@ -1747,7 +1796,7 @@ class _EditorCanvasState extends State<EditorCanvas>
   static const _panGestureSettings = DeviceGestureSettings(touchSlop: 3);
 
   /// 拡大中のページを動かす。ページの端で止まって動かせなかった縦の量を返す。
-  double _panCanvasBy(Offset delta) {
+  Offset _panCanvasBy(Offset delta) {
     final current = _transformationController.value;
     final zoom = current.getMaxScaleOnAxis();
     if (widget.page.infiniteBoard) {
@@ -1755,9 +1804,9 @@ class _EditorCanvasState extends State<EditorCanvas>
       _transformationController.value = Matrix4.copy(current)
         ..setTranslationRaw(
             current.storage[12] + delta.dx, current.storage[13] + delta.dy, 0);
-      return 0;
+      return Offset.zero;
     }
-    if (zoom <= 1.0) return delta.dy;
+    if (zoom <= 1.0) return delta;
     final size = _zoomViewportSize;
     final minX = size.width * (1 - zoom);
     final minY = size.height * (1 - zoom);
@@ -1765,7 +1814,8 @@ class _EditorCanvasState extends State<EditorCanvas>
     final ty = (current.storage[13] + delta.dy).clamp(minY, 0.0).toDouble();
     final next = Matrix4.copy(current)..setTranslationRaw(tx, ty, 0);
     _transformationController.value = next;
-    return current.storage[13] + delta.dy - ty;
+    return Offset(current.storage[12] + delta.dx - tx,
+        current.storage[13] + delta.dy - ty);
   }
 
   void _endTouchNavigation(PointerEvent event) {
@@ -1777,10 +1827,13 @@ class _EditorCanvasState extends State<EditorCanvas>
     _navigationDelta = Offset.zero;
     final tracker = _scrollVelocity;
     _scrollVelocity = null;
-    if (wasNavigationPointer && widget.onScrollEnd != null) {
-      final v = tracker?.getVelocity().pixelsPerSecond.dy ?? 0;
-      widget.onScrollEnd!(
-          _transformationController.value.getMaxScaleOnAxis() > 1.01 ? 0 : v);
+    if (wasNavigationPointer && widget.onPanEnd != null) {
+      final handedOff = _navigationHandedOff;
+      _navigationHandedOff = false;
+      _navigationAlong = null;
+      widget.onPanEnd!(handedOff
+          ? tracker?.getVelocity().pixelsPerSecond ?? Offset.zero
+          : Offset.zero);
       return;
     }
     if (!wasNavigationPointer ||
@@ -3335,8 +3388,9 @@ class _EditorCanvasState extends State<EditorCanvas>
           ),
         ),
       );
-      if (shared != null) {
-        // 見開き: 拡大縮小は外側(SharedZoomViewer)で2ページまとめて行う。
+      if (shared != null || widget.column != null) {
+        // 見開き・縦スクロール: 拡大縮小は外側(SharedZoomViewer・PageColumn)で
+        // ページ全体まとめて行う。
         return KeyedSubtree(key: _viewportKey, child: content);
       }
       final outerMedia = MediaQuery.of(context);
