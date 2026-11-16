@@ -236,6 +236,20 @@ class LibraryProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// お気に入りに入れる/外す(他の端末にも同期される)。
+  Future<void> setFavorite(StudyDocument doc, bool favorite) async {
+    if (doc.favorite == favorite) return;
+    doc.favorite = favorite;
+    notifyListeners();
+    await _repo.save(doc);
+  }
+
+  /// お気に入りのノート(ゴミ箱以外)。
+  List<StudyDocument> get favorites => [
+        for (final d in documents)
+          if (d.favorite) d
+      ];
+
   Future<void> addGroupQuizBatch(GroupQuizBatch batch) async {
     await _repo.saveGroupQuizBatch(batch);
   }

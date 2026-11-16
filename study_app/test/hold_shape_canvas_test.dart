@@ -2,12 +2,10 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
 import 'package:provider/provider.dart';
-import 'package:study_app/data/page_text_layout.dart';
 import 'package:study_app/data/repository.dart';
 import 'package:study_app/models/models.dart';
 import 'package:study_app/state/document_controller.dart';

@@ -19,6 +19,7 @@ extension SecretarySnapshots on SecretaryActions {
     'group',
     'trashed',
     'pageTurn',
+    'favorite',
   ];
 
   Map<String, dynamic> _jsonCopy(Object? v) =>
@@ -158,6 +159,7 @@ extension SecretarySnapshots on SecretaryActions {
         return {
           ...d,
           'tree': FolderStore.instance.treeOf('${d['path']}'),
+          'favs': FolderStore.instance.favoritesWithin('${d['path']}').toList(),
         };
       case 'deckIndex':
         {
@@ -282,6 +284,7 @@ extension SecretarySnapshots on SecretaryActions {
             if (v.containsKey('pageTurn')) {
               d.pageTurn = PageTurnMode.fromName(v['pageTurn']);
             }
+            if (v.containsKey('favorite')) d.favorite = v['favorite'] == true;
           });
         }
       case 'page':
@@ -399,6 +402,10 @@ extension SecretarySnapshots on SecretaryActions {
           FolderStore.instance.replaceTree('${p['path']}', {
             for (final e in tree.entries) '${e.key}': (e.value as num).toInt(),
           });
+          if (p['favs'] is List) {
+            FolderStore.instance.replaceFavorites('${p['path']}',
+                {for (final f in p['favs'] as List) '$f'});
+          }
         }
       case 'deckIndex':
         {

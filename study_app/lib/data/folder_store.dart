@@ -21,6 +21,7 @@ class FolderStore extends ChangeNotifier {
   static const _key = 'libraryFolders';
   static const _editedKey = 'libraryFoldersEdited';
   static const _kvKey = 'library:folders';
+  static const _favKey = 'libraryFolderFavorites';
 
   /// フォルダの色の候補(0なら色なし)。
   static const colors = [
@@ -37,6 +38,9 @@ class FolderStore extends ChangeNotifier {
 
   /// 道筋 → 色(0は色なし)。
   Map<String, int> _folders = {};
+
+  /// お気に入りのフォルダの道筋(ライブラリの「お気に入り」に出す)。
+  Set<String> _favorites = {};
   HomeSyncEngine? _engine;
 
   static Box<dynamic>? get _box => AppBoxes.maybe('settings');
@@ -59,6 +63,8 @@ class FolderStore extends ChangeNotifier {
                 e.key as String: e.value is int ? e.value as int : 0,
           }
         : {};
+    final favs = _box?.get(_favKey);
+    _favorites = favs is List ? {for (final f in favs) if (f is String) f} : {};
     notifyListeners();
   }
 
@@ -78,6 +84,11 @@ class FolderStore extends ChangeNotifier {
           if (e.key is String && (e.key as String).isNotEmpty)
             e.key as String: e.value is int ? e.value as int : 0,
       };
+      final favs = value['favorites'];
+      if (favs is List) {
+        _favorites = {for (final f in favs) if (f is String) f};
+        await _box?.put(_favKey, _favorites.toList());
+      }
       await _box?.put(_key, _folders);
       await _box?.put(_editedKey, edited);
       notifyListeners();
@@ -87,9 +98,12 @@ class FolderStore extends ChangeNotifier {
   void _save() {
     final edited = DateTime.now().millisecondsSinceEpoch;
     unawaited(_box?.put(_key, Map<String, int>.of(_folders)));
+    unawaited(_box?.put(_favKey, _favorites.toList()));
     unawaited(_box?.put(_editedKey, edited));
-    unawaited(
-        _engine?.putKv(_kvKey, {'folders': Map<String, int>.of(_folders)}));
+    unawaited(_engine?.putKv(_kvKey, {
+      'folders': Map<String, int>.of(_folders),
+      'favorites': _favorites.toList(),
+    }));
     notifyListeners();
   }
 
@@ -142,6 +156,28 @@ class FolderStore extends ChangeNotifier {
 
   int colorOf(String path) => _folders[path] ?? 0;
 
+  bool isFavorite(String path) => _favorites.contains(path);
+
+  /// お気に入りのフォルダ(道筋の順)。
+  List<String> get favoritePaths => _favorites.toList()..sort();
+
+  void setFavorite(String path, bool favorite) {
+    if (favorite == _favorites.contains(path)) return;
+    favorite ? _favorites.add(path) : _favorites.remove(path);
+    _save();
+  }
+
+  /// [path]とその下の、お気に入りの印。秘書の操作の控え用。
+  Set<String> favoritesWithin(String path) =>
+      {for (final f in _favorites) if (isWithin(f, path)) f};
+
+  /// [path]とその下のお気に入りの印を、[favorites]の内容に入れ替える(秘書の「元に戻す」用)。
+  void replaceFavorites(String path, Set<String> favorites) {
+    _favorites.removeWhere((f) => isWithin(f, path));
+    _favorites.addAll(favorites);
+    _save();
+  }
+
   /// 保存してあるフォルダ([path] とその下)の 道筋 → 色。秘書の操作の控え用。
   Map<String, int> treeOf(String path) => {
         for (final e in _folders.entries)
@@ -182,12 +218,16 @@ class FolderStore extends ChangeNotifier {
         isWithin(e.key, from) ? moved(e.key, from, to) : e.key: e.value,
     };
     _folders.putIfAbsent(to, () => 0);
+    _favorites = {
+      for (final f in _favorites) isWithin(f, from) ? moved(f, from, to) : f,
+    };
     _save();
   }
 
   /// フォルダを消す(下のフォルダも)。中のノートは呼び出し側が親へ移す。
   void remove(String path) {
     _folders.removeWhere((key, _) => isWithin(key, path));
+    _favorites.removeWhere((f) => isWithin(f, path));
     _save();
   }
 }

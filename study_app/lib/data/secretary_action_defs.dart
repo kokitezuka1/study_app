@@ -904,6 +904,18 @@ List<SecretaryAppAction> buildSecretaryActions() {
         },
       );
     }),
+    note('note_favorite', 'ノートをお気に入りに入れる/外す(ライブラリの「お気に入り」に出る)', {
+      'note': _spec('string', _noteArg, required: true),
+      'favorite': _spec('boolean', 'trueで入れる・falseで外す', required: true),
+    }, (c, a) async {
+      final doc = await docOf(c, a);
+      final favorite = _b(a, 'favorite');
+      if (favorite == null) throw ActionError('favorite は true / false にしてください');
+      return docFieldPlan(c, doc, ['favorite'], (d) => d.favorite = favorite,
+          favorite
+              ? '「${doc.title}」をお気に入りに入れました'
+              : '「${doc.title}」をお気に入りから外しました');
+    }),
     note('note_trash', 'ノートをゴミ箱へ入れる(30日は戻せる。完全な削除はしない)', {
       'note': _spec('string', _noteArg, required: true),
     }, (c, a) async {
@@ -948,6 +960,51 @@ List<SecretaryAppAction> buildSecretaryActions() {
           });
           return ActionOutcome('「${doc.title}」に ${at + 1} ページ目を足しました',
               data: {'page': pageId, 'index': at + 1});
+        },
+      );
+    }),
+    note('page_duplicate', 'ページを複製して直後に入れる(書き込み・付箋ごと。画像も別に持つ。控えがあるので戻せる)', {
+      'note': _spec('string', _noteArg, required: true),
+      'page': _spec('any', _pageArg, required: true),
+    }, (c, a) async {
+      final doc = await docOf(c, a);
+      final source = _resolvePage(doc, a['page']);
+      final copyId = c.newId();
+      final imageKey = '${c.cmdId}-dup';
+      return ActionPlan(
+        capture: [
+          {'t': 'page', 'note': doc.id, 'id': copyId},
+        ],
+        run: () async {
+          if (c.repo.documentById(doc.id)!.pages.any((p) => p.id == copyId)) {
+            return ActionOutcome('すでに複製してあります', data: {'page': copyId});
+          }
+          final bytes = await c.repo.ensureImageBytes(source.imageKey);
+          if (bytes == null) throw ActionError('ページの画像を読めません');
+          await c.repo.saveImageWithKey(imageKey, bytes, sync: doc.syncEnabled);
+          Object? fresh(Object? v) {
+            if (v is Map) {
+              return {
+                for (final e in v.entries)
+                  '${e.key}': e.key == 'id' ? c.newId() : fresh(e.value),
+              };
+            }
+            if (v is List) return [for (final x in v) fresh(x)];
+            return v;
+          }
+
+          final json = (fresh(jsonDecode(jsonEncode(source.toJson()))) as Map)
+              .cast<String, dynamic>();
+          json['id'] = copyId;
+          json['img'] = imageKey;
+          final copy = StudyPage.fromJson(json)..originalImageKey = null;
+          await c.repo.editDocument(doc.id, (d) {
+            final i = d.pages.indexWhere((p) => p.id == source.id);
+            d.pages.insert(i < 0 ? d.pages.length : i + 1, copy);
+          });
+          return ActionOutcome(
+              '「${doc.title}」の ${doc.pages.indexOf(source) + 1} ページ目を複製しました',
+              data: {'page': copyId});
         },
       );
     }),
@@ -1432,6 +1489,29 @@ List<SecretaryAppAction> buildSecretaryActions() {
         run: () async {
           FolderStore.instance.setColor(path, color);
           return ActionOutcome('フォルダ「$path」の色を変えました');
+        },
+      );
+    }),
+    note('folder_favorite', 'フォルダをお気に入りに入れる/外す', {
+      'path': _spec('string', 'フォルダの道筋', required: true),
+      'favorite': _spec('boolean', 'trueで入れる・falseで外す', required: true),
+    }, (c, a) async {
+      final path = _cleanFolder(_s(a, 'path'));
+      final favorite = _b(a, 'favorite');
+      if (favorite == null) throw ActionError('favorite は true / false にしてください');
+      if (path.isEmpty ||
+          !FolderStore.instance.allFolders(_docsIn(c, path)).contains(path)) {
+        throw ActionError('フォルダが見つかりません: $path');
+      }
+      return ActionPlan(
+        capture: [
+          {'t': 'folderTree', 'path': path},
+        ],
+        run: () async {
+          FolderStore.instance.setFavorite(path, favorite);
+          return ActionOutcome(favorite
+              ? 'フォルダ「$path」をお気に入りに入れました'
+              : 'フォルダ「$path」をお気に入りから外しました');
         },
       );
     }),

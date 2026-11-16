@@ -2907,6 +2907,10 @@ class DocumentController extends ChangeNotifier {
           : null;
       structural = true;
     }
+    if (differs('favorite')) {
+      doc.favorite = fresh['favorite'] == true;
+      structural = true;
+    }
     if (differs('sync')) {
       doc.syncEnabled = fresh['sync'] as bool? ?? true;
     }
