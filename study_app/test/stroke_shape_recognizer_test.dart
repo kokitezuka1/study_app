@@ -57,4 +57,17 @@ void main() {
     );
     expect(corrected, isNull);
   });
+
+  test('蛍光ペン(マーカー)の描いて止めるも直線になり、マーカーのまま残る', () {
+    final marker = Stroke(
+      id: 'm',
+      color: 0xFFFFEB3B,
+      width: 20,
+      isMarker: true,
+      points: const [Offset(0, 0), Offset(40, 1), Offset(80, -1), Offset(120, 0)],
+    );
+    final corrected = recognizer.correct(marker, minimumLength: 20);
+    expect(corrected?.shape, StrokeShape.line);
+    expect(corrected?.isMarker, isTrue);
+  });
 }

@@ -10,7 +10,7 @@ class StrokeShapeRecognizer {
 
   Stroke? correct(Stroke source, {required double minimumLength}) {
     final points = source.points;
-    if (source.isMarker || points.length < 3) return null;
+    if (points.length < 3) return null;
     final bounds = _bounds(points);
     final diagonal = bounds.size.longestSide;
     if (diagonal < minimumLength) return null;
@@ -55,7 +55,7 @@ class StrokeShapeRecognizer {
         id: source.id,
         color: source.color,
         width: source.width,
-        isMarker: false,
+        isMarker: source.isMarker,
         points: points,
         shape: shape,
       );
