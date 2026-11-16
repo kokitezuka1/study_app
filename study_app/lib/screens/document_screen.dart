@@ -2585,6 +2585,18 @@ class _DocumentScreenState extends State<DocumentScreen>
         builder: (context, _) => _topToolbarContent(ctrl),
       );
 
+  /// 読み取り専用のあいだは隠す(ノートを書き換えるボタン)。
+  static const _editingToolbarItems = {
+    ToolbarItem.undo,
+    ToolbarItem.redo,
+    ToolbarItem.addPage,
+    ToolbarItem.layers,
+    ToolbarItem.record,
+    ToolbarItem.translate,
+    ToolbarItem.stickers,
+    ToolbarItem.duplicate,
+  };
+
   Widget _topToolbarContent(DocumentController ctrl) {
     final doc = ctrl.doc;
     final recorder = NoteRecorder.instance;
@@ -2606,8 +2618,32 @@ class _DocumentScreenState extends State<DocumentScreen>
                     ? widget.onClose!()
                     : Navigator.maybePop(context),
               ),
+              // 読み取り専用(Goodnotes): 鍵のボタンで切り替える。オンの間はバーの色が変わり、
+              // 書き込みに関わるボタンは隠れる。
+              GlassToolbarButton(
+                key: const ValueKey('read-only-toggle'),
+                icon: ctrl.readOnly
+                    ? LucideIcons.lock300
+                    : LucideIcons.pencilOff300,
+                tooltip: ctrl.readOnly ? '読み取り専用をやめる' : '読み取り専用にする',
+                selected: ctrl.readOnly,
+                onTap: (_) => ctrl.toggleReadOnly(),
+              ),
+              if (ctrl.readOnly)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(
+                    '読み取り専用',
+                    key: const ValueKey('read-only-label'),
+                    style: AppleDesign.caption(context).copyWith(
+                      color: AppleDesign.tint(context),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
               for (final item in ToolbarLayout.load())
-                ..._toolbarButton(ctrl, item, recordingHere),
+                if (!ctrl.readOnly || !_editingToolbarItems.contains(item))
+                  ..._toolbarButton(ctrl, item, recordingHere),
               if (_assignmentButton(ctrl) case final button?) button,
               GlassToolbarButton(
                 icon: LucideIcons.circlePlus300,
@@ -4377,7 +4413,9 @@ class _DocumentScreenState extends State<DocumentScreen>
                                                 72,
                                             bottom: 12,
                                             child: Center(
-                                              child: PenCaseRail(
+                                              child: ctrl.readOnly
+                                                  ? const SizedBox.shrink()
+                                                  : PenCaseRail(
                                                 ctrl: ctrl,
                                                 onOpenVocabulary:
                                                     _openVocabulary,
@@ -4603,6 +4641,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     if (edit != null) return edit;
     // Goodnotesの「イメージ (I)」: 修飾キーなしの I で、写真・図の入れ方を開く。
     if (event.logicalKey == LogicalKeyboardKey.keyI &&
+        !_ctrl.readOnly &&
         !HardwareKeyboard.instance.isMetaPressed &&
         !HardwareKeyboard.instance.isControlPressed &&
         !HardwareKeyboard.instance.isAltPressed &&
@@ -4635,6 +4674,8 @@ class _DocumentScreenState extends State<DocumentScreen>
   }
 
   Widget _toolbar(DocumentController ctrl, {bool penCaseRail = false}) {
+    // 読み取り専用のあいだは、書くためのツールバーを隠す。
+    if (ctrl.readOnly) return const SizedBox.shrink();
     // 見開き+ペンケースレールのときは、見開き単位でページを送る。
     final spreadRail = penCaseRail && ctrl.spreadView;
     final last = ctrl.doc.pages.length - 1;

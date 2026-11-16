@@ -41,7 +41,6 @@ class PenCaseRail extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               const SizedBox(height: 8),
-              _drawModeButton(context),
               _toolButton(
                   context, EditorTool.shape, LucideIcons.shapes300, '図形'),
               _toolButton(context, EditorTool.sticker,
@@ -68,26 +67,6 @@ class PenCaseRail extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-
-  /// 描画モードの切り替え。オフにすると指でページを動かせる表示モード。
-  Widget _drawModeButton(BuildContext context) {
-    final drawing = ctrl.tool != EditorTool.view;
-    return _RailIcon(
-      icon: LucideIcons.pencil300,
-      tooltip: drawing ? '描画モード(タップで表示モード)' : '表示モード(タップで描画モード)',
-      selected: drawing,
-      filled: drawing,
-      onTap: () {
-        if (drawing) {
-          ctrl.setTool(EditorTool.view);
-        } else {
-          final active = ctrl.activeSlotIndex;
-          final firstInk = ctrl.penCase.indexWhere((s) => s.type.isInk);
-          ctrl.selectPenSlot(active ?? (firstInk < 0 ? 0 : firstInk));
-        }
-      },
     );
   }
 
@@ -361,7 +340,6 @@ class _RailIcon extends StatelessWidget {
     required this.tooltip,
     required this.onTap,
     this.selected = false,
-    this.filled = false,
     this.onSettings,
   });
 
@@ -373,14 +351,11 @@ class _RailIcon extends StatelessWidget {
   final VoidCallback? onSettings;
   final bool selected;
 
-  /// 選択中に青い丸で塗る(描画モードのボタン)。
-  final bool filled;
-
   @override
   Widget build(BuildContext context) {
     final accent = AppleDesign.tint(context);
     final color = selected
-        ? (filled ? Colors.white : accent)
+        ? accent
         : AppleDesign.label(context);
     return Tooltip(
       message: tooltip,
@@ -403,7 +378,7 @@ class _RailIcon extends StatelessWidget {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: selected
-                        ? (filled ? accent : accent.withValues(alpha: 0.16))
+                        ? accent.withValues(alpha: 0.16)
                         : Colors.transparent,
                   ),
                   child: Icon(icon, size: 22, color: color),

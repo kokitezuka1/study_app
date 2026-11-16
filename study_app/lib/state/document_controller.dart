@@ -343,7 +343,7 @@ class DocumentController extends ChangeNotifier {
   SelectionSet? _pendingSelection;
   StudyPage? _pendingSelectionPage;
 
-  bool get canUndo => _undoStack.isNotEmpty || _editDirty;
+  bool get canUndo => !readOnly && (_undoStack.isNotEmpty || _editDirty);
 
   /// 「元に戻す」で戻せる操作の数(AIの変更を入れた直後と比べて、その後に編集したかを調べる)。
   int get undoDepth => _undoStack.length;
@@ -409,7 +409,7 @@ class DocumentController extends ChangeNotifier {
       };
 
   void selectPenSlot(int index) {
-    if (index < 0 || index >= penCase.length) return;
+    if (readOnly || index < 0 || index >= penCase.length) return;
     _activeSlotIndex = index;
     final next = toolForPenType(penCase[index].type);
     if (tool != next) _previousTool = tool;
@@ -636,7 +636,30 @@ class DocumentController extends ChangeNotifier {
 
   double textFontSize(StudyPage page) => page.imageWidth * 0.028;
 
+  /// 読み取り専用モード(Goodnotes): 書き込みツールを隠し、ペンでは何も書けない。
+  /// 移動・拡大縮小・リンクだけが使える。オンの間はツールを変えられず、オフにすると元のツールに戻る。
+  bool readOnly = false;
+  EditorTool _toolBeforeReadOnly = EditorTool.pen;
+
+  void setReadOnly(bool value) {
+    if (readOnly == value) return;
+    if (value) {
+      // 入力中の文字は確定してから閉じる。
+      textEditCommitter?.call();
+      _toolBeforeReadOnly = tool == EditorTool.view ? EditorTool.pen : tool;
+      readOnly = true;
+      tool = EditorTool.view;
+    } else {
+      readOnly = false;
+      tool = _toolBeforeReadOnly;
+    }
+    notifyListeners();
+  }
+
+  void toggleReadOnly() => setReadOnly(!readOnly);
+
   void setTool(EditorTool t) {
+    if (readOnly) return;
     if (tool == t) return;
     _previousTool = tool;
     tool = t;
@@ -645,6 +668,7 @@ class DocumentController extends ChangeNotifier {
 
   /// Pencilのダブルタップ設定「前のツールに切り替え」に対応する。
   void switchToPreviousTool() {
+    if (readOnly) return;
     final next = _previousTool;
     _previousTool = tool;
     tool = next;
@@ -2090,6 +2114,7 @@ class DocumentController extends ChangeNotifier {
   /// 同じ場所へ続けて貼ると少しずつずれる。元に戻すは1回。何も貼れなければ null。
   SelectionSet? pasteClipboard(StudyPage page,
       {Offset? center, bool select = true}) {
+    if (readOnly) return null;
     final content = NoteClipboard.instance.content;
     if (content == null || content.isEmpty) return null;
     final settings = page.layerSettings;
@@ -2341,7 +2366,7 @@ class DocumentController extends ChangeNotifier {
   /// やり直し用: 取り消す直前の、編集中ページ(見開きなら2ページ)の内容。
   final List<Map<String, Map<String, dynamic>>> _redoStack = [];
 
-  bool get canRedo => _redoStack.isNotEmpty;
+  bool get canRedo => !readOnly && _redoStack.isNotEmpty;
 
   List<StudyPage> get _editingPages {
     if (!spreadView) return [currentPage];
@@ -2392,6 +2417,7 @@ class DocumentController extends ChangeNotifier {
   }
 
   void undo() {
+    if (readOnly) return;
     textEditCheckpoint?.call();
     if (_undoStack.isEmpty) return;
     final before = _snapshotPages();
@@ -2405,6 +2431,7 @@ class DocumentController extends ChangeNotifier {
 
   /// 取り消した操作をやり直す。
   void redo() {
+    if (readOnly) return;
     textEditCheckpoint?.call();
     if (_redoStack.isEmpty) return;
     final after = _snapshotPages();

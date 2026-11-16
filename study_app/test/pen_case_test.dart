@@ -282,5 +282,7 @@ void main() {
     ));
     expect(find.byIcon(LucideIcons.wandSparkles300), findsNothing);
     expect(find.byTooltip(RegExp('図形補正')), findsNothing);
+    // 表示モード(旧「描画モード」ボタン)は、上部バーの「読み取り専用」に置き換えた。
+    expect(find.byTooltip(RegExp('描画モード|表示モード')), findsNothing);
   });
 }

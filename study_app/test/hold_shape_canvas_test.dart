@@ -203,6 +203,39 @@ void main() {
     expect(EditorCanvas.hasSelection(page.id), isFalse);
     await tester.pump(const Duration(seconds: 5));
   });
+
+  testWidgets('読み取り専用: ペンで書いても何も起きず、ツールも変えられない。解除で元に戻る', (tester) async {
+    tester.view.physicalSize = const Size(900, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final ctrl = await _pump(tester);
+    final page = ctrl.currentPage;
+    ctrl.setTool(EditorTool.marker);
+    ctrl.setReadOnly(true);
+    await tester.pump();
+    expect(ctrl.readOnly, isTrue);
+    expect(ctrl.tool, EditorTool.view);
+
+    final c = tester.getCenter(find.byType(EditorCanvas));
+    final g = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
+    await g.down(c);
+    for (var i = 1; i <= 10; i++) {
+      await g.moveTo(c + Offset(i * 8.0, i * 4.0));
+    }
+    await g.up();
+    await tester.pump();
+    expect(page.strokes, isEmpty, reason: '読み取り専用ではペンで書けない');
+
+    ctrl.setTool(EditorTool.pen);
+    expect(ctrl.tool, EditorTool.view, reason: 'ツールは変えられない');
+    ctrl.selectPenSlot(0);
+    expect(ctrl.tool, EditorTool.view);
+    expect(ctrl.canUndo, isFalse);
+
+    ctrl.setReadOnly(false);
+    expect(ctrl.tool, EditorTool.marker, reason: '解除すると読み取り専用にする前のツールへ');
+    await tester.pump(const Duration(seconds: 5));
+  });
 }
 
 double _span(List<Offset> pts) {
