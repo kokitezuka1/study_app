@@ -41,7 +41,10 @@ StudyDocument _doc(int pages) {
     pages: [
       for (var i = 0; i < pages; i++)
         StudyPage(
-            id: 'p$i', imageKey: 'background', imageWidth: 300, imageHeight: 200),
+            id: 'p$i',
+            imageKey: 'background',
+            imageWidth: 300,
+            imageHeight: 200),
     ],
   );
 }
@@ -137,6 +140,39 @@ void main() {
       d.dragEnd(4000, 10);
       await tester.pumpAndSettle();
       expect(c.position.pixels, closeTo(0, 0.01));
+    });
+
+    testWidgets('最後のページをさらに引っ張る・はじくとページを足す合図が出る', (tester) async {
+      final (c, d) = await pump(tester);
+      var added = 0;
+      d.onPastEnd = () => added++;
+      final w = c.position.viewportDimension;
+      c.jumpTo(9 * w);
+      await tester.pump();
+      // 少しだけ引っ張って離す: 足さない。
+      d.dragBy(-30);
+      expect(c.position.pixels, greaterThan(9 * w));
+      d.dragEnd(0, 10);
+      await tester.pumpAndSettle();
+      expect(added, 0);
+      expect(c.position.pixels, closeTo(9 * w, 0.01));
+      // 十分に引っ張って離す。
+      d.dragBy(-100);
+      d.dragEnd(0, 10);
+      await tester.pumpAndSettle();
+      expect(added, 1);
+      expect(c.position.pixels, closeTo(9 * w, 0.01));
+      // 最後のページでのはじき。
+      d.dragBy(-20);
+      d.dragEnd(-2000, 10);
+      await tester.pumpAndSettle();
+      expect(added, 2);
+      // 途中のページのはじきでは足さない。
+      c.jumpTo(3 * w);
+      d.dragBy(-20);
+      d.dragEnd(-2000, 10);
+      await tester.pumpAndSettle();
+      expect(added, 2);
     });
 
     testWidgets('拡大したページは、ページの中を先に動かし、端で初めてめくる', (tester) async {
@@ -303,6 +339,28 @@ void main() {
       expect(c.y, closeTo(c.maxY, 0.6));
     });
 
+    testWidgets('縦: 最後のページを引っ張って離すとページを足す合図', (tester) async {
+      final c = await pumpBoxes(tester);
+      var added = 0;
+      c.onPastEnd = () => added++;
+      c.setView(y: c.maxY);
+      c.scrollBy(const Offset(0, -40));
+      c.fling(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(added, 0);
+      c.scrollBy(const Offset(0, -300));
+      expect(c.overscroll,
+          greaterThanOrEqualTo(PageColumnController.pullToAddDistance));
+      c.fling(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(added, 1);
+      // 途中では足さない。
+      c.setView(y: 200);
+      c.fling(const Offset(0, -2000));
+      await tester.pumpAndSettle();
+      expect(added, 1);
+    });
+
     testWidgets('はじくと慣性で流れ、端では行き過ぎて戻る', (tester) async {
       final c = await pumpBoxes(tester);
       c.fling(const Offset(0, -3000));
@@ -376,7 +434,10 @@ void main() {
       final visible = Offset.zero & col.viewport;
       final p0 = const Offset(220, 20);
       final p1 = const Offset(260, 60);
-      expect(visible.contains(onScreen(p0) - tester.getTopLeft(find.byType(PageColumn))), isTrue,
+      expect(
+          visible.contains(
+              onScreen(p0) - tester.getTopLeft(find.byType(PageColumn))),
+          isTrue,
           reason: '${onScreen(p0)}');
       final g = await tester.createGesture(kind: ui.PointerDeviceKind.touch);
       await g.down(onScreen(p0));

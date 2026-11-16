@@ -465,7 +465,8 @@ class _DocumentScreenState extends State<DocumentScreen>
             .clamp(0, maxIndex);
     _ctrl.pageIndex = initial;
     _pageController = PageController(initialPage: initial);
-    _snap = PageSnapDriver(_pageController);
+    _snap = PageSnapDriver(_pageController)..onPastEnd = _addPageAfterLast;
+    _column.onPastEnd = _addPageAfterLast;
     _column.pageCount = _ctrl.doc.pages.length;
     // 右側に並べたノートは、ドロップの受け口を左(元の画面)に任せる。
     if (!widget.embedded) _dropChannel.setMethodCallHandler(_onDrop);
@@ -3862,6 +3863,42 @@ class _DocumentScreenState extends State<DocumentScreen>
     _syncPageView();
   }
 
+  bool _addingPastEnd = false;
+
+  /// 最後のページをさらに引っ張った(はじいた)とき: 最後のページと同じ
+  /// テンプレートの新しいページを足し、そこへ進む(Goodnotesと同じ。元に戻せる)。
+  Future<void> _addPageAfterLast() async {
+    if (_addingPastEnd || _presenting) return;
+    _addingPastEnd = true;
+    try {
+      final last = _ctrl.doc.pages.last;
+      final style = notebookPageStyleFromName(last.backgroundTemplateStyle) ??
+          NotebookPageStyle.blank;
+      final template = NotebookPageTemplate(
+        style: style,
+        spacingMm: last.backgroundTemplateStyle == null
+            ? 8
+            : last.backgroundSpacingMm,
+      );
+      final bytes = await _import.notebookPageBytes(
+        template,
+        width: last.imageWidth,
+        height: last.imageHeight,
+      );
+      if (!mounted) return;
+      await _ctrl.addPages([bytes], template: template, undoable: true);
+      HapticFeedback.selectionClick();
+      final index = _ctrl.pageIndex;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_vertical) _column.pageCount = _ctrl.doc.pages.length;
+        _animateToPage(index);
+      });
+    } finally {
+      _addingPastEnd = false;
+    }
+  }
+
   Future<void> _addTemplatePage(NotebookPageTemplate template) async {
     final page = _ctrl.currentPage;
     // 白紙や罫線のページが続くときは、同じ大きさでそろえる。
@@ -4287,7 +4324,8 @@ class _DocumentScreenState extends State<DocumentScreen>
                                                     _snap.dragBy(d.dx),
                                                 onPanEnd: (v) => _snap.dragEnd(
                                                     v.dx, doc.pages.length),
-                                                onPageSwipe: (_) {},
+                                                onPageSwipe: (d) => _snap
+                                                    .step(d, doc.pages.length),
                                               ),
                                             );
                                       final suggestionBar =

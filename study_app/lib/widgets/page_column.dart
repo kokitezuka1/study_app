@@ -72,8 +72,8 @@ class PageColumnController extends ChangeNotifier {
       x.clamp(viewport.width * (1 - s), 0.0).toDouble();
 
   double _clampY(double v, double s) => v
-      .clamp(0.0,
-          math.max(0.0, pageCount * viewport.height * s - viewport.height))
+      .clamp(
+          0.0, math.max(0.0, pageCount * viewport.height * s - viewport.height))
       .toDouble();
 
   void _changed() {
@@ -166,8 +166,8 @@ class PageColumnController extends ChangeNotifier {
   void fling(Offset velocity) {
     if (!hasClients) return;
     // 下端で引っ張って離した・下端でさらに強くはじいた: ページを足す。
-    final pulled = y - maxY >= pullToAddDistance ||
-        (y >= maxY - 1 && velocity.dy < -800);
+    final pulled =
+        y - maxY >= pullToAddDistance || (y >= maxY - 1 && velocity.dy < -800);
     _state?._flingY(-velocity.dy);
     if (pulled) onPastEnd?.call();
   }
@@ -392,7 +392,9 @@ class _PageColumnState extends State<PageColumn>
     _motion.value = _c.y;
     _motion.addListener(_onMotion);
     try {
-      await _motion.animateTo(target, duration: duration, curve: curve).orCancel;
+      await _motion
+          .animateTo(target, duration: duration, curve: curve)
+          .orCancel;
     } on TickerCanceled {
       // 途中で指が触れたなど。
     }
