@@ -222,6 +222,20 @@ class PageColumnController extends ChangeNotifier {
     _changed();
   }
 
+  /// ダブルタップ: 幅いっぱいなら、タップした点を中心に2倍へ。拡大中なら幅いっぱいへ戻す。
+  /// [global]は画面上のタップ位置。
+  void toggleZoomAt(Offset global) {
+    final box = viewportKey.currentContext?.findRenderObject();
+    if (!hasClients || box is! RenderBox || !box.attached) return;
+    zoomTo(zoomed ? 1.0 : 2.0, box.globalToLocal(global));
+  }
+
+  /// [focal](見えている範囲の中の位置)を動かさずに、[target]倍までなめらかに拡大縮小する。
+  void zoomTo(double target, Offset focal) {
+    if (!hasClients) return;
+    _state?._animateZoom(focal, target.clamp(1.0, maxScale).toDouble());
+  }
+
   /// 幅いっぱいに戻す(今のページの上端に合わせる)。
   void resetZoom() {
     if (!hasClients) return;
@@ -287,8 +301,7 @@ class PageColumn extends StatefulWidget {
   State<PageColumn> createState() => _PageColumnState();
 }
 
-class _PageColumnState extends State<PageColumn>
-    with SingleTickerProviderStateMixin {
+class _PageColumnState extends State<PageColumn> with TickerProviderStateMixin {
   late final AnimationController _motion =
       AnimationController.unbounded(vsync: this);
 
@@ -351,14 +364,52 @@ class _PageColumnState extends State<PageColumn>
   void dispose() {
     if (identical(_c._state, this)) _c._state = null;
     _motion.dispose();
+    _zoomAnim.dispose();
     super.dispose();
   }
 
   // ---- 慣性・アニメーション ----
 
-  void _stopMotion() {
+  void _stopScroll() {
     _motion.removeListener(_onMotion);
     if (_motion.isAnimating) _motion.stop();
+  }
+
+  void _stopMotion() {
+    _stopScroll();
+    if (_zoomAnim.isAnimating) {
+      _zoomAnim.stop();
+      _c.endPinch();
+    }
+  }
+
+  // ダブルタップなどの、なめらかな拡大縮小。
+  late final AnimationController _zoomAnim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  )
+    ..addListener(_onZoomTick)
+    ..addStatusListener((status) {
+      if (status == AnimationStatus.completed) _c.endPinch();
+    });
+  Offset _zoomFocal = Offset.zero;
+  double _zoomFrom = 1;
+  double _zoomTo = 1;
+
+  void _animateZoom(Offset focal, double target) {
+    _stopMotion();
+    _zoomFocal = focal;
+    _zoomFrom = _c.scale;
+    _zoomTo = target;
+    if ((target - _zoomFrom).abs() < 1e-6) return;
+    _c.beginPinch(focal);
+    _zoomAnim.forward(from: 0);
+  }
+
+  void _onZoomTick() {
+    final v = Curves.easeOutCubic.transform(_zoomAnim.value);
+    final scale = _zoomFrom + (_zoomTo - _zoomFrom) * v;
+    _c.updatePinch(_zoomFocal, scale / _zoomFrom);
   }
 
   void _onMotion() {
@@ -370,7 +421,7 @@ class _PageColumnState extends State<PageColumn>
 
   /// iOSと同じ慣性(ゆっくり減速し、端では少し行き過ぎてゴムのように戻る)。
   void _flingY(double velocity) {
-    _stopMotion();
+    _stopScroll();
     final inRange = _c.overscroll == 0;
     if (inRange && velocity.abs() < 50) return;
     _motion.value = _c.y;
@@ -387,7 +438,7 @@ class _PageColumnState extends State<PageColumn>
   }
 
   Future<void> _animateY(double target, Duration duration, Curve curve) async {
-    _stopMotion();
+    _stopScroll();
     if ((target - _c.y).abs() < 0.5) return;
     _motion.value = _c.y;
     _motion.addListener(_onMotion);

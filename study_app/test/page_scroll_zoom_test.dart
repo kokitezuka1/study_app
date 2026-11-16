@@ -77,6 +77,46 @@ Future<void> _pinch(WidgetTester tester,
   await tester.pump();
 }
 
+Future<DocumentController> _pumpSingle(WidgetTester tester,
+    {bool pencil = true, EditorTool tool = EditorTool.pen}) async {
+  final repo = _Repo();
+  final controller = DocumentController(repo, _doc(2),
+      pencilInput: PencilInputService.inMemory(pencilDetected: pencil));
+  addTearDown(controller.dispose);
+  controller.setTool(tool);
+  await tester.pumpWidget(MultiProvider(
+    providers: [
+      Provider<StudyRepository>.value(value: repo),
+      ChangeNotifierProvider<DocumentController>.value(value: controller),
+    ],
+    child: MaterialApp(
+      home: Scaffold(
+        body: SizedBox.expand(
+          child: EditorCanvas(
+            page: controller.currentPage,
+            onStickerTap: (_) {},
+            onImageNoteTap: (_) {},
+            onImageNoteCrop: (_) {},
+            onQuestionTap: (_) {},
+          ),
+        ),
+      ),
+    ),
+  ));
+  await tester.pump();
+  await tester
+      .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+  await tester.pump();
+  return controller;
+}
+
+Future<void> _tap(WidgetTester tester, Offset at, int ms) async {
+  final g = await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+  await g.down(at, timeStamp: Duration(milliseconds: ms));
+  await g.up(timeStamp: Duration(milliseconds: ms + 50));
+  await tester.pump(const Duration(milliseconds: 50));
+}
+
 void main() {
   group('横めくり', () {
     Future<(PageController, PageSnapDriver)> pump(WidgetTester tester) async {
@@ -222,6 +262,107 @@ void main() {
       expect(handed.dx, closeTo(30, 1));
       await g.up();
       await tester.pump(const Duration(milliseconds: 400));
+    });
+  });
+
+  group('ダブルタップで拡大', () {
+    testWidgets('指のダブルタップで2倍、もう一度で幅いっぱいに戻る(ページ単位)', (tester) async {
+      final c = await _pumpSingle(tester);
+      final center = tester.getCenter(find.byType(EditorCanvas));
+      await _tap(tester, center, 0);
+      await _tap(tester, center, 150);
+      await tester.pumpAndSettle();
+      expect(c.pageView.value.getMaxScaleOnAxis(), closeTo(2, 0.01));
+      await _tap(tester, center, 1000);
+      await _tap(tester, center, 1150);
+      await tester.pumpAndSettle();
+      expect(c.pageView.value.getMaxScaleOnAxis(), closeTo(1, 0.01));
+      expect(c.currentPage.strokes, isEmpty);
+    });
+
+    testWidgets('指で書く設定のペンでは、ダブルタップは書き込みでズームしない', (tester) async {
+      final c = await _pumpSingle(tester, pencil: false);
+      final center = tester.getCenter(find.byType(EditorCanvas));
+      await _tap(tester, center, 0);
+      await _tap(tester, center, 150);
+      await tester.pumpAndSettle();
+      expect(c.pageView.value.getMaxScaleOnAxis(), closeTo(1, 0.01));
+      await c.flush();
+      await tester.pump(const Duration(milliseconds: 500));
+    });
+
+    testWidgets('2本指のタップ(取り消し)や、間があいたタップでは拡大しない', (tester) async {
+      final c = await _pumpSingle(tester);
+      final center = tester.getCenter(find.byType(EditorCanvas));
+      await _tap(tester, center, 0);
+      await _tap(tester, center, 900);
+      await tester.pumpAndSettle();
+      expect(c.pageView.value.getMaxScaleOnAxis(), closeTo(1, 0.01));
+      final a = await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+      final b = await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+      await a.down(center, timeStamp: const Duration(milliseconds: 2000));
+      await b.down(center + const Offset(60, 0),
+          timeStamp: const Duration(milliseconds: 2000));
+      await a.up(timeStamp: const Duration(milliseconds: 2050));
+      await b.up(timeStamp: const Duration(milliseconds: 2050));
+      await tester.pumpAndSettle();
+      expect(c.pageView.value.getMaxScaleOnAxis(), closeTo(1, 0.01));
+    });
+
+    testWidgets('縦スクロールでは、ページ全体の共有ズームが2倍になり、戻る', (tester) async {
+      final col = PageColumnController();
+      addTearDown(col.dispose);
+      final repo = _Repo();
+      final doc = _doc(3);
+      final controller = DocumentController(repo, doc,
+          pencilInput: PencilInputService.inMemory(pencilDetected: true));
+      addTearDown(controller.dispose);
+      controller.setTool(EditorTool.view);
+      await tester.pumpWidget(MultiProvider(
+        providers: [
+          Provider<StudyRepository>.value(value: repo),
+          ChangeNotifierProvider<DocumentController>.value(value: controller),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: PageColumn(
+              controller: col,
+              pageCount: doc.pages.length,
+              currentIndex: 0,
+              panEnabled: true,
+              itemBuilder: (_, i) => EditorCanvas(
+                key: ValueKey(doc.pages[i].id),
+                page: doc.pages[i],
+                column: col,
+                pageSwipeAxis: Axis.vertical,
+                onPanBy: col.scrollBy,
+                onPanEnd: col.fling,
+                onStickerTap: (_) {},
+                onImageNoteTap: (_) {},
+                onImageNoteCrop: (_) {},
+                onQuestionTap: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ));
+      await tester.pump();
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await tester.pump();
+      final at = const Offset(500, 300);
+      // タップした点の下の紙が、拡大しても同じ場所にある。
+      final before = (at.dy + col.y) / col.scale;
+      await _tap(tester, at, 0);
+      await _tap(tester, at, 150);
+      await tester.pumpAndSettle();
+      expect(col.scale, closeTo(2, 0.01));
+      expect(col.layoutScale, closeTo(2, 0.01));
+      expect((at.dy + col.y) / col.scale, closeTo(before, 0.5));
+      await _tap(tester, at, 1000);
+      await _tap(tester, at, 1150);
+      await tester.pumpAndSettle();
+      expect(col.scale, closeTo(1, 0.01));
     });
   });
 

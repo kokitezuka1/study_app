@@ -523,7 +523,81 @@ class _EditorCanvasState extends State<EditorCanvas>
         ctrl.canRedo) {
       ctrl.redo();
       HapticFeedback.selectionClick();
+    } else if (_fingerTapCount == 1 &&
+        e is PointerUpEvent &&
+        _fingerNavigates(ctrl) &&
+        _isDoubleTap(e)) {
+      _doubleTapZoom(e.position);
     }
+  }
+
+  // ---- 指のダブルタップで拡大・戻す(Goodnotesと同じ。Pencilでは動かない) ----
+
+  Duration? _lastTapAt;
+  Offset? _lastTapPos;
+
+  /// 指が書き込みをせず、ページを動かすだけの状態か(表示ツール、または
+  /// Pencilで書いていて指は動かす専用のとき)。書く・文字を置くツールの指のタップは
+  /// 書き込みになるので、ズームには使わない。
+  bool _fingerNavigates(DocumentController ctrl) =>
+      ctrl.tool == EditorTool.view ||
+      ctrl.shouldRejectPointer(ui.PointerDeviceKind.touch);
+
+  bool _isDoubleTap(PointerEvent e) {
+    final previous = _lastTapAt;
+    final at = _lastTapPos;
+    if (previous != null &&
+        at != null &&
+        e.timeStamp - previous < const Duration(milliseconds: 300) &&
+        (e.position - at).distance < 40) {
+      _lastTapAt = null;
+      return true;
+    }
+    _lastTapAt = e.timeStamp;
+    _lastTapPos = e.position;
+    return false;
+  }
+
+  /// 幅いっぱい(100%)なら、タップした点を中心に2倍へ。拡大中なら100%へ戻す。
+  void _doubleTapZoom(Offset global) {
+    final column = widget.column;
+    if (column != null) {
+      column.toggleZoomAt(global);
+      return;
+    }
+    if (widget.page.infiniteBoard) return;
+    final box = (widget.sharedZoom?.viewportKey ?? _viewportKey)
+        .currentContext
+        ?.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return;
+    final size = box.size;
+    final current = _transformationController.value;
+    final z = current.getMaxScaleOnAxis();
+    final Matrix4 target;
+    if (z <= 1.01) {
+      const zoom = 2.0;
+      final screen = box.globalToLocal(global);
+      final content =
+          (screen - Offset(current.storage[12], current.storage[13])) / z;
+      final t = screen - content * zoom;
+      target = Matrix4.identity()
+        ..setEntry(0, 0, zoom)
+        ..setEntry(1, 1, zoom)
+        ..setTranslationRaw(
+          t.dx.clamp(size.width * (1 - zoom), 0.0).toDouble(),
+          t.dy.clamp(size.height * (1 - zoom), 0.0).toDouble(),
+          0,
+        );
+    } else {
+      target = Matrix4.identity();
+    }
+    _animateViewTo(target);
+  }
+
+  void _animateViewTo(Matrix4 target) {
+    _settleFrom = Matrix4.copy(_transformationController.value);
+    _settleTo = target;
+    _settleAnimation.forward(from: 0);
   }
 
   // ---- Pencilを浮かせているときの、ペン先の大きさの表示 ----
@@ -1726,8 +1800,8 @@ class _EditorCanvasState extends State<EditorCanvas>
       scroll!(d);
     }
 
-    final horizontalTurn = widget.column == null &&
-        widget.pageSwipeAxis == Axis.horizontal;
+    final horizontalTurn =
+        widget.column == null && widget.pageSwipeAxis == Axis.horizontal;
     if (zoom > 1.01 || widget.page.infiniteBoard) {
       final rest = _panCanvasBy(delta);
       // ページの端まで動かして残った分は、ページ送り(横)・スクロール(縦)へ回す。
@@ -1783,7 +1857,10 @@ class _EditorCanvasState extends State<EditorCanvas>
     final to = _settleTo;
     if (from == null || to == null) return;
     final t = Curves.easeOutCubic.transform(_settleAnimation.value);
+    final zoom = ui.lerpDouble(from.storage[0], to.storage[0], t)!;
     final next = Matrix4.copy(from)
+      ..setEntry(0, 0, zoom)
+      ..setEntry(1, 1, zoom)
       ..setTranslationRaw(
         ui.lerpDouble(from.storage[12], to.storage[12], t)!,
         ui.lerpDouble(from.storage[13], to.storage[13], t)!,
