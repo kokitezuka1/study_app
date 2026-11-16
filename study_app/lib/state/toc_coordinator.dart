@@ -24,6 +24,7 @@ class TocCoordinator extends ChangeNotifier {
           docId: ctrl.doc.id,
           pages: () => ctrl.doc.pages,
           isBusy: () => ctrl.isInteracting,
+          handwritingEditedAt: ctrl.handwritingEditedAt,
         );
     this.collector.addListener(_onCollector);
   }
@@ -44,6 +45,11 @@ class TocCoordinator extends ChangeNotifier {
 
   int _pagesWhenStarted = -1;
   bool _wasRunning = false;
+  DateTime? _lastCheck;
+  Timer? _idleTimer;
+
+  /// 画面の変化のたびに集める対象を調べ直さない間隔(手書きの指紋の計算が重いので)。
+  static const checkEvery = Duration(seconds: 3);
 
   /// 文字集めを始める(ノートを開いたとき・ページが増えたとき)。
   void startCollecting() {
@@ -55,19 +61,42 @@ class TocCoordinator extends ChangeNotifier {
   /// ページが増えていたら、集め直す(画面から呼ぶ)。
   void pagesMayHaveChanged() {
     if (_disposed || collector.running) return;
-    if (ctrl.doc.pages.length != _pagesWhenStarted || collector.pending > 0) {
+    if (ctrl.doc.pages.length != _pagesWhenStarted) {
       startCollecting();
+      return;
     }
+    final now = DateTime.now();
+    if (_lastCheck != null && now.difference(_lastCheck!) < checkEvery) return;
+    _lastCheck = now;
+    if (collector.pending > 0) startCollecting();
   }
 
   void _onCollector() {
     if (_disposed) return;
     notifyListeners();
-    // 文字集めが終わったとき、目次がすでにあれば、増えたページだけ足す。
-    if (_wasRunning && !collector.running && ctrl.doc.tocMeta != null) {
-      unawaited(build());
+    // 文字集めが終わったとき、何か保存していて、目次がすでにあって、目次にまだ入っていないページがあるときだけ、増えた分を足す
+    // (何も集めなかったとき・変わっていないときに、AIを呼んだり「作っています」を出したりしない)。
+    if (_wasRunning && !collector.running) {
+      // (保存したばかりの内容は、画面のノートに届く前でも、保存先で見る。)
+      final saved = repo.documentById(ctrl.doc.id) ?? ctrl.doc;
+      if (collector.savedCount > 0 &&
+          saved.tocMeta != null &&
+          TocService.hasNewPages(saved)) {
+        unawaited(build());
+      }
+      _scheduleIdleRetry();
     }
     _wasRunning = collector.running;
+  }
+
+  /// 手書きを書いている最中で後回しにしたページがあれば、書き終わる頃にもう一度集める。
+  void _scheduleIdleRetry() {
+    _idleTimer?.cancel();
+    if (_disposed || collector.deferred == 0) return;
+    _idleTimer = Timer(collector.handwritingIdle + const Duration(seconds: 1), () {
+      if (_disposed || collector.running) return;
+      if (collector.pending > 0) startCollecting();
+    });
   }
 
   /// 目次がまだ無ければ作る(目次を初めて開いたとき)。
@@ -81,6 +110,11 @@ class TocCoordinator extends ChangeNotifier {
     building = true;
     notifyListeners();
     try {
+      // 「作り直す」は、読めなかったページもあらためて試す。
+      if (regenerate) {
+        await collector.resetFailures();
+        if (collector.pending > 0) startCollecting();
+      }
       // 画面で直したばかりの内容(章の名前など)を先に保存して、混ぜるときに見えるようにする。
       await ctrl.flush();
       final result = await TocService(repo, ask: _ask)
@@ -100,6 +134,7 @@ class TocCoordinator extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _idleTimer?.cancel();
     collector.removeListener(_onCollector);
     collector.stop();
     collector.dispose();

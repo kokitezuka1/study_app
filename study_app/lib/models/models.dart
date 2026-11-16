@@ -530,6 +530,73 @@ class QuestionMarker {
   }
 }
 
+/// ページの文字集めの記録(`rd`)。
+/// - [img]: 印刷の文字を読み終えたときの画像(imageKey)。画像が変わったら読み直す。
+/// - [hw]: 手書きを認識したときの、手書きの指紋。指紋が変わったら読み直す。
+/// - [printedFails]/[printedFailKey]: 印刷の文字を読めなかった回数と、そのときの画像。
+/// - [handFails]/[handFailKey]: 手書きを認識できなかった回数と、そのときの指紋。
+/// 失敗が [maxFails] 回に達したら、中身が変わるか「作り直す」までは試さない。
+class PageReadMark {
+  PageReadMark({
+    this.img,
+    this.hw,
+    this.printedFails = 0,
+    this.printedFailKey,
+    this.handFails = 0,
+    this.handFailKey,
+  });
+
+  static const maxFails = 3;
+
+  String? img;
+  String? hw;
+  int printedFails;
+  String? printedFailKey;
+  int handFails;
+  String? handFailKey;
+
+  bool get isEmpty =>
+      img == null &&
+      hw == null &&
+      printedFails == 0 &&
+      handFails == 0;
+
+  PageReadMark copy() => PageReadMark(
+        img: img,
+        hw: hw,
+        printedFails: printedFails,
+        printedFailKey: printedFailKey,
+        handFails: handFails,
+        handFailKey: handFailKey,
+      );
+
+  /// この画像で、印刷の文字を読むのをあきらめたか。
+  bool printedGaveUp(String imageKey) =>
+      printedFails >= maxFails && printedFailKey == imageKey;
+
+  /// この手書きの指紋で、認識をあきらめたか。
+  bool handGaveUp(String fingerprint) =>
+      handFails >= maxFails && handFailKey == fingerprint;
+
+  Map<String, dynamic> toJson() => {
+        if (img != null) 'img': img,
+        if (hw != null) 'hw': hw,
+        if (printedFails > 0) 'pf': printedFails,
+        if (printedFails > 0 && printedFailKey != null) 'pk': printedFailKey,
+        if (handFails > 0) 'hf': handFails,
+        if (handFails > 0 && handFailKey != null) 'hk': handFailKey,
+      };
+
+  factory PageReadMark.fromJson(Map<String, dynamic> j) => PageReadMark(
+        img: j['img'] as String?,
+        hw: j['hw'] as String?,
+        printedFails: (j['pf'] as num?)?.toInt() ?? 0,
+        printedFailKey: j['pk'] as String?,
+        handFails: (j['hf'] as num?)?.toInt() ?? 0,
+        handFailKey: j['hk'] as String?,
+      );
+}
+
 class StudyPage {
   StudyPage({
     required this.id,
@@ -544,6 +611,7 @@ class StudyPage {
     this.extractedText,
     this.handwrittenText,
     this.headings,
+    this.readMark,
     this.freeboardExpansion = 0,
     this.infiniteBoard = false,
     this.boardLeft = 0,
@@ -596,6 +664,10 @@ class StudyPage {
   /// null=まだ調べていない。空=見出しらしい行がなかった。
   List<String>? headings;
 
+  /// 文字集め(印刷の文字・手書きの認識)を、いつ・何に対して済ませたかの記録。
+  /// ページの設定として他の端末へ同期する(同じページを端末ごとに読み直さないため)。
+  PageReadMark? readMark;
+
   /// 背景テンプレートへ変更する前の画像。いつでも元ページへ戻せる。
   String? originalImageKey;
   String? backgroundTemplateStyle;
@@ -618,6 +690,7 @@ class StudyPage {
         if (extractedText != null) 'txt': extractedText,
         if (handwrittenText != null) 'handwrittenText': handwrittenText,
         if (headings != null) 'hd': headings,
+        if (readMark != null && !readMark!.isEmpty) 'rd': readMark!.toJson(),
         'layers': layerSettings.toJson(),
         if (originalImageKey != null) 'originalImageKey': originalImageKey,
         if (backgroundTemplateStyle != null)
@@ -646,6 +719,9 @@ class StudyPage {
         handwrittenText: j['handwrittenText'] as String?,
         headings: j['hd'] is List
             ? [for (final h in j['hd'] as List) '$h']
+            : null,
+        readMark: j['rd'] is Map
+            ? PageReadMark.fromJson((j['rd'] as Map).cast<String, dynamic>())
             : null,
         layerSettings: PageLayerSettings.fromJson(
           (j['layers'] as Map?)?.cast<String, dynamic>(),

@@ -176,6 +176,12 @@ class TocService {
     ];
   }
 
+  /// 目次にまだ入っていない(AIに送る必要のある)ページがあるか。
+  static bool hasNewPages(StudyDocument doc) {
+    final based = doc.tocBasedOn;
+    return inputsOf(doc).any((p) => !based.containsKey(p.pageId));
+  }
+
   // ---- AI ----
 
   /// AIへの依頼文(各ページの「候補の見出し + 先頭200字」)。[before] は前の分までの目次(続きを作るとき)。

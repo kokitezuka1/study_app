@@ -738,8 +738,20 @@ class DocumentController extends ChangeNotifier {
 
   // ---- 編集操作(すべてundo対応・即保存) ----
 
+  final Map<String, DateTime> _handwritingEditedAt = {};
+
+  /// ページの手書きを最後に直した時刻(このノートを開いてから)。文字集めが、書いている最中のページを避けるのに使う。
+  DateTime? handwritingEditedAt(String pageId) => _handwritingEditedAt[pageId];
+
+  /// 手書きを直した。認識の記録(指紋)があるページは、検索用の文字を残したまま、
+  /// 文字集めが指紋の違いを見て(書き終わってから)読み直す。記録のない旧いページだけ、従来どおり捨てて読み直す。
+  void _handwritingEdited(StudyPage page) {
+    _handwritingEditedAt[page.id] = DateTime.now();
+    if (page.readMark?.hw == null) page.handwrittenText = null;
+  }
+
   void addStroke(StudyPage page, Stroke stroke) {
-    page.handwrittenText = null;
+    _handwritingEdited(page);
     page.strokes.add(stroke);
     _pushUndo(() => page.strokes.remove(stroke));
     _lastAddedStroke = stroke;
@@ -761,7 +773,7 @@ class DocumentController extends ChangeNotifier {
       _undoStack.removeLast();
     }
     _lastAddedStroke = null;
-    page.handwrittenText = null;
+    _handwritingEdited(page);
     _bumpContent(page);
     _save(page);
     _notifyPageContent(page);
@@ -774,7 +786,7 @@ class DocumentController extends ChangeNotifier {
     double rotationDegrees = 0,
   }) {
     if (strokes.isEmpty || (scale == 1 && rotationDegrees == 0)) return;
-    page.handwrittenText = null;
+    _handwritingEdited(page);
     final oldPoints = {
       for (final stroke in strokes) stroke: List.of(stroke.points)
     };
@@ -823,7 +835,7 @@ class DocumentController extends ChangeNotifier {
   ) {
     final t = FrameTransform(from, to);
     if (selection.isEmpty || t.isIdentity) return;
-    if (selection.strokes.isNotEmpty) page.handwrittenText = null;
+    if (selection.strokes.isNotEmpty) _handwritingEdited(page);
     final oldPoints = {for (final s in selection.strokes) s: List.of(s.points)};
     final oldWidths = {for (final s in selection.strokes) s: s.width};
     final oldImages = {
@@ -897,7 +909,7 @@ class DocumentController extends ChangeNotifier {
       for (final t in page.textNotes)
         if (selection.texts.contains(t)) _copyText(t, delta),
     ];
-    if (strokes.isNotEmpty) page.handwrittenText = null;
+    if (strokes.isNotEmpty) _handwritingEdited(page);
     page.strokes.addAll(strokes);
     page.imageNotes.addAll(images);
     page.textNotes.addAll(texts);
@@ -930,7 +942,7 @@ class DocumentController extends ChangeNotifier {
       }
     }
 
-    if (selection.strokes.isNotEmpty) page.handwrittenText = null;
+    if (selection.strokes.isNotEmpty) _handwritingEdited(page);
     final strokes = take(page.strokes, selection.strokes);
     final images = take(page.imageNotes, selection.images);
     final texts = take(page.textNotes, selection.texts);
@@ -955,7 +967,7 @@ class DocumentController extends ChangeNotifier {
         if (t.color != color) t,
     ];
     if (strokes.isEmpty && texts.isEmpty) return;
-    if (strokes.isNotEmpty) page.handwrittenText = null;
+    if (strokes.isNotEmpty) _handwritingEdited(page);
     final oldStroke = {for (final s in strokes) s: s.color};
     final oldText = {for (final t in texts) t: t.color};
     for (final s in strokes) {
@@ -976,7 +988,7 @@ class DocumentController extends ChangeNotifier {
     if (strokes.isEmpty || strokes.every((stroke) => stroke.color == color)) {
       return;
     }
-    page.handwrittenText = null;
+    _handwritingEdited(page);
     final oldColors = {for (final stroke in strokes) stroke: stroke.color};
     for (final stroke in strokes) {
       stroke.color = color;
@@ -993,7 +1005,7 @@ class DocumentController extends ChangeNotifier {
   /// 投げ縄で選択したストロークをまとめて削除する。
   void deleteStrokes(StudyPage page, List<Stroke> strokes) {
     if (strokes.isEmpty) return;
-    page.handwrittenText = null;
+    _handwritingEdited(page);
     page.strokes.removeWhere(strokes.contains);
     _pushUndo(() => page.strokes.addAll(strokes));
     _save(page);
@@ -1063,7 +1075,7 @@ class DocumentController extends ChangeNotifier {
     _eraseBefore = null;
     _eraseChanged = false;
     if (before == null || !changed) return;
-    page.handwrittenText = null;
+    _handwritingEdited(page);
     _pushUndo(() {
       page.strokes
         ..clear()
@@ -2022,7 +2034,7 @@ class DocumentController extends ChangeNotifier {
         texts.add(c);
       }
     }
-    if (strokes.isNotEmpty) page.handwrittenText = null;
+    if (strokes.isNotEmpty) _handwritingEdited(page);
     page.strokes.addAll(strokes);
     page.imageNotes.addAll(images);
     page.textNotes.addAll(texts);
@@ -2241,7 +2253,7 @@ class DocumentController extends ChangeNotifier {
       page.originalImageKey = saved.originalImageKey;
       page.backgroundTemplateStyle = saved.backgroundTemplateStyle;
       page.backgroundSpacingMm = saved.backgroundSpacingMm;
-      page.handwrittenText = null;
+      _handwritingEdited(page);
       _bumpContent();
     }
   }
@@ -2252,7 +2264,7 @@ class DocumentController extends ChangeNotifier {
     final before = _snapshotPages();
     _undoStack.removeLast()();
     _redoStack.add(before);
-    currentPage.handwrittenText = null;
+    _handwritingEdited(currentPage);
     _bumpContent();
     _save();
     notifyListeners();
@@ -2849,6 +2861,7 @@ class DocumentController extends ChangeNotifier {
           page.extractedText != next.extractedText ||
           page.handwrittenText != next.handwrittenText ||
           !DocCrdt.deepEq(page.headings, next.headings) ||
+          !DocCrdt.deepEq(page.readMark?.toJson(), next.readMark?.toJson()) ||
           page.originalImageKey != next.originalImageKey ||
           page.backgroundTemplateStyle != next.backgroundTemplateStyle ||
           page.backgroundSpacingMm != next.backgroundSpacingMm ||
@@ -2864,6 +2877,7 @@ class DocumentController extends ChangeNotifier {
         page.extractedText = next.extractedText;
         page.handwrittenText = next.handwrittenText;
         page.headings = next.headings;
+        page.readMark = next.readMark;
         page.originalImageKey = next.originalImageKey;
         page.backgroundTemplateStyle = next.backgroundTemplateStyle;
         page.backgroundSpacingMm = next.backgroundSpacingMm;
