@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../state/document_controller.dart';
+import 'eraser_settings.dart';
 import 'lasso_settings.dart';
 import 'liquid_glass.dart' show globalRectOf;
 import 'pen_style_settings.dart';
@@ -599,23 +600,7 @@ class AppleToolPalette extends StatelessWidget {
                   ],
                   if (ctrl.tool == EditorTool.eraser) ...[
                     const SizedBox(height: 12),
-                    SegmentedButton<bool>(
-                      segments: const [
-                        ButtonSegment(
-                          value: false,
-                          icon: Icon(Icons.delete_sweep_outlined),
-                          label: Text('線全体'),
-                        ),
-                        ButtonSegment(
-                          value: true,
-                          icon: Icon(Icons.auto_fix_normal_outlined),
-                          label: Text('部分'),
-                        ),
-                      ],
-                      selected: {ctrl.partialEraser},
-                      onSelectionChanged: (value) =>
-                          ctrl.setPartialEraser(value.first),
-                    ),
+                    EraserSettings(ctrl: ctrl),
                   ],
                   if (ctrl.tool == EditorTool.shape) ...[
                     const SizedBox(height: 18),
@@ -1008,19 +993,15 @@ class AppleToolPalette extends StatelessWidget {
           ),
         if (ctrl.tool == EditorTool.eraser) ...[
           _smallDivider(theme),
-          ChoiceChip(
-            label: const Text('ストローク'),
-            tooltip: '触れた線をまるごと消す',
-            selected: !ctrl.partialEraser,
-            onSelected: (_) => ctrl.setPartialEraser(false),
-          ),
-          const SizedBox(width: 5),
-          ChoiceChip(
-            label: const Text('部分'),
-            tooltip: '触れた部分だけ削る',
-            selected: ctrl.partialEraser,
-            onSelected: (_) => ctrl.setPartialEraser(true),
-          ),
+          for (final type in EraserType.values) ...[
+            ChoiceChip(
+              label: Text(EraserSettings.typeLabel(type)),
+              tooltip: EraserSettings.typeHelp(type),
+              selected: ctrl.eraserType == type,
+              onSelected: (_) => ctrl.setEraserType(type),
+            ),
+            const SizedBox(width: 5),
+          ],
         ],
         if (ctrl.tool == EditorTool.shape) ...[
           _smallDivider(theme),

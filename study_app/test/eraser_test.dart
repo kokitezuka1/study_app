@@ -107,4 +107,108 @@ void main() {
     expect(notified, 0);
     expect(page.strokes.length, 3);
   });
+
+  group('消しゴムの種類・フィルタ(Goodnotes)', () {
+    setUp(() {
+      page.strokes
+        ..clear()
+        ..add(_stroke('long', [const Offset(0, 100), const Offset(200, 100)]));
+    });
+
+    test('精密: 円の縁ぴったりで切り、円の中だけを消す(2本に分かれる)', () {
+      ctrl.setEraserType(EraserType.precise);
+      ctrl.eraseAt(page, const Offset(100, 100), 10); // 当たり半径は 10 + 太さ/2 = 12
+      expect(page.strokes, hasLength(2));
+      final left = page.strokes[0], right = page.strokes[1];
+      expect(left.points.first, const Offset(0, 100));
+      expect(left.points.last.dx, closeTo(88, 1e-6));
+      expect(right.points.first.dx, closeTo(112, 1e-6));
+      expect(right.points.last, const Offset(200, 100));
+      ctrl.undo();
+      expect(page.strokes.single.id, 'long');
+    });
+
+    test('精密: 円に触れない線はそのまま、円を通り抜ける速い動きでも切る', () {
+      ctrl.setEraserType(EraserType.precise);
+      page.strokes.add(_stroke('far', [const Offset(0, 300), const Offset(200, 300)]));
+      ctrl.eraseAlong(page, const Offset(100, 60), const Offset(100, 140), 10);
+      expect(page.strokes.where((s) => s.id == 'far'), hasLength(1));
+      expect(page.strokes.where((s) => s.id != 'far'), hasLength(2));
+    });
+
+    test('標準: 点が円に入っていなくても、円を横切る長い線分は取り除く', () {
+      ctrl.setEraserType(EraserType.standard);
+      ctrl.eraseAt(page, const Offset(100, 100), 10);
+      expect(page.strokes, isEmpty, reason: '2点だけの線で、その間を円が横切った');
+    });
+
+    test('ストローク: 触れた線をまるごと消す', () {
+      ctrl.setEraserType(EraserType.stroke);
+      ctrl.eraseAt(page, const Offset(100, 100), 10);
+      expect(page.strokes, isEmpty);
+    });
+
+    test('種類は覚えていて、部分消しゴム(旧設定)と互換', () {
+      ctrl.setEraserType(EraserType.precise);
+      expect(ctrl.eraserType, EraserType.precise);
+      expect(ctrl.partialEraser, isTrue);
+      ctrl.setPartialEraser(false);
+      expect(ctrl.eraserType, EraserType.stroke);
+      ctrl.setPartialEraser(true);
+      expect(ctrl.eraserType, EraserType.standard);
+    });
+
+    test('消去フィルタ: 蛍光ペンだけ消す(ペンの線は残る)', () {
+      page.strokes
+        ..clear()
+        ..add(_stroke('pen', [const Offset(90, 90), const Offset(110, 110)]))
+        ..add(Stroke(
+          id: 'hl',
+          color: 0xFFFFEB3B,
+          width: 8,
+          isMarker: true,
+          points: const [Offset(90, 110), Offset(110, 90)],
+        ));
+      ctrl.setEraseFilter(EraseKind.pen, false);
+      ctrl.setEraseFilter(EraseKind.pencil, false);
+      for (final type in EraserType.values) {
+        ctrl.setEraserType(type);
+        page.strokes
+          ..clear()
+          ..add(_stroke('pen', [const Offset(90, 90), const Offset(110, 110)]))
+          ..add(Stroke(
+            id: 'hl',
+            color: 0xFFFFEB3B,
+            width: 8,
+            isMarker: true,
+            points: const [Offset(90, 110), Offset(110, 90)],
+          ));
+        ctrl.eraseAt(page, const Offset(100, 100), 15);
+        expect(page.strokes.map((s) => s.id), ['pen'], reason: type.name);
+      }
+    });
+
+    test('自動で選択解除: 消し終えたら前のツールに戻る', () {
+      ctrl.setTool(EditorTool.pen);
+      ctrl.setTool(EditorTool.eraser);
+      ctrl.setEraserAutoDeselect(true);
+      ctrl.setEraserType(EraserType.stroke);
+      ctrl.eraseAt(page, const Offset(100, 100), 10);
+      expect(ctrl.tool, EditorTool.pen);
+    });
+
+    test('自動で選択解除がオフなら、消しゴムのまま', () {
+      ctrl.setTool(EditorTool.eraser);
+      ctrl.eraseAt(page, const Offset(100, 100), 10);
+      expect(ctrl.tool, EditorTool.eraser);
+    });
+
+    test('ページを消去: すべてのインクが消え、1回の元に戻すで戻る', () {
+      page.strokes.add(_stroke('b', [const Offset(5, 5), const Offset(9, 9)]));
+      ctrl.clearPageInk(page);
+      expect(page.strokes, isEmpty);
+      ctrl.undo();
+      expect(page.strokes.map((s) => s.id), ['long', 'b']);
+    });
+  });
 }

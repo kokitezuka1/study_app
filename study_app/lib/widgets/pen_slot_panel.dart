@@ -9,6 +9,7 @@ import '../state/document_controller.dart';
 import 'apple_design.dart';
 import 'context_menu.dart';
 import 'color_picker_sheet.dart';
+import 'eraser_settings.dart';
 import 'lasso_settings.dart';
 import 'liquid_glass.dart';
 
@@ -346,15 +347,7 @@ class _PenSlotPanelState extends State<PenSlotPanel> {
     );
   }
 
-  Widget _eraserMode(BuildContext context) => SegmentedButton<bool>(
-        segments: const [
-          ButtonSegment(value: false, label: Text('線全体')),
-          ButtonSegment(value: true, label: Text('部分')),
-        ],
-        selected: {ctrl.partialEraser},
-        showSelectedIcon: false,
-        onSelectionChanged: (v) => ctrl.setPartialEraser(v.first),
-      );
+  Widget _eraserMode(BuildContext context) => EraserSettings(ctrl: ctrl);
 
   /// 自分で作った色の長押し/右クリックのメニュー。すぐ消さず、「色を編集」か「削除」を選ぶ。
   void _customColorMenu(
