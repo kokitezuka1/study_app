@@ -184,6 +184,25 @@ void main() {
     expect(page.textNotes.single.text, '答え');
     await tester.pump(const Duration(seconds: 5));
   });
+
+  testWidgets('⌘A相当: ページの中身をすべて選んで投げ縄になり、Esc相当で外れる', (tester) async {
+    final ctrl = await _pump(tester);
+    final page = ctrl.currentPage;
+    page.strokes.add(Stroke(
+        id: 'a',
+        color: 1,
+        width: 2,
+        isMarker: false,
+        points: const [Offset(10, 10), Offset(50, 50)]));
+    ctrl.setTool(EditorTool.pen);
+    await tester.pump();
+    expect(EditorCanvas.selectAll(page.id), isTrue);
+    expect(ctrl.tool, EditorTool.lasso);
+    expect(EditorCanvas.hasSelection(page.id), isTrue);
+    expect(EditorCanvas.clearSelection(page.id), isTrue);
+    expect(EditorCanvas.hasSelection(page.id), isFalse);
+    await tester.pump(const Duration(seconds: 5));
+  });
 }
 
 double _span(List<Offset> pts) {

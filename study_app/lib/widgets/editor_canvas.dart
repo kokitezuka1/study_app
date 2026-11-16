@@ -124,6 +124,14 @@ class EditorCanvas extends StatefulWidget {
   /// 選んでいるものを削除する。選んでいなければ false。
   static bool deleteSelection(String pageId) =>
       _live[pageId]?._deleteActive() ?? false;
+
+  /// ページの中身をすべて選ぶ(⌘A。投げ縄に切り替わる)。選べるものが無ければ false。
+  static bool selectAll(String pageId) =>
+      _live[pageId]?._selectAllActive() ?? false;
+
+  /// 選びを外す(Esc)。選んでいなければ false。
+  static bool clearSelection(String pageId) =>
+      _live[pageId]?._deselectActive() ?? false;
 }
 
 class _EditorCanvasState extends State<EditorCanvas>
@@ -3074,6 +3082,34 @@ class _EditorCanvasState extends State<EditorCanvas>
     final sel = _activeSelection;
     if (sel == null) return false;
     _adoptSelection(_ctrl.duplicateSelection(widget.page, sel));
+    return true;
+  }
+
+  bool _selectAllActive() {
+    final ctrl = _ctrl;
+    final settings = widget.page.layerSettings;
+    bool usable(PageLayer layer) =>
+        settings.isVisible(layer) && !settings.isLocked(layer);
+    final all = SelectionSet(
+      strokes: usable(PageLayer.handwriting) ? widget.page.strokes : const [],
+      images: usable(PageLayer.images) ? widget.page.imageNotes : const [],
+      texts: usable(PageLayer.text) ? widget.page.textNotes : const [],
+    );
+    if (all.isEmpty) return false;
+    _commitEditingTextNote();
+    ctrl.setTool(EditorTool.lasso);
+    setState(() {
+      _selectedImageNote = null;
+      _selectedTextNote = null;
+      _sel = all;
+      _resetSelectionFrame();
+    });
+    return true;
+  }
+
+  bool _deselectActive() {
+    if (_activeSelection == null) return false;
+    _dropSelection();
     return true;
   }
 

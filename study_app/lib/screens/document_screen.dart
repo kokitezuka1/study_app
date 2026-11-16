@@ -46,6 +46,7 @@ import '../state/editor_shortcuts.dart';
 import '../state/library_provider.dart';
 import '../data/kobun_grammar.dart';
 import '../data/kobun_table_image.dart';
+import '../widgets/go_to_page_dialog.dart';
 import '../widgets/class_question_sheet.dart';
 import '../widgets/kobun_grammar_sheet.dart';
 import '../widgets/page_turn_settings.dart';
@@ -3355,6 +3356,16 @@ class _DocumentScreenState extends State<DocumentScreen>
     _syncPageView();
   }
 
+  /// 「ページへ移動」(⌥⌘G・「…」メニュー): ページ番号を入力して移動する。
+  Future<void> _showGoToPage() async {
+    final index = await showGoToPageDialog(
+      context,
+      pageCount: _ctrl.doc.pages.length,
+      currentIndex: _ctrl.pageIndex,
+    );
+    if (index != null && mounted) _goToPage(index);
+  }
+
   // ---- ロック ----
 
   final TextEditingController _unlockInput = TextEditingController();
@@ -4036,6 +4047,7 @@ class _DocumentScreenState extends State<DocumentScreen>
                             onSelected: (v) {
                               if (v == 'study') _startQuiz();
                               if (v == 'overview') _openOverview();
+                              if (v == 'goToPage') _showGoToPage();
                               if (v == 'vocabulary') _openVocabulary();
                               if (v == 'aiStickers') _suggestStickerLocations();
                               if (v == 'questions') _openQuestions();
@@ -4064,6 +4076,14 @@ class _DocumentScreenState extends State<DocumentScreen>
                                 child: const _MenuRow(
                                   icon: CupertinoIcons.square_grid_2x2,
                                   label: 'ページ一覧',
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: 'goToPage',
+                                enabled: doc.pages.length > 1,
+                                child: const _MenuRow(
+                                  icon: CupertinoIcons.arrow_right_square,
+                                  label: 'ページへ移動(⌥⌘G)',
                                 ),
                               ),
                               PopupMenuItem(
@@ -4489,7 +4509,23 @@ class _DocumentScreenState extends State<DocumentScreen>
   KeyEventResult? _handleSelectionShortcut(LogicalKeyboardKey key) {
     final keyboard = HardwareKeyboard.instance;
     final command = keyboard.isMetaPressed || keyboard.isControlPressed;
+    // ⌥⌘G: ページへ移動(Goodnotes)。
+    if (command && keyboard.isAltPressed && key == LogicalKeyboardKey.keyG) {
+      unawaited(_showGoToPage());
+      return KeyEventResult.handled;
+    }
     if (keyboard.isAltPressed) return null;
+    // Esc: 検索を閉じる/選びを外す(Goodnotes)。
+    if (key == LogicalKeyboardKey.escape) {
+      if (_searchVisible) {
+        unawaited(_toggleSearch());
+        return KeyEventResult.handled;
+      }
+      for (final page in _visiblePages) {
+        if (EditorCanvas.clearSelection(page.id)) return KeyEventResult.handled;
+      }
+      return null;
+    }
     bool onSelected(bool Function(String pageId) action) {
       for (final page in _visiblePages) {
         if (action(page.id)) return true;
@@ -4498,6 +4534,16 @@ class _DocumentScreenState extends State<DocumentScreen>
     }
 
     if (command && !keyboard.isShiftPressed) {
+      // ⌘F: ノート内を検索、⌘A: ページの中身をすべて選ぶ(Goodnotes)。
+      if (key == LogicalKeyboardKey.keyF) {
+        if (!_searchVisible) unawaited(_toggleSearch());
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyA) {
+        return onSelected(EditorCanvas.selectAll)
+            ? KeyEventResult.handled
+            : null;
+      }
       if (key == LogicalKeyboardKey.keyC) {
         return onSelected((id) => EditorCanvas.copySelection(id))
             ? KeyEventResult.handled
