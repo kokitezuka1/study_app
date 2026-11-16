@@ -361,8 +361,11 @@ void main() {
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 1200)));
     await twoFingerTap();
+    expect(controller.currentPage.strokes, hasLength(1),
+        reason: 'Goodnotesと同じ: 2本指の1回タップでは戻さない(ダブルタップで戻す)');
+    await twoFingerTap();
     expect(controller.currentPage.strokes, isEmpty,
-        reason: '時間がたてば2本指タップで元に戻る');
+        reason: '時間がたてば2本指ダブルタップで元に戻る');
     await controller.flush();
   });
 
