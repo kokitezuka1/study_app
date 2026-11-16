@@ -19,7 +19,20 @@ double _r2(num v) => (v * 100).round() / 100;
 /// 記述問題の採点で、この点数(0-100)以上を正解扱いにする。
 const aiWrittenCorrectThreshold = 70;
 
-enum StrokeShape { line, rectangle, ellipse, arrow, triangle, axes }
+enum StrokeShape {
+  line,
+  rectangle,
+  ellipse,
+  arrow,
+  triangle,
+  axes,
+
+  /// 頂点の列(閉じた多角形)。回転した四角・楕円・三角〜六角形など。
+  polygon,
+
+  /// 点の列をなぞる開いた曲線(円弧など)。
+  curve,
+}
 
 StrokeShape? _strokeShapeFromJson(Object? value) {
   if (value is! String) return null;

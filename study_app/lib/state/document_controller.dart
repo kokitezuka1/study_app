@@ -1249,6 +1249,16 @@ class DocumentController extends ChangeNotifier {
             Offset(rect.center.dx, rect.top)
           ),
         ];
+      case StrokeShape.polygon:
+        return [
+          for (var i = 0; i < stroke.points.length; i++)
+            (stroke.points[i], stroke.points[(i + 1) % stroke.points.length]),
+        ];
+      case StrokeShape.curve:
+        return [
+          for (var i = 1; i < stroke.points.length; i++)
+            (stroke.points[i - 1], stroke.points[i]),
+        ];
       case StrokeShape.ellipse:
         final points = <Offset>[];
         for (var i = 0; i <= 36; i++) {
