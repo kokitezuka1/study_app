@@ -24,7 +24,6 @@ class PageSnapDriver {
     final pos = controller.position;
     if (!_dragging) {
       _dragging = true;
-      _target = null;
     }
     pos.jumpTo((pos.pixels - dx)
         .clamp(pos.minScrollExtent, pos.maxScrollExtent)
