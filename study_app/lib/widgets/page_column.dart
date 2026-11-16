@@ -104,22 +104,72 @@ class PageColumnController extends ChangeNotifier {
 
   // ---- 指・トラックパッドの動き ----
 
-  /// 指でなぞった分だけ動かす(指と同じ向き)。
-  void scrollBy(Offset delta) {
+  /// 端を越えて引っ張っている量(上端・下端の外へ出ている分。0なら範囲の中)。
+  double get overscroll {
+    if (y < 0) return -y;
+    if (y > maxY) return y - maxY;
+    return 0;
+  }
+
+  /// 指でなぞった分だけ動かす(指と同じ向き)。端を越えたら、iOSのように
+  /// 引っ張るほど重くなる(離すとゴムのように戻る)。
+  void scrollBy(Offset delta, {bool rubber = true}) {
     if (!hasClients) return;
     _state?._stopMotion();
     final nx = _clampX(tx + delta.dx, scale);
-    final ny = _clampY(y - delta.dy, scale);
+    final ny = rubber ? _rubberY(y - delta.dy) : _clampY(y - delta.dy, scale);
     if (nx == tx && ny == y) return;
     tx = nx;
     y = ny;
     _changed();
   }
 
+  /// BouncingScrollPhysicsと同じ、範囲の外では動きを重くする。
+  double _rubberY(double target) {
+    final max = maxY;
+    var pos = y;
+    var d = target - y;
+    if (d == 0) return y;
+    // 範囲の外から戻る向きは、範囲に入るまで1:1。
+    if (pos < 0 && d > 0) {
+      final s = math.min(d, -pos);
+      pos += s;
+      d -= s;
+    } else if (pos > max && d < 0) {
+      final s = math.max(d, max - pos);
+      pos += s;
+      d -= s;
+    }
+    if (d == 0) return pos;
+    // 範囲の中は、端まで1:1。
+    if (pos >= 0 && pos <= max) {
+      final edge = d < 0 ? 0.0 : max;
+      final room = (edge - pos).abs();
+      if (d.abs() <= room) return pos + d;
+      pos = edge;
+      d -= room * d.sign;
+    }
+    // 端を越える分は、引っ張るほど重く。
+    final over = pos < 0 ? -pos : (pos > max ? pos - max : 0.0);
+    final extent = math.max(1.0, viewport.height);
+    final f = 0.52 * math.pow(1 - (over / extent).clamp(0.0, 1.0), 2);
+    return pos + d * math.max(f, 0.02);
+  }
+
+  /// 最後のページをさらに引っ張って離したとき(ページを足す合図)。
+  VoidCallback? onPastEnd;
+
+  /// 最後のページをこれだけ引っ張って離したら、ページを足す(画面上の長さ)。
+  static const double pullToAddDistance = 60;
+
   /// 指を離したら、その速さ(画面上の速度)で少し流して止める。
   void fling(Offset velocity) {
     if (!hasClients) return;
+    // 下端で引っ張って離した・下端でさらに強くはじいた: ページを足す。
+    final pulled = y - maxY >= pullToAddDistance ||
+        (y >= maxY - 1 && velocity.dy < -800);
     _state?._flingY(-velocity.dy);
+    if (pulled) onPastEnd?.call();
   }
 
   Offset? _pinchFocal;
@@ -312,23 +362,26 @@ class _PageColumnState extends State<PageColumn>
   }
 
   void _onMotion() {
-    final next = _c._clampY(_motion.value, _c.scale);
-    final hitEdge = next != _motion.value;
-    if (next != _c.y) {
-      _c.y = next;
+    if (_motion.value != _c.y) {
+      _c.y = _motion.value;
       _c._changed();
     }
-    if (hitEdge && _motion.isAnimating) _motion.stop();
   }
 
+  /// iOSと同じ慣性(ゆっくり減速し、端では少し行き過ぎてゴムのように戻る)。
   void _flingY(double velocity) {
     _stopMotion();
-    if (velocity.abs() < 50 || _c.maxY <= 0) return;
+    final inRange = _c.overscroll == 0;
+    if (inRange && velocity.abs() < 50) return;
     _motion.value = _c.y;
     _motion.addListener(_onMotion);
-    _motion.animateWith(ClampingScrollSimulation(
+    _motion.animateWith(BouncingScrollSimulation(
+      spring: SpringDescription.withDampingRatio(
+          mass: 0.5, stiffness: 100.0, ratio: 1.1),
       position: _c.y,
       velocity: velocity,
+      leadingExtent: 0,
+      trailingExtent: _c.maxY,
       tolerance: const Tolerance(velocity: 1, distance: 0.5),
     ));
   }
@@ -443,7 +496,7 @@ class _PageColumnState extends State<PageColumn>
     if (e is! PointerScrollEvent) return;
     GestureBinding.instance.pointerSignalResolver.register(e, (event) {
       final scroll = event as PointerScrollEvent;
-      _c.scrollBy(-scroll.scrollDelta);
+      _c.scrollBy(-scroll.scrollDelta, rubber: false);
     });
   }
 

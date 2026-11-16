@@ -284,6 +284,35 @@ void main() {
       expect(c.y, closeTo(0, 0.01));
     });
 
+    testWidgets('端を越えて引っ張ると重くなり、離すとゴムのように戻る', (tester) async {
+      final c = await pumpBoxes(tester);
+      c.scrollBy(const Offset(0, 100)); // 上端でさらに下へ引っ張る
+      expect(c.y, lessThan(0));
+      expect(c.y, greaterThan(-100)); // 指の動きより小さい
+      expect(c.overscroll, greaterThan(0));
+      c.fling(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(c.y, closeTo(0, 0.6));
+
+      // 下端でも同じ。
+      c.setView(y: c.maxY);
+      c.scrollBy(const Offset(0, -100));
+      expect(c.y, greaterThan(c.maxY));
+      c.fling(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(c.y, closeTo(c.maxY, 0.6));
+    });
+
+    testWidgets('はじくと慣性で流れ、端では行き過ぎて戻る', (tester) async {
+      final c = await pumpBoxes(tester);
+      c.fling(const Offset(0, -3000));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(c.y, greaterThan(100));
+      await tester.pumpAndSettle();
+      expect(c.y, inInclusiveRange(0, c.maxY + 0.6));
+    });
+
     testWidgets('拡大中のページに書くと、2ページ目でもページの座標に入る', (tester) async {
       final repo = _Repo();
       final doc = _doc(3);
