@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// 縦スクロール表示(ページが上下につながる表示)の、表示位置と拡大率。
 ///
@@ -363,6 +365,7 @@ class _PageColumnState extends State<PageColumn> with TickerProviderStateMixin {
   @override
   void dispose() {
     if (identical(_c._state, this)) _c._state = null;
+    _wheelTimer?.cancel();
     _motion.dispose();
     _zoomAnim.dispose();
     super.dispose();
@@ -549,7 +552,37 @@ class _PageColumnState extends State<PageColumn> with TickerProviderStateMixin {
     if (e is! PointerScrollEvent) return;
     GestureBinding.instance.pointerSignalResolver.register(e, (event) {
       final scroll = event as PointerScrollEvent;
-      _c.scrollBy(-scroll.scrollDelta, rubber: false);
+      final command = HardwareKeyboard.instance.isMetaPressed ||
+          HardwareKeyboard.instance.isControlPressed;
+      if (command) {
+        _wheelZoom(
+            scroll.localPosition, math.exp(-scroll.scrollDelta.dy / 200));
+      } else {
+        _c.scrollBy(-scroll.scrollDelta, rubber: false);
+      }
+    });
+  }
+
+  // ⌘(Ctrl)+ホイールの拡大縮小。ホイールが止まったら、今の倍率でページを描き直す。
+  Timer? _wheelTimer;
+  bool _wheelZooming = false;
+  double _wheelFactor = 1;
+  Offset _wheelFocal = Offset.zero;
+
+  void _wheelZoom(Offset focal, double factor) {
+    if (!_wheelZooming) {
+      _wheelZooming = true;
+      _wheelFactor = 1;
+      _wheelFocal = focal;
+      _stopMotion();
+      _c.beginPinch(focal);
+    }
+    _wheelFactor *= factor;
+    _c.updatePinch(_wheelFocal, _wheelFactor);
+    _wheelTimer?.cancel();
+    _wheelTimer = Timer(const Duration(milliseconds: 150), () {
+      _wheelZooming = false;
+      _c.endPinch();
     });
   }
 

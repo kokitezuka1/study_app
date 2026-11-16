@@ -4,7 +4,14 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart'
-    show DeviceGestureSettings, VelocityTracker;
+    show
+        DeviceGestureSettings,
+        PointerPanZoomEndEvent,
+        PointerPanZoomStartEvent,
+        PointerPanZoomUpdateEvent,
+        PointerScrollEvent,
+        PointerSignalEvent,
+        VelocityTracker;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -45,6 +52,21 @@ class _SelectionDragTick extends ChangeNotifier {
 /// キャンバスを作り直した回数(テストで「他のページの手書きで作り直さない」を確かめる用)。
 @visibleForTesting
 int editorCanvasBuilds = 0;
+
+/// キーボードでの拡大・縮小の操作。
+enum ZoomCommand {
+  /// 少し拡大(⌘+)。
+  zoomIn,
+
+  /// 少し縮小(⌘-)。
+  zoomOut,
+
+  /// ページが画面に収まる大きさに戻す(⌘0)。
+  fit,
+
+  /// ページの幅を画面の幅に合わせる(⌘9)。
+  fitWidth,
+}
 
 class EditorCanvas extends StatefulWidget {
   const EditorCanvas({
@@ -109,6 +131,14 @@ class EditorCanvas extends StatefulWidget {
 
   /// 表示中のキャンバス(ページIDごと)。ドラッグで落とした画像の置き場所を求めるのに使う。
   static final Map<String, _EditorCanvasState> _live = {};
+
+  /// キーボードの拡大・縮小(⌘+ ⌘- ⌘0 ⌘9)。ページ[pageId]の表示を動かせたらtrue。
+  static bool zoomPage(String pageId, ZoomCommand command) {
+    final state = _live[pageId];
+    if (state == null) return false;
+    state._zoomCommand(command);
+    return true;
+  }
 
   /// 画面上の位置[global]が、ページ[pageId]の上ならその画像座標(ボードの外ならnull)。
   static Offset? imagePointAt(String pageId, Offset global) =>
@@ -531,6 +561,196 @@ class _EditorCanvasState extends State<EditorCanvas>
     }
   }
 
+  // ---- マウスのホイール・トラックパッド・キーボードでの拡大縮小とスクロール ----
+
+  static bool get _commandPressed =>
+      HardwareKeyboard.instance.isMetaPressed ||
+      HardwareKeyboard.instance.isControlPressed;
+
+  double _wheelPageAccum = 0;
+  DateTime _wheelPageAt = DateTime(2000);
+  DateTime _wheelPageCooldownUntil = DateTime(2000);
+  Timer? _wheelSettleTimer;
+
+  /// ホイール: ふつうはスクロール(拡大中はページの中を動かし、端や等倍では
+  /// ページ送り)、⌘(Ctrl)を押しながらなら拡大縮小。縦スクロール表示は外側(PageColumn)が行う。
+  void _onPointerSignal(PointerSignalEvent e) {
+    if (e is! PointerScrollEvent || widget.column != null) return;
+    _handleWheel(e);
+    // InteractiveViewerは、このあとホイールを拡大縮小として受け取ってしまうので、
+    // こちらで決めた表示に戻す(イベントの処理が終わった直後)。
+    final intended = Matrix4.copy(_transformationController.value);
+    scheduleMicrotask(() {
+      if (mounted) _transformationController.value = intended;
+    });
+  }
+
+  void _handleWheel(PointerScrollEvent e) {
+    final delta = e.scrollDelta;
+    if (_commandPressed) {
+      _zoomAt(e.position, math.exp(-delta.dy / 200), settle: true);
+      return;
+    }
+    final z = _transformationController.value.getMaxScaleOnAxis();
+    double primary;
+    if (z > 1.01 || widget.page.infiniteBoard) {
+      final rest = _panCanvasBy(-delta);
+      // 端まで動かして残った分が、ページ送りになる。
+      primary = -rest.dx;
+    } else {
+      primary = delta.dx.abs() > delta.dy.abs() ? delta.dx : delta.dy;
+    }
+    if (primary.abs() < 0.5 ||
+        widget.pageSwipeAxis != Axis.horizontal ||
+        widget.onPageSwipe == null) {
+      return;
+    }
+    final now = DateTime.now();
+    if (now.difference(_wheelPageAt) > const Duration(milliseconds: 250) ||
+        _wheelPageAccum.sign != primary.sign) {
+      _wheelPageAccum = 0;
+    }
+    _wheelPageAt = now;
+    _wheelPageAccum += primary;
+    if (_wheelPageAccum.abs() >= 50 && now.isAfter(_wheelPageCooldownUntil)) {
+      final direction = _wheelPageAccum > 0 ? 1 : -1;
+      _wheelPageAccum = 0;
+      _wheelPageCooldownUntil = now.add(const Duration(milliseconds: 350));
+      widget.onPageSwipe!(direction);
+    }
+  }
+
+  // トラックパッドの2本指スワイプ(等倍のとき横ならページ送り)。
+  Offset _padPan = Offset.zero;
+  bool _padPinched = false;
+
+  void _onPadStart(PointerPanZoomStartEvent e) {
+    _padPan = Offset.zero;
+    _padPinched = false;
+  }
+
+  void _onPadUpdate(PointerPanZoomUpdateEvent e) {
+    _padPan = e.pan;
+    if ((e.scale - 1).abs() > 0.03) _padPinched = true;
+  }
+
+  void _onPadEnd(PointerPanZoomEndEvent e) {
+    final pan = _padPan;
+    _padPan = Offset.zero;
+    if (_padPinched ||
+        widget.column != null ||
+        widget.pageSwipeAxis != Axis.horizontal ||
+        widget.onPageSwipe == null ||
+        _transformationController.value.getMaxScaleOnAxis() > 1.01 ||
+        pan.dx.abs() < 80 ||
+        pan.dx.abs() < pan.dy.abs() * 1.5) {
+      return;
+    }
+    final now = DateTime.now();
+    if (now.isBefore(_wheelPageCooldownUntil)) return;
+    _wheelPageCooldownUntil = now.add(const Duration(milliseconds: 350));
+    widget.onPageSwipe!(pan.dx < 0 ? 1 : -1);
+  }
+
+  RenderBox? get _zoomBox {
+    final box = (widget.sharedZoom?.viewportKey ?? _viewportKey)
+        .currentContext
+        ?.findRenderObject();
+    return box is RenderBox && box.attached && box.hasSize ? box : null;
+  }
+
+  /// 画面上の[global]を動かさずに、倍率を[factor]倍にする(ホイールの拡大縮小)。
+  void _zoomAt(Offset global, double factor, {bool settle = false}) {
+    final column = widget.column;
+    if (column != null) {
+      final box = column.viewportKey.currentContext?.findRenderObject();
+      if (box is RenderBox) {
+        column.zoomTo(column.scale * factor, box.globalToLocal(global));
+      }
+      return;
+    }
+    final box = _zoomBox;
+    if (box == null) return;
+    final infinite = widget.page.infiniteBoard;
+    final view = _canvasViewportSize;
+    final min = infinite ? 0.2 : (_ctrl.freeCanvas ? 0.4 : _pageMinZoom);
+    final max = infinite
+        ? math.max(8.0, 8.0 * _pageFit / _fitScale(view.width, view.height))
+        : 8.0;
+    final current = _transformationController.value;
+    final z = current.getMaxScaleOnAxis();
+    final nz = (z * factor).clamp(min, max).toDouble();
+    final screen = box.globalToLocal(global);
+    final content =
+        (screen - Offset(current.storage[12], current.storage[13])) / z;
+    final t = screen - content * nz;
+    _settleAnimation.stop();
+    _transformationController.value = Matrix4.identity()
+      ..setEntry(0, 0, nz)
+      ..setEntry(1, 1, nz)
+      ..setTranslationRaw(t.dx, t.dy, 0);
+    if (settle && !infinite && !_ctrl.freeCanvas) {
+      // ホイールが止まったら、100%未満は中央へ・拡大中はページの外が見えない位置へ整える。
+      _wheelSettleTimer?.cancel();
+      _wheelSettleTimer = Timer(const Duration(milliseconds: 180), () {
+        if (mounted) _settlePageView();
+      });
+    }
+  }
+
+  void _zoomCommand(ZoomCommand command) {
+    final column = widget.column;
+    final view = _canvasViewportSize;
+    if (view.isEmpty) return;
+    final fit = _fitScale(view.width, view.height);
+    final widthZoom = math.max(1.0, view.width / (_boardBounds.width * fit));
+    if (column != null) {
+      final size = column.viewport;
+      final focal = Offset(size.width / 2, size.height / 2);
+      column.zoomTo(
+        switch (command) {
+          ZoomCommand.zoomIn => column.scale * 1.25,
+          ZoomCommand.zoomOut => column.scale / 1.25,
+          ZoomCommand.fit => 1.0,
+          ZoomCommand.fitWidth => widthZoom,
+        },
+        focal,
+      );
+      return;
+    }
+    if (widget.page.infiniteBoard) return;
+    final box = _zoomBox;
+    if (box == null) return;
+    final size = box.size;
+    final current = _transformationController.value;
+    final z = current.getMaxScaleOnAxis();
+    final nz = switch (command) {
+      ZoomCommand.zoomIn => (z * 1.25).clamp(1.0, 8.0).toDouble(),
+      ZoomCommand.zoomOut => (z / 1.25).clamp(1.0, 8.0).toDouble(),
+      ZoomCommand.fit => 1.0,
+      ZoomCommand.fitWidth => widthZoom.clamp(1.0, 8.0).toDouble(),
+    };
+    final center = Offset(size.width / 2, size.height / 2);
+    final content =
+        (center - Offset(current.storage[12], current.storage[13])) / z;
+    var t = center - content * nz;
+    if (command == ZoomCommand.fit || nz <= 1.0) {
+      t = Offset(size.width * (1 - nz) / 2, size.height * (1 - nz) / 2);
+    } else if (command == ZoomCommand.fitWidth) {
+      // 幅に合わせたら、ページの上端から見せる。
+      final top = _boardViewportOrigin.dy * nz;
+      t = Offset(size.width * (1 - nz) / 2, -top);
+    }
+    t = Offset(
+      t.dx.clamp(size.width * (1 - nz), 0.0).toDouble(),
+      t.dy.clamp(size.height * (1 - nz), 0.0).toDouble(),
+    );
+    _animateViewTo(Matrix4.identity()
+      ..setEntry(0, 0, nz)
+      ..setEntry(1, 1, nz)
+      ..setTranslationRaw(t.dx, t.dy, 0));
+  }
+
   // ---- 指のダブルタップで拡大・戻す(Goodnotesと同じ。Pencilでは動かない) ----
 
   Duration? _lastTapAt;
@@ -926,6 +1146,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     NativeInkBridge.instance.release(this);
     _laserTimer?.cancel();
     _hoverTimer?.cancel();
+    _wheelSettleTimer?.cancel();
     _textPressTimer?.cancel();
     _pagePressTimer?.cancel();
     _circlePressTimer?.cancel();
@@ -3262,6 +3483,10 @@ class _EditorCanvasState extends State<EditorCanvas>
                 child: Listener(
                   behavior: HitTestBehavior.opaque,
                   onPointerHover: (e) => _onPointerHover(e, ctrl),
+                  onPointerSignal: _onPointerSignal,
+                  onPointerPanZoomStart: _onPadStart,
+                  onPointerPanZoomUpdate: _onPadUpdate,
+                  onPointerPanZoomEnd: _onPadEnd,
                   onPointerDown: (e) {
                     ctrl.pointerContact(e.pointer, down: true);
                     _hideHover();

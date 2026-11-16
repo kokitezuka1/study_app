@@ -366,6 +366,151 @@ void main() {
     });
   });
 
+  group('ホイール・トラックパッド・キーボード', () {
+    testWidgets('縦スクロール: ホイールでスクロール、⌘+ホイールで拡大', (tester) async {
+      final c = PageColumnController();
+      addTearDown(c.dispose);
+      await tester.pumpWidget(MaterialApp(
+        home: PageColumn(
+          controller: c,
+          pageCount: 4,
+          currentIndex: 0,
+          panEnabled: true,
+          itemBuilder: (_, i) => ColoredBox(color: Colors.primaries[i]),
+        ),
+      ));
+      final mouse = TestPointer(7, ui.PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(mouse.hover(const Offset(400, 300)));
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 200)));
+      await tester.pump();
+      expect(c.y, closeTo(200, 0.01));
+      expect(c.scale, 1);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, -150)));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(c.scale, greaterThan(1.5));
+      expect(c.layoutScale, closeTo(c.scale, 1e-9));
+    });
+
+    testWidgets('ページ単位: ホイールでページ送り、⌘+ホイールで拡大、⌘0で戻る', (tester) async {
+      final repo = _Repo();
+      final controller = DocumentController(repo, _doc(2),
+          pencilInput: PencilInputService.inMemory(pencilDetected: true));
+      addTearDown(controller.dispose);
+      var swipe = 0;
+      await tester.pumpWidget(MultiProvider(
+        providers: [
+          Provider<StudyRepository>.value(value: repo),
+          ChangeNotifierProvider<DocumentController>.value(value: controller),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: SizedBox.expand(
+              child: EditorCanvas(
+                page: controller.currentPage,
+                onPageSwipe: (d) => swipe = d,
+                onStickerTap: (_) {},
+                onImageNoteTap: (_) {},
+                onImageNoteCrop: (_) {},
+                onQuestionTap: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ));
+      await tester.pump();
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump();
+      final center = tester.getCenter(find.byType(EditorCanvas));
+      final mouse = TestPointer(8, ui.PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(mouse.hover(center));
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 80)));
+      await tester.pump();
+      expect(swipe, 1);
+      expect(controller.pageView.value.getMaxScaleOnAxis(), closeTo(1, 1e-6));
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, -100)));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(controller.pageView.value.getMaxScaleOnAxis(), greaterThan(1.3));
+
+      // キーボード: ⌘0 で戻り、⌘+ で拡大。
+      expect(EditorCanvas.zoomPage('p0', ZoomCommand.fit), isTrue);
+      await tester.pumpAndSettle();
+      expect(controller.pageView.value.getMaxScaleOnAxis(), closeTo(1, 0.01));
+      EditorCanvas.zoomPage('p0', ZoomCommand.zoomIn);
+      await tester.pumpAndSettle();
+      expect(
+          controller.pageView.value.getMaxScaleOnAxis(), closeTo(1.25, 0.01));
+      EditorCanvas.zoomPage('p0', ZoomCommand.fitWidth);
+      await tester.pumpAndSettle();
+      expect(controller.pageView.value.getMaxScaleOnAxis(),
+          greaterThanOrEqualTo(1));
+      EditorCanvas.zoomPage('p0', ZoomCommand.fit);
+      await tester.pumpAndSettle();
+      expect(controller.pageView.value.getMaxScaleOnAxis(), closeTo(1, 0.01));
+    });
+
+    testWidgets('縦スクロール: キーボードの拡大・縮小・幅に合わせる', (tester) async {
+      final col = PageColumnController();
+      addTearDown(col.dispose);
+      final repo = _Repo();
+      final doc = _doc(3);
+      final controller = DocumentController(repo, doc,
+          pencilInput: PencilInputService.inMemory(pencilDetected: true));
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(MultiProvider(
+        providers: [
+          Provider<StudyRepository>.value(value: repo),
+          ChangeNotifierProvider<DocumentController>.value(value: controller),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: PageColumn(
+              controller: col,
+              pageCount: doc.pages.length,
+              currentIndex: 0,
+              panEnabled: true,
+              itemBuilder: (_, i) => EditorCanvas(
+                key: ValueKey(doc.pages[i].id),
+                page: doc.pages[i],
+                column: col,
+                pageSwipeAxis: Axis.vertical,
+                onPanBy: col.scrollBy,
+                onPanEnd: col.fling,
+                onStickerTap: (_) {},
+                onImageNoteTap: (_) {},
+                onImageNoteCrop: (_) {},
+                onQuestionTap: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ));
+      await tester.pump();
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await tester.pump();
+      EditorCanvas.zoomPage('p0', ZoomCommand.zoomIn);
+      await tester.pumpAndSettle();
+      expect(col.scale, closeTo(1.25, 0.01));
+      EditorCanvas.zoomPage('p0', ZoomCommand.zoomOut);
+      await tester.pumpAndSettle();
+      expect(col.scale, closeTo(1, 0.01));
+      EditorCanvas.zoomPage('p0', ZoomCommand.fitWidth);
+      await tester.pumpAndSettle();
+      // 横長のページ(300x200)は画面の幅に収まるので、幅に合わせても等倍。
+      expect(col.scale, greaterThanOrEqualTo(1));
+      EditorCanvas.zoomPage('p0', ZoomCommand.fit);
+      await tester.pumpAndSettle();
+      expect(col.scale, closeTo(1, 0.01));
+    });
+  });
+
   group('縦スクロールの拡大', () {
     const view = Size(600, 800);
 

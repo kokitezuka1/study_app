@@ -4617,6 +4617,34 @@ class _DocumentScreenState extends State<DocumentScreen>
     }
   }
 
+  /// ⌘+ / ⌘- / ⌘0(ページが収まる大きさ) / ⌘9(幅に合わせる)。
+  KeyEventResult? _zoomShortcut(LogicalKeyboardKey key) {
+    final keyboard = HardwareKeyboard.instance;
+    if (!(keyboard.isMetaPressed || keyboard.isControlPressed) ||
+        keyboard.isAltPressed) {
+      return null;
+    }
+    final ZoomCommand command;
+    if (key == LogicalKeyboardKey.equal ||
+        key == LogicalKeyboardKey.add ||
+        key == LogicalKeyboardKey.numpadAdd) {
+      command = ZoomCommand.zoomIn;
+    } else if (key == LogicalKeyboardKey.minus ||
+        key == LogicalKeyboardKey.numpadSubtract) {
+      command = ZoomCommand.zoomOut;
+    } else if (key == LogicalKeyboardKey.digit0 ||
+        key == LogicalKeyboardKey.numpad0) {
+      command = ZoomCommand.fit;
+    } else if (key == LogicalKeyboardKey.digit9 ||
+        key == LogicalKeyboardKey.numpad9) {
+      command = ZoomCommand.fitWidth;
+    } else {
+      return null;
+    }
+    EditorCanvas.zoomPage(_ctrl.currentPage.id, command);
+    return KeyEventResult.handled;
+  }
+
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     // 横の枠(チャット・検索)で文字を打っているときは、矢印キーでページを送らない。
@@ -4626,6 +4654,8 @@ class _DocumentScreenState extends State<DocumentScreen>
             focused.findAncestorWidgetOfExactType<EditableText>() != null)) {
       return KeyEventResult.ignored;
     }
+    final zoom = _zoomShortcut(event.logicalKey);
+    if (zoom != null) return zoom;
     final handled = _handleSelectionShortcut(event.logicalKey);
     if (handled != null) return handled;
     final edit = handleEditShortcut(_ctrl, event.logicalKey);
