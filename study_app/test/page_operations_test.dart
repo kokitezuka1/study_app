@@ -125,4 +125,36 @@ void main() {
     expect(identical(ctrl.currentPage, page), isTrue);
     await ctrl.flush();
   });
+
+  test('ページ一覧からの複製・回転: 指定したページに効き、見ているページは動かない', () async {
+    final ctrl = DocumentController(_Repository(), _document());
+    addTearDown(ctrl.dispose);
+    ctrl.setPageIndex(1); // p2 を見ている
+    final copy = await ctrl.duplicatePageAt(0, select: false);
+    expect(copy, isNotNull);
+    expect(ctrl.doc.pages.map((p) => p.id).toList()[1], copy!.id,
+        reason: 'p1 の直後に入る');
+    expect(ctrl.currentPage.id, 'p2', reason: '見ているページはそのまま');
+    ctrl.undo();
+    expect(ctrl.doc.pages, hasLength(2));
+    expect(ctrl.currentPage.id, 'p2');
+
+    await ctrl.rotatePageAt(0, rotatedImage: Uint8List.fromList([9]));
+    expect(ctrl.doc.pages[0].imageWidth, 200);
+    expect(ctrl.doc.pages[1].imageWidth, 100, reason: '別のページは回さない');
+    await ctrl.flush();
+  });
+
+  test('しおり: ページに付ける・外す', () async {
+    final ctrl = DocumentController(_Repository(), _document());
+    addTearDown(ctrl.dispose);
+    final page = ctrl.doc.pages[1];
+    expect(ctrl.isBookmarked(page), isFalse);
+    expect(ctrl.toggleBookmark(page), isTrue);
+    expect(ctrl.isBookmarked(page), isTrue);
+    expect(ctrl.doc.outline.single.pageId, 'p2');
+    expect(ctrl.toggleBookmark(page), isFalse);
+    expect(ctrl.doc.outline, isEmpty);
+    await ctrl.flush();
+  });
 }

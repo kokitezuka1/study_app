@@ -81,7 +81,7 @@ import '../widgets/weak_point_export_sheet.dart';
 import 'ai_written_screen.dart';
 import 'document_chat_screen.dart';
 import 'image_crop_screen.dart';
-import 'page_overview_screen.dart';
+import '../widgets/page_sidebar.dart';
 import 'quiz_screen.dart';
 import 'study_guide_screen.dart';
 import 'vocabulary_screen.dart';
@@ -381,6 +381,7 @@ class _DocumentScreenState extends State<DocumentScreen>
 
   /// ノート内検索のサイドバーを開いているか。
   bool _searchVisible = false;
+  bool _pageSidebarVisible = false; // 左のページ一覧(サムネイル)
 
   /// AIとのチャットを、ノートの横の枠(パネル)に出しているか(幅が足りるとき)。
   bool _chatVisible = false;
@@ -4215,6 +4216,19 @@ class _DocumentScreenState extends State<DocumentScreen>
                       onKeyEvent: _handleKeyEvent,
                       child: Row(
                         children: [
+                          if (_pageSidebarVisible &&
+                              constraints.maxWidth >= 700) ...[
+                            SizedBox(
+                              width: 216,
+                              child: _pageSidebar(
+                                onOpen: _goToPage,
+                                onClose: () => setState(
+                                    () => _pageSidebarVisible = false),
+                              ),
+                            ),
+                            VerticalDivider(
+                                width: 1, color: AppleDesign.hairline(context)),
+                          ],
                           Expanded(
                             child: Column(
                               children: [
@@ -4512,25 +4526,70 @@ class _DocumentScreenState extends State<DocumentScreen>
     );
   }
 
+  /// ページ一覧(サムネイル)。iPad・Macではページの左にサイドバーとして出し(もう一度で閉じる)、
+  /// 狭い画面(iPhone)では下からのシートに出す。
   Future<void> _openOverview() async {
-    final selected = await Navigator.push<int>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => PageOverviewScreen(
-          doc: _ctrl.doc,
-          currentIndex: _ctrl.pageIndex,
-          onReorder: _ctrl.movePage,
-        ),
+    if (MediaQuery.sizeOf(context).width >= 700) {
+      setState(() => _pageSidebarVisible = !_pageSidebarVisible);
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) => FractionallySizedBox(
+        heightFactor: 0.9,
+        child: _pageSidebar(onOpen: (index) {
+          Navigator.pop(sheetContext);
+          _goToPage(index);
+        }, onClose: () => Navigator.pop(sheetContext)),
       ),
     );
+  }
+
+  Widget _pageSidebar({
+    required void Function(int index) onOpen,
+    required VoidCallback onClose,
+  }) =>
+      PageSidebar(
+        ctrl: _ctrl,
+        onOpenPage: onOpen,
+        onClose: onClose,
+        onInsertBlankPage: _insertBlankPageAt,
+        onRotatePage: _rotatePageAt,
+        onAddPage: _showAddPagePopover,
+      );
+
+  /// サイドバーの「前に追加・後ろに追加」: そのページと同じ大きさ・用紙の白紙を[at]に入れる。
+  Future<void> _insertBlankPageAt(int at) async {
+    final neighbor = _ctrl.doc.pages[(at - 1).clamp(0, _ctrl.doc.pages.length - 1)];
+    final style = notebookPageStyleFromName(neighbor.backgroundTemplateStyle) ??
+        NotebookPageStyle.blank;
+    final template = NotebookPageTemplate(
+        style: style, spacingMm: neighbor.backgroundSpacingMm);
+    final bytes = await _import.notebookPageBytes(
+      template,
+      width: neighbor.imageWidth,
+      height: neighbor.imageHeight,
+    );
     if (!mounted) return;
-    // 並べ替えだけして選択せずに戻った場合も、表示中ページの位置を
-    // PageViewに合わせ直す(movePageでpageIndexが変わっていることがある)。
-    final target = selected ?? _ctrl.pageIndex;
-    _ctrl.setPageIndex(target);
-    if (_pageController.hasClients) {
-      _pageController.jumpToPage(target);
-    }
+    final current = _ctrl.currentPage.id;
+    await _ctrl.addPages([bytes], at: at, template: template, undoable: true);
+    // 追加しても、いま見ているページはそのまま。
+    final index = _ctrl.doc.pages.indexWhere((p) => p.id == current);
+    if (index >= 0) _ctrl.setPageIndex(index);
+    _syncPageView();
+  }
+
+  Future<void> _rotatePageAt(int index) async {
+    final page = _ctrl.doc.pages[index];
+    final bytes =
+        await context.read<StudyRepository>().ensureImageBytes(page.imageKey);
+    if (bytes == null || !mounted) return;
+    await withLoadingDialog<void>(context, 'ページを回転しています…', () async {
+      final rotated = await compute(rotateImageClockwise, bytes);
+      await _ctrl.rotatePageAt(index, rotatedImage: rotated);
+    });
   }
 
   /// いま画面に出ているページ(見開きなら2ページ)。

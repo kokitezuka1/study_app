@@ -2603,8 +2603,13 @@ class DocumentController extends ChangeNotifier {
   }
 
   /// 表示中のページを、書き込みや付箋ごと複製して直後に入れる。
-  Future<StudyPage?> duplicateCurrentPage() async {
-    final source = currentPage;
+  Future<StudyPage?> duplicateCurrentPage() => duplicatePageAt(pageIndex);
+
+  /// [index]のページを、書き込みや付箋ごと複製して直後に入れる。
+  /// [select]がfalseなら、いま見ているページはそのまま(ページ一覧からの複製用)。
+  Future<StudyPage?> duplicatePageAt(int index, {bool select = true}) async {
+    if (index < 0 || index >= doc.pages.length) return null;
+    final source = doc.pages[index];
     final bytes = await _repo.ensureImageBytes(source.imageKey);
     if (bytes == null) return null;
     final key = await _repo.saveImage(bytes, sync: doc.syncEnabled);
@@ -2613,12 +2618,15 @@ class DocumentController extends ChangeNotifier {
     json['img'] = key;
     final copy = StudyPage.fromJson(json);
     copy.originalImageKey = null;
-    final index = pageIndex + 1;
-    doc.pages.insert(index, copy);
-    pageIndex = index;
+    final currentId = currentPage.id;
+    final at = doc.pages.indexOf(source) + 1;
+    doc.pages.insert(at, copy);
+    pageIndex = select ? at : doc.pages.indexWhere((p) => p.id == currentId);
     _pushUndo(() {
+      final keep = currentPage.id;
       doc.pages.remove(copy);
-      pageIndex = (index - 1).clamp(0, doc.pages.length - 1);
+      final kept = doc.pages.indexWhere((p) => p.id == keep);
+      pageIndex = (kept < 0 ? at - 1 : kept).clamp(0, doc.pages.length - 1);
     });
     _save();
     notifyListeners();
@@ -2642,8 +2650,12 @@ class DocumentController extends ChangeNotifier {
   }
 
   /// 表示中のページを時計回りに90°回転する。書き込み・付箋なども一緒に回す。
-  Future<void> rotateCurrentPage({required Uint8List rotatedImage}) async {
-    final index = pageIndex;
+  Future<void> rotateCurrentPage({required Uint8List rotatedImage}) =>
+      rotatePageAt(pageIndex, rotatedImage: rotatedImage);
+
+  /// [index]のページを時計回りに90°回転する(ページ一覧からの回転用)。
+  Future<void> rotatePageAt(int index, {required Uint8List rotatedImage}) async {
+    if (index < 0 || index >= doc.pages.length) return;
     final source = doc.pages[index];
     final key = await _repo.saveImage(rotatedImage, sync: doc.syncEnabled);
     final json =
@@ -3159,6 +3171,26 @@ class DocumentController extends ChangeNotifier {
     _save();
     notifyListeners();
     return entry;
+  }
+
+  /// しおり(アウトラインの項目)が付いているページか。
+  bool isBookmarked(StudyPage page) =>
+      doc.outline.any((o) => o.pageId == page.id);
+
+  /// ページのしおりを付ける/外す。付けたら true。
+  bool toggleBookmark(StudyPage page) {
+    final existing = [
+      for (final o in doc.outline)
+        if (o.pageId == page.id) o
+    ];
+    if (existing.isNotEmpty) {
+      doc.outline.removeWhere((o) => o.pageId == page.id);
+      _save();
+      notifyListeners();
+      return false;
+    }
+    addOutline(page, 'ページ ${doc.pages.indexOf(page) + 1}');
+    return true;
   }
 
   void renameOutline(OutlineEntry entry, String title) {
