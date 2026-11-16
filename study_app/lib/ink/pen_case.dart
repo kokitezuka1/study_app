@@ -69,6 +69,8 @@ class PenSlot {
     required this.sensitivity,
     required this.opacity,
     this.pattern = InkPattern.solid,
+    this.holdToShape = true,
+    this.straightLine = false,
   });
 
   /// [type]の標準設定で作る。
@@ -118,6 +120,12 @@ class PenSlot {
   final double opacity;
   final InkPattern pattern;
 
+  /// 描いて止めると図形に直す(ペンごと。Goodnotesの「描いて止める」)。
+  final bool holdToShape;
+
+  /// 蛍光ペンの「直線で引く」(Goodnotesの Draw in Straight Line)。
+  final bool straightLine;
+
   static const minSize = 0.2;
   static const maxSize = 20.0;
 
@@ -132,7 +140,8 @@ class PenSlot {
         stabilization: stability / 10,
         pattern: type.hasPattern ? pattern : InkPattern.solid,
         opacity: opacity,
-        holdToShape: type != PenType.highlighter,
+        holdToShape: holdToShape,
+        straightLine: type == PenType.highlighter && straightLine,
       );
 
   PenSlot copyWith({
@@ -144,6 +153,8 @@ class PenSlot {
     double? sensitivity,
     double? opacity,
     InkPattern? pattern,
+    bool? holdToShape,
+    bool? straightLine,
   }) =>
       PenSlot(
         id: id,
@@ -155,6 +166,8 @@ class PenSlot {
         sensitivity: sensitivity ?? this.sensitivity,
         opacity: opacity ?? this.opacity,
         pattern: pattern ?? this.pattern,
+        holdToShape: holdToShape ?? this.holdToShape,
+        straightLine: straightLine ?? this.straightLine,
       );
 
   Map<String, dynamic> toJson() => {
@@ -167,6 +180,8 @@ class PenSlot {
         'sensitivity': sensitivity,
         'opacity': opacity,
         'pattern': pattern.name,
+        'holdToShape': holdToShape,
+        'straightLine': straightLine,
       };
 
   factory PenSlot.fromJson(Map<dynamic, dynamic> j) {
@@ -200,6 +215,8 @@ class PenSlot {
           .clamp(0.1, 1.0)
           .toDouble(),
       pattern: inkPatternFromName(j['pattern']),
+      holdToShape: j['holdToShape'] as bool? ?? true,
+      straightLine: j['straightLine'] as bool? ?? false,
     );
   }
 }

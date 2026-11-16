@@ -4,15 +4,23 @@ import 'package:flutter/widgets.dart';
 import 'document_controller.dart';
 
 /// 修飾キーなしの1文字でのツール切り替え(Goodnotesと同じ)。
+/// P=ペン、2=鉛筆、H=蛍光ペン、E=消しゴム、V=なげなわ、L=レーザー、S=図形、T=テキスト、R=定規。
 /// I=写真・図 は写真の入れ方を開くので、画面側で別に扱う。
+/// Goodnotesにないこのアプリ独自のツールは、Goodnotesが使わないキーに割り当てる:
+/// M=暗記マーカー、Q=あとで質問。
+/// (N=付箋ノート、A=テープ は、このアプリにそのツールがないので割り当てない。)
 EditorTool? toolForKey(LogicalKeyboardKey key) => switch (key) {
       LogicalKeyboardKey.keyP => EditorTool.pen,
-      LogicalKeyboardKey.keyE => EditorTool.eraser,
-      LogicalKeyboardKey.keyL => EditorTool.lasso,
-      LogicalKeyboardKey.keyT => EditorTool.text,
+      LogicalKeyboardKey.digit2 => EditorTool.pencil,
       LogicalKeyboardKey.keyH => EditorTool.marker,
-      LogicalKeyboardKey.keyS => EditorTool.sticker,
-      LogicalKeyboardKey.keyV => EditorTool.view,
+      LogicalKeyboardKey.keyE => EditorTool.eraser,
+      LogicalKeyboardKey.keyV => EditorTool.lasso,
+      LogicalKeyboardKey.keyL => EditorTool.laser,
+      LogicalKeyboardKey.keyS => EditorTool.shape,
+      LogicalKeyboardKey.keyT => EditorTool.text,
+      LogicalKeyboardKey.keyR => EditorTool.ruler,
+      LogicalKeyboardKey.keyM => EditorTool.sticker,
+      LogicalKeyboardKey.keyQ => EditorTool.question,
       _ => null,
     };
 

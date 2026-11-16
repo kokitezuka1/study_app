@@ -31,6 +31,7 @@ import '../ink/ink_geometry.dart';
 import '../ink/native_ink_bridge.dart';
 import '../models/models.dart';
 import '../state/document_controller.dart';
+import '../state/finger_double_tap.dart';
 import 'erase_bitmap.dart';
 import 'image_note_thumb.dart';
 import 'liquid_glass_backdrop.dart';
@@ -159,6 +160,14 @@ class EditorCanvas extends StatefulWidget {
   /// 選んでいるものを削除する。選んでいなければ false。
   static bool deleteSelection(String pageId) =>
       _live[pageId]?._deleteActive() ?? false;
+
+  /// ページの中身をすべて選ぶ(⌘A。投げ縄に切り替わる)。選べるものが無ければ false。
+  static bool selectAll(String pageId) =>
+      _live[pageId]?._selectAllActive() ?? false;
+
+  /// 選びを外す(Esc)。選んでいなければ false。
+  static bool clearSelection(String pageId) =>
+      _live[pageId]?._deselectActive() ?? false;
 }
 
 class _EditorCanvasState extends State<EditorCanvas>
@@ -235,8 +244,81 @@ class _EditorCanvasState extends State<EditorCanvas>
   InkStabilizer? _inkStabilizer;
   final StrokeShapeRecognizer _shapeRecognizer = const StrokeShapeRecognizer();
   final ValueNotifier<int> _liveStrokeRepaint = ValueNotifier(0);
+  bool _shapeDrawing = false; // 図形ツール(自動)で描いている最中
   Duration? _lastStrokeMoveTime;
   Offset? _lastStillPoint;
+
+  // 描いて止めた図形を、止めたままペンを動かして大きさ・向きを調整する(Goodnotes)。
+  Timer? _holdTimer;
+  Stroke? _holdBase; // 認識した直後の図形
+  Offset? _holdAnchor; // 描き始めの点(拡大縮小・回転の中心)
+  Offset? _holdPenAt; // 認識した瞬間のペンの位置
+
+  void _cancelHold() {
+    _holdTimer?.cancel();
+    _holdTimer = null;
+    _holdBase = null;
+    _holdAnchor = null;
+    _holdPenAt = null;
+  }
+
+  void _armHold(DocumentController ctrl) {
+    _holdTimer?.cancel();
+    if (!ctrl.shapeCorrectionEnabled || !ctrl.currentPenStyle.holdToShape) {
+      return;
+    }
+    _holdTimer = Timer(const Duration(milliseconds: 350), () {
+      final active = _active;
+      final still = _lastStillPoint;
+      if (!mounted || active == null || still == null || _holdBase != null) {
+        return;
+      }
+      final corrected = _shapeRecognizer.correct(
+        active,
+        minimumLength: widget.page.imageWidth * 0.045,
+      );
+      if (corrected == null) return;
+      HapticFeedback.selectionClick();
+      setState(() {
+        _holdBase = corrected;
+        // 線・円弧は始点を中心に。閉じた図形は始点とペンが同じ所にあるので、図形の中心を中心にする。
+        final box = _pointsBounds(corrected.points);
+        _holdAnchor = (still - active.points.first).distance >
+                box.longestSide * 0.3
+            ? active.points.first
+            : box.center;
+        _holdPenAt = still;
+        _active = corrected;
+      });
+    });
+  }
+
+  Rect _pointsBounds(List<Offset> points) {
+    var r = Rect.fromPoints(points.first, points.first);
+    for (final p in points) {
+      r = r.expandToInclude(Rect.fromPoints(p, p));
+    }
+    return r;
+  }
+
+  /// 図形を認識したあとのペンの動き。始点からの距離で拡大縮小、向きで回転する。
+  void _adjustHeldShape(Offset point) {
+    final base = _holdBase, anchor = _holdAnchor, from = _holdPenAt;
+    if (base == null || anchor == null || from == null) return;
+    final v0 = from - anchor;
+    final v = point - anchor;
+    if (v0.distance < 1 || v.distance < 1) return;
+    var rotation = v.direction - v0.direction;
+    if (rotation.abs() < 0.05) rotation = 0; // 少しの揺れでは回さない
+    setState(() {
+      _active = StrokeShapeGeometry.transformed(
+        base,
+        anchor: anchor,
+        scale: v.distance / v0.distance,
+        rotation: rotation,
+      );
+    });
+  }
 
   // ---- iPadのApple Pencilはネイティブ側で描く(lib/ink/native_ink_bridge.dart) ----
   final GlobalKey _canvasKey = GlobalKey();
@@ -504,6 +586,8 @@ class _EditorCanvasState extends State<EditorCanvas>
   int _fingerTapCount = 0;
   Duration? _fingerTapStart;
   bool _fingerTapMoved = false;
+  Offset _fingerTapCenter = Offset.zero;
+  final FingerDoubleTap _fingerDoubleTap = FingerDoubleTap();
 
   void _fingerGestureDown(PointerDownEvent e) {
     if (e.kind != ui.PointerDeviceKind.touch) return;
@@ -514,6 +598,8 @@ class _EditorCanvasState extends State<EditorCanvas>
     }
     _fingerDowns[e.pointer] = e.position;
     _fingerTapCount = math.max(_fingerTapCount, _fingerDowns.length);
+    _fingerTapCenter = _fingerDowns.values.fold(Offset.zero, (a, b) => a + b) /
+        _fingerDowns.length.toDouble();
   }
 
   void _fingerGestureMove(PointerMoveEvent e) {
@@ -543,21 +629,28 @@ class _EditorCanvasState extends State<EditorCanvas>
       return;
     }
     if (_editingTextNoteId != null) return;
-    if (_fingerTapCount == 2 &&
+    // Goodnotes と同じ: 2本指のダブルタップで元に戻す、3本指のダブルタップでやり直す。
+    // 1回目のタップは記録するだけ。
+    final fingers = _fingerTapCount;
+    // 指1本のダブルタップは拡大縮小(指でページを動かすだけの状態のとき)。
+    if (fingers == 1) {
+      if (e is PointerUpEvent && _fingerNavigates(ctrl) && _isDoubleTap(e)) {
+        _doubleTapZoom(e.position);
+      }
+      return;
+    }
+    if (fingers != 2 && fingers != 3) return;
+    if (!_fingerDoubleTap.tap(fingers, e.timeStamp, _fingerTapCenter)) return;
+    if (fingers == 2 &&
         ctrl.writingFlag('gesture2Undo', fallback: true) &&
         ctrl.canUndo) {
       ctrl.undo();
       HapticFeedback.selectionClick();
-    } else if (_fingerTapCount == 3 &&
+    } else if (fingers == 3 &&
         ctrl.writingFlag('gesture3Redo', fallback: true) &&
         ctrl.canRedo) {
       ctrl.redo();
       HapticFeedback.selectionClick();
-    } else if (_fingerTapCount == 1 &&
-        e is PointerUpEvent &&
-        _fingerNavigates(ctrl) &&
-        _isDoubleTap(e)) {
-      _doubleTapZoom(e.position);
     }
   }
 
@@ -1147,6 +1240,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     _laserTimer?.cancel();
     _hoverTimer?.cancel();
     _wheelSettleTimer?.cancel();
+    _holdTimer?.cancel();
     _textPressTimer?.cancel();
     _pagePressTimer?.cancel();
     _circlePressTimer?.cancel();
@@ -1256,6 +1350,19 @@ class _EditorCanvasState extends State<EditorCanvas>
     controller.dispose();
     focusNode?.dispose();
     if (notify && mounted) setState(() {});
+  }
+
+  /// 文字の編集を終えて投げ縄に切り替え、その箱を選ぶ。空の箱は消えるので選ばない。
+  void _finishTextEditToLasso(DocumentController ctrl) {
+    final note = _editingTextNote;
+    _commitEditingTextNote();
+    ctrl.setTool(EditorTool.lasso);
+    if (note != null && widget.page.textNotes.contains(note)) {
+      setState(() {
+        _sel = SelectionSet(texts: [note]);
+        _resetSelectionFrame();
+      });
+    }
   }
 
   void _deleteEditingTextNote(TextNote note) {
@@ -1658,7 +1765,8 @@ class _EditorCanvasState extends State<EditorCanvas>
       pressures: stroke.pressures,
       ink: style.strokeStyle(stroke.spacing),
     );
-    _commitStroke(ctrl, _nativeShapes.remove(stroke.id) ?? freehand);
+    _commitStroke(
+        ctrl, _nativeShapes.remove(stroke.id) ?? _straightened(ctrl, freehand));
     if (!freehand.isMarker) widget.onHandwritingChanged?.call();
     _commitNativeAfterPresented(stroke.id);
   }
@@ -1744,6 +1852,33 @@ class _EditorCanvasState extends State<EditorCanvas>
     });
   }
 
+  /// 図形ツール(自動): 描き終えた線を図形に直して置き、投げ縄に切り替えてその図形を選ぶ。
+  /// 図形と判定できなければ、描いた線のまま置く(点だけのタップは何も置かない)。
+  void _finishShapeDrawing(DocumentController ctrl, Stroke drawn) {
+    if (drawn.points.length < 3) {
+      setState(() {});
+      return;
+    }
+    final shape = _shapeRecognizer.correct(
+          drawn,
+          minimumLength: widget.page.imageWidth * 0.03,
+        ) ??
+        drawn;
+    ctrl.addStroke(widget.page, shape);
+    ctrl.setTool(EditorTool.lasso);
+    _selectedImageNote = null;
+    setState(() {
+      _sel = SelectionSet(strokes: [shape]);
+      _resetSelectionFrame();
+    });
+  }
+
+  /// 蛍光ペンの「直線で引く」がオンなら、描き終えた線を直線にする。
+  Stroke _straightened(DocumentController ctrl, Stroke stroke) {
+    if (!stroke.isMarker || !ctrl.currentPenStyle.straightLine) return stroke;
+    return StrokeShapeRecognizer.straightLine(stroke) ?? stroke;
+  }
+
   @override
   void onNativeHold(String id, List<Offset> points) {
     final ctrl = _ctrl;
@@ -1771,29 +1906,8 @@ class _EditorCanvasState extends State<EditorCanvas>
   }
 
   /// 補正後の図形を、ネイティブ側のプレビュー用の折れ線にする。
-  (List<Offset>, bool) _shapePolyline(Stroke shape) {
-    final rect = Rect.fromPoints(shape.points.first, shape.points.last);
-    switch (shape.shape) {
-      case StrokeShape.rectangle:
-        return (
-          [rect.topLeft, rect.topRight, rect.bottomRight, rect.bottomLeft],
-          true
-        );
-      case StrokeShape.ellipse:
-        return (
-          [
-            for (var i = 0; i < 72; i++)
-              Offset(
-                rect.center.dx + rect.width / 2 * math.cos(i * math.pi / 36),
-                rect.center.dy + rect.height / 2 * math.sin(i * math.pi / 36),
-              ),
-          ],
-          true,
-        );
-      default:
-        return ([shape.points.first, shape.points.last], false);
-    }
-  }
+  (List<Offset>, bool) _shapePolyline(Stroke shape) =>
+      StrokeShapeGeometry.polyline(shape);
 
   void _clearSelection() {
     _lasso = null;
@@ -1897,6 +2011,7 @@ class _EditorCanvasState extends State<EditorCanvas>
   void _cancelInProgressPointerEdit() {
     _endErase();
     _active = null;
+    _cancelHold();
     _rubberStart = null;
     _rubberEnd = null;
     _downQuestion = null;
@@ -2274,6 +2389,8 @@ class _EditorCanvasState extends State<EditorCanvas>
         final pressure = _pressureOf(e);
         stabilizer.add(InkSample(point.dx, point.dy, pressure));
         _lastStillPoint = point;
+        _cancelHold();
+        _armHold(ctrl);
         setState(() {
           _active = Stroke(
             id: newId(),
@@ -2327,6 +2444,21 @@ class _EditorCanvasState extends State<EditorCanvas>
         }
       case EditorTool.shape:
       case EditorTool.ruler:
+        if (ctrl.tool == EditorTool.shape && ctrl.shapeAuto) {
+          // Goodnotes: 手で描いた形を図形に直す。描いている間は普通の線。
+          final start = _clampToBoard(p);
+          _shapeDrawing = true;
+          setState(() {
+            _active = Stroke(
+              id: newId(),
+              color: ctrl.penColor,
+              width: ctrl.strokeWidth(widget.page),
+              isMarker: false,
+              points: [start],
+            );
+          });
+          break;
+        }
         setState(() {
           _rubberStart = _clampToBoard(p);
           _rubberEnd = _clampToBoard(p);
@@ -2708,6 +2840,10 @@ class _EditorCanvasState extends State<EditorCanvas>
         final stabilizer = _inkStabilizer;
         if (active == null || stabilizer == null) return;
         final point = _clampToBoard(p);
+        if (_holdBase != null) {
+          _adjustHeldShape(point);
+          return;
+        }
         stabilizer.add(InkSample(point.dx, point.dy, _pressureOf(e)));
         final still = _lastStillPoint;
         if (still == null ||
@@ -2715,6 +2851,7 @@ class _EditorCanvasState extends State<EditorCanvas>
           // 描き終わりで止めたかどうかの判定(図形補正)に使う。
           _lastStillPoint = point;
           _lastStrokeMoveTime = e.timeStamp;
+          _armHold(ctrl);
         }
         _replaceActiveCenterline(
             active, stabilizer.centerline(finished: false));
@@ -2755,7 +2892,14 @@ class _EditorCanvasState extends State<EditorCanvas>
           }
         }
       case EditorTool.shape:
-        if (_rubberStart != null) {
+        final drawing = _active;
+        if (_shapeDrawing && drawing != null) {
+          final point = _clampToBoard(p);
+          if ((point - drawing.points.last).distance > 0.75 / _displayScale(scale)) {
+            drawing.points.add(point);
+            _liveStrokeRepaint.value++;
+          }
+        } else if (_rubberStart != null) {
           setState(() => _rubberEnd = _clampToBoard(p));
         }
       case EditorTool.ruler:
@@ -2926,6 +3070,12 @@ class _EditorCanvasState extends State<EditorCanvas>
     _activePointerKind = null;
     _endErase();
 
+    if (_shapeDrawing) {
+      _shapeDrawing = false;
+      final drawn = _active;
+      _active = null;
+      if (drawn != null) _finishShapeDrawing(ctrl, drawn);
+    }
     final active = _active;
     if (active != null && revealedSticker) {
       // 付箋をめくるための指タップは、点として書き込まない。
@@ -2934,8 +3084,10 @@ class _EditorCanvasState extends State<EditorCanvas>
       _lastStillPoint = null;
     } else if (active != null) {
       // 離した瞬間のイベントは筆圧0なので点として加えず、確定だけ行う。
+      final heldShape = _holdBase != null;
+      _cancelHold();
       final stabilizer = _inkStabilizer;
-      if (stabilizer != null) {
+      if (stabilizer != null && !heldShape) {
         _replaceActiveCenterline(active, stabilizer.centerline(finished: true));
       }
       _active = null;
@@ -2943,14 +3095,17 @@ class _EditorCanvasState extends State<EditorCanvas>
       _lastStillPoint = null;
       final held = e.timeStamp - (_lastStrokeMoveTime ?? e.timeStamp) >=
           const Duration(milliseconds: 280);
-      final corrected = ctrl.shapeCorrectionEnabled && held
-          ? _shapeRecognizer.correct(
-              active,
-              minimumLength: widget.page.imageWidth * 0.045,
-            )
-          : null;
+      final corrected = heldShape
+          ? null
+          : ctrl.shapeCorrectionEnabled && held
+              ? _shapeRecognizer.correct(
+                  active,
+                  minimumLength: widget.page.imageWidth * 0.045,
+                )
+              : null;
       _lastStrokeMoveTime = null;
-      _commitStroke(ctrl, corrected ?? active);
+      _commitStroke(ctrl,
+          corrected ?? (heldShape ? active : _straightened(ctrl, active)));
       if (!active.isMarker) widget.onHandwritingChanged?.call();
     }
 
@@ -3137,6 +3292,9 @@ class _EditorCanvasState extends State<EditorCanvas>
         if (ctrl.tool == EditorTool.sticker) {
           final sticker = ctrl.addSticker(widget.page, _clampedMove(rect));
           setState(() => _selectedSticker = sticker);
+        } else if (ctrl.tool == EditorTool.text && _editingTextNote != null) {
+          // Goodnotes: 文字を入れ終えたら(ほかの所をタップ)投げ縄に戻り、その箱が選ばれる。
+          _finishTextEditToLasso(ctrl);
         } else if (ctrl.tool == EditorTool.text) {
           final note = ctrl.addTextNote(widget.page, rect);
           // 高さは1行ぶん(文字に合わせる)。横幅は引いた幅のまま。
@@ -3277,6 +3435,34 @@ class _EditorCanvasState extends State<EditorCanvas>
     final sel = _activeSelection;
     if (sel == null) return false;
     _adoptSelection(_ctrl.duplicateSelection(widget.page, sel));
+    return true;
+  }
+
+  bool _selectAllActive() {
+    final ctrl = _ctrl;
+    final settings = widget.page.layerSettings;
+    bool usable(PageLayer layer) =>
+        settings.isVisible(layer) && !settings.isLocked(layer);
+    final all = SelectionSet(
+      strokes: usable(PageLayer.handwriting) ? widget.page.strokes : const [],
+      images: usable(PageLayer.images) ? widget.page.imageNotes : const [],
+      texts: usable(PageLayer.text) ? widget.page.textNotes : const [],
+    );
+    if (all.isEmpty) return false;
+    _commitEditingTextNote();
+    ctrl.setTool(EditorTool.lasso);
+    setState(() {
+      _selectedImageNote = null;
+      _selectedTextNote = null;
+      _sel = all;
+      _resetSelectionFrame();
+    });
+    return true;
+  }
+
+  bool _deselectActive() {
+    if (_activeSelection == null) return false;
+    _dropSelection();
     return true;
   }
 
@@ -5559,6 +5745,8 @@ class _RubberShapePainter extends CustomPainter {
             ..close(),
           paint,
         );
+      case StrokeShape.polygon || StrokeShape.curve:
+        break;
       case StrokeShape.axes:
         _arrow(canvas, Offset(rect.left, rect.center.dy),
             Offset(rect.right, rect.center.dy), paint);

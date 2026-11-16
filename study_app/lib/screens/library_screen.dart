@@ -929,6 +929,11 @@ class _LibraryScreenState extends State<LibraryScreen>
           },
         ),
         ContextMenuItem(
+          label: doc.favorite ? 'お気に入りから外す' : 'お気に入りに追加',
+          icon: doc.favorite ? CupertinoIcons.star_slash : CupertinoIcons.star,
+          onTap: () => lib.setFavorite(doc, !doc.favorite),
+        ),
+        ContextMenuItem(
           label: '複製',
           icon: CupertinoIcons.doc_on_doc,
           onTap: () async {
@@ -1396,6 +1401,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     final atHome = _page == _LibraryPage.folder && _folder.isEmpty;
     final title = switch (_page) {
       _LibraryPage.unfiled => '未分類',
+      _LibraryPage.favorites => 'お気に入り',
       _LibraryPage.trash => 'ゴミ箱',
       _LibraryPage.folder =>
         _folder.isEmpty ? 'ノート' : FolderStore.nameOf(_folder),
@@ -1550,6 +1556,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                       return _trashView(context, repo, lib, compact: compact);
                     case _LibraryPage.unfiled:
                       return _unfiledView(context, repo, lib, compact: compact);
+                    case _LibraryPage.favorites:
+                      return _favoritesView(context, repo, lib,
+                          compact: compact);
                     case _LibraryPage.folder:
                       if (atHome &&
                           lib.documents.isEmpty &&
@@ -1699,6 +1708,18 @@ class _LibraryScreenState extends State<LibraryScreen>
               count: lib.documents.length,
               selected: _page == _LibraryPage.folder && _folder.isEmpty,
               onTap: () => _select(_LibraryPage.folder, inDrawer: inDrawer),
+            ),
+            AnimatedBuilder(
+              animation: FolderStore.instance,
+              builder: (context, _) => _sidebarRow(
+                context,
+                icon: CupertinoIcons.star,
+                label: 'お気に入り',
+                count:
+                    lib.favorites.length + FolderStore.instance.favoritePaths.length,
+                selected: _page == _LibraryPage.favorites,
+                onTap: () => _select(_LibraryPage.favorites, inDrawer: inDrawer),
+              ),
             ),
             _sidebarRow(
               context,
@@ -1989,6 +2010,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     }
     return switch (_page) {
       _LibraryPage.trash => lib.trash,
+      _LibraryPage.favorites => lib.favorites,
       _LibraryPage.unfiled => [
           for (final d in lib.documents)
             if (d.group.isEmpty) d
@@ -2223,6 +2245,67 @@ class _LibraryScreenState extends State<LibraryScreen>
                 height:
                     compact ? 24 + MediaQuery.paddingOf(context).bottom : 24)),
       ],
+    );
+  }
+
+  /// お気に入り: 星を付けたフォルダ(押すと開く)と、星を付けたノート。
+  Widget _favoritesView(
+      BuildContext context, StudyRepository repo, LibraryProvider lib,
+      {required bool compact}) {
+    final docs = _sorted(lib.favorites);
+    return AnimatedBuilder(
+      animation: FolderStore.instance,
+      builder: (context, _) {
+        final folders = [
+          for (final f in FolderStore.instance.favoritePaths)
+            if (FolderStore.instance.allFolders(lib.documents).contains(f)) f
+        ];
+        if (docs.isEmpty && folders.isEmpty) {
+          return _emptyMessage(context,
+              'お気に入りはまだありません。\nノートやフォルダのメニュー(長押し・右クリック)から「お気に入りに追加」できます。');
+        }
+        final pad = compact ? 12.0 : 16.0;
+        return CustomScrollView(
+          slivers: [
+            if (folders.isNotEmpty)
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(pad, 4, pad, 8),
+                sliver: SliverToBoxAdapter(
+                  child: Wrap(
+                    key: const ValueKey('favorite-folders'),
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final path in folders)
+                        GestureDetector(
+                          onSecondaryTapDown: (d) =>
+                              _showFolderMenu(path, d.globalPosition),
+                          onLongPressStart: (d) =>
+                              _showFolderMenu(path, d.globalPosition),
+                          child: ActionChip(
+                            avatar: const Icon(CupertinoIcons.folder_fill,
+                                size: 18),
+                            label: Text(path),
+                            onPressed: () =>
+                                _select(_LibraryPage.folder, folder: path),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            if (docs.isNotEmpty)
+              _docGrid(context, docs,
+                  (d) => _docCard(context, repo, d, compact: compact),
+                  compact: compact),
+            SliverToBoxAdapter(
+                child: SizedBox(
+                    height: compact
+                        ? 24 + MediaQuery.paddingOf(context).bottom
+                        : 24)),
+          ],
+        );
+      },
     );
   }
 
@@ -3314,6 +3397,16 @@ class _LibraryScreenState extends State<LibraryScreen>
           onTap: () => _select(_LibraryPage.folder, folder: path),
         ),
         ContextMenuItem(
+          label: FolderStore.instance.isFavorite(path)
+              ? 'お気に入りから外す'
+              : 'お気に入りに追加',
+          icon: FolderStore.instance.isFavorite(path)
+              ? CupertinoIcons.star_slash
+              : CupertinoIcons.star,
+          onTap: () => FolderStore.instance.setFavorite(
+              path, !FolderStore.instance.isFavorite(path)),
+        ),
+        ContextMenuItem(
           label: 'この中に新しいフォルダ',
           icon: CupertinoIcons.folder_badge_plus,
           onTap: () async {
@@ -3820,7 +3913,7 @@ class _LibraryScreenState extends State<LibraryScreen>
 }
 
 /// ライブラリで見ている場所。
-enum _LibraryPage { folder, unfiled, trash }
+enum _LibraryPage { folder, unfiled, favorites, trash }
 
 /// ノートの並び順。
 enum _LibrarySort {

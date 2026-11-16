@@ -302,6 +302,18 @@ class PagePainter extends CustomPainter {
       _drawInk(canvas, stroke, finished: false);
       return;
     }
+    if (stroke.shape != null && stroke.points.length >= 2) {
+      // 描いて止めたあと、ペンの動きで大きさ・向きを調整している図形。
+      _drawShape(
+        canvas,
+        stroke,
+        stroke.isMarker
+            ? Color(stroke.color).withValues(alpha: 0.40)
+            : Color(stroke.color),
+        stroke.width,
+      );
+      return;
+    }
     final width = stroke.width;
     final color = stroke.isMarker
         ? Color(stroke.color).withValues(alpha: 0.40)
@@ -416,6 +428,14 @@ class PagePainter extends CustomPainter {
           ..lineTo(rect.right, rect.bottom)
           ..lineTo(rect.left, rect.top)
           ..close();
+        canvas.drawPath(path, paint);
+      case StrokeShape.polygon || StrokeShape.curve:
+        final path = Path()
+          ..moveTo(stroke.points.first.dx, stroke.points.first.dy);
+        for (final p in stroke.points.skip(1)) {
+          path.lineTo(p.dx, p.dy);
+        }
+        if (stroke.shape == StrokeShape.polygon) path.close();
         canvas.drawPath(path, paint);
       case StrokeShape.axes:
         final center = rect.center;

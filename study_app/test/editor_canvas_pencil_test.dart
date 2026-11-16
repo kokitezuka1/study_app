@@ -361,8 +361,11 @@ void main() {
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 1200)));
     await twoFingerTap();
+    expect(controller.currentPage.strokes, hasLength(1),
+        reason: 'Goodnotesと同じ: 2本指の1回タップでは戻さない(ダブルタップで戻す)');
+    await twoFingerTap();
     expect(controller.currentPage.strokes, isEmpty,
-        reason: '時間がたてば2本指タップで元に戻る');
+        reason: '時間がたてば2本指ダブルタップで元に戻る');
     await controller.flush();
   });
 
@@ -810,7 +813,15 @@ void main() {
       await tapAtImage(tester, page, original.center);
       expect(find.byType(TextField), findsOneWidget);
 
-      // 編集をやめて空きをタップすると、新しい箱が作られる(今までどおり)。
+      // Goodnotesと同じ: 編集中に空きをタップすると編集を終え、投げ縄に戻る(新しい箱は作らない)。
+      await tapAtImage(tester, page, const Offset(240, 170));
+      expect(page.textNotes, hasLength(1));
+      expect(find.byType(TextField), findsNothing);
+      expect(controller.tool, EditorTool.lasso);
+
+      // テキストツールを選び直して空きをタップすると、新しい箱が作られる。
+      controller.setTool(EditorTool.text);
+      await tester.pump();
       await tapAtImage(tester, page, const Offset(240, 170));
       expect(page.textNotes, hasLength(2));
       expect(find.byType(TextField), findsOneWidget);

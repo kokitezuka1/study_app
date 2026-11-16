@@ -47,16 +47,21 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('P/E/L/T/H/S/V の1文字でツールが変わる', (tester) async {
+  testWidgets('Goodnotesと同じ1文字キー: V=なげなわ L=レーザー S=図形 2=鉛筆 R=定規 ほか', (tester) async {
     await pump(tester);
     final keys = {
       LogicalKeyboardKey.keyE: EditorTool.eraser,
-      LogicalKeyboardKey.keyL: EditorTool.lasso,
+      LogicalKeyboardKey.keyV: EditorTool.lasso,
+      LogicalKeyboardKey.keyL: EditorTool.laser,
       LogicalKeyboardKey.keyT: EditorTool.text,
       LogicalKeyboardKey.keyH: EditorTool.marker,
-      LogicalKeyboardKey.keyS: EditorTool.sticker,
-      LogicalKeyboardKey.keyV: EditorTool.view,
+      LogicalKeyboardKey.keyS: EditorTool.shape,
+      LogicalKeyboardKey.digit2: EditorTool.pencil,
+      LogicalKeyboardKey.keyR: EditorTool.ruler,
       LogicalKeyboardKey.keyP: EditorTool.pen,
+      // このアプリ独自のツールは、Goodnotesが使わないキー
+      LogicalKeyboardKey.keyM: EditorTool.sticker,
+      LogicalKeyboardKey.keyQ: EditorTool.question,
     };
     for (final entry in keys.entries) {
       await tester.sendKeyEvent(entry.key);

@@ -88,6 +88,7 @@ class PenStyle {
     this.pattern = InkPattern.solid,
     this.opacity = 1,
     this.holdToShape = true,
+    this.straightLine = false,
   });
 
   factory PenStyle.defaults(PenKind kind) => switch (kind) {
@@ -122,7 +123,6 @@ class PenStyle {
             sharpness: 0,
             stabilization: 0.3,
             opacity: 0.4,
-            holdToShape: false,
           ),
       };
 
@@ -143,6 +143,9 @@ class PenStyle {
 
   /// 描き終わりで止めると、直線・円・四角に補正する。
   final bool holdToShape;
+
+  /// 蛍光ペンの「直線で引く」。描き終えた線を、始点と終点を結ぶ直線にする。
+  final bool straightLine;
 
   /// ブラシペンは太さの変化幅を大きくする。
   double get pressureGain => kind == PenKind.brush ? 1.5 : 1.0;
@@ -165,6 +168,7 @@ class PenStyle {
     InkPattern? pattern,
     double? opacity,
     bool? holdToShape,
+    bool? straightLine,
   }) =>
       PenStyle(
         kind: kind ?? this.kind,
@@ -174,6 +178,7 @@ class PenStyle {
         pattern: pattern ?? this.pattern,
         opacity: opacity ?? this.opacity,
         holdToShape: holdToShape ?? this.holdToShape,
+        straightLine: straightLine ?? this.straightLine,
       );
 
   Map<String, dynamic> toJson() => {
@@ -184,6 +189,7 @@ class PenStyle {
         'pattern': pattern.name,
         'opacity': opacity,
         'holdToShape': holdToShape,
+        'straightLine': straightLine,
       };
 
   factory PenStyle.fromJson(Map<dynamic, dynamic> j, PenKind fallback) {
@@ -199,6 +205,7 @@ class PenStyle {
       pattern: inkPatternFromName(j['pattern']),
       opacity: value('opacity', d.opacity),
       holdToShape: j['holdToShape'] as bool? ?? d.holdToShape,
+      straightLine: j['straightLine'] as bool? ?? d.straightLine,
     );
   }
 }

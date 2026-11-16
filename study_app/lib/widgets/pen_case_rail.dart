@@ -11,7 +11,7 @@ import 'pen_slot_panel.dart';
 /// 画面右端の縦ツールバー(自由ノートの配置)。
 ///
 /// 上から、描画モード・図形・暗記マーカー・画像・テキスト・あとで質問・
-/// 単語帳・図形補正のアイコン、その下にペンケース、最下部にペンの追加。
+/// 単語帳のアイコン、その下にペンケース、最下部にペンの追加。
 class PenCaseRail extends StatelessWidget {
   const PenCaseRail({
     super.key,
@@ -41,7 +41,6 @@ class PenCaseRail extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               const SizedBox(height: 8),
-              _drawModeButton(context),
               _toolButton(
                   context, EditorTool.shape, LucideIcons.shapes300, '図形'),
               _toolButton(context, EditorTool.sticker,
@@ -56,15 +55,6 @@ class PenCaseRail extends StatelessWidget {
                 tooltip: '単語帳',
                 onTap: onOpenVocabulary,
               ),
-              _RailIcon(
-                icon: LucideIcons.wandSparkles300,
-                tooltip: ctrl.shapeCorrectionEnabled
-                    ? '図形補正: ON(描いて止めると整える)'
-                    : '図形補正: OFF',
-                selected: ctrl.shapeCorrectionEnabled,
-                badge: ctrl.shapeCorrectionEnabled ? 'ON' : null,
-                onTap: ctrl.toggleShapeCorrection,
-              ),
               const SizedBox(height: 6),
               Flexible(child: _penList(context)),
               _RailIcon(
@@ -77,26 +67,6 @@ class PenCaseRail extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-
-  /// 描画モードの切り替え。オフにすると指でページを動かせる表示モード。
-  Widget _drawModeButton(BuildContext context) {
-    final drawing = ctrl.tool != EditorTool.view;
-    return _RailIcon(
-      icon: LucideIcons.pencil300,
-      tooltip: drawing ? '描画モード(タップで表示モード)' : '表示モード(タップで描画モード)',
-      selected: drawing,
-      filled: drawing,
-      onTap: () {
-        if (drawing) {
-          ctrl.setTool(EditorTool.view);
-        } else {
-          final active = ctrl.activeSlotIndex;
-          final firstInk = ctrl.penCase.indexWhere((s) => s.type.isInk);
-          ctrl.selectPenSlot(active ?? (firstInk < 0 ? 0 : firstInk));
-        }
-      },
     );
   }
 
@@ -370,8 +340,6 @@ class _RailIcon extends StatelessWidget {
     required this.tooltip,
     required this.onTap,
     this.selected = false,
-    this.filled = false,
-    this.badge,
     this.onSettings,
   });
 
@@ -383,15 +351,11 @@ class _RailIcon extends StatelessWidget {
   final VoidCallback? onSettings;
   final bool selected;
 
-  /// 選択中に青い丸で塗る(描画モードのボタン)。
-  final bool filled;
-  final String? badge;
-
   @override
   Widget build(BuildContext context) {
     final accent = AppleDesign.tint(context);
     final color = selected
-        ? (filled ? Colors.white : accent)
+        ? accent
         : AppleDesign.label(context);
     return Tooltip(
       message: tooltip,
@@ -414,24 +378,11 @@ class _RailIcon extends StatelessWidget {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: selected
-                        ? (filled ? accent : accent.withValues(alpha: 0.16))
+                        ? accent.withValues(alpha: 0.16)
                         : Colors.transparent,
                   ),
                   child: Icon(icon, size: 22, color: color),
                 ),
-                if (badge != null)
-                  Positioned(
-                    right: 0,
-                    bottom: 2,
-                    child: Text(
-                      badge!,
-                      style: TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.w700,
-                        color: accent,
-                      ),
-                    ),
-                  ),
               ],
             ),
           ),

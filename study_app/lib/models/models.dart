@@ -19,7 +19,20 @@ double _r2(num v) => (v * 100).round() / 100;
 /// 記述問題の採点で、この点数(0-100)以上を正解扱いにする。
 const aiWrittenCorrectThreshold = 70;
 
-enum StrokeShape { line, rectangle, ellipse, arrow, triangle, axes }
+enum StrokeShape {
+  line,
+  rectangle,
+  ellipse,
+  arrow,
+  triangle,
+  axes,
+
+  /// 頂点の列(閉じた多角形)。回転した四角・楕円・三角〜六角形など。
+  polygon,
+
+  /// 点の列をなぞる開いた曲線(円弧など)。
+  curve,
+}
 
 StrokeShape? _strokeShapeFromJson(Object? value) {
   if (value is! String) return null;
@@ -1189,6 +1202,7 @@ class StudyDocument {
     this.syncEnabled = true,
     this.pageTurn,
     this.trashedAt,
+    this.favorite = false,
     List<StudyPage>? pages,
     List<ReviewRecord>? reviews,
     List<AiQuizBatch>? aiQuizBatches,
@@ -1225,6 +1239,9 @@ class StudyDocument {
   DateTime? trashedAt;
 
   bool get trashed => trashedAt != null;
+
+  /// お気に入り(ライブラリの「お気に入り」に出す)。ノートの情報と一緒に同期する。
+  bool favorite;
   final DateTime createdAt;
   DateTime updatedAt;
   final List<StudyPage> pages;
@@ -1267,6 +1284,7 @@ class StudyDocument {
         'sync': syncEnabled,
         if (pageTurn != null) 'pageTurn': pageTurn!.name,
         if (trashedAt != null) 'trashed': trashedAt!.toIso8601String(),
+        if (favorite) 'favorite': true,
         'created': createdAt.toIso8601String(),
         'updated': updatedAt.toIso8601String(),
         'pages': [for (final p in pages) p.toJson()],
@@ -1292,6 +1310,7 @@ class StudyDocument {
         trashedAt: j['trashed'] is String
             ? DateTime.tryParse(j['trashed'] as String)
             : null,
+        favorite: j['favorite'] == true,
         createdAt: DateTime.parse(j['created'] as String),
         updatedAt: DateTime.parse(j['updated'] as String),
         pages: [

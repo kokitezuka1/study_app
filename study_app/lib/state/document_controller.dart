@@ -23,6 +23,7 @@ import '../data/srs.dart';
 import '../data/version_history.dart';
 import '../ink/pen_case.dart';
 import '../ink/pen_style.dart';
+import '../data/stroke_cutting.dart';
 import '../models/models.dart';
 import '../widgets/selection_frame.dart';
 import 'note_clipboard.dart';
@@ -47,6 +48,25 @@ enum EditorTool {
 }
 
 /// 手書き系(ストロークを描く)ツールか。
+/// 消しゴムの種類。
+enum EraserType { precise, standard, stroke }
+
+/// 消去フィルタで分けるインクの種類。
+enum EraseKind {
+  pen('ペン'),
+  pencil('鉛筆'),
+  highlighter('蛍光ペン');
+
+  const EraseKind(this.label);
+  final String label;
+
+  static EraseKind of(Stroke s) => s.isMarker
+      ? highlighter
+      : s.isPencil
+          ? pencil
+          : pen;
+}
+
 bool isDrawingTool(EditorTool tool) =>
     tool == EditorTool.pen ||
     tool == EditorTool.pencil ||
@@ -221,6 +241,10 @@ class DocumentController extends ChangeNotifier {
   bool showWeakHeatmap = false;
   bool shapeCorrectionEnabled = true;
   StrokeShape shapeTool = StrokeShape.rectangle;
+
+  /// 図形ツールを「自動」で使う(Goodnotesと同じ。手で描いた形を図形に直す)。
+  /// falseのときは[shapeTool]の図形を、ドラッグで引いた範囲に描く。
+  bool shapeAuto = true;
   double rulerAngleDegrees = 0;
   int contentRevision = 0;
 
@@ -319,7 +343,7 @@ class DocumentController extends ChangeNotifier {
   SelectionSet? _pendingSelection;
   StudyPage? _pendingSelectionPage;
 
-  bool get canUndo => _undoStack.isNotEmpty || _editDirty;
+  bool get canUndo => !readOnly && (_undoStack.isNotEmpty || _editDirty);
 
   /// 「元に戻す」で戻せる操作の数(AIの変更を入れた直後と比べて、その後に編集したかを調べる)。
   int get undoDepth => _undoStack.length;
@@ -385,7 +409,7 @@ class DocumentController extends ChangeNotifier {
       };
 
   void selectPenSlot(int index) {
-    if (index < 0 || index >= penCase.length) return;
+    if (readOnly || index < 0 || index >= penCase.length) return;
     _activeSlotIndex = index;
     final next = toolForPenType(penCase[index].type);
     if (tool != next) _previousTool = tool;
@@ -612,7 +636,30 @@ class DocumentController extends ChangeNotifier {
 
   double textFontSize(StudyPage page) => page.imageWidth * 0.028;
 
+  /// 読み取り専用モード(Goodnotes): 書き込みツールを隠し、ペンでは何も書けない。
+  /// 移動・拡大縮小・リンクだけが使える。オンの間はツールを変えられず、オフにすると元のツールに戻る。
+  bool readOnly = false;
+  EditorTool _toolBeforeReadOnly = EditorTool.pen;
+
+  void setReadOnly(bool value) {
+    if (readOnly == value) return;
+    if (value) {
+      // 入力中の文字は確定してから閉じる。
+      textEditCommitter?.call();
+      _toolBeforeReadOnly = tool == EditorTool.view ? EditorTool.pen : tool;
+      readOnly = true;
+      tool = EditorTool.view;
+    } else {
+      readOnly = false;
+      tool = _toolBeforeReadOnly;
+    }
+    notifyListeners();
+  }
+
+  void toggleReadOnly() => setReadOnly(!readOnly);
+
   void setTool(EditorTool t) {
+    if (readOnly) return;
     if (tool == t) return;
     _previousTool = tool;
     tool = t;
@@ -621,6 +668,7 @@ class DocumentController extends ChangeNotifier {
 
   /// Pencilのダブルタップ設定「前のツールに切り替え」に対応する。
   void switchToPreviousTool() {
+    if (readOnly) return;
     final next = _previousTool;
     _previousTool = tool;
     tool = next;
@@ -669,6 +717,13 @@ class DocumentController extends ChangeNotifier {
 
   void setShapeTool(StrokeShape shape) {
     shapeTool = shape;
+    shapeAuto = false;
+    if (tool != EditorTool.shape) setTool(EditorTool.shape);
+    notifyListeners();
+  }
+
+  void setShapeAuto() {
+    shapeAuto = true;
     if (tool != EditorTool.shape) setTool(EditorTool.shape);
     notifyListeners();
   }
@@ -1015,11 +1070,48 @@ class DocumentController extends ChangeNotifier {
   /// 指定座標付近のストロークを消す(ストローク単位の消しゴム)
   /// 消しゴムの種類。true=触れた部分だけ削る(ピクセル消しゴム)、
   /// false=触れたストローク全体を消す(オブジェクト消しゴム)。
-  bool partialEraser = false;
+  /// 触れた部分だけを消す種類(精密・標準)か。
+  bool get partialEraser => eraserType != EraserType.stroke;
 
-  void setPartialEraser(bool v) {
-    partialEraser = v;
+  void setPartialEraser(bool v) =>
+      setEraserType(v ? EraserType.standard : EraserType.stroke);
+
+  /// 消しゴムの種類(Goodnotes: 精密 / 標準 / ストローク)。この端末に覚える。
+  /// - 精密: 消しゴムの円に入った部分だけを、円の縁ぴったりで切って消す
+  /// - 標準: 円に触れた部分(点・線分)を取り除く
+  /// - ストローク: 触れた線をまるごと消す
+  EraserType get eraserType {
+    if (writingFlag('eraserPrecise')) return EraserType.precise;
+    if (writingFlag('eraserStandard')) return EraserType.standard;
+    return EraserType.stroke;
+  }
+
+  void setEraserType(EraserType type) {
+    if (eraserType == type) return;
+    _writing['eraserPrecise'] = type == EraserType.precise;
+    _writing['eraserStandard'] = type == EraserType.standard;
+    PenStyleStore.saveWritingSettings(_writing);
     notifyListeners();
+  }
+
+  /// 消去フィルタ: 消す対象にするインクの種類(ペン・鉛筆・蛍光ペン)。既定はすべて。
+  bool eraseFilterAllows(EraseKind kind) =>
+      writingFlag('eraseFilter.${kind.name}', fallback: true);
+
+  void setEraseFilter(EraseKind kind, bool value) =>
+      setWritingFlag('eraseFilter.${kind.name}', value);
+
+  bool _erasable(Stroke s) => eraseFilterAllows(EraseKind.of(s));
+
+  /// 消したら前のツールに戻る(Goodnotesの「自動で選択解除」)。
+  bool get eraserAutoDeselect => writingFlag('eraserAutoDeselect');
+
+  void setEraserAutoDeselect(bool v) => setWritingFlag('eraserAutoDeselect', v);
+
+  /// ページのインクをすべて消す(元に戻せる)。
+  void clearPageInk(StudyPage page) {
+    if (page.strokes.isEmpty) return;
+    deleteStrokes(page, List<Stroke>.of(page.strokes));
   }
 
   void eraseAt(StudyPage page, Offset imagePoint, double radius) =>
@@ -1054,7 +1146,10 @@ class DocumentController extends ChangeNotifier {
   Rect? eraseAlongQuiet(StudyPage page, Offset from, Offset to, double radius) {
     if (page.strokes.isEmpty) return null;
     final distance = (to - from).distance;
-    final steps = math.max(1, (distance / math.max(1.0, radius * 0.5)).ceil());
+    // 精密消しゴムは円の縁で切るので、間をより細かく埋めて縁をなめらかにする。
+    final spacing = eraserType == EraserType.precise ? 0.2 : 0.5;
+    final steps =
+        math.max(1, (distance / math.max(1.0, radius * spacing)).ceil());
     Rect? damage;
     for (var i = 1; i <= steps; i++) {
       final point = steps == 1 ? to : from + (to - from) * (i / steps);
@@ -1075,6 +1170,8 @@ class DocumentController extends ChangeNotifier {
     _eraseBefore = null;
     _eraseChanged = false;
     if (before == null || !changed) return;
+    // 「自動で選択解除」: 消し終わったら前のツールに戻る。
+    final deselect = eraserAutoDeselect && tool == EditorTool.eraser;
     _handwritingEdited(page);
     _pushUndo(() {
       page.strokes
@@ -1083,6 +1180,7 @@ class DocumentController extends ChangeNotifier {
     });
     _save(page);
     _notifyPageContent(page);
+    if (deselect && _previousTool != EditorTool.eraser) switchToPreviousTool();
   }
 
   /// ストロークの外接する四角(画像座標)。
@@ -1110,9 +1208,13 @@ class DocumentController extends ChangeNotifier {
 
   /// 1点ぶん消す。何か変わったら、変わった範囲(画像座標)を返す(画面の更新などは呼んだ側でまとめる)。
   Rect? _eraseStep(StudyPage page, Offset p, double radius) {
+    if (eraserType == EraserType.precise) {
+      return _erasePreciseStep(page, p, radius);
+    }
     if (partialEraser) return _erasePartialStep(page, p, radius);
     Rect? damage;
     page.strokes.removeWhere((s) {
+      if (!_erasable(s)) return false;
       if (s.shape == null &&
           !_boundsOf(s).inflate(radius + s.width / 2).contains(p)) {
         return false;
@@ -1134,6 +1236,10 @@ class DocumentController extends ChangeNotifier {
     var changed = false;
     final result = <Stroke>[];
     for (final s in page.strokes) {
+      if (!_erasable(s)) {
+        result.add(s);
+        continue;
+      }
       if (s.shape != null) {
         if (_strokeHit(s, p, radius)) {
           changed = true;
@@ -1153,6 +1259,15 @@ class DocumentController extends ChangeNotifier {
       }
       final t2 = threshold * threshold;
       final keep = [for (final pt in s.points) (pt - p).distanceSquared > t2];
+      // 点と点の間が遠いとき、円を横切る線分は両端ごと取り除く(すり抜けさせない)。
+      for (var i = 0; i + 1 < s.points.length; i++) {
+        if (keep[i] &&
+            keep[i + 1] &&
+            _segmentDistanceSquared(p, s.points[i], s.points[i + 1]) <= t2) {
+          keep[i] = false;
+          keep[i + 1] = false;
+        }
+      }
       if (!keep.contains(false)) {
         result.add(s);
         continue;
@@ -1189,6 +1304,38 @@ class DocumentController extends ChangeNotifier {
         }
       }
       flush(keep.length);
+    }
+    if (!changed) return null;
+    page.strokes
+      ..clear()
+      ..addAll(result);
+    return damage;
+  }
+
+  /// 精密消しゴム: 円の縁ぴったりで線を切り、円の中だけを消す。
+  Rect? _erasePreciseStep(StudyPage page, Offset p, double radius) {
+    Rect? damage;
+    var changed = false;
+    final result = <Stroke>[];
+    for (final s in page.strokes) {
+      final threshold = radius + s.width / 2;
+      if (!_erasable(s) ||
+          s.points.isEmpty ||
+          (s.shape == null && !_boundsOf(s).inflate(threshold).contains(p))) {
+        result.add(s);
+        continue;
+      }
+      final pieces = cutStrokeByCircle(s, p, threshold);
+      if (pieces == null) {
+        result.add(s);
+        continue;
+      }
+      changed = true;
+      final b = _boundsOf(s);
+      final r = b.inflate(
+          s.width + (s.shape != null ? math.max(b.width, b.height) * 0.5 : 0));
+      damage = damage == null ? r : damage.expandToInclude(r);
+      result.addAll(pieces);
     }
     if (!changed) return null;
     page.strokes
@@ -1248,6 +1395,16 @@ class DocumentController extends ChangeNotifier {
             Offset(rect.center.dx, rect.bottom),
             Offset(rect.center.dx, rect.top)
           ),
+        ];
+      case StrokeShape.polygon:
+        return [
+          for (var i = 0; i < stroke.points.length; i++)
+            (stroke.points[i], stroke.points[(i + 1) % stroke.points.length]),
+        ];
+      case StrokeShape.curve:
+        return [
+          for (var i = 1; i < stroke.points.length; i++)
+            (stroke.points[i - 1], stroke.points[i]),
         ];
       case StrokeShape.ellipse:
         final points = <Offset>[];
@@ -1957,6 +2114,7 @@ class DocumentController extends ChangeNotifier {
   /// 同じ場所へ続けて貼ると少しずつずれる。元に戻すは1回。何も貼れなければ null。
   SelectionSet? pasteClipboard(StudyPage page,
       {Offset? center, bool select = true}) {
+    if (readOnly) return null;
     final content = NoteClipboard.instance.content;
     if (content == null || content.isEmpty) return null;
     final settings = page.layerSettings;
@@ -2208,7 +2366,7 @@ class DocumentController extends ChangeNotifier {
   /// やり直し用: 取り消す直前の、編集中ページ(見開きなら2ページ)の内容。
   final List<Map<String, Map<String, dynamic>>> _redoStack = [];
 
-  bool get canRedo => _redoStack.isNotEmpty;
+  bool get canRedo => !readOnly && _redoStack.isNotEmpty;
 
   List<StudyPage> get _editingPages {
     if (!spreadView) return [currentPage];
@@ -2259,6 +2417,7 @@ class DocumentController extends ChangeNotifier {
   }
 
   void undo() {
+    if (readOnly) return;
     textEditCheckpoint?.call();
     if (_undoStack.isEmpty) return;
     final before = _snapshotPages();
@@ -2272,6 +2431,7 @@ class DocumentController extends ChangeNotifier {
 
   /// 取り消した操作をやり直す。
   void redo() {
+    if (readOnly) return;
     textEditCheckpoint?.call();
     if (_redoStack.isEmpty) return;
     final after = _snapshotPages();
@@ -2443,8 +2603,13 @@ class DocumentController extends ChangeNotifier {
   }
 
   /// 表示中のページを、書き込みや付箋ごと複製して直後に入れる。
-  Future<StudyPage?> duplicateCurrentPage() async {
-    final source = currentPage;
+  Future<StudyPage?> duplicateCurrentPage() => duplicatePageAt(pageIndex);
+
+  /// [index]のページを、書き込みや付箋ごと複製して直後に入れる。
+  /// [select]がfalseなら、いま見ているページはそのまま(ページ一覧からの複製用)。
+  Future<StudyPage?> duplicatePageAt(int index, {bool select = true}) async {
+    if (index < 0 || index >= doc.pages.length) return null;
+    final source = doc.pages[index];
     final bytes = await _repo.ensureImageBytes(source.imageKey);
     if (bytes == null) return null;
     final key = await _repo.saveImage(bytes, sync: doc.syncEnabled);
@@ -2453,12 +2618,15 @@ class DocumentController extends ChangeNotifier {
     json['img'] = key;
     final copy = StudyPage.fromJson(json);
     copy.originalImageKey = null;
-    final index = pageIndex + 1;
-    doc.pages.insert(index, copy);
-    pageIndex = index;
+    final currentId = currentPage.id;
+    final at = doc.pages.indexOf(source) + 1;
+    doc.pages.insert(at, copy);
+    pageIndex = select ? at : doc.pages.indexWhere((p) => p.id == currentId);
     _pushUndo(() {
+      final keep = currentPage.id;
       doc.pages.remove(copy);
-      pageIndex = (index - 1).clamp(0, doc.pages.length - 1);
+      final kept = doc.pages.indexWhere((p) => p.id == keep);
+      pageIndex = (kept < 0 ? at - 1 : kept).clamp(0, doc.pages.length - 1);
     });
     _save();
     notifyListeners();
@@ -2482,8 +2650,12 @@ class DocumentController extends ChangeNotifier {
   }
 
   /// 表示中のページを時計回りに90°回転する。書き込み・付箋なども一緒に回す。
-  Future<void> rotateCurrentPage({required Uint8List rotatedImage}) async {
-    final index = pageIndex;
+  Future<void> rotateCurrentPage({required Uint8List rotatedImage}) =>
+      rotatePageAt(pageIndex, rotatedImage: rotatedImage);
+
+  /// [index]のページを時計回りに90°回転する(ページ一覧からの回転用)。
+  Future<void> rotatePageAt(int index, {required Uint8List rotatedImage}) async {
+    if (index < 0 || index >= doc.pages.length) return;
     final source = doc.pages[index];
     final key = await _repo.saveImage(rotatedImage, sync: doc.syncEnabled);
     final json =
@@ -2733,6 +2905,10 @@ class DocumentController extends ChangeNotifier {
       doc.trashedAt = fresh['trashed'] is String
           ? DateTime.tryParse(fresh['trashed'] as String)
           : null;
+      structural = true;
+    }
+    if (differs('favorite')) {
+      doc.favorite = fresh['favorite'] == true;
       structural = true;
     }
     if (differs('sync')) {
@@ -2999,6 +3175,26 @@ class DocumentController extends ChangeNotifier {
     _save();
     notifyListeners();
     return entry;
+  }
+
+  /// しおり(アウトラインの項目)が付いているページか。
+  bool isBookmarked(StudyPage page) =>
+      doc.outline.any((o) => o.pageId == page.id);
+
+  /// ページのしおりを付ける/外す。付けたら true。
+  bool toggleBookmark(StudyPage page) {
+    final existing = [
+      for (final o in doc.outline)
+        if (o.pageId == page.id) o
+    ];
+    if (existing.isNotEmpty) {
+      doc.outline.removeWhere((o) => o.pageId == page.id);
+      _save();
+      notifyListeners();
+      return false;
+    }
+    addOutline(page, 'ページ ${doc.pages.indexOf(page) + 1}');
+    return true;
   }
 
   void renameOutline(OutlineEntry entry, String title) {

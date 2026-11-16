@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../state/document_controller.dart';
+import 'eraser_settings.dart';
 import 'lasso_settings.dart';
 import 'liquid_glass.dart' show globalRectOf;
 import 'pen_style_settings.dart';
@@ -599,23 +600,7 @@ class AppleToolPalette extends StatelessWidget {
                   ],
                   if (ctrl.tool == EditorTool.eraser) ...[
                     const SizedBox(height: 12),
-                    SegmentedButton<bool>(
-                      segments: const [
-                        ButtonSegment(
-                          value: false,
-                          icon: Icon(Icons.delete_sweep_outlined),
-                          label: Text('線全体'),
-                        ),
-                        ButtonSegment(
-                          value: true,
-                          icon: Icon(Icons.auto_fix_normal_outlined),
-                          label: Text('部分'),
-                        ),
-                      ],
-                      selected: {ctrl.partialEraser},
-                      onSelectionChanged: (value) =>
-                          ctrl.setPartialEraser(value.first),
-                    ),
+                    EraserSettings(ctrl: ctrl),
                   ],
                   if (ctrl.tool == EditorTool.shape) ...[
                     const SizedBox(height: 18),
@@ -625,6 +610,13 @@ class AppleToolPalette extends StatelessWidget {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
+                        ChoiceChip(
+                          avatar: const Icon(Icons.auto_fix_high, size: 18),
+                          label: const Text('自動'),
+                          tooltip: '手で描いた形を図形に直す',
+                          selected: ctrl.shapeAuto,
+                          onSelected: (_) => ctrl.setShapeAuto(),
+                        ),
                         for (final (shape, icon, tooltip) in const [
                           (StrokeShape.line, Icons.horizontal_rule, '直線'),
                           (
@@ -640,7 +632,8 @@ class AppleToolPalette extends StatelessWidget {
                           ChoiceChip(
                             avatar: Icon(icon, size: 18),
                             label: Text(tooltip),
-                            selected: ctrl.shapeTool == shape,
+                            selected:
+                                !ctrl.shapeAuto && ctrl.shapeTool == shape,
                             onSelected: (_) => ctrl.setShapeTool(shape),
                           ),
                       ],
@@ -1000,22 +993,25 @@ class AppleToolPalette extends StatelessWidget {
           ),
         if (ctrl.tool == EditorTool.eraser) ...[
           _smallDivider(theme),
-          ChoiceChip(
-            label: const Text('ストローク'),
-            tooltip: '触れた線をまるごと消す',
-            selected: !ctrl.partialEraser,
-            onSelected: (_) => ctrl.setPartialEraser(false),
-          ),
-          const SizedBox(width: 5),
-          ChoiceChip(
-            label: const Text('部分'),
-            tooltip: '触れた部分だけ削る',
-            selected: ctrl.partialEraser,
-            onSelected: (_) => ctrl.setPartialEraser(true),
-          ),
+          for (final type in EraserType.values) ...[
+            ChoiceChip(
+              label: Text(EraserSettings.typeLabel(type)),
+              tooltip: EraserSettings.typeHelp(type),
+              selected: ctrl.eraserType == type,
+              onSelected: (_) => ctrl.setEraserType(type),
+            ),
+            const SizedBox(width: 5),
+          ],
         ],
         if (ctrl.tool == EditorTool.shape) ...[
           _smallDivider(theme),
+          IconButton(
+            tooltip: '自動(手で描いた形を図形に直す)',
+            isSelected: ctrl.shapeAuto,
+            selectedIcon: const Icon(Icons.auto_fix_high),
+            icon: const Icon(Icons.auto_fix_high),
+            onPressed: ctrl.setShapeAuto,
+          ),
           for (final (shape, icon, tooltip) in const [
             (StrokeShape.line, Icons.horizontal_rule, '直線'),
             (StrokeShape.rectangle, Icons.rectangle_outlined, '四角'),
@@ -1026,7 +1022,7 @@ class AppleToolPalette extends StatelessWidget {
           ])
             IconButton(
               tooltip: tooltip,
-              isSelected: ctrl.shapeTool == shape,
+              isSelected: !ctrl.shapeAuto && ctrl.shapeTool == shape,
               selectedIcon: Icon(icon),
               icon: Icon(icon),
               onPressed: () => ctrl.setShapeTool(shape),

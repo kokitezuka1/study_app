@@ -334,6 +334,39 @@ void main() {
       await roundTrip('page_set_template', {'note': 'n1', 'page': 1, 'paper': 'horizontalLines'}, () => noteState('n1'));
     });
 
+    test('page_duplicate: 直後に複製(書き込みごと・新しいid)。戻せて、同じ命令を2回しても1つ', () async {
+      await seedNote('n1', pages: 2);
+      await repo.editDocument('n1', (d) {
+        d.pages.first.strokes.add(Stroke(
+            id: 's1',
+            color: 1,
+            width: 2,
+            isMarker: false,
+            points: const [Offset(1, 1), Offset(5, 5)]));
+      });
+      final first = repo.documentById('n1')!.pages.first;
+      final res = await roundTrip(
+          'page_duplicate', {'note': 'n1', 'page': 1}, () => noteState('n1'));
+      final pages = repo.documentById('n1')!.pages;
+      expect(pages.length, 3);
+      expect(pages[1].id, res['data']['page']);
+      expect(pages[1].id, isNot(first.id));
+      expect(pages[1].strokes.single.points, first.strokes.single.points);
+      expect(pages[1].strokes.single.id, isNot('s1'));
+      expect(pages[1].imageKey, isNot(first.imageKey));
+      await run('page_duplicate', {'note': 'n1', 'page': 1}, id: 'c-dup2');
+      await run('page_duplicate', {'note': 'n1', 'page': 1}, id: 'c-dup2');
+      expect(repo.documentById('n1')!.pages.length, 4, reason: '同じ命令の2回目は増やさない');
+    });
+
+    test('note_favorite: お気に入りに入れる・外す(戻せる)', () async {
+      await seedNote('n1');
+      await roundTrip('note_favorite', {'note': 'n1', 'favorite': true}, () => noteState('n1'));
+      expect(repo.documentById('n1')!.favorite, isTrue);
+      expect(repo.documentById('n1')!.toJson()['favorite'], true);
+      await roundTrip('note_favorite', {'note': 'n1', 'favorite': false}, () => noteState('n1'));
+    });
+
     test('最後の1ページは消せない', () async {
       await seedNote('n1', pages: 1);
       final r = await run('page_delete', {'note': 'n1', 'page': 1});
@@ -455,6 +488,18 @@ void main() {
       await roundTrip('folder_rename', {'path': '英語', 'name': '外国語'}, st);
       await roundTrip('folder_color', {'path': '外国語', 'color': 0xFF2F7CF6}, st);
       await roundTrip('folder_delete', {'path': '外国語/単語'}, st);
+      Object? fav() => [
+        FolderStore.instance.favoritePaths,
+        (FolderStore.instance.treeOf('').entries.toList()..sort((a, b) => a.key.compareTo(b.key))).map((e) => '${e.key}:${e.value}').toList(),
+      ];
+      await roundTrip('folder_favorite', {'path': '数学', 'favorite': true}, fav);
+      await run('folder_favorite', {'path': '数学', 'favorite': true}, id: 'c-ffav');
+      expect(FolderStore.instance.isFavorite('数学'), isTrue);
+      // 名前を変えても、お気に入りの印はついていく。消すと印も消え、戻すと印も戻る。
+      await roundTrip('folder_rename', {'path': '数学', 'name': '算数'}, fav);
+      expect(FolderStore.instance.isFavorite('算数'), isTrue);
+      await roundTrip('folder_delete', {'path': '算数'}, fav);
+      expect(FolderStore.instance.isFavorite('算数'), isFalse, reason: '消したら印も消える');
     });
   });
 
@@ -589,6 +634,9 @@ void main() {
         'note_restore': [{'note': 'none'}],
         'page_add': [{'note': 'none'}, {'note': 'n1', 'paper': 'zzz'}],
         'page_delete': [{'note': 'n1', 'page': 99}, {'note': 'none', 'page': 1}],
+        'page_duplicate': [{'note': 'n1', 'page': 99}, {'note': 'none', 'page': 1}],
+        'note_favorite': [{'note': 'none', 'favorite': true}, {'note': 'n1'}, {'note': 'n1', 'favorite': 'yes'}],
+        'folder_favorite': [{'path': 'none', 'favorite': true}, {'path': '', 'favorite': true}, {'path': 'none'}],
         'page_move': [{'note': 'n1', 'page': 1, 'to': 99}],
         'page_set_template': [{'note': 'n1', 'page': 1}, {'note': 'n1', 'page': 9, 'paper': 'grid'}],
         'text_add': [{'note': 'n1', 'text': ' '}, {'note': 'none', 'text': 'a'}, {'note': 'n1', 'page': 9, 'text': 'a'}],
