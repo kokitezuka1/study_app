@@ -813,7 +813,15 @@ void main() {
       await tapAtImage(tester, page, original.center);
       expect(find.byType(TextField), findsOneWidget);
 
-      // 編集をやめて空きをタップすると、新しい箱が作られる(今までどおり)。
+      // Goodnotesと同じ: 編集中に空きをタップすると編集を終え、投げ縄に戻る(新しい箱は作らない)。
+      await tapAtImage(tester, page, const Offset(240, 170));
+      expect(page.textNotes, hasLength(1));
+      expect(find.byType(TextField), findsNothing);
+      expect(controller.tool, EditorTool.lasso);
+
+      // テキストツールを選び直して空きをタップすると、新しい箱が作られる。
+      controller.setTool(EditorTool.text);
+      await tester.pump();
       await tapAtImage(tester, page, const Offset(240, 170));
       expect(page.textNotes, hasLength(2));
       expect(find.byType(TextField), findsOneWidget);

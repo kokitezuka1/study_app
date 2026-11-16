@@ -625,6 +625,13 @@ class AppleToolPalette extends StatelessWidget {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
+                        ChoiceChip(
+                          avatar: const Icon(Icons.auto_fix_high, size: 18),
+                          label: const Text('自動'),
+                          tooltip: '手で描いた形を図形に直す',
+                          selected: ctrl.shapeAuto,
+                          onSelected: (_) => ctrl.setShapeAuto(),
+                        ),
                         for (final (shape, icon, tooltip) in const [
                           (StrokeShape.line, Icons.horizontal_rule, '直線'),
                           (
@@ -640,7 +647,8 @@ class AppleToolPalette extends StatelessWidget {
                           ChoiceChip(
                             avatar: Icon(icon, size: 18),
                             label: Text(tooltip),
-                            selected: ctrl.shapeTool == shape,
+                            selected:
+                                !ctrl.shapeAuto && ctrl.shapeTool == shape,
                             onSelected: (_) => ctrl.setShapeTool(shape),
                           ),
                       ],
@@ -1016,6 +1024,13 @@ class AppleToolPalette extends StatelessWidget {
         ],
         if (ctrl.tool == EditorTool.shape) ...[
           _smallDivider(theme),
+          IconButton(
+            tooltip: '自動(手で描いた形を図形に直す)',
+            isSelected: ctrl.shapeAuto,
+            selectedIcon: const Icon(Icons.auto_fix_high),
+            icon: const Icon(Icons.auto_fix_high),
+            onPressed: ctrl.setShapeAuto,
+          ),
           for (final (shape, icon, tooltip) in const [
             (StrokeShape.line, Icons.horizontal_rule, '直線'),
             (StrokeShape.rectangle, Icons.rectangle_outlined, '四角'),
@@ -1026,7 +1041,7 @@ class AppleToolPalette extends StatelessWidget {
           ])
             IconButton(
               tooltip: tooltip,
-              isSelected: ctrl.shapeTool == shape,
+              isSelected: !ctrl.shapeAuto && ctrl.shapeTool == shape,
               selectedIcon: Icon(icon),
               icon: Icon(icon),
               onPressed: () => ctrl.setShapeTool(shape),

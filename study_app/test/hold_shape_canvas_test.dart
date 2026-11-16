@@ -126,6 +126,64 @@ void main() {
     expect(_span(page.strokes.single.points), greaterThan(width0 * 1.5));
     await tester.pump(const Duration(seconds: 5)); // ホバー表示のタイマー
   });
+
+  testWidgets('図形ツール(自動): 描いた形を図形にして置き、投げ縄に切り替わる', (tester) async {
+    tester.view.physicalSize = const Size(900, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final ctrl = await _pump(tester);
+    ctrl.setTool(EditorTool.shape);
+    expect(ctrl.shapeAuto, isTrue);
+    final page = ctrl.currentPage;
+    final base = tester.getCenter(find.byType(EditorCanvas)) -
+        const Offset(120, 80);
+    final box = [
+      base,
+      base + const Offset(240, 0),
+      base + const Offset(240, 160),
+      base + const Offset(0, 160),
+      base + const Offset(0, 4),
+    ];
+    final g = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
+    await g.down(box.first);
+    await _trace(tester, g, box);
+    await g.up();
+    await tester.pump();
+    expect(page.strokes, hasLength(1));
+    expect(page.strokes.single.shape, StrokeShape.rectangle);
+    expect(ctrl.tool, EditorTool.lasso, reason: '置いたあとは投げ縄(その図形が選ばれる)');
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('図形ツールで図形の種類を選ぶと、従来のドラッグで引く方式になる', (tester) async {
+    final ctrl = await _pump(tester);
+    ctrl.setShapeTool(StrokeShape.ellipse);
+    expect(ctrl.shapeAuto, isFalse);
+    ctrl.setShapeAuto();
+    expect(ctrl.shapeAuto, isTrue);
+  });
+
+  testWidgets('テキストツール: 入力中にほかの所をタップすると、投げ縄に戻る', (tester) async {
+    tester.view.physicalSize = const Size(900, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final ctrl = await _pump(tester);
+    ctrl.setTool(EditorTool.text);
+    final page = ctrl.currentPage;
+    final c = tester.getCenter(find.byType(EditorCanvas));
+    await tester.tapAt(c + const Offset(-200, -150));
+    await tester.pump();
+    expect(page.textNotes, hasLength(1));
+    expect(ctrl.tool, EditorTool.text, reason: '入力中はテキストツールのまま');
+    await tester.enterText(find.byType(EditableText), '答え');
+    await tester.pump();
+    await tester.tapAt(c + const Offset(150, 100));
+    await tester.pump();
+    expect(ctrl.tool, EditorTool.lasso);
+    expect(page.textNotes, hasLength(1), reason: '2つ目の箱は作らない');
+    expect(page.textNotes.single.text, '答え');
+    await tester.pump(const Duration(seconds: 5));
+  });
 }
 
 double _span(List<Offset> pts) {

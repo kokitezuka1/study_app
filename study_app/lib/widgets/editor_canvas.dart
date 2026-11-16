@@ -198,6 +198,7 @@ class _EditorCanvasState extends State<EditorCanvas>
   InkStabilizer? _inkStabilizer;
   final StrokeShapeRecognizer _shapeRecognizer = const StrokeShapeRecognizer();
   final ValueNotifier<int> _liveStrokeRepaint = ValueNotifier(0);
+  bool _shapeDrawing = false; // 図形ツール(自動)で描いている最中
   Duration? _lastStrokeMoveTime;
   Offset? _lastStillPoint;
 
@@ -1030,6 +1031,19 @@ class _EditorCanvasState extends State<EditorCanvas>
     if (notify && mounted) setState(() {});
   }
 
+  /// 文字の編集を終えて投げ縄に切り替え、その箱を選ぶ。空の箱は消えるので選ばない。
+  void _finishTextEditToLasso(DocumentController ctrl) {
+    final note = _editingTextNote;
+    _commitEditingTextNote();
+    ctrl.setTool(EditorTool.lasso);
+    if (note != null && widget.page.textNotes.contains(note)) {
+      setState(() {
+        _sel = SelectionSet(texts: [note]);
+        _resetSelectionFrame();
+      });
+    }
+  }
+
   void _deleteEditingTextNote(TextNote note) {
     if (_selectedTextNote == note) _selectedTextNote = null;
     if (_editingTextNoteId == note.id) {
@@ -1506,6 +1520,27 @@ class _EditorCanvasState extends State<EditorCanvas>
       }
       await Future<void>.delayed(const Duration(milliseconds: 17));
       bridge.commit(id);
+    });
+  }
+
+  /// 図形ツール(自動): 描き終えた線を図形に直して置き、投げ縄に切り替えてその図形を選ぶ。
+  /// 図形と判定できなければ、描いた線のまま置く(点だけのタップは何も置かない)。
+  void _finishShapeDrawing(DocumentController ctrl, Stroke drawn) {
+    if (drawn.points.length < 3) {
+      setState(() {});
+      return;
+    }
+    final shape = _shapeRecognizer.correct(
+          drawn,
+          minimumLength: widget.page.imageWidth * 0.03,
+        ) ??
+        drawn;
+    ctrl.addStroke(widget.page, shape);
+    ctrl.setTool(EditorTool.lasso);
+    _selectedImageNote = null;
+    setState(() {
+      _sel = SelectionSet(strokes: [shape]);
+      _resetSelectionFrame();
     });
   }
 
@@ -2048,6 +2083,21 @@ class _EditorCanvasState extends State<EditorCanvas>
         }
       case EditorTool.shape:
       case EditorTool.ruler:
+        if (ctrl.tool == EditorTool.shape && ctrl.shapeAuto) {
+          // Goodnotes: 手で描いた形を図形に直す。描いている間は普通の線。
+          final start = _clampToBoard(p);
+          _shapeDrawing = true;
+          setState(() {
+            _active = Stroke(
+              id: newId(),
+              color: ctrl.penColor,
+              width: ctrl.strokeWidth(widget.page),
+              isMarker: false,
+              points: [start],
+            );
+          });
+          break;
+        }
         setState(() {
           _rubberStart = _clampToBoard(p);
           _rubberEnd = _clampToBoard(p);
@@ -2481,7 +2531,14 @@ class _EditorCanvasState extends State<EditorCanvas>
           }
         }
       case EditorTool.shape:
-        if (_rubberStart != null) {
+        final drawing = _active;
+        if (_shapeDrawing && drawing != null) {
+          final point = _clampToBoard(p);
+          if ((point - drawing.points.last).distance > 0.75 / _displayScale(scale)) {
+            drawing.points.add(point);
+            _liveStrokeRepaint.value++;
+          }
+        } else if (_rubberStart != null) {
           setState(() => _rubberEnd = _clampToBoard(p));
         }
       case EditorTool.ruler:
@@ -2652,6 +2709,12 @@ class _EditorCanvasState extends State<EditorCanvas>
     _activePointerKind = null;
     _endErase();
 
+    if (_shapeDrawing) {
+      _shapeDrawing = false;
+      final drawn = _active;
+      _active = null;
+      if (drawn != null) _finishShapeDrawing(ctrl, drawn);
+    }
     final active = _active;
     if (active != null && revealedSticker) {
       // 付箋をめくるための指タップは、点として書き込まない。
@@ -2868,6 +2931,9 @@ class _EditorCanvasState extends State<EditorCanvas>
         if (ctrl.tool == EditorTool.sticker) {
           final sticker = ctrl.addSticker(widget.page, _clampedMove(rect));
           setState(() => _selectedSticker = sticker);
+        } else if (ctrl.tool == EditorTool.text && _editingTextNote != null) {
+          // Goodnotes: 文字を入れ終えたら(ほかの所をタップ)投げ縄に戻り、その箱が選ばれる。
+          _finishTextEditToLasso(ctrl);
         } else if (ctrl.tool == EditorTool.text) {
           final note = ctrl.addTextNote(widget.page, rect);
           // 高さは1行ぶん(文字に合わせる)。横幅は引いた幅のまま。

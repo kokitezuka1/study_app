@@ -221,6 +221,10 @@ class DocumentController extends ChangeNotifier {
   bool showWeakHeatmap = false;
   bool shapeCorrectionEnabled = true;
   StrokeShape shapeTool = StrokeShape.rectangle;
+
+  /// 図形ツールを「自動」で使う(Goodnotesと同じ。手で描いた形を図形に直す)。
+  /// falseのときは[shapeTool]の図形を、ドラッグで引いた範囲に描く。
+  bool shapeAuto = true;
   double rulerAngleDegrees = 0;
   int contentRevision = 0;
 
@@ -669,6 +673,13 @@ class DocumentController extends ChangeNotifier {
 
   void setShapeTool(StrokeShape shape) {
     shapeTool = shape;
+    shapeAuto = false;
+    if (tool != EditorTool.shape) setTool(EditorTool.shape);
+    notifyListeners();
+  }
+
+  void setShapeAuto() {
+    shapeAuto = true;
     if (tool != EditorTool.shape) setTool(EditorTool.shape);
     notifyListeners();
   }
