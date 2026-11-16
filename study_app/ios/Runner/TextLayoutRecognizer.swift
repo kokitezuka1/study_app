@@ -19,7 +19,7 @@ enum TextLayoutRecognizer {
     guard
       let arguments = call.arguments as? [String: Any],
       let typedData = arguments["image"] as? FlutterStandardTypedData,
-      let cgImage = cgImage(from: typedData.data)
+      let cgImage = Self.decodeImage(from: typedData.data)
     else {
       result(FlutterError(
         code: "invalid_image",
@@ -61,7 +61,7 @@ enum TextLayoutRecognizer {
     }
   }
 
-  private static func cgImage(from data: Data) -> CGImage? {
+  private static func decodeImage(from data: Data) -> CGImage? {
     #if os(iOS)
     return UIImage(data: data)?.cgImage
     #else
