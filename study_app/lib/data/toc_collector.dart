@@ -115,6 +115,9 @@ class TocCollector extends ChangeNotifier {
   /// 集めたがまだ保存していないページ(保存までの間に、同じページをもう一度読まない)。
   final Set<String> _unsaved = {};
 
+  /// この回に保存まで済んだページ(画面のノートが追いつく前に、同じページをもう一度読まない)。
+  final Set<String> _done = {};
+
   int done = 0;
   int total = 0;
   bool get running => _running;
@@ -131,7 +134,7 @@ class TocCollector extends ChangeNotifier {
   bool _ocrAvailable() => ocr != null || (useDevice && TocOcr.isAvailable);
 
   bool _needs(StudyPage p) {
-    if (_failed.contains(p.id) || _unsaved.contains(p.id)) return false;
+    if (_failed.contains(p.id) || _unsaved.contains(p.id) || _done.contains(p.id)) return false;
     if (p.extractedText == null && _ocrAvailable()) return true;
     if (p.handwrittenText == null && _hasHandwriting(p) && _handwritingAvailable()) {
       return true;
@@ -161,6 +164,7 @@ class TocCollector extends ChangeNotifier {
     if (_running) return;
     _running = true;
     _stopped = false;
+    _done.clear();
     done = 0;
     total = pending;
     _notify();
@@ -268,6 +272,7 @@ class TocCollector extends ChangeNotifier {
     batch.clear();
     try {
       await _save(items);
+      _done.addAll([for (final c in items) c.pageId]);
     } catch (e) {
       _failed.addAll([for (final c in items) c.pageId]);
       rethrow;

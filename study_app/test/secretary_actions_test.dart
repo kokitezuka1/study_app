@@ -360,6 +360,59 @@ void main() {
       await roundTrip('vocab_delete', {'note': 'n1', 'id': v['data']['id']}, () => noteState('n1'));
     });
 
+    test('目次: toc_read / toc_generate / toc_rename(控えがあり、戻せる。本人が直した章は残る)', () async {
+      await seedNote('n1', pages: 4);
+      // 文字のあるページが無いと作れない。
+      var r = await run('toc_generate', {'note': 'n1'});
+      expect(r['state'], 'failed');
+      await repo.editDocument('n1', (d) {
+        for (var i = 0; i < d.pages.length; i++) {
+          d.pages[i]
+            ..extractedText = i == 0 ? '第1章 はじめに\n本文' : i == 2 ? '第2章 本論\n本文' : '本文'
+            ..headings = [if (i == 0) '第1章 はじめに', if (i == 2) '第2章 本論'];
+        }
+      });
+      var asks = 0;
+      SecretaryActions.tocAsk = (prompt) async {
+        asks++;
+        return jsonEncode({
+          'chapters': [
+            {'title': 'はじめに', 'level': 1, 'page': 1, 'summary': '導入'},
+            {'title': '本論', 'level': 1, 'page': 3},
+          ],
+        });
+      };
+      addTearDown(() => SecretaryActions.tocAsk = null);
+
+      r = await run('toc_read', {'note': 'n1'});
+      expect(r['state'], 'done');
+      expect(r['data']['toc'], isEmpty);
+
+      final gen = await roundTrip('toc_generate', {'note': 'n1'}, () => noteState('n1'));
+      expect(asks, greaterThan(0));
+      expect(gen['data']['usedAi'], isTrue);
+      expect(gen['data']['count'], 2);
+      r = await run('toc_read', {'note': 'n1'});
+      final toc = (r['data']['toc'] as List).cast<Map>();
+      expect([for (final t in toc) t['title']], ['はじめに', '本論']);
+      expect([for (final t in toc) t['page']], [1, 3]);
+      expect([for (final t in toc) t['to']], [2, 4], reason: '章の範囲');
+      expect(toc.first['summary'], '導入');
+
+      final id = toc.first['id'] as String;
+      await roundTrip('toc_rename', {'note': 'n1', 'id': id, 'title': '序章'}, () => noteState('n1'));
+      expect(repo.documentById('n1')!.toc.first.source, TocEntry.sourceUser);
+      // 作り直しでも、直した章は残る。
+      await run('toc_generate', {'note': 'n1'}, id: 'c-toc-regen');
+      expect(repo.documentById('n1')!.toc.first.title, '序章');
+      expect(repo.documentById('n1')!.toc.length, 2);
+      // 戻す: 作り直しの前の状態へ。
+      final before = noteState('n1');
+      final again = await run('toc_generate', {'note': 'n1'});
+      await run('restore_snapshot', again['inverse']['args']);
+      expect(noteState('n1'), before);
+    });
+
     test('開いているノートが更新され、入力中のテキストボックスは上書きしない', () async {
       await seedNote('n1');
       await run('text_add', {'note': 'n1', 'page': 1, 'text': '元'}, id: 'c-t');
@@ -544,6 +597,9 @@ void main() {
         'outline_add': [{'note': 'n1', 'page': 1, 'title': ''}],
         'outline_rename': [{'note': 'n1', 'id': 'none', 'title': 'a'}],
         'outline_delete': [{'note': 'n1', 'id': 'none'}],
+        'toc_generate': [{'note': 'none'}, {'note': 'n1'}, {}],
+        'toc_rename': [{'note': 'n1', 'id': 'none', 'title': 'a'}, {'note': 'none', 'id': 'x', 'title': 'a'}],
+        'toc_read': [{'note': 'none'}, {}],
         'sticker_add': [{'note': 'none'}, {'note': 'n1', 'page': 9}],
         'folder_create': [{}, {'name': ' '}],
         'folder_rename': [{'path': 'none', 'to': 'x'}, {'path': 'none'}],

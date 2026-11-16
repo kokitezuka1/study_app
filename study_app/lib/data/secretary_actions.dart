@@ -16,6 +16,7 @@ import '../widgets/toolbar_customize.dart' show ToolbarItem, ToolbarLayout;
 import 'agenda_service.dart';
 import 'app_boxes.dart';
 import 'chat_edit_tools.dart';
+import 'claude_service.dart';
 import 'flashcards.dart';
 import 'folder_store.dart';
 import 'home_sync_api.dart';
@@ -29,6 +30,7 @@ import 'repository.dart';
 import 'secretary_service.dart';
 import 'study_goals.dart';
 import 'theme_service.dart';
+import 'toc_service.dart';
 
 part 'secretary_action_defs.dart';
 part 'secretary_snapshots.dart';
@@ -200,6 +202,9 @@ class SecretaryActions with WidgetsBindingObserver {
 
   /// 画面を開く口(ライブラリ画面が付ける)。開けなければ [ActionError] を投げる。
   static Future<void> Function(Map<String, dynamic> args)? openHandler;
+
+  /// 目次づくりのAIの口(テストで差し替える。無ければ自宅サーバーの Claude)。
+  static Future<String> Function(String prompt)? tocAsk;
 
   /// 設定の反映先(main が付ける)。無ければ保存だけ行う。
   static ThemeService? themeService;

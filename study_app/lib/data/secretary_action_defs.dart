@@ -1219,6 +1219,98 @@ List<SecretaryAppAction> buildSecretaryActions() {
         },
       );
     }),
+    read('toc_read', 'ノートの自動の目次(章の題・水準・ページ・要約・範囲・作り方)', {
+      'note': _spec('string', _noteArg, required: true),
+    }, (c, a) async {
+      final doc = await docOf(c, a);
+      final entries = TocNav.sorted(doc.toc, doc.pages);
+      final order = {for (var i = 0; i < doc.pages.length; i++) doc.pages[i].id: i};
+      final rows = [
+        for (final e in entries)
+          () {
+            final r = TocNav.range(e, doc.toc, doc.pages);
+            return {
+              'id': e.id,
+              'title': e.title,
+              'level': e.level,
+              'page': order[e.pageId]! + 1,
+              'pageId': e.pageId,
+              'to': r.end + 1,
+              if (e.summary.isNotEmpty) 'summary': e.summary,
+              'source': e.source,
+            };
+          }(),
+      ];
+      return ActionPlan.read(() => ActionOutcome(
+          '「${doc.title}」の目次 ${rows.length} 項目', data: {
+            'note': doc.id,
+            'title': doc.title,
+            'pages': doc.pages.length,
+            'analyzedPages': doc.tocBasedOn.length,
+            'generatedAt': doc.tocMeta?['at'],
+            'toc': rows,
+          }));
+    }),
+    note('toc_generate', 'ノートの目次を作り直す(本人が直した章・PDFのしおりは残る。AIが使えなければ見出しだけで作る。控えがあるので戻せる)', {
+      'note': _spec('string', _noteArg, required: true),
+      'regenerate': _spec('boolean', '全ページを調べ直す(既定 true)。false なら増えたページだけ足す'),
+    }, (c, a) async {
+      final doc = await docOf(c, a);
+      final regenerate = _b(a, 'regenerate') ?? true;
+      if (TocService.inputsOf(doc).isEmpty) {
+        throw ActionError('文字のあるページがありません(ノートを開いて、ページの文字の読み取りが済んでから)');
+      }
+      return ActionPlan(
+        capture: [
+          {'t': 'toc', 'note': doc.id},
+        ],
+        run: () async {
+          final result = await TocService(c.repo,
+                  ask: SecretaryActions.tocAsk ??
+                      ((p) => ClaudeService().generateToc(p)))
+              .build(doc.id, regenerate: regenerate);
+          return ActionOutcome(
+            '目次を作りました(${result.entries.length} 項目、'
+            '${result.usedAi ? 'AIでまとめました' : '見出しだけで作りました'})',
+            data: {
+              'count': result.entries.length,
+              'usedAi': result.usedAi,
+              'analyzedPages': result.analyzedPages,
+              if (result.error != null) 'aiError': result.error,
+            },
+          );
+        },
+      );
+    }),
+    note('toc_rename', '目次の章の題を変える(本人が直した章になり、作り直しでも残る)', {
+      'note': _spec('string', _noteArg, required: true),
+      'id': _spec('string', '目次の項目の id(toc_read で調べる)', required: true),
+      'title': _spec('string', '新しい題', required: true),
+    }, (c, a) async {
+      final doc = await docOf(c, a);
+      final id = _s(a, 'id')!;
+      if (!doc.toc.any((t) => t.id == id)) {
+        throw ActionError('目次の項目が見つかりません: $id');
+      }
+      final title = _s(a, 'title')!.trim();
+      if (title.isEmpty) throw ActionError('題が空です');
+      return ActionPlan(
+        capture: [
+          {'t': 'toc', 'note': doc.id},
+        ],
+        run: () async {
+          await c.repo.editDocument(doc.id, (d) {
+            for (final t in d.toc) {
+              if (t.id == id) {
+                t.title = title;
+                t.source = TocEntry.sourceUser;
+              }
+            }
+          });
+          return ActionOutcome('章の題を「$title」にしました');
+        },
+      );
+    }),
     note('sticker_add', 'ページに暗記付箋(隠して覚える四角)を足す。位置は割合 0〜1', {
       'note': _spec('string', _noteArg, required: true),
       'page': _spec('any', _pageArg),

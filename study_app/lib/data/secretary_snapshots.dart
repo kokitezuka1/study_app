@@ -8,7 +8,7 @@ part of 'secretary_actions.dart';
 /// - `page` ページ1枚(無かったページは、戻すと外す。あったページは、無ければ元の位置に入れ直す)
 /// - `pageOrder` ページの並び / `pageFields` ページの背景の欄
 /// - `item` ページの中の部品1つ(`list` が textNotes / stickers)
-/// - `outline` アウトライン全体 / `vocabItem` 単語帳の1項目
+/// - `outline` アウトライン全体 / `toc` 自動の目次(章の一覧と作り方の記録)/ `vocabItem` 単語帳の1項目
 /// - `folderTree` フォルダ(と下)の保存 / `deckIndex` 束の目次の1行 / `deckPart` 束の1部分 / `card` カード1枚
 /// - `progress` カードの覚え具合 / `testRange` テスト範囲
 /// - `setting` 設定1つ / `goal` 目標1つ / `agendaItem` 予定の項目の印(付いている・隠している)
@@ -130,6 +130,16 @@ extension SecretarySnapshots on SecretaryActions {
               for (final o in doc?.outline ?? const <OutlineEntry>[])
                 o.toJson(),
             ],
+          };
+        }
+      case 'toc':
+        {
+          final doc = repo.documentById('${d['note']}');
+          return {
+            ...d,
+            'exists': doc != null,
+            'list': [for (final t in doc?.toc ?? const <TocEntry>[]) t.toJson()],
+            'meta': doc?.tocMeta,
           };
         }
       case 'vocabItem':
@@ -348,6 +358,20 @@ extension SecretarySnapshots on SecretaryActions {
                 for (final o in p['list'] as List)
                   if (o is Map) OutlineEntry.fromJson(o.cast<String, dynamic>()),
               ]);
+          });
+        }
+      case 'toc':
+        {
+          await repo.editDocument('${p['note']}', (d) {
+            d.toc
+              ..clear()
+              ..addAll([
+                for (final t in p['list'] as List)
+                  if (t is Map) TocEntry.fromJson(t.cast<String, dynamic>()),
+              ]);
+            d.tocMeta = p['meta'] is Map
+                ? (p['meta'] as Map).cast<String, dynamic>()
+                : null;
           });
         }
       case 'vocabItem':
