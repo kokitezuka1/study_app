@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -21,6 +22,18 @@ class _Repository extends StudyRepository {
 
   @override
   Future<void> save(StudyDocument doc) async => saved.add(doc.id);
+
+  @override
+  Future<StudyDocument?> editDocument(
+    String id,
+    FutureOr<void> Function(StudyDocument doc) edit, {
+    bool touch = true,
+  }) async {
+    final doc = docs.firstWhere((d) => d.id == id);
+    await edit(doc);
+    saved.add(id);
+    return doc;
+  }
 }
 
 StudyDocument _doc(String id, String group) {
@@ -102,7 +115,7 @@ void main() {
     final lib = LibraryProvider(repo);
     await pumpEventQueue();
 
-    await lib.removeFolder('英語/単語');
+    await lib.deleteFolder('英語/単語');
 
     expect(docs.map((d) => d.group), ['英語', '英語', '数学']);
     expect(repo.saved, ['a', 'b']);

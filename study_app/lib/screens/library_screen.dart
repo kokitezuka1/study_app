@@ -28,6 +28,7 @@ import '../data/study_goals.dart';
 import '../data/theme_service.dart';
 import '../models/models.dart';
 import '../state/library_provider.dart';
+import '../widgets/activity_bar.dart';
 import '../widgets/apple_design.dart';
 import '../widgets/context_menu.dart';
 import '../data/pdf_export_service.dart';
@@ -35,7 +36,6 @@ import '../widgets/ai_study_sheet.dart';
 import '../widgets/brief_card.dart';
 import '../widgets/morning_audio_sheet.dart';
 import '../widgets/import_sheet.dart';
-import '../widgets/loading_dialog.dart';
 import '../widgets/notification_settings_sheet.dart';
 import '../widgets/page_content_thumbnail.dart';
 import '../widgets/theme_settings_sheet.dart';
@@ -671,16 +671,11 @@ class _LibraryScreenState extends State<LibraryScreen>
         }
         final images = await _import.fromScanner();
         if (images.isEmpty || !mounted) return;
-        final created = await withLoadingDialog(
-          context,
-          images.length > 1
-              ? 'スキャンを保存中（${images.length}ページ）...'
-              : 'スキャンを保存中...',
-          () => lib.createDocument(
-            title: _quickNoteTitle('スキャン'),
-            subject: '',
-            images: images,
-          ),
+        final created = await _createWithProgress(
+          lib,
+          title: _quickNoteTitle('スキャン'),
+          subject: '',
+          images: images,
         );
         if (created != null && mounted) await _openDocument(created);
     }
@@ -873,19 +868,48 @@ class _LibraryScreenState extends State<LibraryScreen>
             : null);
     if (meta == null || !mounted) return;
     final lib = context.read<LibraryProvider>();
-    final doc = await withLoadingDialog(
-      context,
-      images.length > 1 ? 'ノートを作成中(${images.length}ページ)...' : 'ノートを作成中...',
-      () => lib.createDocument(
-        title: meta.$1,
-        subject: meta.$2,
-        group: meta.$3,
-        images: images,
-      ),
+    final doc = await _createWithProgress(
+      lib,
+      title: meta.$1,
+      subject: meta.$2,
+      group: meta.$3,
+      images: images,
     );
     if (doc != null && mounted) {
       await _openDocument(doc);
     }
+  }
+
+  /// ノートを作る。上の進み具合の札に「何ページ保存したか」と「キャンセル」を出す。
+  /// キャンセルしたら、途中までのノートは残さず null を返す。
+  Future<StudyDocument?> _createWithProgress(
+    LibraryProvider lib, {
+    required String title,
+    required String subject,
+    String group = '',
+    required List<Uint8List> images,
+  }) async {
+    final total = images.length;
+    final doc = await ActivityCenter.instance.run(
+      total > 1 ? 'ノートを作成中($totalページ)' : 'ノートを作成中',
+      (task) {
+        if (total > 1) task.enableCancel();
+        return lib.createDocument(
+          title: title,
+          subject: subject,
+          group: group,
+          images: images,
+          releaseImages: true,
+          cancelled: () => task.cancelled,
+          onProgress: (done, all) => task.update(
+            label: '$done / $allページ保存しました',
+            progress: done / all,
+          ),
+        );
+      },
+    );
+    if (doc == null && mounted) _showMessage('キャンセルしました(ノートは作成していません)');
+    return doc;
   }
 
   /// ウィジェットの中心の画面上の位置(ボタンからメニューを出すときの基準)。
@@ -3262,8 +3286,9 @@ class _LibraryScreenState extends State<LibraryScreen>
   Future<void> _moveFolderWithUndo(
       LibraryProvider lib, String from, String targetParent) async {
     if (!_canMoveFolderInto(from, targetParent)) return;
-    final to = FolderStore.join(targetParent, FolderStore.nameOf(from));
-    await lib.moveFolder(from, to);
+    final moved = await lib.moveFolder(
+        from, FolderStore.join(targetParent, FolderStore.nameOf(from)));
+    final to = moved.to;
     if (!mounted) return;
     if (FolderStore.isWithin(_folder, from)) {
       setState(() => _folder = FolderStore.moved(_folder, from, to));
@@ -3274,7 +3299,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           ? '「${FolderStore.nameOf(from)}」をフォルダの外に出しました'
           : '「${FolderStore.nameOf(from)}」を「${FolderStore.nameOf(targetParent)}」に移しました',
       () async {
-        await lib.moveFolder(to, from);
+        await moved.undo();
         if (mounted && FolderStore.isWithin(_folder, to)) {
           setState(() => _folder = FolderStore.moved(_folder, to, from));
         }
@@ -3421,10 +3446,24 @@ class _LibraryScreenState extends State<LibraryScreen>
             final name = await _askFolderName(
                 title: 'フォルダの名前を変更', initial: FolderStore.nameOf(path));
             if (name == null) return;
-            final to = FolderStore.join(FolderStore.parentOf(path), name);
-            await lib.moveFolder(path, to);
-            if (mounted && FolderStore.isWithin(_folder, path)) {
+            final moved = await lib.moveFolder(
+                path, FolderStore.join(FolderStore.parentOf(path), name));
+            final to = moved.to;
+            if (mounted && to != path && FolderStore.isWithin(_folder, path)) {
               setState(() => _folder = FolderStore.moved(_folder, path, to));
+            }
+            if (mounted && to != path) {
+              showUndoSnackBar(
+                context,
+                '「${FolderStore.nameOf(path)}」を「${FolderStore.nameOf(to)}」に変更しました',
+                () async {
+                  await moved.undo();
+                  if (mounted && FolderStore.isWithin(_folder, to)) {
+                    setState(
+                        () => _folder = FolderStore.moved(_folder, to, path));
+                  }
+                },
+              );
             }
           },
         ),
@@ -3498,36 +3537,14 @@ class _LibraryScreenState extends State<LibraryScreen>
     );
   }
 
-  /// フォルダを消す(確認なし)。中のノートとフォルダは一つ上へ出し、「元に戻す」で戻せる。
+  /// フォルダを消す(確認なし)。中のノートとフォルダは一つ上へ出し、「元に戻す」でそっくり戻せる。
   Future<void> _deleteFolderWithUndo(LibraryProvider lib, String path) async {
-    final parent = FolderStore.parentOf(path);
-    final color = FolderStore.instance.colorOf(path);
-    final docsBefore = <StudyDocument, String>{
-      for (final d in lib.documents)
-        if (FolderStore.isWithin(d.group, path)) d: d.group,
-    };
-    final children = FolderStore.instance.childrenOf(path, lib.documents);
-    // 下のフォルダは、消すフォルダの親へ移してから消す。
-    for (final child in children) {
-      await lib.moveFolder(
-          child, FolderStore.join(parent, FolderStore.nameOf(child)));
-    }
-    await lib.removeFolder(path);
+    final deleted = await lib.deleteFolder(path);
     if (!mounted) return;
     if (FolderStore.isWithin(_folder, path)) {
-      setState(() => _folder = parent);
+      setState(() => _folder = deleted.parent);
     }
-    showUndoSnackBar(context, '「${FolderStore.nameOf(path)}」を削除しました', () async {
-      FolderStore.instance.create(parent, FolderStore.nameOf(path));
-      if (color != 0) FolderStore.instance.setColor(path, color);
-      for (final child in children) {
-        await lib.moveFolder(
-            FolderStore.join(parent, FolderStore.nameOf(child)), child);
-      }
-      for (final e in docsBefore.entries) {
-        await lib.moveToFolder(e.key, e.value);
-      }
-    });
+    showUndoSnackBar(context, '「${FolderStore.nameOf(path)}」を削除しました', deleted.undo);
   }
 
   Widget _groupedList(

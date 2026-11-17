@@ -46,6 +46,26 @@ class ActivityTask {
   final ActivityCenter _center;
   String _label;
   double? _progress;
+  bool _cancelled = false;
+  bool _cancellable = false;
+
+  /// 「キャンセル」が押されたか。長い処理は、区切りごとにこれを見て途中でやめる。
+  bool get cancelled => _cancelled;
+
+  /// 「キャンセル」ボタンを出すか。
+  bool get cancellable => _cancellable;
+
+  /// キャンセルできる処理にする(札に「キャンセル」ボタンが出る)。
+  void enableCancel() {
+    _cancellable = true;
+    _center._changed();
+  }
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    _center._changed();
+  }
 
   String get label => _label;
 
@@ -66,8 +86,7 @@ class ActivityBarOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final top = MediaQuery.paddingOf(context).top;
-    return IgnorePointer(
-      child: AnimatedBuilder(
+    return AnimatedBuilder(
         animation: ActivityCenter.instance,
         builder: (context, _) {
           final tasks = ActivityCenter.instance.tasks;
@@ -80,17 +99,21 @@ class ActivityBarOverlay extends StatelessWidget {
                     key: const ValueKey('busy'),
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      SizedBox(
-                        height: 3,
-                        child: LinearProgressIndicator(
-                          value: task.progress,
-                          minHeight: 3,
-                          backgroundColor: Colors.transparent,
-                          color: AppleDesign.tint(context),
+                      IgnorePointer(
+                        child: SizedBox(
+                          height: 3,
+                          width: double.infinity,
+                          child: LinearProgressIndicator(
+                            value: task.progress,
+                            minHeight: 3,
+                            backgroundColor: Colors.transparent,
+                            color: AppleDesign.tint(context),
+                          ),
                         ),
                       ),
                       // 札は、上のツールバー・見出しにかからない少し下に出す。
-                      SizedBox(height: top + 58),
+                      IgnorePointer(child: SizedBox(height: top + 58)),
+                      // 札はタッチを受けない。ただしキャンセルできる処理のときは、ボタンだけ押せる。
                       Center(
                         child: LiquidGlass(
                           key: const ValueKey('activity-pill'),
@@ -118,6 +141,21 @@ class ActivityBarOverlay extends StatelessWidget {
                                       Theme.of(context).textTheme.labelMedium,
                                 ),
                               ),
+                              if (task.cancellable) ...[
+                                const SizedBox(width: 6),
+                                CupertinoButton(
+                                  key: const ValueKey('activity-cancel'),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 0),
+                                  minimumSize: const Size(44, 32),
+                                  onPressed:
+                                      task.cancelled ? null : task.cancel,
+                                  child: Text(
+                                    task.cancelled ? '中止中…' : 'キャンセル',
+                                    style: const TextStyle(fontSize: 13),
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -126,7 +164,6 @@ class ActivityBarOverlay extends StatelessWidget {
                   ),
           );
         },
-      ),
     );
   }
 }
