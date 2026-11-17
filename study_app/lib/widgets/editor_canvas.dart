@@ -21,6 +21,8 @@ import 'package:share_plus/share_plus.dart';
 import '../data/claude_service.dart';
 import '../data/closed_stroke.dart';
 import '../data/freeboard_layout.dart';
+import '../data/handwriting_recognition_service.dart';
+import 'loading_dialog.dart';
 import '../data/import_service.dart';
 import '../data/marker_suggestion_service.dart';
 import '../data/flashcards.dart';
@@ -3505,6 +3507,29 @@ class _EditorCanvasState extends State<EditorCanvas>
     return true;
   }
 
+  /// 選んだ手書きを文字に読み取って、テキストボックスに置き換える。
+  Future<void> _convertActiveToText() async {
+    final sel = _activeSelection;
+    if (sel == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final note = await withLoadingDialog(
+      context,
+      '文字に変換しています…',
+      () => _ctrl.convertSelectionToText(
+        widget.page,
+        sel,
+        HandwritingRecognitionService().recognizePng,
+      ),
+    );
+    if (!mounted) return;
+    if (note == null) {
+      messenger.showSnackBar(
+          const SnackBar(content: Text('文字に変換できませんでした')));
+      return;
+    }
+    _dropSelection();
+  }
+
   void _reorderActive({required bool toFront}) {
     final sel = _activeSelection;
     if (sel == null) return;
@@ -4835,15 +4860,21 @@ class _EditorCanvasState extends State<EditorCanvas>
         if (_selColorsOpen)
           for (final color in penColors)
             GestureDetector(
+              behavior: HitTestBehavior.opaque,
               onTap: () => _recolorSelection(color),
-              child: Container(
-                width: 18,
-                height: 18,
-                margin: const EdgeInsets.symmetric(horizontal: 3),
-                decoration: BoxDecoration(
-                  color: Color(color),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white54),
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Center(
+                  child: Container(
+                    width: 18,
+                    height: 18,
+                    decoration: BoxDecoration(
+                      color: Color(color),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white54),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -4859,8 +4890,14 @@ class _EditorCanvasState extends State<EditorCanvas>
         iconSize: 20,
         iconColor: Colors.white,
         icon: const Icon(Icons.more_horiz, color: Colors.white),
+        // オブジェクトメニューと同じ、黒い角丸のメニュー。
+        color: const Color(0xF21C1C1E),
+        elevation: 8,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         onSelected: (v) {
           switch (v) {
+            case 'toText':
+              unawaited(_convertActiveToText());
             case 'front':
               _reorderActive(toFront: true);
             case 'back':
@@ -4872,17 +4909,26 @@ class _EditorCanvasState extends State<EditorCanvas>
           }
         },
         itemBuilder: (_) => [
-          const PopupMenuItem(value: 'front', child: Text('前面へ')),
-          const PopupMenuItem(value: 'back', child: Text('背面へ')),
-          const PopupMenuItem(value: 'save', child: Text('画像として保存')),
-          if (single != null)
-            const PopupMenuItem(value: 'info', child: Text('画像のメニュー')),
+          if (sel.strokes.any((s) => !s.isMarker))
+            _darkMenuItem('toText', 'テキストに変換'),
+          _darkMenuItem('front', '前面へ'),
+          _darkMenuItem('back', '背面へ'),
+          _darkMenuItem('save', '画像として保存'),
+          if (single != null) _darkMenuItem('info', '画像のメニュー'),
         ],
       ),
     ];
   }
 
   static const _menuRed = Color(0xFFFF453A);
+
+  PopupMenuItem<String> _darkMenuItem(String value, String label) =>
+      PopupMenuItem(
+        value: value,
+        height: 44,
+        child: Text(label,
+            style: const TextStyle(color: Colors.white, fontSize: 15)),
+      );
 
   Widget _menuIcon(String tooltip, IconData icon, VoidCallback onTap,
           {Color color = Colors.white}) =>
