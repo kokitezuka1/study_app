@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../data/assignment_service.dart';
 import '../data/study_goals.dart';
 import '../widgets/apple_design.dart';
+import '../widgets/content_width.dart';
 import 'typed_answer_screen.dart';
 import '../widgets/context_menu.dart';
 
@@ -129,59 +130,62 @@ class GoalsScreen extends StatelessWidget {
               const SizedBox(width: 4),
             ],
           ),
-          body: goals.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const IconTile(CupertinoIcons.flag, size: 52),
-                        const SizedBox(height: 16),
-                        Text('目標の日がありません', style: theme.textTheme.titleMedium),
-                        const SizedBox(height: 6),
-                        Text('試験日などを入れると、ウィジェットに「あと何日」が出ます。',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.bodySmall),
-                        const SizedBox(height: 18),
-                        FilledButton.icon(
-                          onPressed: () => _edit(context),
-                          icon: const Icon(CupertinoIcons.plus, size: 16),
-                          label: const Text('目標を追加'),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),
-                  children: [
-                    if (upcoming.isNotEmpty) ...[
-                      SectionLabel('これから',
-                          padding: const EdgeInsets.fromLTRB(2, 8, 2, 8)),
-                      Entrance(id: 'goals-upcoming', child: list(upcoming)),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-                        child: Text(
-                          '星を付けた目標をウィジェットとダッシュボードに出します'
-                          '(付けなければ、いちばん近い目標)。',
-                          style: theme.textTheme.bodySmall,
+          body: ContentWidth(
+              child: goals.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(32),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const IconTile(CupertinoIcons.flag, size: 52),
+                            const SizedBox(height: 16),
+                            Text('目標の日がありません',
+                                style: theme.textTheme.titleMedium),
+                            const SizedBox(height: 6),
+                            Text('試験日などを入れると、ウィジェットに「あと何日」が出ます。',
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.bodySmall),
+                            const SizedBox(height: 18),
+                            FilledButton.icon(
+                              onPressed: () => _edit(context),
+                              icon: const Icon(CupertinoIcons.plus, size: 16),
+                              label: const Text('目標を追加'),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
-                    for (final (i, g) in upcoming.indexed)
-                      if (g.daysLeft() <= 180)
-                        Entrance(
-                          id: 'goal-coach-${g.id}',
-                          index: i + 1,
-                          child: _CoachCard(goal: g),
-                        ),
-                    if (past.isNotEmpty) ...[
-                      const SectionLabel('終わった目標'),
-                      Entrance(id: 'goals-past', index: 1, child: list(past)),
-                    ],
-                  ],
-                ),
+                    )
+                  : ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),
+                      children: [
+                        if (upcoming.isNotEmpty) ...[
+                          SectionLabel('これから',
+                              padding: const EdgeInsets.fromLTRB(2, 8, 2, 8)),
+                          Entrance(id: 'goals-upcoming', child: list(upcoming)),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+                            child: Text(
+                              '星を付けた目標をウィジェットとダッシュボードに出します'
+                              '(付けなければ、いちばん近い目標)。',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ),
+                        ],
+                        for (final (i, g) in upcoming.indexed)
+                          if (g.daysLeft() <= 180)
+                            Entrance(
+                              id: 'goal-coach-${g.id}',
+                              index: i + 1,
+                              child: _CoachCard(goal: g),
+                            ),
+                        if (past.isNotEmpty) ...[
+                          const SectionLabel('終わった目標'),
+                          Entrance(
+                              id: 'goals-past', index: 1, child: list(past)),
+                        ],
+                      ],
+                    )),
         );
       },
     );

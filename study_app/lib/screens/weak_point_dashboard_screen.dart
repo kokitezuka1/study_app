@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/content_width.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
@@ -51,22 +52,23 @@ class WeakPointDashboardScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(title: const Text('弱点ダッシュボード')),
-      body: docs.isEmpty
-          ? const Center(child: Text('ノートがまだありません'))
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                _summaryCard(context, totalWeakStickers, totalWeakAi),
-                const SizedBox(height: 20),
-                _sectionTitle(context, '教科別'),
-                const SizedBox(height: 8),
-                _bucketList(context, bySubject),
-                const SizedBox(height: 20),
-                _sectionTitle(context, 'フォルダ別'),
-                const SizedBox(height: 8),
-                _bucketList(context, byGroup),
-              ],
-            ),
+      body: ContentWidth(
+          child: docs.isEmpty
+              ? const Center(child: Text('ノートがまだありません'))
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    _summaryCard(context, totalWeakStickers, totalWeakAi),
+                    const SizedBox(height: 20),
+                    _sectionTitle(context, '教科別'),
+                    const SizedBox(height: 8),
+                    _bucketList(context, bySubject),
+                    const SizedBox(height: 20),
+                    _sectionTitle(context, 'フォルダ別'),
+                    const SizedBox(height: 8),
+                    _bucketList(context, byGroup),
+                  ],
+                )),
     );
   }
 

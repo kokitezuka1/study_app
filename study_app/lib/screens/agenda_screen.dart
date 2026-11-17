@@ -13,6 +13,7 @@ import '../data/repository.dart';
 import '../models/models.dart';
 import '../state/library_provider.dart';
 import '../widgets/apple_design.dart';
+import '../widgets/content_width.dart';
 import '../widgets/brief_card.dart';
 import '../widgets/class_question_sheet.dart';
 import '../widgets/context_menu.dart';
@@ -478,7 +479,8 @@ class _AgendaScreenState extends State<AgendaScreen> {
           const SizedBox(width: 4),
         ],
       ),
-      body: AnimatedBuilder(
+      body: ContentWidth(
+          child: AnimatedBuilder(
         animation: Listenable.merge(
             [_service, AssignmentService.instance, ClassQuestions.instance]),
         builder: (context, _) {
@@ -593,7 +595,7 @@ class _AgendaScreenState extends State<AgendaScreen> {
             ),
           );
         },
-      ),
+      )),
     );
   }
 

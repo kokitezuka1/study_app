@@ -68,4 +68,21 @@ void main() {
     // テンプレートのページしかないので、未取り込みの案内は出ない。
     expect(find.text('テキストを取り込む'), findsNothing);
   });
+
+  testWidgets('広い画面でも、検索の中身は読みやすい幅(760pt)に収まる', (tester) async {
+    tester.view.physicalSize = const Size(1600, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final lib = LibraryProvider(_Repo([]));
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        Provider<StudyRepository>.value(value: _Repo([])),
+        ChangeNotifierProvider<LibraryProvider>.value(value: lib),
+      ],
+      child: const MaterialApp(home: SearchScreen()),
+    ));
+    await tester.pump();
+    expect(tester.getSize(find.byType(TextField).first).width,
+        lessThanOrEqualTo(760));
+  });
 }

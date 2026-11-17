@@ -8,6 +8,7 @@ import '../data/repository.dart';
 import '../models/models.dart';
 import '../state/library_provider.dart';
 import '../widgets/apple_design.dart';
+import '../widgets/content_width.dart';
 import '../widgets/glass_controls.dart';
 import '../widgets/loading_dialog.dart';
 import 'document_screen.dart';
@@ -121,7 +122,8 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
           ),
         ],
       ),
-      body: AnimatedBuilder(
+      body: ContentWidth(
+          child: AnimatedBuilder(
         animation: _service,
         builder: (context, _) {
           final items = _service.items;
@@ -171,7 +173,7 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
             ),
           );
         },
-      ),
+      )),
     );
   }
 

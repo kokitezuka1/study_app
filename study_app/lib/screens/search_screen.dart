@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/content_width.dart';
 import 'package:provider/provider.dart';
 
 import '../data/claude_service.dart';
@@ -224,10 +225,7 @@ class _SearchScreenState extends State<SearchScreen> {
           page.extractedText,
           page.handwrittenText,
           for (final note in page.textNotes) note.text,
-        ]
-            .whereType<String>()
-            .where((value) => value.isNotEmpty)
-            .join('\n');
+        ].whereType<String>().where((value) => value.isNotEmpty).join('\n');
         if (text.isEmpty) continue;
         final match = pattern.firstMatch(text);
         if (match == null) continue;
@@ -274,7 +272,8 @@ class _SearchScreenState extends State<SearchScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('ノートを検索')),
-      body: Column(
+      body: ContentWidth(
+          child: Column(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
@@ -373,7 +372,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       ),
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -421,7 +420,9 @@ class _SearchScreenState extends State<SearchScreen> {
     } else {
       for (final m in _queryPattern(query).allMatches(snippet)) {
         if (m.end == m.start) continue;
-        if (m.start > i) spans.add(TextSpan(text: snippet.substring(i, m.start)));
+        if (m.start > i) {
+          spans.add(TextSpan(text: snippet.substring(i, m.start)));
+        }
         spans.add(TextSpan(
           text: snippet.substring(m.start, m.end),
           style: TextStyle(

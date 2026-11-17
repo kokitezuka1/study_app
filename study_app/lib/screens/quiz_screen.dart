@@ -11,6 +11,7 @@ import '../data/repository.dart';
 import '../data/srs.dart';
 import '../models/models.dart';
 import '../widgets/image_note_thumb.dart';
+import '../widgets/content_width.dart';
 import '../widgets/page_painter.dart';
 import '../widgets/sticker_visual.dart';
 import '../widgets/text_note_style.dart';
@@ -65,7 +66,8 @@ class _QuizScreenState extends State<QuizScreen> {
     _round = List.of(widget.targets);
     _restore();
     if (_finished) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => widget.onFinished?.call());
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => widget.onFinished?.call());
     }
   }
 
@@ -200,7 +202,7 @@ class _QuizScreenState extends State<QuizScreen> {
           onPressed: () => Navigator.pop(context, _finished),
         ),
       ),
-      body: _finished ? _resultView() : _quizView(),
+      body: ContentWidth(child: _finished ? _resultView() : _quizView()),
     );
   }
 
