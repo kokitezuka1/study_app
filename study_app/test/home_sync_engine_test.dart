@@ -6,6 +6,7 @@ import 'package:hive/hive.dart';
 import 'package:study_app/data/doc_crdt.dart';
 import 'package:study_app/data/hlc.dart';
 import 'package:study_app/data/home_sync_api.dart';
+import 'package:study_app/data/home_server.dart';
 import 'package:study_app/data/home_sync_engine.dart';
 
 /// 端末の中のノート(Hive の代わり)。
@@ -212,6 +213,20 @@ void main() {
         DateTime.now().add(const Duration(seconds: 1)).toIso8601String();
     local.docs[noteId] = stamped;
   }
+
+  test('接続設定を保存し直すと、再起動しなくても新しいサーバーへつなぎ直す', () async {
+    final (engine, _) = await device('a');
+    final first = engine.api;
+    expect(first, isNotNull);
+    engine.applyConfig(
+        const HomeServerConfig(baseUrl: 'https://192.168.0.9:3212'), 'key');
+    expect(engine.api, isNotNull);
+    expect(identical(engine.api, first), isFalse);
+    expect(engine.api!.client.config.baseUrl, 'https://192.168.0.9:3212');
+    // URLを空にすると同期は止まる。
+    engine.applyConfig(const HomeServerConfig(), 'key');
+    expect(engine.enabled, isFalse);
+  });
 
   test('2台が同時に直しても、送受信を繰り返すと同じ内容にそろい、そのあとは送り合わない', () async {
     final (a, la) = await device('a');

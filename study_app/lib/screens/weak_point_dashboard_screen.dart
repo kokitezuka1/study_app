@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../widgets/apple_design.dart';
+import '../widgets/content_width.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
@@ -13,7 +15,7 @@ class _Bucket {
   int get weakTotal => weakStickers + weakAi;
 }
 
-/// 全プリント横断で、教科別・グループ別の苦手数を集計して表示する画面。
+/// 全ノート横断で、教科別・フォルダ別の苦手数を集計して表示する画面。
 class WeakPointDashboardScreen extends StatelessWidget {
   const WeakPointDashboardScreen({super.key});
 
@@ -51,22 +53,23 @@ class WeakPointDashboardScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(title: const Text('弱点ダッシュボード')),
-      body: docs.isEmpty
-          ? const Center(child: Text('プリントがまだありません'))
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                _summaryCard(context, totalWeakStickers, totalWeakAi),
-                const SizedBox(height: 20),
-                _sectionTitle(context, '教科別'),
-                const SizedBox(height: 8),
-                _bucketList(context, bySubject),
-                const SizedBox(height: 20),
-                _sectionTitle(context, 'グループ別'),
-                const SizedBox(height: 8),
-                _bucketList(context, byGroup),
-              ],
-            ),
+      body: ContentWidth(
+          child: docs.isEmpty
+              ? const Center(child: Text('ノートがまだありません'))
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    _summaryCard(context, totalWeakStickers, totalWeakAi),
+                    const SizedBox(height: 20),
+                    _sectionTitle(context, '教科別'),
+                    const SizedBox(height: 8),
+                    _bucketList(context, bySubject),
+                    const SizedBox(height: 20),
+                    _sectionTitle(context, 'フォルダ別'),
+                    const SizedBox(height: 8),
+                    _bucketList(context, byGroup),
+                  ],
+                )),
     );
   }
 
@@ -138,9 +141,9 @@ class WeakPointDashboardScreen extends StatelessWidget {
               trailing: e.value.weakTotal > 0
                   ? Chip(
                       label: Text('${e.value.weakTotal}'),
-                      backgroundColor: Colors.red.shade50,
-                      side: BorderSide(color: Colors.red.shade200),
-                      labelStyle: TextStyle(color: Colors.red.shade700),
+                      backgroundColor: AppleDesign.red.withValues(alpha: 0.12),
+                      side: BorderSide(color: AppleDesign.red.withValues(alpha: 0.4)),
+                      labelStyle: TextStyle(color: AppleDesign.red),
                     )
                   : Icon(Icons.check_circle_outline,
                       color: theme.colorScheme.outline),

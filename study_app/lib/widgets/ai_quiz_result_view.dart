@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'apple_design.dart';
 
 /// AIクイズ/フラッシュカード/記述問題を最後まで終えた時に表示する結果画面。
 /// クイズ形式・フラッシュカード形式・記述問題のどれからも同じ見た目で使えるように、
@@ -61,8 +62,8 @@ class AiQuizResultView<T> extends StatelessWidget {
                   for (final it in wrongItems)
                     Chip(
                       label: Text(labelFor(it)),
-                      backgroundColor: Colors.red.shade50,
-                      side: BorderSide(color: Colors.red.shade200),
+                      backgroundColor: AppleDesign.red.withValues(alpha: 0.12),
+                      side: BorderSide(color: AppleDesign.red.withValues(alpha: 0.4)),
                     ),
                 ],
               ),

@@ -191,6 +191,27 @@ class FolderStore extends ChangeNotifier {
     _save();
   }
 
+  /// 今のフォルダの状態(色とお気に入り)の控え。フォルダの移動・削除を、
+  /// そっくり元に戻す([restoreSnapshot])ために使う。
+  ({Map<String, int> folders, Set<String> favorites}) snapshot() =>
+      (folders: Map<String, int>.of(_folders), favorites: Set<String>.of(_favorites));
+
+  void restoreSnapshot(({Map<String, int> folders, Set<String> favorites}) s) {
+    _folders = Map<String, int>.of(s.folders);
+    _favorites = Set<String>.of(s.favorites);
+    _save();
+  }
+
+  /// [folders] に無い、使われていない名前を返す。[wanted] が空いていればそれ、
+  /// 埋まっていれば「名前 2」「名前 3」…(Files と同じ)。
+  static String uniquePath(String wanted, Set<String> folders) {
+    if (!folders.contains(wanted)) return wanted;
+    for (var n = 2;; n++) {
+      final candidate = '$wanted $n';
+      if (!folders.contains(candidate)) return candidate;
+    }
+  }
+
   // ---- 変更 ----
 
   /// フォルダを作る。作った道筋を返す(同じ名前があればそれ)。

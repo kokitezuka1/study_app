@@ -1534,7 +1534,7 @@ class _DocumentScreenState extends State<DocumentScreen>
       color: AppleDesign.label(context),
     );
     return LiquidGlass(
-      borderRadius: AppleDesign.radius2xl,
+      borderRadius: AppleDesign.radiusMd,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         child: Row(
@@ -4974,7 +4974,7 @@ class _DocumentScreenState extends State<DocumentScreen>
         child: AnimatedContainer(
           duration: Motion.medium,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(AppleDesign.radius2xl),
+            borderRadius: BorderRadius.circular(AppleDesign.radiusMd),
             border: Border.all(
               color: active
                   ? AppleDesign.tint(context).withValues(alpha: 0.35)
@@ -5016,7 +5016,7 @@ class _DocumentScreenState extends State<DocumentScreen>
                       child: Pressable(
                         onTap: _addPages,
                         child: LiquidGlass(
-                          borderRadius: AppleDesign.radius3xl,
+                          borderRadius: AppleDesign.radiusLg,
                           padding: const EdgeInsets.symmetric(
                               horizontal: 24, vertical: 18),
                           child: Column(

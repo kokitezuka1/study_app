@@ -421,16 +421,20 @@ class StudyRepository implements HomeSyncLocal {
   /// ノートを「読む → [edit] で直す → 版を付けて書く」まで、ほかの書き込みと並ばないよう一続きで行う
   /// (秘書の操作用。編集画面の保存と同じ書き方なので、開いているノートにも [homeSync] 経由で反映する)。
   /// ノートが無ければ null。[edit] が例外を投げたら、何も書かずにその例外を返す。
+  ///
+  /// [touch] を false にすると「更新日時」を動かさない(お気に入り・移動・名前変更・ゴミ箱など、
+  /// 中身を変えない操作で、一覧の並びやサムネイルを変えないため)。
   Future<StudyDocument?> editDocument(
     String id,
-    FutureOr<void> Function(StudyDocument doc) edit,
-  ) async {
+    FutureOr<void> Function(StudyDocument doc) edit, {
+    bool touch = true,
+  }) async {
     StudyDocument? result;
     await _enqueueDocumentWrite(() async {
       final doc = documentById(id);
       if (doc == null) return;
       await edit(doc);
-      doc.updatedAt = DateTime.now();
+      if (touch) doc.updatedAt = DateTime.now();
       await _writeStamped(doc, doc.toJson());
       result = doc;
     });

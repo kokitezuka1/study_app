@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -38,6 +39,17 @@ class _Repository extends StudyRepository {
   Future<Uint8List?> ensureImageBytes(String key) async => thumbnail;
   @override
   Future<void> save(StudyDocument doc) async => saved++;
+  @override
+  Future<StudyDocument?> editDocument(
+    String id,
+    FutureOr<void> Function(StudyDocument doc) edit, {
+    bool touch = true,
+  }) async {
+    final doc = documents.firstWhere((d) => d.id == id);
+    await edit(doc);
+    saved++;
+    return doc;
+  }
 }
 
 StudyDocument _doc(String id, String title, String group,
@@ -173,6 +185,8 @@ void main() {
       await tester.pump();
       expect(find.byKey(const ValueKey('document-card-b')), findsOneWidget);
       expect(find.byKey(const ValueKey('document-card-a')), findsNothing);
+      // お気に入りのノートのカードには、星が付く。
+      expect(find.byKey(const ValueKey('favorite-star-b')), findsOneWidget);
       expect(find.descendant(
               of: find.byKey(const ValueKey('favorite-folders')),
               matching: find.text('理科')),

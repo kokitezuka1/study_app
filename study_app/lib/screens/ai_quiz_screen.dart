@@ -253,11 +253,11 @@ class _ChoiceButton extends StatelessWidget {
         bg = theme.colorScheme.surfaceContainerHighest;
         fg = theme.colorScheme.onSurface;
       case _ChoiceState.correct:
-        bg = Colors.green.shade600;
+        bg = AppleDesign.green;
         fg = Colors.white;
         icon = Icons.check_circle;
       case _ChoiceState.wrong:
-        bg = Colors.red.shade600;
+        bg = AppleDesign.red;
         fg = Colors.white;
         icon = Icons.cancel;
       case _ChoiceState.disabled:

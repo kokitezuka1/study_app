@@ -12,7 +12,7 @@ class LiquidGlass extends StatelessWidget {
   const LiquidGlass({
     super.key,
     required this.child,
-    this.borderRadius = AppleDesign.radius3xl,
+    this.borderRadius = AppleDesign.radiusLg,
     this.padding = EdgeInsets.zero,
     this.blur = AppleDesign.blurXl,
     this.elevated = true,
@@ -77,7 +77,7 @@ Future<T?> showGlassPopover<T>({
         fitAnchor: fitAnchor,
       ),
       child: LiquidGlass(
-        borderRadius: AppleDesign.radius3xl,
+        borderRadius: AppleDesign.radiusLg,
         child: Material(
           type: MaterialType.transparency,
           child: builder(context),

@@ -404,49 +404,81 @@ class _DeckScreenState extends State<DeckScreen> {
   Future<void> _pickRange(DeckInfo info, String by) async {
     final from = TextEditingController();
     final to = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(by == 'page' ? 'ページで選ぶ' : '問題番号で選ぶ'),
-        content: Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: from,
-                autofocus: true,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(hintText: 'から'),
+    int? a;
+    int? b;
+    try {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (context) {
+          String? error;
+          return StatefulBuilder(builder: (context, setLocal) {
+            void submit() {
+              final x = int.tryParse(from.text.trim());
+              if (x == null) {
+                setLocal(() => error = '「から」に数字を入れてください');
+                return;
+              }
+              a = x;
+              b = int.tryParse(to.text.trim()) ?? x;
+              Navigator.pop(context, true);
+            }
+
+            return AlertDialog(
+              title: Text(by == 'page' ? 'ページで選ぶ' : '問題番号で選ぶ'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: from,
+                          autofocus: true,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(hintText: 'から'),
+                        ),
+                      ),
+                      const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 12),
+                          child: Text('〜')),
+                      Expanded(
+                        child: TextField(
+                          controller: to,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(hintText: 'まで'),
+                          onSubmitted: (_) => submit(),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(error!,
+                          style: TextStyle(
+                              color: Theme.of(context).colorScheme.error)),
+                    ),
+                ],
               ),
-            ),
-            const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 12),
-                child: Text('〜')),
-            Expanded(
-              child: TextField(
-                controller: to,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(hintText: 'まで'),
-                onSubmitted: (_) => Navigator.pop(context, true),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('やめる')),
-          FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('始める')),
-        ],
-      ),
-    );
-    final a = int.tryParse(from.text.trim());
-    final b = int.tryParse(to.text.trim()) ?? a;
-    if (ok != true || a == null || b == null || !mounted) return;
-    final range = CardRange(
-        deck: info.id, by: by, from: a < b ? a : b, to: a < b ? b : a);
-    await _start(range, range.describe(info));
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('やめる')),
+                FilledButton(onPressed: submit, child: const Text('始める')),
+              ],
+            );
+          });
+        },
+      );
+      final x = a, y = b;
+      if (ok != true || x == null || y == null || !mounted) return;
+      final range = CardRange(
+          deck: info.id, by: by, from: x < y ? x : y, to: x < y ? y : x);
+      await _start(range, range.describe(info));
+    } finally {
+      from.dispose();
+      to.dispose();
+    }
   }
 
   @override
@@ -1405,7 +1437,7 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
                           behind: (_queue.length - _index - 1).clamp(0, 2),
                           child: AppSurface(
                             key: ValueKey('card-${card.id}-$_index'),
-                            radius: AppleDesign.radius3xl,
+                            radius: AppleDesign.radiusLg,
                             child: Padding(
                               padding:
                                   const EdgeInsets.fromLTRB(26, 22, 26, 26),
@@ -1660,8 +1692,8 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
     final text = _recognized;
     if (text == null) return null;
     final (label, color) = switch (_verdict) {
-      true => ('合っていそう', Colors.green.shade600),
-      false => ('違うかも', Colors.red.shade600),
+      true => ('合っていそう', AppleDesign.green),
+      false => ('違うかも', AppleDesign.red),
       null => ('読み取れませんでした', theme.colorScheme.onSurfaceVariant),
     };
     return Row(
@@ -2122,7 +2154,7 @@ class _CardStack extends StatelessWidget {
                 decoration: ShapeDecoration(
                   color: Color.lerp(AppleDesign.surface(context),
                       AppleDesign.background(context), 0.35 * depth),
-                  shape: AppleDesign.shape(AppleDesign.radius3xl,
+                  shape: AppleDesign.shape(AppleDesign.radiusLg,
                       side: BorderSide(color: AppleDesign.hairline(context))),
                 ),
               ),
@@ -2239,6 +2271,7 @@ class _TestRangeDialogState extends State<_TestRangeDialog> {
           ? 'no'
           : 'page');
   late DateTime? _date = widget.current?.date;
+  String? _rangeError;
 
   @override
   void dispose() {
@@ -2251,10 +2284,14 @@ class _TestRangeDialogState extends State<_TestRangeDialog> {
 
   Future<void> _pickDate() async {
     final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final current = _date;
+    // 過去の日付が入っていても、日付ピッカーの範囲の外(assert)にならないよう今日に寄せる。
+    final initial = current == null || current.isBefore(today) ? today : current;
     final picked = await showDatePicker(
       context: context,
-      initialDate: _date ?? now,
-      firstDate: DateTime(now.year, now.month, now.day),
+      initialDate: initial,
+      firstDate: today,
       lastDate: now.add(const Duration(days: 365)),
     );
     if (picked != null) setState(() => _date = picked);
@@ -2263,7 +2300,10 @@ class _TestRangeDialogState extends State<_TestRangeDialog> {
   void _save() {
     final a = int.tryParse(_from.text.trim());
     final b = int.tryParse(_to.text.trim()) ?? a;
-    if (a == null || b == null) return;
+    if (a == null || b == null) {
+      setState(() => _rangeError = '範囲の「から」に数字を入れてください');
+      return;
+    }
     Navigator.pop(context, (
       TestRange(
         deck: widget.info.id,
@@ -2326,7 +2366,8 @@ class _TestRangeDialogState extends State<_TestRangeDialog> {
                     key: const ValueKey('test-range-from'),
                     controller: _from,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(hintText: 'から'),
+                    decoration: InputDecoration(
+                        hintText: 'から', errorText: _rangeError),
                   ),
                 ),
                 const Padding(

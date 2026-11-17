@@ -209,6 +209,7 @@ class StudyApp extends StatelessWidget {
       child: Consumer<ThemeService>(
         builder: (context, theme, _) => MaterialApp(
           navigatorKey: _navigatorKey,
+          navigatorObservers: [SecretaryDockRouteObserver()],
           title: 'プリントノート',
           debugShowCheckedModeBanner: false,
           scrollBehavior: _MouseDragScrollBehavior(),

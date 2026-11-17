@@ -63,8 +63,9 @@ abstract final class AppleDesign {
   static const indigo = slate60;
   static const purple = slate60;
 
-  static const radius2xl = 16.0;
-  static const radius3xl = 20.0;
+  // 角丸は小さい順に Md(16) < Lg(20) < Xl(24)。
+  static const radiusMd = 16.0;
+  static const radiusLg = 20.0;
   static const radiusXl = 24.0;
 
   /// すりガラスのぼかし。
@@ -697,7 +698,7 @@ class AppSurface extends StatefulWidget {
     super.key,
     required this.child,
     this.padding = EdgeInsets.zero,
-    this.radius = AppleDesign.radius2xl,
+    this.radius = AppleDesign.radiusMd,
     this.color,
     this.onTap,
     this.elevated = true,
@@ -777,7 +778,7 @@ class GlassSurface extends StatelessWidget {
   const GlassSurface({
     super.key,
     required this.child,
-    this.radius = AppleDesign.radius2xl,
+    this.radius = AppleDesign.radiusMd,
     this.padding = EdgeInsets.zero,
     this.tint,
     this.opacity,

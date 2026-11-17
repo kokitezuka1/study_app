@@ -256,6 +256,40 @@ void main() {
     expect(find.text('× 1'), findsOneWidget);
   });
 
+  testWidgets('onFinished は最後まで答えたときだけ呼ばれる(1問で閉じても復習は済みにならない)',
+      (tester) async {
+    var finished = 0;
+    Future<void> show(List<QuizTarget> t) async {
+      await tester.pumpWidget(MultiProvider(
+        providers: [
+          Provider<StudyRepository>.value(value: _Repo()),
+          ChangeNotifierProvider(create: (_) => ReviewDoneService()),
+        ],
+        child: MaterialApp(
+          home: QuizScreen(
+            targets: t,
+            progressKey: key,
+            onAnswer: (t, g) {},
+            onFinished: () => finished++,
+          ),
+        ),
+      ));
+      await tester.pump();
+    }
+
+    await show(_targets(['a', 'b']));
+    await tester.tap(find.text('めくって確認する'));
+    await tester.pump();
+    await tester.tap(find.text(ReviewGrade.good.label));
+    await tester.pump();
+    expect(finished, 0, reason: '2問中1問では済みにしない');
+    await tester.tap(find.text('めくって確認する'));
+    await tester.pump();
+    await tester.tap(find.text(ReviewGrade.good.label));
+    await tester.pump();
+    expect(finished, 1);
+  });
+
   testWidgets('全部覚えて終わると保存が消える', (tester) async {
     await pump(tester, _targets(['a']));
     await tester.tap(find.text('めくって確認する'));

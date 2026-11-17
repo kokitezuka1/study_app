@@ -1,3 +1,4 @@
+import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -44,6 +45,17 @@ class _LibraryRepository extends StudyRepository {
 
   @override
   Future<void> save(StudyDocument doc) async {}
+
+  @override
+  Future<StudyDocument?> editDocument(
+    String id,
+    FutureOr<void> Function(StudyDocument doc) edit, {
+    bool touch = true,
+  }) async {
+    final doc = documents.firstWhere((d) => d.id == id);
+    await edit(doc);
+    return doc;
+  }
 }
 
 class _EditorRepository extends StudyRepository {
@@ -194,7 +206,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
     await tester.pump();
-    expect(find.text('2冊を選択中'), findsOneWidget);
+    expect(find.text('2件を選択中'), findsOneWidget);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.delete);
     await tester.pumpAndSettle();

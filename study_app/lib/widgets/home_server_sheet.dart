@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../data/home_server.dart';
 import '../data/repository.dart';
+import '../data/secretary_service.dart';
 import 'apple_design.dart';
 
 /// 自宅サーバー(AI中継・同期)の接続設定。
@@ -53,6 +54,7 @@ class _HomeServerSheetState extends State<HomeServerSheet> {
     try {
       final json = await HomeServerClient(_config).getJson('/ai/health');
       final authorized = json['authorized'] == true;
+      if (!mounted) return;
       setState(() {
         _ok = authorized;
         _result = authorized
@@ -60,9 +62,17 @@ class _HomeServerSheetState extends State<HomeServerSheet> {
             : 'サーバーにはつながりましたが、合言葉が違います';
       });
     } on HomeServerException catch (error) {
+      if (!mounted) return;
       setState(() {
         _ok = false;
         _result = error.message;
+      });
+    } catch (error) {
+      // 通信の失敗(タイムアウト・証明書・DNSなど)も、画面に出す。
+      if (!mounted) return;
+      setState(() {
+        _ok = false;
+        _result = '接続できませんでした: $error';
       });
     } finally {
       if (mounted) setState(() => _testing = false);
@@ -70,7 +80,18 @@ class _HomeServerSheetState extends State<HomeServerSheet> {
   }
 
   Future<void> _save() async {
+    StudyRepository? repo;
+    try {
+      repo = context.read<StudyRepository>();
+    } on ProviderNotFoundException {
+      repo = null;
+    }
     await _config.save();
+    // 再起動を待たず、新しいURL・合言葉で同期と秘書をつなぎ直す。
+    try {
+      await repo?.homeSync.reconfigure();
+      SecretaryService.instance.bindApi(repo?.homeSync.api);
+    } catch (_) {}
     if (mounted) Navigator.pop(context, true);
   }
 
@@ -106,14 +127,14 @@ class _HomeServerSheetState extends State<HomeServerSheet> {
           padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
           decoration: BoxDecoration(
             color: AppleDesign.label(context).withValues(alpha: 0.05),
-            borderRadius: BorderRadius.circular(AppleDesign.radius2xl),
+            borderRadius: BorderRadius.circular(AppleDesign.radiusMd),
             border: Border.all(color: AppleDesign.hairline(context)),
           ),
           child: Row(
             children: [
               Icon(
                 ok ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
-                color: ok ? const Color(0xFF34C759) : Colors.orange,
+                color: ok ? AppleDesign.green : AppleDesign.orange,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -214,7 +235,7 @@ class _HomeServerSheetState extends State<HomeServerSheet> {
                 children: [
                   Icon(
                     _ok ? Icons.check_circle : Icons.error_outline,
-                    color: _ok ? const Color(0xFF34C759) : Colors.red,
+                    color: _ok ? AppleDesign.green : Colors.red,
                     size: 18,
                   ),
                   const SizedBox(width: 8),

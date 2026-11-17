@@ -292,7 +292,7 @@ class _FlashcardViewState extends State<_FlashcardView>
                   icon: const Icon(Icons.close),
                   label: const Text('まちがえた'),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.red.shade700,
+                    foregroundColor: AppleDesign.red,
                     padding: const EdgeInsets.symmetric(vertical: 14),
                   ),
                 ),
@@ -304,7 +304,7 @@ class _FlashcardViewState extends State<_FlashcardView>
                   icon: const Icon(Icons.circle_outlined),
                   label: const Text('できた'),
                   style: FilledButton.styleFrom(
-                    backgroundColor: Colors.green.shade700,
+                    backgroundColor: AppleDesign.green,
                     padding: const EdgeInsets.symmetric(vertical: 14),
                   ),
                 ),

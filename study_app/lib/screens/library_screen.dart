@@ -28,6 +28,7 @@ import '../data/study_goals.dart';
 import '../data/theme_service.dart';
 import '../models/models.dart';
 import '../state/library_provider.dart';
+import '../widgets/activity_bar.dart';
 import '../widgets/apple_design.dart';
 import '../widgets/context_menu.dart';
 import '../data/pdf_export_service.dart';
@@ -35,7 +36,7 @@ import '../widgets/ai_study_sheet.dart';
 import '../widgets/brief_card.dart';
 import '../widgets/morning_audio_sheet.dart';
 import '../widgets/import_sheet.dart';
-import '../widgets/loading_dialog.dart';
+import '../widgets/new_note_sheet.dart';
 import '../widgets/notification_settings_sheet.dart';
 import '../widgets/page_content_thumbnail.dart';
 import '../widgets/theme_settings_sheet.dart';
@@ -201,6 +202,9 @@ class _LibraryScreenState extends State<LibraryScreen>
   /// 複数選択の最中か、選んでいるノートのID。
   bool _selecting = false;
   final Set<String> _selected = {};
+
+  /// 選んだフォルダ(道筋)。ノートと一緒に選べる。
+  final Set<String> _selectedFolders = {};
   final FocusNode _searchFocus = FocusNode(debugLabel: 'ライブラリの検索');
 
   /// ノートの並び順(端末に覚えておく)。
@@ -218,7 +222,24 @@ class _LibraryScreenState extends State<LibraryScreen>
   _LibrarySort? _memoSort;
   final Map<String, Object?> _memoValues = {};
 
+  /// フォルダの保存(追加・名前変更・色)が変わるたびに増える。集計の使い回しを捨てる合図。
+  int _folderRev = 0;
+  int _memoFolderRev = -1;
+  void _onFoldersChanged() => _folderRev++;
+
+  /// ノートのフォルダの一覧。ノート・フォルダが変わるまで使い回す(描画のたびに数え直さない)。
+  Set<String> _allFolders(LibraryProvider lib) => _memo(
+      lib, 'allFolders', () => FolderStore.instance.allFolders(lib.documents));
+
+  List<String> _childFolders(LibraryProvider lib, String parent) =>
+      _memo(lib, 'children:$parent',
+          () => FolderStore.instance.childrenOf(parent, lib.documents));
+
   T _memo<T>(LibraryProvider lib, String key, T Function() compute) {
+    if (_memoFolderRev != _folderRev) {
+      _memoFolderRev = _folderRev;
+      _memoValues.clear();
+    }
     if (_memoRevision != lib.revision ||
         !identical(_memoDocs, lib.documents) ||
         _memoSort != _sort) {
@@ -239,9 +260,14 @@ class _LibraryScreenState extends State<LibraryScreen>
         if (!_selected.remove(doc.id)) _selected.add(doc.id);
       });
 
+  void _toggleSelectFolder(String path) => setState(() {
+        if (!_selectedFolders.remove(path)) _selectedFolders.add(path);
+      });
+
   void _endSelecting() => setState(() {
         _selecting = false;
         _selected.clear();
+        _selectedFolders.clear();
       });
 
   @override
@@ -250,6 +276,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     WidgetsBinding.instance.addObserver(this);
     AgendaService.instance.addListener(_onAgendaChanged);
     StudyGoals.instance.addListener(_onStudyChanged);
+    FolderStore.instance.addListener(_onFoldersChanged);
     // カードを答えたら、ウィジェットの「復習」の数も書き直す。
     FlashcardStore.instance.addListener(_onStudyChanged);
     SecretaryActions.openHandler = _openForSecretary;
@@ -322,8 +349,10 @@ class _LibraryScreenState extends State<LibraryScreen>
       case 'library':
         nav.popUntil((route) => route.isFirst);
       case 'note':
-        final doc = context.read<StudyRepository>().documentById('${args['note']}');
+        final doc =
+            context.read<StudyRepository>().documentById('${args['note']}');
         if (doc == null) throw ActionError('ノートが見つかりません');
+        if (doc.trashed) throw ActionError('このノートはゴミ箱に入っています');
         nav.popUntil((route) => route.isFirst);
         final page = args['pageIndex'];
         unawaited(nav.push(MaterialPageRoute(
@@ -671,16 +700,11 @@ class _LibraryScreenState extends State<LibraryScreen>
         }
         final images = await _import.fromScanner();
         if (images.isEmpty || !mounted) return;
-        final created = await withLoadingDialog(
-          context,
-          images.length > 1
-              ? 'スキャンを保存中（${images.length}ページ）...'
-              : 'スキャンを保存中...',
-          () => lib.createDocument(
-            title: _quickNoteTitle('スキャン'),
-            subject: '',
-            images: images,
-          ),
+        final created = await _createWithProgress(
+          lib,
+          title: _quickNoteTitle('スキャン'),
+          subject: '',
+          images: images,
         );
         if (created != null && mounted) await _openDocument(created);
     }
@@ -688,7 +712,109 @@ class _LibraryScreenState extends State<LibraryScreen>
 
   String _quickNoteTitle(String prefix) {
     final now = DateTime.now();
-    return '$prefix ${now.month}/${now.day}';
+    // 同じ題名が重ならないよう「(2)」を付ける。
+    return context
+        .read<LibraryProvider>()
+        .uniqueTitle('$prefix ${now.month}/${now.day}');
+  }
+
+  /// 今開いているフォルダ(ホームやフォルダ以外なら '')。
+  String get _currentFolder =>
+      _page == _LibraryPage.folder && _folder.isNotEmpty ? _folder : '';
+
+  /// 「+」ボタンの下に出す、メニュー(Apple のポップオーバーと同じ)。
+  Future<void> _showNewMenu(Offset at) async {
+    await showItemContextMenu(
+      context,
+      globalPosition: at,
+      items: [
+        ContextMenuItem(
+          label: 'ノート',
+          icon: CupertinoIcons.doc_text,
+          onTap: _createNoteWithForm,
+        ),
+        ContextMenuItem(
+          label: 'クイックノート',
+          icon: CupertinoIcons.bolt,
+          onTap: _createQuickNote,
+        ),
+        ContextMenuItem(
+          label: 'フォルダ',
+          icon: CupertinoIcons.folder_badge_plus,
+          onTap: () => _createFolder(_currentFolder),
+        ),
+        ContextMenuItem(
+          label: 'フリーボード',
+          icon: CupertinoIcons.square_grid_3x2,
+          onTap: _createFreeboard,
+        ),
+        if (_import.scannerAvailable)
+          ContextMenuItem(
+            label: 'スキャン',
+            icon: CupertinoIcons.doc_text_viewfinder,
+            onTap: _scanToNote,
+          ),
+        ContextMenuItem(
+          label: '読み込む(PDF・画像)',
+          icon: CupertinoIcons.arrow_down_doc,
+          dividerBefore: true,
+          onTap: _addDocument,
+        ),
+      ],
+    );
+  }
+
+  /// 題名・紙・大きさ・フォルダを1枚のフォームで決めて作り、すぐ開く。
+  Future<void> _createNoteWithForm() async {
+    final lib = context.read<LibraryProvider>();
+    final now = DateTime.now();
+    final folders = FolderStore.instance.allFolders(lib.documents).toList()
+      ..sort();
+    final spec = await showNewNoteForm(
+      context,
+      initialTitle: lib.uniqueTitle('ノート ${now.month}/${now.day}'),
+      folders: folders,
+      initialFolder: _currentFolder,
+    );
+    if (spec == null || !mounted) return;
+    final (w, h) = spec.paper.pixels(landscape: spec.landscape);
+    final page = await _import.notebookPageBytes(spec.template,
+        width: w, height: h);
+    final doc = await lib.createDocument(
+      title: spec.title,
+      subject: '',
+      group: spec.folder,
+      images: [page],
+    );
+    if (doc != null && mounted) await _openDocument(doc);
+  }
+
+  /// 既定の白紙で、今のフォルダへすぐ作って開く。
+  Future<void> _createQuickNote() async {
+    final lib = context.read<LibraryProvider>();
+    final images = await _import.blankPage();
+    if (!mounted) return;
+    final doc = await lib.createDocument(
+      title: _quickNoteTitle('ノート'),
+      subject: '',
+      group: _currentFolder,
+      images: images,
+    );
+    if (doc != null && mounted) await _openDocument(doc);
+  }
+
+  Future<void> _scanToNote() async {
+    final lib = context.read<LibraryProvider>();
+    final images = await _import.fromScanner();
+    if (images.isEmpty || !mounted) return;
+    final created = await _createWithProgress(
+      lib,
+      title: _quickNoteTitle('スキャン'),
+      subject: '',
+      group: _currentFolder,
+      images: images,
+    );
+    if (created != null && mounted) await _openDocument(created);
   }
 
   void _showMessage(String message) {
@@ -747,6 +873,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     _searchFocus.dispose();
     AgendaService.instance.removeListener(_onAgendaChanged);
     StudyGoals.instance.removeListener(_onStudyChanged);
+    FolderStore.instance.removeListener(_onFoldersChanged);
     FlashcardStore.instance.removeListener(_onStudyChanged);
     unawaited(_notificationTaps?.cancel());
     unawaited(_deepLinks?.cancel());
@@ -779,7 +906,8 @@ class _LibraryScreenState extends State<LibraryScreen>
   void _openDocumentById(String id) {
     if (!mounted) return;
     final doc = context.read<StudyRepository>().documentById(id);
-    if (doc == null) return;
+    // ゴミ箱のノートは開かない(新しいウインドウの最初のノートとしても)。
+    if (doc == null || doc.trashed) return;
     Navigator.of(context).popUntil((route) => route.isFirst);
     unawaited(_openDocument(doc));
   }
@@ -829,7 +957,9 @@ class _LibraryScreenState extends State<LibraryScreen>
   Future<void> _createFreeboard() async {
     final now = DateTime.now();
     final meta = await _askMeta(
-      initialTitle: 'フリーボード ${now.month}/${now.day}',
+      initialTitle: context
+          .read<LibraryProvider>()
+          .uniqueTitle('フリーボード ${now.month}/${now.day}'),
       initialGroup:
           _page == _LibraryPage.folder && _folder.isNotEmpty ? _folder : null,
     );
@@ -873,19 +1003,48 @@ class _LibraryScreenState extends State<LibraryScreen>
             : null);
     if (meta == null || !mounted) return;
     final lib = context.read<LibraryProvider>();
-    final doc = await withLoadingDialog(
-      context,
-      images.length > 1 ? 'ノートを作成中(${images.length}ページ)...' : 'ノートを作成中...',
-      () => lib.createDocument(
-        title: meta.$1,
-        subject: meta.$2,
-        group: meta.$3,
-        images: images,
-      ),
+    final doc = await _createWithProgress(
+      lib,
+      title: meta.$1,
+      subject: meta.$2,
+      group: meta.$3,
+      images: images,
     );
     if (doc != null && mounted) {
       await _openDocument(doc);
     }
+  }
+
+  /// ノートを作る。上の進み具合の札に「何ページ保存したか」と「キャンセル」を出す。
+  /// キャンセルしたら、途中までのノートは残さず null を返す。
+  Future<StudyDocument?> _createWithProgress(
+    LibraryProvider lib, {
+    required String title,
+    required String subject,
+    String group = '',
+    required List<Uint8List> images,
+  }) async {
+    final total = images.length;
+    final doc = await ActivityCenter.instance.run(
+      total > 1 ? 'ノートを作成中($totalページ)' : 'ノートを作成中',
+      (task) {
+        if (total > 1) task.enableCancel();
+        return lib.createDocument(
+          title: title,
+          subject: subject,
+          group: group,
+          images: images,
+          releaseImages: true,
+          cancelled: () => task.cancelled,
+          onProgress: (done, all) => task.update(
+            label: '$done / $allページ保存しました',
+            progress: done / all,
+          ),
+        );
+      },
+    );
+    if (doc == null && mounted) _showMessage('キャンセルしました(ノートは作成していません)');
+    return doc;
   }
 
   /// ウィジェットの中心の画面上の位置(ボタンからメニューを出すときの基準)。
@@ -912,7 +1071,13 @@ class _LibraryScreenState extends State<LibraryScreen>
           ContextMenuItem(
             label: '新しいウインドウで開く',
             icon: CupertinoIcons.square_on_square,
-            onTap: () => AppWindows.openWindow(documentId: doc.id),
+            onTap: () async {
+              try {
+                await AppWindows.openWindow(documentId: doc.id);
+              } catch (e) {
+                _showMessage('新しいウインドウを開けませんでした: $e');
+              }
+            },
           ),
         ContextMenuItem(
           label: '名前を変更',
@@ -1245,10 +1410,11 @@ class _LibraryScreenState extends State<LibraryScreen>
           progressKey: QuizProgress.keyForToday(DateTime.now()),
           onAnswer: (t, grade) =>
               repo.recordStickerAnswer(t.doc, t.page, t.sticker, grade),
+          // 最後まで答えたときだけ「今日の復習」を済みにする(途中で閉じたら、続きからできる)。
+          onFinished: reviewDone.markReviewDone,
         ),
       ),
     );
-    if (mounted) reviewDone.markReviewDone();
   }
 
   Future<void> _generateGroupQuiz(
@@ -1353,7 +1519,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     }
 
     void newNote() {
-      if (_page != _LibraryPage.trash) _addDocument();
+      if (_page != _LibraryPage.trash) _createNoteWithForm();
     }
 
     void search() => _searchFocus.requestFocus();
@@ -1372,11 +1538,35 @@ class _LibraryScreenState extends State<LibraryScreen>
     };
   }
 
+  /// いちばん上(「すべて」)にいて、選択中でもないか。そうでなければ「戻る」は一つ上へ行く。
+  bool get _atTop =>
+      !_selecting &&
+      _libraryQuery.isEmpty &&
+      _page == _LibraryPage.folder &&
+      _folder.isEmpty;
+
+  /// 戻るジェスチャー・戻るキー: 選択をやめる → 一つ上のフォルダへ → 「すべて」へ。
+  void _goUp() {
+    if (_selecting) {
+      _endSelecting();
+    } else if (_page == _LibraryPage.folder && _folder.isNotEmpty) {
+      setState(() => _folder = FolderStore.parentOf(_folder));
+    } else {
+      _select(_LibraryPage.folder);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return CallbackShortcuts(
-      bindings: _shortcutBindings(),
-      child: Focus(autofocus: true, child: _buildLibrary(context)),
+    return PopScope(
+      canPop: _atTop,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _goUp();
+      },
+      child: CallbackShortcuts(
+        bindings: _shortcutBindings(),
+        child: Focus(autofocus: true, child: _buildLibrary(context)),
+      ),
     );
   }
 
@@ -1386,18 +1576,14 @@ class _LibraryScreenState extends State<LibraryScreen>
     final width = MediaQuery.sizeOf(context).width;
     final compact = width < 600;
     // iPad・Macでは左にサイドメニューを常に出す(ボタンで隠せる)。iPhoneは引き出し。
-    final wide = width >= 900;
+    final wide = width >= 700;
     final showSidebar = wide && _sidebarOpen;
     final todayTargets = _dueTargets(lib.documents);
     _scheduleWidgetSnapshot(lib.documents);
     final query = _libraryQuery.trim().toLowerCase();
     final visibleDocuments = query.isEmpty
         ? lib.documents
-        : lib.documents.where((doc) {
-            return doc.title.toLowerCase().contains(query) ||
-                doc.subject.toLowerCase().contains(query) ||
-                doc.group.toLowerCase().contains(query);
-          }).toList();
+        : lib.documents.where((doc) => noteMatchesQuery(doc, query)).toList();
     final atHome = _page == _LibraryPage.folder && _folder.isEmpty;
     final title = switch (_page) {
       _LibraryPage.unfiled => '未分類',
@@ -1438,7 +1624,9 @@ class _LibraryScreenState extends State<LibraryScreen>
                   ),
         title: Text(
           _selecting
-              ? (_selected.isEmpty ? '選択' : '${_selected.length}冊を選択')
+              ? (_selected.isEmpty && _selectedFolders.isEmpty
+                  ? '選択'
+                  : '${_selected.length + _selectedFolders.length}件を選択')
               : title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -1482,6 +1670,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                       onPressed: () => setState(() {
                         _selecting = true;
                         _selected.clear();
+                        _selectedFolders.clear();
                       }),
                     ),
                     if (!showSidebar)
@@ -1494,7 +1683,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                           onPressed: _openSecretary,
                         ),
                       ),
-                    if (!compact)
+                    // サイドメニューに「問題」があるときは、ここには出さない(重複)。
+                    if (!compact && !showSidebar)
                       AnimatedBuilder(
                         animation: AssignmentService.instance,
                         builder: (context, _) => GlassIconButton(
@@ -1523,9 +1713,12 @@ class _LibraryScreenState extends State<LibraryScreen>
                 if (_page != _LibraryPage.trash &&
                     (!compact || lib.documents.isNotEmpty)) ...[
                   const SizedBox(width: 8),
-                  _NewNoteButton(
-                      key: const ValueKey('compose-button'),
-                      onPressed: _addDocument),
+                  Builder(
+                    builder: (buttonContext) => _NewNoteButton(
+                        key: const ValueKey('compose-button'),
+                        onPressed: () =>
+                            _showNewMenu(_centerOf(buttonContext))),
+                  ),
                 ],
                 const SizedBox(width: 14),
               ],
@@ -1625,6 +1818,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       _folder = folder;
       _selecting = false;
       _selected.clear();
+      _selectedFolders.clear();
       // 開いたフォルダの親は、サイドメニューでも開いておく。
       var p = FolderStore.parentOf(folder);
       while (p.isNotEmpty) {
@@ -1644,7 +1838,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       animation:
           Listenable.merge([FolderStore.instance, AssignmentService.instance]),
       builder: (context, _) {
-        final roots = FolderStore.instance.childrenOf('', lib.documents);
+        final roots = _childFolders(lib, '');
         return ListView(
           padding: const EdgeInsets.fromLTRB(10, 8, 10, 24),
           children: [
@@ -1671,6 +1865,13 @@ class _LibraryScreenState extends State<LibraryScreen>
               ],
             ),
             const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+              child: Text('学習',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w600)),
+            ),
             AnimatedBuilder(
               animation: AgendaService.instance,
               builder: (context, _) => _sidebarRow(
@@ -1700,35 +1901,6 @@ class _LibraryScreenState extends State<LibraryScreen>
                   _openSecretary();
                 },
               ),
-            ),
-            _sidebarRow(
-              context,
-              icon: CupertinoIcons.square_grid_2x2,
-              label: 'すべて',
-              count: lib.documents.length,
-              selected: _page == _LibraryPage.folder && _folder.isEmpty,
-              onTap: () => _select(_LibraryPage.folder, inDrawer: inDrawer),
-            ),
-            AnimatedBuilder(
-              animation: FolderStore.instance,
-              builder: (context, _) => _sidebarRow(
-                context,
-                icon: CupertinoIcons.star,
-                label: 'お気に入り',
-                count:
-                    lib.favorites.length + FolderStore.instance.favoritePaths.length,
-                selected: _page == _LibraryPage.favorites,
-                onTap: () => _select(_LibraryPage.favorites, inDrawer: inDrawer),
-              ),
-            ),
-            _sidebarRow(
-              context,
-              icon: CupertinoIcons.tray,
-              label: '未分類',
-              count: unfiled,
-              selected: _page == _LibraryPage.unfiled,
-              onTap: () => _select(_LibraryPage.unfiled, inDrawer: inDrawer),
-              onDrop: (doc) => _moveDocWithUndo(lib, doc, ''),
             ),
             _sidebarRow(
               context,
@@ -1767,6 +1939,44 @@ class _LibraryScreenState extends State<LibraryScreen>
                 if (inDrawer) Navigator.maybePop(context);
                 _openMorningAudio();
               },
+            ),
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+              child: Text('ライブラリ',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w600)),
+            ),
+            _sidebarRow(
+              context,
+              icon: CupertinoIcons.square_grid_2x2,
+              label: 'すべて',
+              count: lib.documents.length,
+              selected: _page == _LibraryPage.folder && _folder.isEmpty,
+              onTap: () => _select(_LibraryPage.folder, inDrawer: inDrawer),
+            ),
+            AnimatedBuilder(
+              animation: FolderStore.instance,
+              builder: (context, _) => _sidebarRow(
+                context,
+                icon: CupertinoIcons.star,
+                label: 'お気に入り',
+                count: lib.favorites.length +
+                    FolderStore.instance.favoritePaths.length,
+                selected: _page == _LibraryPage.favorites,
+                onTap: () =>
+                    _select(_LibraryPage.favorites, inDrawer: inDrawer),
+              ),
+            ),
+            _sidebarRow(
+              context,
+              icon: CupertinoIcons.tray,
+              label: '未分類',
+              count: unfiled,
+              selected: _page == _LibraryPage.unfiled,
+              onTap: () => _select(_LibraryPage.unfiled, inDrawer: inDrawer),
+              onDrop: (doc) => _moveDocWithUndo(lib, doc, ''),
             ),
             _sidebarRow(
               context,
@@ -1913,7 +2123,7 @@ class _LibraryScreenState extends State<LibraryScreen>
             onTap: onTap,
             onMenu: onMenu,
             child: SizedBox(
-              height: 34,
+              height: 44,
               child: Row(
                 children: [
                   SizedBox(width: 10 + indent),
@@ -2001,12 +2211,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   List<StudyDocument> _visibleDocs(LibraryProvider lib) {
     final query = _libraryQuery.trim().toLowerCase();
     if (query.isNotEmpty) {
-      return lib.documents
-          .where((doc) =>
-              doc.title.toLowerCase().contains(query) ||
-              doc.subject.toLowerCase().contains(query) ||
-              doc.group.toLowerCase().contains(query))
-          .toList();
+      return lib.documents.where((doc) => noteMatchesQuery(doc, query)).toList();
     }
     return switch (_page) {
       _LibraryPage.trash => lib.trash,
@@ -2027,74 +2232,187 @@ class _LibraryScreenState extends State<LibraryScreen>
           if (_selected.contains(d.id)) d,
       ];
 
-  /// 選択中に画面の下に出す操作。
+  /// 選択中に画面の下に出す操作。狭い画面では横にスクロールでき、はみ出さない。
   Widget _selectionBar(BuildContext context, LibraryProvider lib) {
-    final count = _selected.length;
+    final count = _selected.length + _selectedFolders.length;
     final enabled = count > 0;
+    final hasDocs = _selected.isNotEmpty;
     final inTrash = _page == _LibraryPage.trash;
-    final red = Colors.red.shade700;
+    final red = AppleDesign.red;
+    ({
+      IconData icon,
+      String label,
+      VoidCallback onPressed,
+      Color? color,
+      Key? key
+    }) action(IconData icon, String label, VoidCallback onPressed,
+            {Color? color, Key? key}) =>
+        (
+          icon: icon,
+          label: label,
+          onPressed: onPressed,
+          color: color,
+          key: key
+        );
+
+    final actions = inTrash
+        ? [
+            action(CupertinoIcons.arrow_uturn_left, '元に戻す',
+                () => _restoreSelected(lib)),
+            action(Icons.delete_forever_outlined, '完全に削除',
+                () => _deleteSelected(lib),
+                color: red),
+          ]
+        : [
+            action(CupertinoIcons.folder, 'フォルダに移動', () => _moveSelected(lib)),
+            action(CupertinoIcons.star, 'お気に入り', () => _favoriteSelected(lib),
+                key: const ValueKey('select-favorite')),
+            if (hasDocs)
+              action(CupertinoIcons.doc_on_doc, '複製',
+                  () => _duplicateSelected(lib),
+                  key: const ValueKey('select-duplicate')),
+            if (hasDocs)
+              action(CupertinoIcons.share, '書き出し', () => _exportSelected(lib),
+                  key: const ValueKey('select-export')),
+            if (hasDocs)
+              action(Icons.delete_outline, 'ゴミ箱に入れる', () => _trashSelected(lib),
+                  color: red),
+          ];
     return Material(
       elevation: 8,
       color: Theme.of(context).colorScheme.surfaceContainer,
       child: SafeArea(
         top: false,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: Row(
-            children: [
-              Text('$count冊を選択中',
-                  style: Theme.of(context).textTheme.titleSmall),
-              const Spacer(),
-              if (inTrash) ...[
-                TextButton.icon(
-                  onPressed: enabled ? () => _restoreSelected(lib) : null,
-                  icon: const Icon(CupertinoIcons.arrow_uturn_left),
-                  label: const Text('元に戻す'),
-                ),
-                TextButton.icon(
-                  onPressed: enabled ? () => _deleteSelected(lib) : null,
-                  style: TextButton.styleFrom(foregroundColor: red),
-                  icon: const Icon(Icons.delete_forever_outlined),
-                  label: const Text('完全に削除'),
-                ),
-              ] else ...[
-                TextButton.icon(
-                  onPressed: enabled ? () => _moveSelected(lib) : null,
-                  icon: const Icon(CupertinoIcons.folder),
-                  label: const Text('フォルダに移動'),
-                ),
-                TextButton.icon(
-                  onPressed: enabled ? () => _trashSelected(lib) : null,
-                  style: TextButton.styleFrom(foregroundColor: red),
-                  icon: const Icon(Icons.delete_outline),
-                  label: const Text('ゴミ箱に入れる'),
+        child: LayoutBuilder(builder: (context, c) {
+          // 幅が足りなければ文字を隠してアイコンだけにする(Apple のツールバーと同じ)。
+          final narrow = c.maxWidth < 120.0 + actions.length * 128;
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Row(
+              children: [
+                if (!narrow)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, right: 8),
+                    child: Text('$count件を選択中',
+                        style: Theme.of(context).textTheme.titleSmall),
+                  ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    reverse: true,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        for (final a in actions)
+                          narrow
+                              ? Tooltip(
+                                  message: a.label,
+                                  child: IconButton(
+                                    key: a.key,
+                                    onPressed: enabled ? a.onPressed : null,
+                                    color: a.color,
+                                    constraints: const BoxConstraints(
+                                        minWidth: 44, minHeight: 44),
+                                    icon: Icon(a.icon),
+                                  ),
+                                )
+                              : TextButton.icon(
+                                  key: a.key,
+                                  onPressed: enabled ? a.onPressed : null,
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: a.color,
+                                    minimumSize: const Size(44, 44),
+                                  ),
+                                  icon: Icon(a.icon),
+                                  label: Text(a.label),
+                                ),
+                      ],
+                    ),
+                  ),
                 ),
               ],
-            ],
-          ),
-        ),
+            ),
+          );
+        }),
       ),
     );
   }
 
+  /// 選んだノート・フォルダのお気に入りを、まとめて付ける(全部付いていれば外す)。
+  Future<void> _favoriteSelected(LibraryProvider lib) async {
+    final docs = _selectedDocs(lib);
+    final allOn = docs.every((d) => d.favorite) &&
+        _selectedFolders.every(FolderStore.instance.isFavorite);
+    for (final d in docs) {
+      await lib.setFavorite(d, !allOn);
+    }
+    for (final f in _selectedFolders) {
+      FolderStore.instance.setFavorite(f, !allOn);
+    }
+    final n = docs.length + _selectedFolders.length;
+    if (!mounted) return;
+    _endSelecting();
+    _message(allOn ? '$n件をお気に入りから外しました' : '$n件をお気に入りに追加しました');
+  }
+
+  Future<void> _duplicateSelected(LibraryProvider lib) async {
+    final docs = _selectedDocs(lib);
+    final copies = await ActivityCenter.instance.run('複製しています', (task) async {
+      final out = <StudyDocument>[];
+      for (final d in docs) {
+        final c = await lib.duplicate(d);
+        if (c != null) out.add(c);
+        task.update(progress: out.length / docs.length);
+      }
+      return out;
+    });
+    if (!mounted) return;
+    _endSelecting();
+    _message('${copies.length}冊を複製しました');
+  }
+
+  Future<void> _exportSelected(LibraryProvider lib) async {
+    final docs = _selectedDocs(lib);
+    final repo = context.read<StudyRepository>();
+    _endSelecting();
+    await ActivityCenter.instance.run('PDFを書き出しています', (task) {
+      return shareDocumentsPdf(docs, repo,
+          onProgress: (done) => task.update(progress: done / docs.length),
+          onError: (e) => _message('書き出しに失敗しました: $e'));
+    });
+  }
+
   Future<void> _moveSelected(LibraryProvider lib) async {
     final docs = _selectedDocs(lib);
+    final folders = _selectedFolders.toList();
     final target = await _pickFolder(
-        title: '${docs.length}冊の移動先',
-        current: docs.length == 1 ? docs.single.group : '\u0000');
+        title: '${docs.length + folders.length}件の移動先',
+        current:
+            docs.length == 1 && folders.isEmpty ? docs.single.group : '\u0000');
     if (target == null) return;
     final before = {for (final d in docs) d: d.group};
     for (final doc in docs) {
       await lib.moveToFolder(doc, target);
     }
+    final undos = <Future<void> Function()>[];
+    for (final f in folders) {
+      if (!_canMoveFolderInto(f, target)) continue;
+      final moved = await lib.moveFolder(
+          f, FolderStore.join(target, FolderStore.nameOf(f)));
+      undos.add(moved.undo);
+    }
     if (!mounted) return;
     _endSelecting();
+    final n = docs.length + undos.length;
     showUndoSnackBar(
       context,
       target.isEmpty
-          ? '${docs.length}冊をフォルダの外に出しました'
-          : '${docs.length}冊を「${FolderStore.nameOf(target)}」に移しました',
+          ? '$n件をフォルダの外に出しました'
+          : '$n件を「${FolderStore.nameOf(target)}」に移しました',
       () async {
+        for (final u in undos.reversed) {
+          await u();
+        }
         for (final e in before.entries) {
           await lib.moveToFolder(e.key, e.value);
         }
@@ -2349,7 +2667,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                 TextButton(
                   onPressed: () => _confirmEmptyTrash(lib),
                   style: TextButton.styleFrom(
-                      foregroundColor: Colors.red.shade700),
+                      foregroundColor: AppleDesign.red),
                   child: const Text('ゴミ箱を空にする'),
                 ),
               ],
@@ -2545,7 +2863,9 @@ class _LibraryScreenState extends State<LibraryScreen>
 
         final now = DateTime.now();
         const weekdays = ['月', '火', '水', '木', '金', '土', '日'];
-        final dense = compact;
+        // 900pt より狭いと4つ横に並べると窓からはみ出すので、2x2 にする。
+        final narrowStrip = compact || MediaQuery.sizeOf(context).width < 1100;
+        final dense = narrowStrip;
         final metrics = <Widget>[
           _DashMetric(
             key: const ValueKey('dash-agenda'),
@@ -2597,13 +2917,13 @@ class _LibraryScreenState extends State<LibraryScreen>
             onTap: _openAssignments,
           ),
         ];
-        final perRow = compact ? 2 : metrics.length;
+        final perRow = narrowStrip ? 2 : metrics.length;
         final rows = <List<Widget>>[
           for (var i = 0; i < metrics.length; i += perRow)
             metrics.sublist(i, (i + perRow).clamp(0, metrics.length)),
         ];
         final hair = AppleDesign.hairline(context);
-        final upcoming = left.take(compact ? 2 : 3).toList();
+        final upcoming = left.take(narrowStrip ? 2 : 3).toList();
 
         final progressCard = _GoalCard(
           goal: StudyGoals.instance.main,
@@ -2688,25 +3008,28 @@ class _LibraryScreenState extends State<LibraryScreen>
         return Entrance(
           id: 'dash',
           offset: 6,
-          child: compact
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    todayPanel,
-                    const SizedBox(height: 12),
-                    progressCard,
-                  ],
-                )
-              : IntrinsicHeight(
-                  child: Row(
+          // 中身の幅が足りないとき(サイドメニューが出ている700pt台)は、縦に積む。
+          child: LayoutBuilder(
+            builder: (context, box) => box.maxWidth < 760
+                ? Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(child: todayPanel),
-                      const SizedBox(width: 12),
-                      SizedBox(width: 280, child: progressCard),
+                      todayPanel,
+                      const SizedBox(height: 12),
+                      progressCard,
                     ],
+                  )
+                : IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(child: todayPanel),
+                        const SizedBox(width: 12),
+                        SizedBox(width: 280, child: progressCard),
+                      ],
+                    ),
                   ),
-                ),
+          ),
         );
       },
     );
@@ -2744,7 +3067,7 @@ class _LibraryScreenState extends State<LibraryScreen>
             ),
             const SizedBox(height: 20),
             FilledButton.icon(
-              onPressed: _addDocument,
+              onPressed: _createNoteWithForm,
               icon: const Icon(CupertinoIcons.add),
               label: const Text('新しいノート'),
             ),
@@ -2900,22 +3223,22 @@ class _LibraryScreenState extends State<LibraryScreen>
     required bool compact,
     Widget? header,
   }) {
-    final store = FolderStore.instance;
     // 消された・名前が変わったフォルダを開いたままにしない。
     if (_folder.isNotEmpty &&
-        !store.allFolders(lib.documents).contains(_folder)) {
+        !_allFolders(lib).contains(_folder)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) setState(() => _folder = '');
       });
     }
-    final folders = store.childrenOf(_folder, lib.documents);
+    final folders = _childFolders(lib, _folder);
     final folderPath = _folder;
     final docs = _memo(
         lib,
         'folderDocs:$folderPath',
         () => _sorted([
               for (final d in lib.documents)
-                if (d.group == folderPath) d
+                // 「すべて」(いちばん上)は、フォルダの中のノートも含めた全部。
+                if (folderPath.isEmpty || d.group == folderPath) d
             ]));
     final theme = Theme.of(context);
     final pad = compact ? 12.0 : 16.0;
@@ -3047,7 +3370,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       children: [
         DragTarget<StudyDocument>(
           onWillAcceptWithDetails: (d) => d.data.group != parent,
-          onAcceptWithDetails: (d) => lib.moveToFolder(d.data, parent),
+          onAcceptWithDetails: (d) => _moveDocWithUndo(lib, d.data, parent),
           builder: (context, candidates, _) => AnimatedContainer(
             duration: const Duration(milliseconds: 150),
             decoration: BoxDecoration(
@@ -3064,16 +3387,33 @@ class _LibraryScreenState extends State<LibraryScreen>
           ),
         ),
         const SizedBox(width: 4),
-        Icon(CupertinoIcons.folder_fill,
-            size: 20, color: _folderColor(context, _folder)),
-        const SizedBox(width: 6),
+        // 場所は1行のパンくず(いまのフォルダ名は上のタイトルにあるので、ここには上の階層だけ)。
         Expanded(
-          child: Text(
-            FolderStore.nameOf(_folder),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.titleLarge
-                ?.copyWith(fontWeight: FontWeight.w700),
+          child: SingleChildScrollView(
+            key: const ValueKey('folder-breadcrumb'),
+            scrollDirection: Axis.horizontal,
+            reverse: true,
+            child: Row(
+              children: [
+                for (final crumb in _breadcrumbs(parent)) ...[
+                  InkWell(
+                    onTap: () => setState(() => _folder = crumb),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 44),
+                      child: Center(
+                        child: Text(
+                          crumb.isEmpty ? 'すべて' : FolderStore.nameOf(crumb),
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.primary),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Icon(CupertinoIcons.chevron_right,
+                      size: 12, color: AppleDesign.tertiaryLabel(context)),
+                ],
+              ],
+            ),
           ),
         ),
         if (_generatingGroup == _folder)
@@ -3104,6 +3444,17 @@ class _LibraryScreenState extends State<LibraryScreen>
     );
   }
 
+  /// [path] までの道筋(「」=すべて から [path] まで)。
+  List<String> _breadcrumbs(String path) {
+    final out = <String>[''];
+    var acc = '';
+    for (final part in path.isEmpty ? const <String>[] : path.split(FolderStore.separator)) {
+      acc = FolderStore.join(acc, part);
+      out.add(acc);
+    }
+    return out;
+  }
+
   Color _folderColor(BuildContext context, String path) {
     final c = FolderStore.instance.colorOf(path);
     return c == 0 ? AppleDesign.secondaryLabel(context) : Color(c);
@@ -3118,7 +3469,7 @@ class _LibraryScreenState extends State<LibraryScreen>
         () => lib.documents
             .where((d) => FolderStore.isWithin(d.group, path))
             .length);
-    final sub = FolderStore.instance.childrenOf(path, lib.documents).length;
+    final sub = _childFolders(lib, path).length;
     final color = _folderColor(context, path);
     final docTarget = DragTarget<StudyDocument>(
       onWillAcceptWithDetails: (d) => d.data.group != path,
@@ -3143,7 +3494,9 @@ class _LibraryScreenState extends State<LibraryScreen>
               radius: 12,
               color: hovering ? AppleDesign.tintSoft(context) : null,
               child: Pressable(
-                onTap: () => _select(_LibraryPage.folder, folder: path),
+                onTap: _selecting
+                    ? () => _toggleSelectFolder(path)
+                    : () => _select(_LibraryPage.folder, folder: path),
                 pressScale: 0.97,
                 hoverScale: 1.0,
                 child: Padding(
@@ -3182,8 +3535,13 @@ class _LibraryScreenState extends State<LibraryScreen>
                           ],
                         ),
                       ),
-                      Icon(CupertinoIcons.chevron_right,
-                          size: 14, color: AppleDesign.tertiaryLabel(context)),
+                      if (_selecting)
+                        CheckCircle(
+                            checked: _selectedFolders.contains(path), size: 24)
+                      else
+                        Icon(CupertinoIcons.chevron_right,
+                            size: 14,
+                            color: AppleDesign.tertiaryLabel(context)),
                     ],
                   ),
                 ),
@@ -3193,6 +3551,7 @@ class _LibraryScreenState extends State<LibraryScreen>
         );
       },
     );
+    if (_selecting) return docTarget;
     // フォルダもドラッグして、別のフォルダの中へ入れられる。動かさずに離すとメニュー。
     // 右クリックは、押した瞬間にメニュー。
     return SecondaryClickRegion(
@@ -3262,8 +3621,9 @@ class _LibraryScreenState extends State<LibraryScreen>
   Future<void> _moveFolderWithUndo(
       LibraryProvider lib, String from, String targetParent) async {
     if (!_canMoveFolderInto(from, targetParent)) return;
-    final to = FolderStore.join(targetParent, FolderStore.nameOf(from));
-    await lib.moveFolder(from, to);
+    final moved = await lib.moveFolder(
+        from, FolderStore.join(targetParent, FolderStore.nameOf(from)));
+    final to = moved.to;
     if (!mounted) return;
     if (FolderStore.isWithin(_folder, from)) {
       setState(() => _folder = FolderStore.moved(_folder, from, to));
@@ -3274,7 +3634,7 @@ class _LibraryScreenState extends State<LibraryScreen>
           ? '「${FolderStore.nameOf(from)}」をフォルダの外に出しました'
           : '「${FolderStore.nameOf(from)}」を「${FolderStore.nameOf(targetParent)}」に移しました',
       () async {
-        await lib.moveFolder(to, from);
+        await moved.undo();
         if (mounted && FolderStore.isWithin(_folder, to)) {
           setState(() => _folder = FolderStore.moved(_folder, to, from));
         }
@@ -3397,14 +3757,13 @@ class _LibraryScreenState extends State<LibraryScreen>
           onTap: () => _select(_LibraryPage.folder, folder: path),
         ),
         ContextMenuItem(
-          label: FolderStore.instance.isFavorite(path)
-              ? 'お気に入りから外す'
-              : 'お気に入りに追加',
+          label:
+              FolderStore.instance.isFavorite(path) ? 'お気に入りから外す' : 'お気に入りに追加',
           icon: FolderStore.instance.isFavorite(path)
               ? CupertinoIcons.star_slash
               : CupertinoIcons.star,
-          onTap: () => FolderStore.instance.setFavorite(
-              path, !FolderStore.instance.isFavorite(path)),
+          onTap: () => FolderStore.instance
+              .setFavorite(path, !FolderStore.instance.isFavorite(path)),
         ),
         ContextMenuItem(
           label: 'この中に新しいフォルダ',
@@ -3421,10 +3780,24 @@ class _LibraryScreenState extends State<LibraryScreen>
             final name = await _askFolderName(
                 title: 'フォルダの名前を変更', initial: FolderStore.nameOf(path));
             if (name == null) return;
-            final to = FolderStore.join(FolderStore.parentOf(path), name);
-            await lib.moveFolder(path, to);
-            if (mounted && FolderStore.isWithin(_folder, path)) {
+            final moved = await lib.moveFolder(
+                path, FolderStore.join(FolderStore.parentOf(path), name));
+            final to = moved.to;
+            if (mounted && to != path && FolderStore.isWithin(_folder, path)) {
               setState(() => _folder = FolderStore.moved(_folder, path, to));
+            }
+            if (mounted && to != path) {
+              showUndoSnackBar(
+                context,
+                '「${FolderStore.nameOf(path)}」を「${FolderStore.nameOf(to)}」に変更しました',
+                () async {
+                  await moved.undo();
+                  if (mounted && FolderStore.isWithin(_folder, to)) {
+                    setState(
+                        () => _folder = FolderStore.moved(_folder, to, path));
+                  }
+                },
+              );
             }
           },
         ),
@@ -3498,36 +3871,15 @@ class _LibraryScreenState extends State<LibraryScreen>
     );
   }
 
-  /// フォルダを消す(確認なし)。中のノートとフォルダは一つ上へ出し、「元に戻す」で戻せる。
+  /// フォルダを消す(確認なし)。中のノートとフォルダは一つ上へ出し、「元に戻す」でそっくり戻せる。
   Future<void> _deleteFolderWithUndo(LibraryProvider lib, String path) async {
-    final parent = FolderStore.parentOf(path);
-    final color = FolderStore.instance.colorOf(path);
-    final docsBefore = <StudyDocument, String>{
-      for (final d in lib.documents)
-        if (FolderStore.isWithin(d.group, path)) d: d.group,
-    };
-    final children = FolderStore.instance.childrenOf(path, lib.documents);
-    // 下のフォルダは、消すフォルダの親へ移してから消す。
-    for (final child in children) {
-      await lib.moveFolder(
-          child, FolderStore.join(parent, FolderStore.nameOf(child)));
-    }
-    await lib.removeFolder(path);
+    final deleted = await lib.deleteFolder(path);
     if (!mounted) return;
     if (FolderStore.isWithin(_folder, path)) {
-      setState(() => _folder = parent);
+      setState(() => _folder = deleted.parent);
     }
-    showUndoSnackBar(context, '「${FolderStore.nameOf(path)}」を削除しました', () async {
-      FolderStore.instance.create(parent, FolderStore.nameOf(path));
-      if (color != 0) FolderStore.instance.setColor(path, color);
-      for (final child in children) {
-        await lib.moveFolder(
-            FolderStore.join(parent, FolderStore.nameOf(child)), child);
-      }
-      for (final e in docsBefore.entries) {
-        await lib.moveToFolder(e.key, e.value);
-      }
-    });
+    showUndoSnackBar(
+        context, '「${FolderStore.nameOf(path)}」を削除しました', deleted.undo);
   }
 
   Widget _groupedList(
@@ -3728,6 +4080,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     );
     final meta = [
       if (doc.subject.isNotEmpty) doc.subject,
+      _shortDate(doc.updatedAt),
       '${doc.pages.length}ページ',
       if (doc.stickerCount > 0) '付箋${doc.stickerCount}',
     ].join(' ・ ');
@@ -3785,7 +4138,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                                       child: _glassDot(const Icon(
                                           Icons.cloud_off,
                                           size: 13,
-                                          color: Colors.orangeAccent)),
+                                          color: AppleDesign.orange)),
                                     )
                                   : const SizedBox.shrink(),
                         ),
@@ -3832,11 +4185,25 @@ class _LibraryScreenState extends State<LibraryScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    doc.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall,
+                  Row(
+                    children: [
+                      if (doc.favorite)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: Icon(CupertinoIcons.star_fill,
+                              key: ValueKey('favorite-star-${doc.id}'),
+                              size: 13,
+                              color: AppleDesign.orange),
+                        ),
+                      Expanded(
+                        child: Text(
+                          doc.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall,
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 1),
                   Text(
@@ -3849,15 +4216,16 @@ class _LibraryScreenState extends State<LibraryScreen>
               ),
             ),
             SizedBox(
-              width: 30,
-              height: 30,
+              width: 44,
+              height: 44,
               child: Builder(
                 builder: (buttonContext) => IconButton(
                   tooltip: 'ノートの操作',
                   padding: EdgeInsets.zero,
                   iconSize: 18,
                   style: IconButton.styleFrom(
-                    minimumSize: const Size(30, 30),
+                    minimumSize: const Size(44, 44),
+                    tapTargetSize: MaterialTapTargetSize.padded,
                     backgroundColor: AppleDesign.fill(context),
                     foregroundColor: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -3870,6 +4238,14 @@ class _LibraryScreenState extends State<LibraryScreen>
         ),
       ],
     );
+  }
+
+  /// 「11/17」(今年でなければ「2025/11/17」)。
+  String _shortDate(DateTime at) {
+    final now = DateTime.now();
+    return at.year == now.year
+        ? '${at.month}/${at.day}'
+        : '${at.year}/${at.month}/${at.day}';
   }
 
   Widget _glassDot(Widget child) => Container(
@@ -4004,32 +4380,36 @@ class _DashMetricState extends State<_DashMetric> {
               style: theme.textTheme.labelMedium
                   ?.copyWith(color: AppleDesign.secondaryLabel(context))),
           const SizedBox(height: 4),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              AnimatedSwitcher(
-                duration: Motion.of(context, Motion.medium),
-                transitionBuilder: (c, a) =>
-                    FadeTransition(opacity: a, child: c),
-                child: Text(
-                  widget.value,
-                  key: ValueKey(widget.value),
-                  style: theme.textTheme.headlineMedium?.copyWith(
-                      fontSize: widget.dense ? 20 : 24,
-                      height: 1.1,
-                      fontWeight: FontWeight.w600,
-                      fontFeatures: const [FontFeature.tabularFigures()]),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                AnimatedSwitcher(
+                  duration: Motion.of(context, Motion.medium),
+                  transitionBuilder: (c, a) =>
+                      FadeTransition(opacity: a, child: c),
+                  child: Text(
+                    widget.value,
+                    key: ValueKey(widget.value),
+                    style: theme.textTheme.headlineMedium?.copyWith(
+                        fontSize: widget.dense ? 20 : 24,
+                        height: 1.1,
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: const [FontFeature.tabularFigures()]),
+                  ),
                 ),
-              ),
-              if (widget.unit.isNotEmpty) ...[
-                const SizedBox(width: 2),
-                Text(widget.unit,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                        fontWeight: FontWeight.w500,
-                        fontFeatures: const [FontFeature.tabularFigures()])),
+                if (widget.unit.isNotEmpty) ...[
+                  const SizedBox(width: 2),
+                  Text(widget.unit,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w500,
+                          fontFeatures: const [FontFeature.tabularFigures()])),
+                ],
               ],
-            ],
+            ),
           ),
           const SizedBox(height: 6),
           if (widget.progress != null) ...[

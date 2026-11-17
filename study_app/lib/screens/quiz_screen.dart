@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import '../widgets/apple_design.dart';
 import 'package:provider/provider.dart';
 
 import '../data/fsrs.dart';
@@ -11,6 +12,7 @@ import '../data/repository.dart';
 import '../data/srs.dart';
 import '../models/models.dart';
 import '../widgets/image_note_thumb.dart';
+import '../widgets/content_width.dart';
 import '../widgets/page_painter.dart';
 import '../widgets/sticker_visual.dart';
 import '../widgets/text_note_style.dart';
@@ -34,7 +36,11 @@ class QuizScreen extends StatefulWidget {
     required this.targets,
     required this.onAnswer,
     this.progressKey,
+    this.onFinished,
   });
+
+  /// 全部に答え終わって結果の画面になったとき(途中で閉じたときは呼ばれない)。
+  final VoidCallback? onFinished;
 
   final List<QuizTarget> targets;
 
@@ -60,6 +66,10 @@ class _QuizScreenState extends State<QuizScreen> {
     super.initState();
     _round = List.of(widget.targets);
     _restore();
+    if (_finished) {
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => widget.onFinished?.call());
+    }
   }
 
   @override
@@ -144,6 +154,7 @@ class _QuizScreenState extends State<QuizScreen> {
       final next = _nextUnanswered(_index + 1);
       if (next == null) {
         _finished = true;
+        widget.onFinished?.call();
       } else {
         _index = next;
         _revealed = false;
@@ -189,10 +200,10 @@ class _QuizScreenState extends State<QuizScreen> {
         title: const Text('暗記モード'),
         leading: IconButton(
           icon: const Icon(Icons.close),
-          onPressed: () => Navigator.pop(context),
+          onPressed: () => Navigator.pop(context, _finished),
         ),
       ),
-      body: _finished ? _resultView() : _quizView(),
+      body: ContentWidth(child: _finished ? _resultView() : _quizView()),
     );
   }
 
@@ -216,7 +227,7 @@ class _QuizScreenState extends State<QuizScreen> {
               if (_wrong.isNotEmpty)
                 Text('× ${_wrong.length}',
                     style: TextStyle(
-                        color: Colors.red.shade700,
+                        color: AppleDesign.red,
                         fontWeight: FontWeight.w600)),
             ],
           ),
@@ -259,9 +270,9 @@ class _QuizScreenState extends State<QuizScreen> {
   Widget _gradeButtons(Sticker sticker) {
     final preview = previewSrs(sticker, DateTime.now());
     final colors = {
-      ReviewGrade.again: Colors.red.shade700,
-      ReviewGrade.hard: Colors.orange.shade800,
-      ReviewGrade.good: Colors.green.shade700,
+      ReviewGrade.again: AppleDesign.red,
+      ReviewGrade.hard: AppleDesign.orange,
+      ReviewGrade.good: AppleDesign.green,
       ReviewGrade.easy: Colors.blue.shade700,
     };
     return Row(
@@ -332,8 +343,8 @@ class _QuizScreenState extends State<QuizScreen> {
                   for (final t in _wrong)
                     Chip(
                       label: Text(_labelOf(t)),
-                      backgroundColor: Colors.red.shade50,
-                      side: BorderSide(color: Colors.red.shade200),
+                      backgroundColor: AppleDesign.red.withValues(alpha: 0.12),
+                      side: BorderSide(color: AppleDesign.red.withValues(alpha: 0.4)),
                     ),
                 ],
               ),
@@ -362,7 +373,7 @@ class _QuizScreenState extends State<QuizScreen> {
             ),
             const SizedBox(height: 10),
             TextButton(
-              onPressed: () => Navigator.pop(context),
+              onPressed: () => Navigator.pop(context, _finished),
               child: const Text('終了する'),
             ),
           ],
@@ -557,7 +568,7 @@ class _QuizPageViewState extends State<_QuizPageView> {
       badge = Icon(
         ok ? Icons.circle_outlined : Icons.close,
         size: 14,
-        color: ok ? Colors.green.shade700 : Colors.red.shade700,
+        color: ok ? AppleDesign.green : AppleDesign.red,
       );
     } else if (!inRound) {
       look = StickerLook.faint;
@@ -658,7 +669,7 @@ class _QuizPageViewState extends State<_QuizPageView> {
           color: color.withValues(alpha: 0.12),
           borderRadius: BorderRadius.circular(4),
           border: Border.all(
-            color: ok ? Colors.green.shade600 : Colors.red.shade600,
+            color: ok ? AppleDesign.green : AppleDesign.red,
             width: 2,
           ),
         ),
@@ -669,7 +680,7 @@ class _QuizPageViewState extends State<_QuizPageView> {
             child: Icon(
               ok ? Icons.circle_outlined : Icons.close,
               size: 14,
-              color: ok ? Colors.green.shade700 : Colors.red.shade700,
+              color: ok ? AppleDesign.green : AppleDesign.red,
             ),
           ),
         ),
@@ -689,7 +700,7 @@ class _QuizPageViewState extends State<_QuizPageView> {
             child: Icon(
               Icons.check_circle,
               size: 14,
-              color: Colors.green.shade600.withValues(alpha: 0.75),
+              color: AppleDesign.green.withValues(alpha: 0.75),
             ),
           ),
         ),

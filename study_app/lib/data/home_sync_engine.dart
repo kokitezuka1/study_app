@@ -200,6 +200,29 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     ready = _initialSync();
   }
 
+  /// 接続設定(URL・合言葉)を保存し直したあと、再起動せずに新しい設定で同期をつなぎ直す。
+  /// まだ始めていなければ [start] する。つなぎ直したあとはすぐ送受信する。
+  Future<void> reconfigure() async {
+    if (homeServerSyncKey.isEmpty || kIsWeb) return;
+    final config = HomeServerConfig.load();
+    if (_state == null) {
+      await start();
+      return;
+    }
+    applyConfig(config, homeServerSyncKey);
+    if (_api != null) unawaited(syncNow().catchError((_) {}));
+  }
+
+  /// 新しい設定で [api] を作り直す(URLが空なら同期を止める)。直前の通信エラーの表示も消す。
+  @visibleForTesting
+  void applyConfig(HomeServerConfig config, String syncKey) {
+    _api = config.baseUrl.isEmpty
+        ? null
+        : HomeSyncApi(HomeServerClient(config), syncKey);
+    _pushError = _pullError = _otherError = null;
+    notifyListeners();
+  }
+
   /// テスト用: サーバー・状態の保存先・端末idを直接つなぐ(合言葉や設定なしで動かす)。
   @visibleForTesting
   void debugAttach(HomeSyncApi api, Box<dynamic> state, String device) {
