@@ -388,7 +388,7 @@ class PagePainter extends CustomPainter {
   void _drawInk(Canvas canvas, Stroke s, {required bool finished}) {
     final ink = s.ink!;
     final paint = Paint()
-      ..color = _c(Color(s.color).withValues(alpha: ink.opacity))
+      ..color = _c(Color(s.color).withValues(alpha: Color(s.color).a * ink.opacity))
       ..style = PaintingStyle.fill
       ..isAntiAlias = true;
     if (s.isMarker) paint.blendMode = _highlightBlend;

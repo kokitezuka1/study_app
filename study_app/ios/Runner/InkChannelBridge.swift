@@ -17,6 +17,15 @@ final class InkChannelBridge {
     controller.onStrokeEnded = { [weak self] stroke in
       self?.sendStrokeEnded(stroke)
     }
+    controller.onBegan = { [weak self] id, time in
+      self?.channel.invokeMethod("began", arguments: ["id": id, "t": time])
+    }
+    controller.onDeclined = { [weak self] time, reason in
+      self?.channel.invokeMethod("declined", arguments: ["t": time, "reason": reason])
+    }
+    controller.onCancelled = { [weak self] id in
+      self?.channel.invokeMethod("cancelled", arguments: ["id": id])
+    }
     controller.onHold = { [weak self] id, points in
       self?.channel.invokeMethod(
         "hold",
@@ -57,7 +66,9 @@ final class InkChannelBridge {
       let points = stride(from: 0, to: flat.count - 1, by: 2).map {
         InkPoint(x: flat[$0], y: flat[$0 + 1])
       }
-      controller.showShape(id: id, points: points, closed: args["closed"] as? Bool ?? false)
+      controller.showShape(
+        id: id, points: points, closed: args["closed"] as? Bool ?? false,
+        alpha: (args["alpha"] as? NSNumber)?.doubleValue)
       result(nil)
     default:
       result(FlutterMethodNotImplemented)
@@ -82,6 +93,7 @@ final class InkChannelBridge {
       config.stabilization = (pen["stabilization"] as? NSNumber)?.doubleValue ?? 0
       config.pattern = InkPattern(rawValue: pen["pattern"] as? String ?? "") ?? .solid
       config.holdToShape = pen["holdToShape"] as? Bool ?? true
+      config.blend = pen["blend"] as? String ?? "normal"
       controller.pen = config
     }
 
@@ -90,13 +102,21 @@ final class InkChannelBridge {
       let board = Self.doubles(viewport["board"]),
       clip.count == 4, board.count == 4
     {
+      let exclusions = (viewport["exclusions"] as? [[NSNumber]] ?? []).compactMap {
+        r -> CGRect? in
+        guard r.count == 4 else { return nil }
+        return CGRect(
+          x: r[0].doubleValue, y: r[1].doubleValue, width: r[2].doubleValue,
+          height: r[3].doubleValue)
+      }
       controller.updateViewport(
         InkViewport(
           originX: (viewport["originX"] as? NSNumber)?.doubleValue ?? 0,
           originY: (viewport["originY"] as? NSNumber)?.doubleValue ?? 0,
           scale: (viewport["scale"] as? NSNumber)?.doubleValue ?? 1,
           clip: CGRect(x: clip[0], y: clip[1], width: clip[2], height: clip[3]),
-          board: CGRect(x: board[0], y: board[1], width: board[2] - board[0], height: board[3] - board[1])))
+          board: CGRect(x: board[0], y: board[1], width: board[2] - board[0], height: board[3] - board[1]),
+          exclusions: exclusions))
     } else {
       controller.updateViewport(nil)
     }
@@ -105,13 +125,13 @@ final class InkChannelBridge {
 
   private func sendStrokeEnded(_ stroke: InkStrokeResult) {
     // 画像座標を画面の位置へ戻すための対応(見開きで、線を左右のページへ分けるのに使う)。
-    let viewport = controller.viewport
+    let viewport = stroke.viewport
     channel.invokeMethod(
       "strokeEnded",
       arguments: [
-        "originX": viewport?.originX ?? 0,
-        "originY": viewport?.originY ?? 0,
-        "scale": viewport?.scale ?? 0,
+        "originX": viewport.originX,
+        "originY": viewport.originY,
+        "scale": viewport.scale,
         "id": stroke.id,
         "began": stroke.began,
         "points": Self.typedData(stroke.centerline.flatMap { [$0.x, $0.y] }),
@@ -137,7 +157,11 @@ final class InkChannelBridge {
   }
 
   private static func doubles(_ data: FlutterStandardTypedData) -> [Double] {
-    data.data.withUnsafeBytes { Array($0.bindMemory(to: Double.self)) }
+    data.data.withUnsafeBytes { raw in
+      (0..<(raw.count / MemoryLayout<Double>.size)).map { i in
+        raw.loadUnaligned(fromByteOffset: i * MemoryLayout<Double>.size, as: Double.self)
+      }
+    }
   }
 
   private static func doubles(_ value: Any?) -> [Double]? {

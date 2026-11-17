@@ -2389,7 +2389,14 @@ void main() {
       for (var i = 0; i <= 40; i++)
         (Offset.lerp(start, end, i / 40)! - leftOrigin) / leftScale,
     ];
-    zoom.inkDowns.add(const Duration(seconds: 5));
+    NativeInkBridge.instance.registerStart(
+      'cross',
+      NativeStrokeStart(
+        color: controller.currentColor,
+        style: controller.currentPenStyle,
+        isMarker: false,
+      ),
+    );
     final left =
         tester.state(find.byKey(const ValueKey('page'))) as NativeInkClient;
     left.onNativeStrokeEnded(NativeInkStroke(

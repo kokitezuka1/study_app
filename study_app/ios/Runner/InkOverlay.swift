@@ -12,6 +12,8 @@ struct InkPenConfig {
   var stabilization: Double = 0.2
   var pattern: InkPattern = .solid
   var holdToShape: Bool = true
+  /// 蛍光ペンの重ね方。"multiply" / "screen" / "normal"(Dartの確定後の描画と合わせる)。
+  var blend: String = "normal"
 }
 
 /// 画像座標→Flutterビュー座標の対応と、描画できる範囲。
@@ -24,6 +26,8 @@ struct InkViewport {
   var clip: CGRect
   /// 書き込める範囲(画像座標)。
   var board: CGRect
+  /// 入力を受け付けない範囲(ビュー座標)。ツールバーやポップオーバーの上。
+  var exclusions: [CGRect] = []
 
   func toImage(_ p: CGPoint) -> CGPoint {
     CGPoint(x: (p.x - originX) / scale, y: (p.y - originY) / scale)
@@ -80,9 +84,17 @@ final class InkOverlayController: NSObject, UIGestureRecognizerDelegate {
 
   var enabled = false {
     didSet {
+      if !enabled, active != nil {
+        // 書いている途中で止めると描きかけの線が消える。ペンを離してから止める。
+        enabled = true
+        deferredDisable = true
+        return
+      }
       if !enabled { cancelActive() }
     }
   }
+  private var deferredDisable = false
+  private var deferredNilViewport = false
   var pen = InkPenConfig()
   private(set) var viewport: InkViewport?
 
@@ -90,6 +102,12 @@ final class InkOverlayController: NSObject, UIGestureRecognizerDelegate {
   var onStrokeEnded: ((InkStrokeResult) -> Void)?
   /// 描き終わりで静止した。Dartに図形判定を依頼する。
   var onHold: ((_ id: String, _ points: [InkSample]) -> Void)?
+  /// Pencilのタッチを受け付けた(Dartは、これが届かなければFlutterの描画に切り替える)。
+  var onBegan: ((_ id: String, _ time: TimeInterval) -> Void)?
+  /// Pencilのタッチを受け付けなかった。
+  var onDeclined: ((_ time: TimeInterval, _ reason: String) -> Void)?
+  /// 描きかけの線を取り消した。
+  var onCancelled: ((_ id: String) -> Void)?
 
   private var active: ActiveInkStroke?
   private var pending: [String: PendingInkStroke] = [:]
@@ -107,6 +125,11 @@ final class InkOverlayController: NSObject, UIGestureRecognizerDelegate {
   }
 
   func updateViewport(_ viewport: InkViewport?) {
+    if viewport == nil, active != nil {
+      // 書いている途中は、表示位置の情報を残す(ペンを離してから止める)。
+      deferredNilViewport = true
+      return
+    }
     self.viewport = viewport
     overlay.setClip(viewport?.clip)
     guard let viewport else {
@@ -135,9 +158,10 @@ final class InkOverlayController: NSObject, UIGestureRecognizerDelegate {
   }
 
   /// 静止中に、Dartが判定した整った図形へ置き換えて表示する。
-  func showShape(id: String, points: [InkPoint], closed: Bool) {
+  func showShape(id: String, points: [InkPoint], closed: Bool, alpha: Double? = nil) {
     guard let active, active.id == id, let viewport else { return }
     active.snappedShape = (points, closed)
+    active.shapeAlpha = alpha
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     render(active, viewport: viewport)
@@ -147,18 +171,28 @@ final class InkOverlayController: NSObject, UIGestureRecognizerDelegate {
   // MARK: - 入力
 
   fileprivate func touchBegan(_ touch: UITouch, event: UIEvent) -> Bool {
-    guard enabled, active == nil, let viewport, touch.type == .pencil else { return false }
+    guard touch.type == .pencil else { return false }
+    // 前のストロークの終了通知が失われていたら、古い状態を捨てる。
+    if let stale = active, stale.touch.phase == .ended || stale.touch.phase == .cancelled {
+      cancelActive()
+    }
+    guard enabled else { return decline(touch, "disabled") }
+    guard active == nil else { return decline(touch, "busy") }
+    guard let viewport else { return decline(touch, "noViewport") }
     let location = touch.preciseLocation(in: overlay)
-    guard viewport.clip.contains(location) else { return false }
+    guard viewport.clip.contains(location) else { return decline(touch, "outsideClip") }
+    guard !viewport.exclusions.contains(where: { $0.contains(location) }) else {
+      return decline(touch, "excluded")
+    }
     let imagePoint = viewport.toImage(location)
-    guard viewport.board.contains(imagePoint) else { return false }
+    guard viewport.board.contains(imagePoint) else { return decline(touch, "outsideBoard") }
 
     let scale = max(viewport.scale, 1e-6)
     // 画面上0.75pt間隔で再サンプリングし、安定化の強さは画面上の長さで決める。
     let stabilizer = InkStabilizer(
       spacing: 0.75 / scale,
       sigma: pen.stabilization * 12 / scale)
-    let layer = overlay.makeStrokeLayer()
+    let layer = overlay.makeStrokeLayer(blend: pen.blend)
     let stroke = ActiveInkStroke(
       id: UUID().uuidString,
       touch: touch,
@@ -166,8 +200,10 @@ final class InkOverlayController: NSObject, UIGestureRecognizerDelegate {
       pen: pen,
       stabilizer: stabilizer,
       spacing: 0.75 / scale,
-      layer: layer)
+      layer: layer,
+      viewport: viewport)
     active = stroke
+    onBegan?(stroke.id, touch.timestamp)
     append(touch, to: stroke, viewport: viewport)
     stroke.lastStill = location
     scheduleHold(stroke)
@@ -176,6 +212,21 @@ final class InkOverlayController: NSObject, UIGestureRecognizerDelegate {
     render(stroke, viewport: viewport)
     CATransaction.commit()
     return true
+  }
+
+  private func decline(_ touch: UITouch, _ reason: String) -> Bool {
+    onDeclined?(touch.timestamp, reason)
+    return false
+  }
+
+  /// 認識器が別のタッチを追跡中で、このタッチを受けられなかった。
+  fileprivate func declineBusy(_ touch: UITouch) {
+    onDeclined?(touch.timestamp, "busy")
+  }
+
+  /// 認識器がリセットされた(システムに中断された)。描きかけの線を取り消す。
+  fileprivate func recognizerReset() {
+    cancelActive()
   }
 
   fileprivate func touchMoved(_ touch: UITouch, event: UIEvent) {
@@ -245,12 +296,28 @@ final class InkOverlayController: NSObject, UIGestureRecognizerDelegate {
         centerline: centerline,
         width: stroke.pen.width,
         spacing: stroke.spacing,
-        snapped: stroke.snappedShape != nil))
+        snapped: stroke.snappedShape != nil,
+        viewport: stroke.viewport))
+    applyDeferred()
+  }
+
+  /// 書いている間は見送っていた、無効化・表示位置の解除を反映する。
+  private func applyDeferred() {
+    guard active == nil else { return }
+    if deferredNilViewport {
+      deferredNilViewport = false
+      updateViewport(nil)
+    }
+    if deferredDisable {
+      deferredDisable = false
+      enabled = false
+    }
   }
 
   fileprivate func touchCancelled(_ touch: UITouch) {
     guard let stroke = active, stroke.touch === touch else { return }
     cancelActive()
+    applyDeferred()
   }
 
   /// 書き始めの予測は当たりにくいので、ある程度描いてから使う。
@@ -304,6 +371,7 @@ final class InkOverlayController: NSObject, UIGestureRecognizerDelegate {
     stroke.holdWork?.cancel()
     stroke.layer.removeFromSuperlayer()
     active = nil
+    onCancelled?(stroke.id)
   }
 
   private func removePending(id: String, timedOut: Bool = false) {
@@ -348,6 +416,8 @@ struct InkStrokeResult {
   let width: Double
   let spacing: Double
   let snapped: Bool
+  /// 書き始めた時点の表示位置(見開きでページへ分けるのに使う)。
+  let viewport: InkViewport
 }
 
 // MARK: - ストロークの状態
@@ -360,6 +430,8 @@ final class ActiveInkStroke {
   let stabilizer: InkStabilizer
   let spacing: Double
   let layer: CAShapeLayer
+  let viewport: InkViewport
+  var shapeAlpha: Double?
   var predicted: [InkSample] = []
   var lastStill: CGPoint?
   var holdWork: DispatchWorkItem?
@@ -377,8 +449,9 @@ final class ActiveInkStroke {
 
   init(
     id: String, touch: UITouch, began: TimeInterval, pen: InkPenConfig,
-    stabilizer: InkStabilizer, spacing: Double, layer: CAShapeLayer
+    stabilizer: InkStabilizer, spacing: Double, layer: CAShapeLayer, viewport: InkViewport
   ) {
+    self.viewport = viewport
     self.id = id
     self.touch = touch
     self.began = began
@@ -402,7 +475,7 @@ final class ActiveInkStroke {
     if let shape = snappedShape {
       // 図形補正後は、Dartの図形描画と同じく一定幅の線で表示する。
       layer.fillColor = nil
-      layer.strokeColor = pen.color.cgColor
+      layer.strokeColor = (shapeAlpha.map { pen.color.withAlphaComponent(CGFloat($0)) } ?? pen.color).cgColor
       layer.lineWidth = CGFloat(pen.width * viewport.scale)
       layer.lineCap = .round
       layer.lineJoin = .round
@@ -526,8 +599,13 @@ final class InkOverlayView: UIView {
     CATransaction.commit()
   }
 
-  func makeStrokeLayer() -> CAShapeLayer {
+  func makeStrokeLayer(blend: String = "normal") -> CAShapeLayer {
     let layer = CAShapeLayer()
+    switch blend {
+    case "multiply": layer.compositingFilter = "multiplyBlendMode"
+    case "screen": layer.compositingFilter = "screenBlendMode"
+    default: break
+    }
     layer.fillRule = .nonZero
     layer.contentsScale = window?.screen.scale ?? UIScreen.main.scale
     layer.frame = CGRect(
@@ -556,7 +634,15 @@ final class PencilInkRecognizer: UIGestureRecognizer {
   }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-    guard tracked == nil else { return }
+    if let old = tracked, old.phase == .ended || old.phase == .cancelled {
+      // 終了の通知を取りこぼした古い追跡は捨てる。
+      owner?.recognizerReset()
+      tracked = nil
+    }
+    guard tracked == nil else {
+      if let touch = touches.first(where: { $0.type == .pencil }) { owner?.declineBusy(touch) }
+      return
+    }
     if let touch = touches.first(where: { $0.type == .pencil }),
       owner?.touchBegan(touch, event: event) == true
     {
@@ -590,6 +676,7 @@ final class PencilInkRecognizer: UIGestureRecognizer {
 
   override func reset() {
     super.reset()
+    if tracked != nil { owner?.recognizerReset() }
     tracked = nil
   }
 }

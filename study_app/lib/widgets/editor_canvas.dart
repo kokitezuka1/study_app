@@ -27,6 +27,7 @@ import '../data/flashcards.dart';
 import '../data/page_text_layout.dart';
 import '../data/repository.dart';
 import '../data/stroke_shape_recognizer.dart';
+import '../ink/ink_exclusion.dart';
 import '../ink/ink_geometry.dart';
 import '../ink/native_ink_bridge.dart';
 import '../models/models.dart';
@@ -324,12 +325,11 @@ class _EditorCanvasState extends State<EditorCanvas>
   final GlobalKey _canvasKey = GlobalKey();
   final GlobalKey _viewportKey = GlobalKey();
   final Set<int> _nativeInkPointers = {};
-  final List<Duration> _ownInkDowns = [];
 
-  /// Pencilの接触時刻。見開きでは2ページで共有する(右で書き始めた線を
-  /// 左のページが受け取ることもあるため)。
-  List<Duration> get _nativeInkDowns =>
-      widget.sharedZoom?.inkDowns ?? _ownInkDowns;
+  /// ネイティブ側が受け付けたか確認中のPencilの接触。受け付けられなかったら、
+  /// ここに溜めた入力でFlutterの描画に切り替える(線を失わない)。
+  final Map<int, _PendingNativeDown> _nativePending = {};
+  final Map<int, String> _nativeIdOfPointer = {};
   final Map<String, Stroke> _nativeShapes = {};
   bool _nativeConfigQueued = false;
   bool _routeIsCurrent = true;
@@ -1580,14 +1580,19 @@ class _EditorCanvasState extends State<EditorCanvas>
       isDrawingTool(ctrl.tool) &&
       _canEditWithTool(ctrl.tool);
 
+  /// 表示位置は、ページめくりのアニメーション・上下バーの伸縮・回転などで
+  /// フレームごとに変わりうる。ネイティブ描画が有効な間は、フレームごとに
+  /// 計算し直して、変わったときだけ送る(同じ設定ならbridge側で何もしない)。
   void _scheduleNativeInkConfig() {
     if (!NativeInkBridge.supported || _nativeConfigQueued) return;
     _nativeConfigQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _nativeConfigQueued = false;
-      if (mounted) {
-        NativeInkBridge.instance.configure(this, _nativeInkConfig());
-      }
+      if (!mounted) return;
+      final config = _nativeInkConfig();
+      NativeInkBridge.instance.configure(this, config);
+      // 有効な間は次のフレームでも確かめる(フレームが来なければ何も起きない)。
+      if (config != null) _scheduleNativeInkConfig();
     });
   }
 
@@ -1634,11 +1639,22 @@ class _EditorCanvasState extends State<EditorCanvas>
       ));
     }
     final style = ctrl.currentPenStyle;
+    final highlighter = ctrl.tool == EditorTool.marker;
     return NativeInkConfig(
       origin: origin,
       scale: scale,
       clip: clip,
       board: board,
+      // 蛍光ペンは確定後と同じ重ね方(乗算・ナイト表示ではスクリーン)で書く。
+      blend: !highlighter || !ctrl.multiplyHighlights
+          ? 'normal'
+          : _night(ctrl)
+              ? 'screen'
+              : 'multiply',
+      exclusions: [
+        for (final r in InkExclusions.rects())
+          if (r.overlaps(clip)) r,
+      ],
       // ナイト表示では、確定後と同じ反転した色で書いている途中も描く。
       color: _night(ctrl)
           ? nightColor(Color(ctrl.currentColor)).toARGB32()
@@ -1707,32 +1723,24 @@ class _EditorCanvasState extends State<EditorCanvas>
   void onNativeStrokeEnded(NativeInkStroke stroke) =>
       _acceptNativeStroke(stroke, retries: 2);
 
-  /// ネイティブで描き終えた線を、このキャンバスへのPencil入力と照合して採用する。
+  /// ネイティブで描き終えた線を採用する。
   ///
-  /// Pencilがツールバーなどキャンバス外の部品に触れた場合も、ネイティブ側は
-  /// 一瞬線を描き始める。キャンバスのListenerが同じ時刻のPencil接触を
-  /// 受け取っていなければ、その線は採用しない。
+  /// 線のidは、Pencilが触れたときにネイティブ側が受け付けた通知(began)と
+  /// 照合して登録済みのもの。Pencilがツールバーなどキャンバス外の部品に
+  /// 触れた場合は、キャンバスが接触を受け取らず登録がないので採用しない。
+  /// 色・ペンの種類は、書き始めの時点のものを使う(書いている途中で
+  /// ツールを替えても線を失わない)。
   void _acceptNativeStroke(NativeInkStroke stroke, {required int retries}) {
     final bridge = NativeInkBridge.instance;
     if (!mounted) {
+      bridge.takeStart(stroke.id);
       bridge.reject(stroke.id);
       return;
     }
-    var best = -1;
-    var bestDelta = 1 << 62;
-    for (var i = 0; i < _nativeInkDowns.length; i++) {
-      final delta = (_nativeInkDowns[i] - stroke.began).inMicroseconds.abs();
-      if (delta < bestDelta) {
-        best = i;
-        bestDelta = delta;
-      }
-    }
-    // 50ms以内なら同じ接触。10秒以上ずれる場合は時計の基準が違うとみなし、
-    // 古い接触から順に対応づける。
-    final matched = best >= 0 && (bestDelta < 50000 || bestDelta > 10000000);
-    if (!matched) {
+    final start = bridge.takeStart(stroke.id);
+    if (start == null) {
       if (retries > 0) {
-        // 接触イベントより先に確定通知が届いた場合に備えて少し待つ。
+        // 受け付けの照合より先に確定通知が届いた場合に備えて少し待つ。
         Future.delayed(const Duration(milliseconds: 32),
             () => _acceptNativeStroke(stroke, retries: retries - 1));
       } else {
@@ -1741,32 +1749,38 @@ class _EditorCanvasState extends State<EditorCanvas>
       }
       return;
     }
-    _nativeInkDowns.removeAt(bestDelta > 10000000 ? 0 : best);
 
     final ctrl = _ctrl;
-    if (!isDrawingTool(ctrl.tool) || stroke.points.isEmpty) {
+    if (stroke.points.isEmpty) {
       _nativeShapes.remove(stroke.id);
       bridge.reject(stroke.id);
       return;
     }
     if ((widget.sharedZoom?._inkMembers.length ?? 0) > 1 &&
-        _commitAcrossPages(ctrl, stroke)) {
+        _commitAcrossPages(ctrl, stroke, start)) {
       _commitNativeAfterPresented(stroke.id);
       return;
     }
-    final style = ctrl.currentPenStyle;
+    final style = start.style;
     final freehand = Stroke(
       id: newId(),
-      color: ctrl.currentColor,
+      color: start.color,
       width: stroke.width,
-      isMarker: ctrl.tool == EditorTool.marker,
+      isMarker: start.isMarker,
       kind: strokeKindFor(style.kind),
       points: stroke.points,
       pressures: stroke.pressures,
       ink: style.strokeStyle(stroke.spacing),
     );
+    // 図形に直した表示を見せたまま離したときだけ、図形で保存する。
+    final shape = _nativeShapes.remove(stroke.id);
     _commitStroke(
-        ctrl, _nativeShapes.remove(stroke.id) ?? _straightened(ctrl, freehand));
+        ctrl,
+        stroke.snapped && shape != null
+            ? shape
+            : (start.isMarker && style.straightLine
+                ? StrokeShapeRecognizer.straightLine(freehand) ?? freehand
+                : freehand));
     if (!freehand.isMarker) widget.onHandwritingChanged?.call();
     _commitNativeAfterPresented(stroke.id);
   }
@@ -1774,7 +1788,8 @@ class _EditorCanvasState extends State<EditorCanvas>
   /// 見開きで描いた線を、通ったページごとに分けて保存する。
   /// 左のページから右のページへ続けて書いた線は、両方のページに入る。
   /// このページだけに収まる線ならfalse(ふつうに保存する)。
-  bool _commitAcrossPages(DocumentController ctrl, NativeInkStroke stroke) {
+  bool _commitAcrossPages(
+      DocumentController ctrl, NativeInkStroke stroke, NativeStrokeStart start) {
     final frame = _imageFrame();
     if (frame == null) return false;
     final origin = stroke.viewOrigin ?? frame.$1;
@@ -1805,14 +1820,14 @@ class _EditorCanvasState extends State<EditorCanvas>
       return false;
     }
     _nativeShapes.remove(stroke.id);
-    final style = ctrl.currentPenStyle;
+    final style = start.style;
     for (final (member, (mOrigin, mScale), indices) in runs) {
       final ratio = scale / mScale;
       final part = Stroke(
         id: newId(),
-        color: ctrl.currentColor,
+        color: start.color,
         width: stroke.width * ratio,
-        isMarker: ctrl.tool == EditorTool.marker,
+        isMarker: start.isMarker,
         kind: strokeKindFor(style.kind),
         points: [
           for (final i in indices)
@@ -1837,17 +1852,18 @@ class _EditorCanvasState extends State<EditorCanvas>
   /// Flutter側で描いた線が実際に画面へ出てから、ネイティブ側の線を消す。
   ///
   /// 消すのが早すぎると、線が一瞬消えてから現れ「ふわっと遅れて出る」ように
-  /// 見える。線を描いたフレームのあと、さらに数フレーム描画を進めてから消す
-  /// (60Hzに落ちているときや、書き込みが多く描画に時間がかかるときも間に合う)。
+  /// 見える。線を保存したフレームのあとさらに2フレーム進め(描画パイプラインは
+  /// 2段なので、そのころには線を含むフレームが画面に出ている)、すぐ消す。
+  /// 半透明の線は重なっている間だけ濃く見えるため、待ちはこれ以上伸ばさない。
+  /// (FrameTimingは数十〜数百msまとめて届くので、消す合図には使えない。)
   void _commitNativeAfterPresented(String id) {
     final bridge = NativeInkBridge.instance;
     final binding = WidgetsBinding.instance;
     binding.addPostFrameCallback((_) async {
-      for (var i = 0; i < 3; i++) {
+      for (var i = 0; i < 2; i++) {
         binding.scheduleFrame();
         await binding.endOfFrame;
       }
-      await Future<void>.delayed(const Duration(milliseconds: 17));
       bridge.commit(id);
     });
   }
@@ -1902,8 +1918,14 @@ class _EditorCanvasState extends State<EditorCanvas>
     if (corrected == null) return;
     _nativeShapes[id] = corrected;
     final (outline, closed) = _shapePolyline(corrected);
-    NativeInkBridge.instance.showShape(id, outline, closed: closed);
+    NativeInkBridge.instance
+        .showShape(id, outline, closed: closed, alpha: _shapeAlpha(ctrl));
   }
+
+  /// 図形の不透明度。確定後のページの描画(PagePainter)と同じ規則。
+  /// 図形は種類を保たないので、蛍光ペンだけ0.4、ほかは色のままで描かれる。
+  double _shapeAlpha(DocumentController ctrl) =>
+      Color(ctrl.currentColor).a * (ctrl.tool == EditorTool.marker ? 0.40 : 1);
 
   /// 補正後の図形を、ネイティブ側のプレビュー用の折れ線にする。
   (List<Offset>, bool) _shapePolyline(Stroke shape) =>
@@ -2299,13 +2321,61 @@ class _EditorCanvasState extends State<EditorCanvas>
     if (_isPencil(e) && _textSelection != null) _clearTextSelection();
 
     if (_isPencil(e) && _nativeInkHandles(ctrl)) {
-      // 線はネイティブ側が描く。確定通知との照合用に接触時刻だけ記録する。
+      // 線はネイティブ側が描く。ただしネイティブ側が受け付けない場合もあるので、
+      // 受け付けた通知(began)を待ち、来なければFlutterで描く。
       _nativeInkPointers.add(e.pointer);
-      _nativeInkDowns.add(e.timeStamp);
-      if (_nativeInkDowns.length > 8) _nativeInkDowns.removeAt(0);
+      _beginNativeHandshake(e, ctrl, scale);
       return;
     }
+    _continuePointerDown(e, ctrl, scale);
+  }
 
+  /// ネイティブ描画が受け付けたかを確かめる間、入力を溜めておく。
+  void _beginNativeHandshake(
+      PointerDownEvent e, DocumentController ctrl, double scale) {
+    final pending = _PendingNativeDown(e, scale);
+    _nativePending[e.pointer] = pending;
+    final start = NativeStrokeStart(
+      color: ctrl.currentColor,
+      style: ctrl.currentPenStyle,
+      isMarker: ctrl.tool == EditorTool.marker,
+    );
+    final bridge = NativeInkBridge.instance;
+    bridge.awaitTouch(e.timeStamp).then((id) {
+      if (!identical(_nativePending[e.pointer], pending)) return;
+      _nativePending.remove(e.pointer);
+      if (id == null) {
+        _fallBackToFlutterInk(pending);
+        return;
+      }
+      bridge.registerStart(id, start);
+      _nativeIdOfPointer[e.pointer] = id;
+      // 確認中に指(ペン)がもう離れていたら、ここで後始末する。
+      if (pending.later.any((ev) => ev is! PointerMoveEvent)) {
+        _nativeInkPointers.remove(e.pointer);
+        _nativeIdOfPointer.remove(e.pointer);
+      }
+    });
+  }
+
+  /// ネイティブ側が受け付けなかったPencilの入力を、Flutterの描画で続ける。
+  /// 確認中に溜めた点も順に流し込むので、書き始めの部分も失われない。
+  void _fallBackToFlutterInk(_PendingNativeDown pending) {
+    _nativeInkPointers.remove(pending.down.pointer);
+    if (!mounted) return;
+    final ctrl = _ctrl;
+    _continuePointerDown(pending.down, ctrl, pending.scale);
+    for (final event in pending.later) {
+      if (event is PointerMoveEvent) {
+        _onPointerMove(event, ctrl, pending.scale);
+      } else {
+        _onPointerEnd(event, ctrl, pending.scale);
+      }
+    }
+  }
+
+  void _continuePointerDown(
+      PointerDownEvent e, DocumentController ctrl, double scale) {
     if (e.kind == ui.PointerDeviceKind.touch &&
         widget.onVocabularyTap != null) {
       final vocabulary = _vocabularyAt(_toImagePoint(e.localPosition, scale));
@@ -2807,7 +2877,10 @@ class _EditorCanvasState extends State<EditorCanvas>
     if (tapStart != null && (e.localPosition - tapStart.$1).distance > 12) {
       _tapCandidates.remove(e.pointer);
     }
-    if (_nativeInkPointers.contains(e.pointer)) return;
+    if (_nativeInkPointers.contains(e.pointer)) {
+      _nativePending[e.pointer]?.later.add(e);
+      return;
+    }
     if (_pendingStylusPointers.contains(e.pointer)) {
       if (!_stylusIsInContact(e)) return;
       _pendingStylusPointers.remove(e.pointer);
@@ -3024,7 +3097,10 @@ class _EditorCanvasState extends State<EditorCanvas>
     _cancelPagePressIf(e.pointer);
     if (_circlePressFired.remove(e.pointer) &&
         _nativeInkPointers.remove(e.pointer)) {
-      // ネイティブで書いたPencilの長押し: 点の線は届いても、ツールが変わっているので捨てられる。
+      // ネイティブで書いたPencilの長押し: 点の線は届いても、採用しない。
+      _nativePending.remove(e.pointer);
+      final id = _nativeIdOfPointer.remove(e.pointer);
+      if (id != null) NativeInkBridge.instance.takeStart(id);
       _fingerGestureEnd(e);
       _tapCandidates.remove(e.pointer);
       return;
@@ -3046,6 +3122,13 @@ class _EditorCanvasState extends State<EditorCanvas>
     }
     _fingerGestureEnd(e);
     final revealedSticker = _handleStickerTap(e, ctrl, scale);
+    final waiting = _nativePending[e.pointer];
+    if (waiting != null) {
+      // ネイティブ側の返事待ち。受け付けられなかったときに流し込むので溜めておく。
+      waiting.later.add(e);
+      return;
+    }
+    _nativeIdOfPointer.remove(e.pointer);
     if (_nativeInkPointers.remove(e.pointer)) return;
     if (_pendingStylusPointers.remove(e.pointer)) return;
     if (e.pointer == _textTouchPointer) {
@@ -5370,14 +5453,15 @@ class _EditorCanvasState extends State<EditorCanvas>
 
   /// キャンバス上のボタン。触れたポインタは描画・選択の操作に使わない。
   Widget _overlayTap({required VoidCallback onTap, required Widget child}) =>
-      Listener(
+      InkExclusionZone(
+          child: Listener(
         onPointerDown: (e) => _overlayPointers.add(e.pointer),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: onTap,
           child: child,
         ),
-      );
+      ));
 
   /// ノート内検索で一致した文字を、蛍光ペンのように光らせる。
   List<Widget> _searchHighlights(String query, double scale) {
@@ -5556,7 +5640,7 @@ class _EditorCanvasState extends State<EditorCanvas>
             child: Transform.scale(
               scale: 1 / z,
               alignment: Alignment.topLeft,
-              child: bar,
+              child: InkExclusionZone(child: bar),
             ),
           );
         },
@@ -6016,6 +6100,14 @@ class _HoverTipPainter extends CustomPainter {
       old.zoom != zoom;
 }
 
+/// ネイティブ描画の受け付けを待っているPencilの接触と、その間の入力。
+class _PendingNativeDown {
+  _PendingNativeDown(this.down, this.scale);
+  final PointerDownEvent down;
+  final double scale;
+  final List<PointerEvent> later = [];
+}
+
 /// 見開きの2ページを1枚の紙のように拡大縮小するための、共有のズーム。
 class SharedCanvasZoom {
   final TransformationController controller = TransformationController();
@@ -6023,9 +6115,6 @@ class SharedCanvasZoom {
 
   /// 一緒に表示しているページのキャンバス(Pencilの線をページをまたいで書くため)。
   final List<_EditorCanvasState> _inkMembers = [];
-
-  /// Pencilの接触時刻(ネイティブで描いた線との照合用)。
-  final List<Duration> inkDowns = [];
 
   RenderBox? get _box {
     final box = viewportKey.currentContext?.findRenderObject();
