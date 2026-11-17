@@ -409,7 +409,7 @@ class _DocumentScreenState extends State<DocumentScreen>
 
   /// ほかのアプリからページへドラッグした画像を、落とした位置に置く。
   Future<Object?> _onDrop(MethodCall call) async {
-    if (call.method != 'dropImages' || !mounted) return null;
+    if (call.method != 'dropImages' || !mounted || _ctrl.readOnly) return null;
     final args = call.arguments as Map;
     final at =
         Offset((args['x'] as num).toDouble(), (args['y'] as num).toDouble());
@@ -470,6 +470,9 @@ class _DocumentScreenState extends State<DocumentScreen>
     _snap = PageSnapDriver(_pageController)..onPastEnd = _addPageAfterLast;
     _column.onPastEnd = _addPageAfterLast;
     _column.pageCount = _ctrl.doc.pages.length;
+    // 取り消し・サイドバーの操作などで、コントローラ側のページ位置だけが動いたとき、
+    // 見えているページを合わせる。
+    _ctrl.addListener(_onControllerForPageSync);
     // 右側に並べたノートは、ドロップの受け口を左(元の画面)に任せる。
     if (!widget.embedded) _dropChannel.setMethodCallHandler(_onDrop);
     DocumentController.inkFocus.value = _ctrl;
@@ -510,6 +513,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     _hidePencilPalette();
     unawaited(_ctrl.flush());
     _ctrl.removeListener(_toc.pagesMayHaveChanged);
+    _ctrl.removeListener(_onControllerForPageSync);
     _toc.dispose();
     _pageController.dispose();
     _column.dispose();
@@ -1119,6 +1123,7 @@ class _DocumentScreenState extends State<DocumentScreen>
 
   Future<void> _insertImages(StudyPage page,
       {required String source, Offset? at}) async {
+    if (_ctrl.readOnly) return; // 読み取り専用では写真・画像を入れない
     final List<Uint8List> images;
     switch (source) {
       case 'camera':
@@ -3842,13 +3847,63 @@ class _DocumentScreenState extends State<DocumentScreen>
     }
   }
 
+  /// プログラムからのページ移動(アニメーション)の最中の数。途中のページを
+  /// 通り過ぎるたびに設定の保存・画面の作り直しをしないよう、終わってから位置を決める。
+  int _pageAnimations = 0;
+  bool _desyncCheckQueued = false;
+
   void _animateToPage(int index,
       {Duration duration = Motion.medium, Curve curve = Motion.enter}) {
+    _pageAnimations++;
+    final Future<void> done = _vertical
+        ? _column.animateToPage(index, duration: duration, curve: curve)
+        : _pageController.animateToPage(index,
+            duration: duration, curve: curve);
+    unawaited(done.whenComplete(() {
+      _pageAnimations = math.max(0, _pageAnimations - 1);
+      if (!mounted || _pageAnimations > 0) return;
+      final shown = _shownPageIndex;
+      if (shown != null && shown != _ctrl.pageIndex) _ctrl.setPageIndex(shown);
+    }));
+  }
+
+  /// PageView/PageColumnが、ページの移動を知らせてきたとき。
+  void _onShownPageChanged(int index) {
+    if (_pageAnimations > 0) return; // アニメーションが終わってから決める
+    _ctrl.setPageIndex(index);
+  }
+
+  /// いま画面の真ん中にあるページ(見開き・未表示はnull)。
+  int? get _shownPageIndex {
+    if (_ctrl.spreadView || !_hasPageClients) return null;
+    return _vertical
+        ? _column.currentIndex
+        : _pageController.page?.round();
+  }
+
+  void _onControllerForPageSync() {
+    if (_desyncCheckQueued) return;
+    _desyncCheckQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _desyncCheckQueued = false;
+      if (mounted) _syncPageViewIfDesynced();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// コントローラのページ位置と、見えているページがずれていたら、見えているほうを合わせる
+  /// (サイドバーでの削除・複製・並べ替え・回転、ページが動く取り消し/やり直しのあと、
+  /// 「ページを消す」「貼り付け」などが見えていないページに効かないように)。
+  void _syncPageViewIfDesynced() {
+    if (_pageAnimations > 0 || _ctrl.spreadView || !_hasPageClients) return;
+    final target = _ctrl.pageIndex;
     if (_vertical) {
-      unawaited(_column.animateToPage(index, duration: duration, curve: curve));
+      // 縦つなぎ: 指で触れたページが今のページになる(真ん中でなくてよい)。見えていれば合っている。
+      _column.pageCount = _ctrl.doc.pages.length;
+      if (!_column.isPageVisible(target)) _jumpToPage(target);
     } else {
-      unawaited(_pageController.animateToPage(index,
-          duration: duration, curve: curve));
+      final shown = _pageController.page?.round();
+      if (shown != null && shown != target) _jumpToPage(target);
     }
   }
 
@@ -3916,7 +3971,7 @@ class _DocumentScreenState extends State<DocumentScreen>
   /// 最後のページをさらに引っ張った(はじいた)とき: 最後のページと同じ
   /// テンプレートの新しいページを足し、そこへ進む(Goodnotesと同じ。元に戻せる)。
   Future<void> _addPageAfterLast() async {
-    if (_addingPastEnd || _presenting) return;
+    if (_addingPastEnd || _presenting || _ctrl.readOnly) return;
     _addingPastEnd = true;
     try {
       final last = _ctrl.doc.pages.last;
@@ -4364,7 +4419,7 @@ class _DocumentScreenState extends State<DocumentScreen>
                                               // 表示ツールの指のドラッグも、キャンバスが
                                               // 受け取って動かす(横めくりと同じ経路)。
                                               panEnabled: false,
-                                              onPageChanged: ctrl.setPageIndex,
+                                              onPageChanged: _onShownPageChanged,
                                               itemBuilder: (context, i) =>
                                                   _canvasFor(
                                                 ctrl,
@@ -4385,7 +4440,7 @@ class _DocumentScreenState extends State<DocumentScreen>
                                               physics:
                                                   const _FlingOnlyPhysics(),
                                               itemCount: doc.pages.length,
-                                              onPageChanged: ctrl.setPageIndex,
+                                              onPageChanged: _onShownPageChanged,
                                               itemBuilder: (context, i) =>
                                                   _canvasFor(
                                                 ctrl,

@@ -5031,6 +5031,8 @@ class _EditorCanvasState extends State<EditorCanvas>
   /// 指1本の押し始めで0.5秒のタイマーを始める。Pencilは対象外(書いている途中の誤動作を防ぐ)。
   void _armPagePress(PointerDownEvent e, double scale) {
     if (e.kind != ui.PointerDeviceKind.touch) return;
+    // 読み取り専用では、ペースト・写真・文字を入れるメニューを出さない。
+    if (_ctrl.readOnly) return;
     if (_fingerDowns.isNotEmpty) {
       // 2本目の指が触れたら取り消す。
       _cancelPagePress();

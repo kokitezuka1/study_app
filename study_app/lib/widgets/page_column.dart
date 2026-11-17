@@ -63,6 +63,13 @@ class PageColumnController extends ChangeNotifier {
 
   bool get zoomed => scale > 1.01;
 
+  /// [index]のページが、画面にいくらかでも見えているか。
+  bool isPageVisible(int index) {
+    if (slotHeight <= 0 || index < 0 || index >= pageCount) return false;
+    final top = index * slotHeight;
+    return top + slotHeight > y + 0.5 && top < y + viewport.height - 0.5;
+  }
+
   /// 見えている範囲(画面の座標)。
   Rect? get viewportGlobalRect {
     final box = viewportKey.currentContext?.findRenderObject();

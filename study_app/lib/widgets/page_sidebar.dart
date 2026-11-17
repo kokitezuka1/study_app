@@ -130,28 +130,37 @@ class _PageSidebarState extends State<PageSidebar> {
   Future<void> _menu(StudyPage page, int index, Offset at) async {
     final pages = _ctrl.doc.pages.length;
     final bookmarked = _ctrl.isBookmarked(page);
+    // 読み取り専用では、ページを増やす・変える・消す操作は出さない(しおりだけ)。
+    final editable = !_ctrl.readOnly;
     final choice = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
       items: [
-        const PopupMenuItem(value: 'before', child: Text('前にページを追加')),
-        const PopupMenuItem(value: 'after', child: Text('後ろにページを追加')),
-        const PopupMenuItem(value: 'duplicate', child: Text('複製')),
-        if (widget.onRotatePage != null)
-          const PopupMenuItem(value: 'rotate', child: Text('回転')),
+        if (editable) ...[
+          const PopupMenuItem(value: 'before', child: Text('前にページを追加')),
+          const PopupMenuItem(value: 'after', child: Text('後ろにページを追加')),
+          const PopupMenuItem(value: 'duplicate', child: Text('複製')),
+          if (widget.onRotatePage != null)
+            const PopupMenuItem(value: 'rotate', child: Text('回転')),
+        ],
         PopupMenuItem(
             value: 'bookmark', child: Text(bookmarked ? 'しおりを外す' : 'しおりを付ける')),
-        const PopupMenuDivider(),
-        PopupMenuItem(
-          value: 'delete',
-          enabled: pages > 1,
-          child: Text('削除',
-              style: TextStyle(
-                  color: pages > 1 ? Theme.of(context).colorScheme.error : null)),
-        ),
+        if (editable) ...[
+          const PopupMenuDivider(),
+          PopupMenuItem(
+            value: 'delete',
+            enabled: pages > 1,
+            child: Text('削除',
+                style: TextStyle(
+                    color: pages > 1
+                        ? Theme.of(context).colorScheme.error
+                        : null)),
+          ),
+        ],
       ],
     );
     if (choice == null || !mounted) return;
+    if (_ctrl.readOnly && choice != 'bookmark') return;
     switch (choice) {
       case 'before':
         await widget.onInsertBlankPage(index);
@@ -173,8 +182,10 @@ class _PageSidebarState extends State<PageSidebar> {
     final theme = Theme.of(context);
     return Material(
       color: theme.colorScheme.surface,
+      // ページの並び・今のページ・しおりが変わったときだけ作り直す(1画ごとの通知では
+      // 作り直さない)。サムネイルは、そのページの中身が変わったときだけ描き直す。
       child: ListenableBuilder(
-        listenable: _ctrl,
+        listenable: _ctrl.shell,
         builder: (context, _) {
           final pages = _ctrl.doc.pages;
           final shown = [
@@ -228,7 +239,7 @@ class _PageSidebarState extends State<PageSidebar> {
               ),
               if (_selecting)
                 _selectionBar(context)
-              else if (widget.onAddPage != null)
+              else if (widget.onAddPage != null && !_ctrl.readOnly)
                 Padding(
                   padding: const EdgeInsets.all(10),
                   child: Builder(
@@ -251,7 +262,7 @@ class _PageSidebarState extends State<PageSidebar> {
   Widget _list(BuildContext context, List<StudyPage> pages, List<int> shown) {
     Widget tile(int i) => _tile(context, pages[i], i);
     // 絞り込み中・選択中は並べ替えない(順番が分かりにくくなるので)。
-    if (_bookmarkedOnly || _selecting) {
+    if (_bookmarkedOnly || _selecting || _ctrl.readOnly) {
       return ListView.builder(
         controller: _scroll,
         itemExtent: PageSidebar.itemExtent,
@@ -296,12 +307,12 @@ class _PageSidebarState extends State<PageSidebar> {
           ),
           TextButton(
             key: const ValueKey('sidebar-duplicate-selected'),
-            onPressed: count == 0 ? null : _duplicateSelected,
+            onPressed: count == 0 || _ctrl.readOnly ? null : _duplicateSelected,
             child: Text('複製($count)'),
           ),
           TextButton(
             key: const ValueKey('sidebar-delete-selected'),
-            onPressed: count == 0 ? null : _deleteSelected,
+            onPressed: count == 0 || _ctrl.readOnly ? null : _deleteSelected,
             style: TextButton.styleFrom(
                 foregroundColor: Theme.of(context).colorScheme.error),
             child: Text('削除($count)'),
@@ -352,12 +363,15 @@ class _PageSidebarState extends State<PageSidebar> {
                         ),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(5),
-                          child: PageContentThumbnail(
-                            key: ValueKey(page.id),
-                            repository: context.read<StudyRepository>(),
-                            page: page,
-                            revision:
-                                _ctrl.doc.updatedAt.microsecondsSinceEpoch,
+                          child: ListenableBuilder(
+                            listenable: _ctrl.pageContent(page.id),
+                            builder: (context, _) => PageContentThumbnail(
+                              key: ValueKey(page.id),
+                              repository: context.read<StudyRepository>(),
+                              page: page,
+                              revision: Object.hash(_ctrl.pageRevision(page.id),
+                                  _ctrl.doc.updatedAt.microsecondsSinceEpoch),
+                            ),
                           ),
                         ),
                       ),

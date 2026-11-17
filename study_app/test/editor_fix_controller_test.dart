@@ -19,7 +19,7 @@ class _Repo extends StudyRepository {
   Future<void> save(StudyDocument doc) async {}
 }
 
-StudyDocument _doc({bool readOnly = false}) => StudyDocument(
+StudyDocument _doc() => StudyDocument(
       id: 'doc',
       title: 'ノート',
       subject: '',
@@ -133,6 +133,57 @@ void main() {
     expect(s.points.first.dy, closeTo(120, 1e-6));
     ctrl.eraseAlong(page, const Offset(10, 120), const Offset(70, 120), 6);
     expect(page.strokes, isEmpty, reason: '動かした先で消せる');
+    await ctrl.flush();
+  });
+
+  group('読み取り専用では、ページ・画像を変える操作は何もしない', () {
+    test('複製・回転・移動・削除・全消去・画像・ページ追加', () async {
+      final ctrl = DocumentController(_Repo(), _doc());
+      addTearDown(ctrl.dispose);
+      final page = ctrl.currentPage;
+      ctrl.addStroke(page, _stroke('a', const [Offset(1, 1), Offset(5, 5)]));
+      ctrl.setReadOnly(true);
+      expect(await ctrl.duplicatePageAt(0), isNull);
+      await ctrl.rotatePageAt(0, rotatedImage: Uint8List.fromList([9]));
+      expect(ctrl.doc.pages.first.imageWidth, 100);
+      ctrl.movePage(0, 2, undoable: true);
+      expect(ctrl.doc.pages.map((p) => p.id), ['p1', 'p2', 'p3']);
+      expect(ctrl.removePageUndoable(ctrl.doc.pages[1]), isFalse);
+      await ctrl.deleteCurrentPage();
+      ctrl.clearPageInk(page);
+      expect(page.strokes, hasLength(1));
+      expect(
+          await ctrl.addImageNote(
+              page, const Rect.fromLTWH(0, 0, 10, 10), Uint8List.fromList([1])),
+          isNull);
+      expect(page.imageNotes, isEmpty);
+      ctrl.insertPageAt(
+          0,
+          StudyPage(
+              id: 'x', imageKey: 'x', imageWidth: 1, imageHeight: 1));
+      expect(ctrl.doc.pages, hasLength(3));
+      await ctrl.addPages([Uint8List.fromList([1])]);
+      expect(ctrl.doc.pages, hasLength(3));
+      // 読み取り専用を外せば、また使える。
+      ctrl.setReadOnly(false);
+      ctrl.clearPageInk(page);
+      expect(page.strokes, isEmpty);
+      await ctrl.flush();
+    });
+  });
+
+  test('見ているページより前を消したら同じページを見続ける。見ているページを消したら次のページ', () async {
+    final ctrl = DocumentController(_Repo(), _doc());
+    addTearDown(ctrl.dispose);
+    ctrl.setPageIndex(2);
+    expect(ctrl.removePageUndoable(ctrl.doc.pages[0]), isTrue);
+    expect(ctrl.currentPage.id, 'p3');
+    expect(ctrl.pageIndex, 1);
+    ctrl.undo();
+    expect(ctrl.doc.pages.map((p) => p.id), ['p1', 'p2', 'p3']);
+    ctrl.setPageIndex(1);
+    expect(ctrl.removePageUndoable(ctrl.doc.pages[1]), isTrue);
+    expect(ctrl.currentPage.id, 'p3');
     await ctrl.flush();
   });
 }

@@ -1112,7 +1112,7 @@ class DocumentController extends ChangeNotifier {
 
   /// ページのインクをすべて消す(元に戻せる)。
   void clearPageInk(StudyPage page) {
-    if (page.strokes.isEmpty) return;
+    if (readOnly || page.strokes.isEmpty) return;
     deleteStrokes(page, List<Stroke>.of(page.strokes));
   }
 
@@ -1988,8 +1988,9 @@ class DocumentController extends ChangeNotifier {
   }
 
   /// 画像を[rect]の中に、縦横比を保って収めて置く(枠の中央にそろえる)。
-  Future<ImageNote> addImageNote(
+  Future<ImageNote?> addImageNote(
       StudyPage page, Rect rect, Uint8List bytes) async {
+    if (readOnly) return null;
     // ローカルには元の画質のまま保存する。クラウド同期の要否はこのプリントの設定に従う。
     final key = await _repo.saveImage(bytes, sync: doc.syncEnabled);
     final size = await imageSizeOf(bytes);
@@ -2560,6 +2561,7 @@ class DocumentController extends ChangeNotifier {
     Uint8List bytes,
     NotebookPageTemplate template,
   ) async {
+    if (readOnly) return;
     final oldKey = page.imageKey;
     final oldOriginal = page.originalImageKey;
     final oldStyle = page.backgroundTemplateStyle;
@@ -2580,6 +2582,7 @@ class DocumentController extends ChangeNotifier {
   }
 
   void restoreOriginalBackground(StudyPage page) {
+    if (readOnly) return;
     final original = page.originalImageKey;
     if (original == null) return;
     final oldKey = page.imageKey;
@@ -2607,6 +2610,7 @@ class DocumentController extends ChangeNotifier {
     int? at,
     bool undoable = false,
   }) async {
+    if (readOnly) return;
     var insertAt = at != null
         ? at.clamp(0, doc.pages.length)
         : afterCurrent
@@ -2676,6 +2680,7 @@ class DocumentController extends ChangeNotifier {
 
   /// 出来上がったページを[at]の位置(0から)に入れ、「元に戻す」で消せるようにする。
   void insertPageAt(int at, StudyPage page) {
+    if (readOnly) return;
     doc.pages.insert(at.clamp(0, doc.pages.length), page);
     pageIndex = doc.pages.indexOf(page);
     _pushPagesAddedUndo([page]);
@@ -2689,6 +2694,7 @@ class DocumentController extends ChangeNotifier {
   /// [index]のページを、書き込みや付箋ごと複製して直後に入れる。
   /// [select]がfalseなら、いま見ているページはそのまま(ページ一覧からの複製用)。
   Future<StudyPage?> duplicatePageAt(int index, {bool select = true}) async {
+    if (readOnly) return null;
     if (index < 0 || index >= doc.pages.length) return null;
     final source = doc.pages[index];
     final bytes = await _repo.ensureImageBytes(source.imageKey);
@@ -2743,6 +2749,7 @@ class DocumentController extends ChangeNotifier {
 
   /// [index]のページを時計回りに90°回転する(ページ一覧からの回転用)。
   Future<void> rotatePageAt(int index, {required Uint8List rotatedImage}) async {
+    if (readOnly) return;
     if (index < 0 || index >= doc.pages.length) return;
     final source = doc.pages[index];
     final key = await _repo.saveImage(rotatedImage, sync: doc.syncEnabled);
@@ -2828,7 +2835,8 @@ class DocumentController extends ChangeNotifier {
   /// 表示中のページは移動後も同じページを指し続ける。
   /// [undoable] なら「元に戻す」で元の位置に戻せる(AIの編集用)。
   void movePage(int from, int to, {bool undoable = false}) {
-    if (from == to ||
+    if (readOnly ||
+        from == to ||
         from < 0 ||
         to < 0 ||
         from >= doc.pages.length ||
@@ -2859,18 +2867,29 @@ class DocumentController extends ChangeNotifier {
   /// [page] を削除し、「元に戻す」で戻せるようにする(AIの編集用。画像は残す)。
   /// 最後の1ページは消さない。消したら true。
   bool removePageUndoable(StudyPage page) {
+    if (readOnly) return false;
     final index = doc.pages.indexOf(page);
     if (index < 0 || doc.pages.length <= 1) return false;
+    final viewedId = currentPage.id;
     doc.pages.removeAt(index);
-    pageIndex = pageIndex.clamp(0, doc.pages.length - 1);
+    // 見ているページより前を消したら、同じページを見続ける。見ているページを消したら
+    // 次(最後なら前)のページ。
+    void keepViewing() {
+      final kept = doc.pages.indexWhere((p) => p.id == viewedId);
+      pageIndex = (kept >= 0 ? kept : index).clamp(0, doc.pages.length - 1);
+    }
+
+    keepViewing();
     _pushStructuralUndo(() {
       doc.pages.insert(index.clamp(0, doc.pages.length), page);
       pageIndex = doc.pages.indexOf(page);
     }, () {
       final at = doc.pages.indexOf(page);
       if (at < 0 || doc.pages.length <= 1) return;
+      final viewed = currentPage.id;
       doc.pages.removeAt(at);
-      pageIndex = pageIndex.clamp(0, doc.pages.length - 1);
+      final kept = doc.pages.indexWhere((p) => p.id == viewed);
+      pageIndex = (kept >= 0 ? kept : at).clamp(0, doc.pages.length - 1);
     });
     _save();
     notifyListeners();
@@ -2878,7 +2897,7 @@ class DocumentController extends ChangeNotifier {
   }
 
   Future<void> deleteCurrentPage() async {
-    if (doc.pages.length <= 1) return;
+    if (readOnly || doc.pages.length <= 1) return;
     final page = doc.pages.removeAt(pageIndex);
     // 履歴バージョンから復元できるよう、そちらで使っている画像は残す。
     if (!await VersionHistory.usesImage(doc.id, page.imageKey)) {

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -166,5 +165,18 @@ void main() {
       await g.up();
       await tester.pump();
     });
+  });
+
+  testWidgets('読み取り専用では、長押ししてもページのメニュー(ペースト・写真)は出ない', (tester) async {
+    final c = await _pump(tester, tool: EditorTool.pen, pencil: false);
+    c.setReadOnly(true);
+    await tester.pump();
+    final center = tester.getCenter(find.byType(EditorCanvas));
+    final g = await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+    await g.down(center);
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.byKey(const ValueKey('page-long-press-menu')), findsNothing);
+    await g.up();
+    await tester.pump();
   });
 }
