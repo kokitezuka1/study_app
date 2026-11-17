@@ -127,7 +127,8 @@ void main() {
     expect(find.byKey(const ValueKey('folder-card-理科')), findsOneWidget);
     expect(find.byKey(const ValueKey('folder-card-英語/文法')), findsNothing);
     expect(find.byKey(const ValueKey('document-card-d')), findsOneWidget);
-    expect(find.byKey(const ValueKey('document-card-a')), findsNothing);
+    // 「すべて」は、フォルダの中のノートも含めた全部(フォルダなしだけは「未分類」)。
+    expect(find.byKey(const ValueKey('document-card-a')), findsOneWidget);
 
     if (Platform.environment['RENDER_LIBRARY'] != null) {
       await tester.runAsync(() async {
@@ -284,6 +285,54 @@ void main() {
     await tester.tap(find.text('ゴミ箱に入れる'));
     await tester.pumpAndSettle();
     expect(docs.firstWhere((d) => d.id == 'b').trashed, isTrue);
+    FolderStore.instance.remove('英語');
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('700ptからサイドメニューが出て「学習」「ライブラリ」に分かれ、戻る操作でフォルダを一つ上がる',
+      (tester) async {
+    tester.view.physicalSize = const Size(760, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final docs = [_doc('a', '単語', '英語/文法'), _doc('b', 'メモ', '')];
+    final repository = _Repository(docs);
+    final library = LibraryProvider(repository);
+    final reviewDone = ReviewDoneService();
+    final integration = IosIntegrationService(channel: channel);
+    addTearDown(library.dispose);
+    addTearDown(reviewDone.dispose);
+    addTearDown(integration.dispose);
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        Provider<StudyRepository>.value(value: repository),
+        ChangeNotifierProvider<LibraryProvider>.value(value: library),
+        ChangeNotifierProvider<ReviewDoneService>.value(value: reviewDone),
+        Provider<IosIntegrationService>.value(value: integration),
+        Provider<SharedContentImportService>.value(
+            value: SharedContentImportService(repository: repository)),
+      ],
+      child: const MaterialApp(home: LibraryScreen()),
+    ));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('学習'), findsOneWidget);
+    expect(find.text('ライブラリ'), findsOneWidget);
+    // 「すべて」は、フォルダの中も含めた全部。
+    expect(find.byKey(const ValueKey('document-card-a')), findsOneWidget);
+    expect(find.byKey(const ValueKey('document-card-b')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('folder-card-英語')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('folder-card-英語/文法')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('folder-breadcrumb')), findsOneWidget);
+    // 戻る操作で、一つ上のフォルダ → すべて、の順に上がる。
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('folder-card-英語/文法')), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('folder-breadcrumb')), findsNothing);
     FolderStore.instance.remove('英語');
     debugDefaultTargetPlatformOverride = null;
   });

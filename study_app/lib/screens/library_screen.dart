@@ -1414,11 +1414,35 @@ class _LibraryScreenState extends State<LibraryScreen>
     };
   }
 
+  /// いちばん上(「すべて」)にいて、選択中でもないか。そうでなければ「戻る」は一つ上へ行く。
+  bool get _atTop =>
+      !_selecting &&
+      _libraryQuery.isEmpty &&
+      _page == _LibraryPage.folder &&
+      _folder.isEmpty;
+
+  /// 戻るジェスチャー・戻るキー: 選択をやめる → 一つ上のフォルダへ → 「すべて」へ。
+  void _goUp() {
+    if (_selecting) {
+      _endSelecting();
+    } else if (_page == _LibraryPage.folder && _folder.isNotEmpty) {
+      setState(() => _folder = FolderStore.parentOf(_folder));
+    } else {
+      _select(_LibraryPage.folder);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return CallbackShortcuts(
-      bindings: _shortcutBindings(),
-      child: Focus(autofocus: true, child: _buildLibrary(context)),
+    return PopScope(
+      canPop: _atTop,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _goUp();
+      },
+      child: CallbackShortcuts(
+        bindings: _shortcutBindings(),
+        child: Focus(autofocus: true, child: _buildLibrary(context)),
+      ),
     );
   }
 
@@ -1428,7 +1452,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     final width = MediaQuery.sizeOf(context).width;
     final compact = width < 600;
     // iPad・Macでは左にサイドメニューを常に出す(ボタンで隠せる)。iPhoneは引き出し。
-    final wide = width >= 900;
+    final wide = width >= 700;
     final showSidebar = wide && _sidebarOpen;
     final todayTargets = _dueTargets(lib.documents);
     _scheduleWidgetSnapshot(lib.documents);
@@ -1539,7 +1563,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                           onPressed: _openSecretary,
                         ),
                       ),
-                    if (!compact)
+                    // サイドメニューに「問題」があるときは、ここには出さない(重複)。
+                    if (!compact && !showSidebar)
                       AnimatedBuilder(
                         animation: AssignmentService.instance,
                         builder: (context, _) => GlassIconButton(
@@ -1717,6 +1742,13 @@ class _LibraryScreenState extends State<LibraryScreen>
               ],
             ),
             const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+              child: Text('学習',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w600)),
+            ),
             AnimatedBuilder(
               animation: AgendaService.instance,
               builder: (context, _) => _sidebarRow(
@@ -1746,36 +1778,6 @@ class _LibraryScreenState extends State<LibraryScreen>
                   _openSecretary();
                 },
               ),
-            ),
-            _sidebarRow(
-              context,
-              icon: CupertinoIcons.square_grid_2x2,
-              label: 'すべて',
-              count: lib.documents.length,
-              selected: _page == _LibraryPage.folder && _folder.isEmpty,
-              onTap: () => _select(_LibraryPage.folder, inDrawer: inDrawer),
-            ),
-            AnimatedBuilder(
-              animation: FolderStore.instance,
-              builder: (context, _) => _sidebarRow(
-                context,
-                icon: CupertinoIcons.star,
-                label: 'お気に入り',
-                count: lib.favorites.length +
-                    FolderStore.instance.favoritePaths.length,
-                selected: _page == _LibraryPage.favorites,
-                onTap: () =>
-                    _select(_LibraryPage.favorites, inDrawer: inDrawer),
-              ),
-            ),
-            _sidebarRow(
-              context,
-              icon: CupertinoIcons.tray,
-              label: '未分類',
-              count: unfiled,
-              selected: _page == _LibraryPage.unfiled,
-              onTap: () => _select(_LibraryPage.unfiled, inDrawer: inDrawer),
-              onDrop: (doc) => _moveDocWithUndo(lib, doc, ''),
             ),
             _sidebarRow(
               context,
@@ -1814,6 +1816,44 @@ class _LibraryScreenState extends State<LibraryScreen>
                 if (inDrawer) Navigator.maybePop(context);
                 _openMorningAudio();
               },
+            ),
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+              child: Text('ライブラリ',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w600)),
+            ),
+            _sidebarRow(
+              context,
+              icon: CupertinoIcons.square_grid_2x2,
+              label: 'すべて',
+              count: lib.documents.length,
+              selected: _page == _LibraryPage.folder && _folder.isEmpty,
+              onTap: () => _select(_LibraryPage.folder, inDrawer: inDrawer),
+            ),
+            AnimatedBuilder(
+              animation: FolderStore.instance,
+              builder: (context, _) => _sidebarRow(
+                context,
+                icon: CupertinoIcons.star,
+                label: 'お気に入り',
+                count: lib.favorites.length +
+                    FolderStore.instance.favoritePaths.length,
+                selected: _page == _LibraryPage.favorites,
+                onTap: () =>
+                    _select(_LibraryPage.favorites, inDrawer: inDrawer),
+              ),
+            ),
+            _sidebarRow(
+              context,
+              icon: CupertinoIcons.tray,
+              label: '未分類',
+              count: unfiled,
+              selected: _page == _LibraryPage.unfiled,
+              onTap: () => _select(_LibraryPage.unfiled, inDrawer: inDrawer),
+              onDrop: (doc) => _moveDocWithUndo(lib, doc, ''),
             ),
             _sidebarRow(
               context,
@@ -1960,7 +2000,7 @@ class _LibraryScreenState extends State<LibraryScreen>
             onTap: onTap,
             onMenu: onMenu,
             child: SizedBox(
-              height: 34,
+              height: 44,
               child: Row(
                 children: [
                   SizedBox(width: 10 + indent),
@@ -2706,7 +2746,7 @@ class _LibraryScreenState extends State<LibraryScreen>
         final now = DateTime.now();
         const weekdays = ['月', '火', '水', '木', '金', '土', '日'];
         // 900pt より狭いと4つ横に並べると窓からはみ出すので、2x2 にする。
-        final narrowStrip = compact || MediaQuery.sizeOf(context).width < 900;
+        final narrowStrip = compact || MediaQuery.sizeOf(context).width < 1100;
         final dense = narrowStrip;
         final metrics = <Widget>[
           _DashMetric(
@@ -2850,25 +2890,28 @@ class _LibraryScreenState extends State<LibraryScreen>
         return Entrance(
           id: 'dash',
           offset: 6,
-          child: compact
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    todayPanel,
-                    const SizedBox(height: 12),
-                    progressCard,
-                  ],
-                )
-              : IntrinsicHeight(
-                  child: Row(
+          // 中身の幅が足りないとき(サイドメニューが出ている700pt台)は、縦に積む。
+          child: LayoutBuilder(
+            builder: (context, box) => box.maxWidth < 760
+                ? Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(child: todayPanel),
-                      const SizedBox(width: 12),
-                      SizedBox(width: 280, child: progressCard),
+                      todayPanel,
+                      const SizedBox(height: 12),
+                      progressCard,
                     ],
+                  )
+                : IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(child: todayPanel),
+                        const SizedBox(width: 12),
+                        SizedBox(width: 280, child: progressCard),
+                      ],
+                    ),
                   ),
-                ),
+          ),
         );
       },
     );
@@ -3077,7 +3120,8 @@ class _LibraryScreenState extends State<LibraryScreen>
         'folderDocs:$folderPath',
         () => _sorted([
               for (final d in lib.documents)
-                if (d.group == folderPath) d
+                // 「すべて」(いちばん上)は、フォルダの中のノートも含めた全部。
+                if (folderPath.isEmpty || d.group == folderPath) d
             ]));
     final theme = Theme.of(context);
     final pad = compact ? 12.0 : 16.0;
@@ -3226,16 +3270,33 @@ class _LibraryScreenState extends State<LibraryScreen>
           ),
         ),
         const SizedBox(width: 4),
-        Icon(CupertinoIcons.folder_fill,
-            size: 20, color: _folderColor(context, _folder)),
-        const SizedBox(width: 6),
+        // 場所は1行のパンくず(いまのフォルダ名は上のタイトルにあるので、ここには上の階層だけ)。
         Expanded(
-          child: Text(
-            FolderStore.nameOf(_folder),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.titleLarge
-                ?.copyWith(fontWeight: FontWeight.w700),
+          child: SingleChildScrollView(
+            key: const ValueKey('folder-breadcrumb'),
+            scrollDirection: Axis.horizontal,
+            reverse: true,
+            child: Row(
+              children: [
+                for (final crumb in _breadcrumbs(parent)) ...[
+                  InkWell(
+                    onTap: () => setState(() => _folder = crumb),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 44),
+                      child: Center(
+                        child: Text(
+                          crumb.isEmpty ? 'すべて' : FolderStore.nameOf(crumb),
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.primary),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Icon(CupertinoIcons.chevron_right,
+                      size: 12, color: AppleDesign.tertiaryLabel(context)),
+                ],
+              ],
+            ),
           ),
         ),
         if (_generatingGroup == _folder)
@@ -3264,6 +3325,17 @@ class _LibraryScreenState extends State<LibraryScreen>
         ),
       ],
     );
+  }
+
+  /// [path] までの道筋(「」=すべて から [path] まで)。
+  List<String> _breadcrumbs(String path) {
+    final out = <String>[''];
+    var acc = '';
+    for (final part in path.isEmpty ? const <String>[] : path.split(FolderStore.separator)) {
+      acc = FolderStore.join(acc, part);
+      out.add(acc);
+    }
+    return out;
   }
 
   Color _folderColor(BuildContext context, String path) {
