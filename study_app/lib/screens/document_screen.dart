@@ -15,6 +15,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../data/recording_insights.dart';
 import '../data/assignment_service.dart';
+import '../data/app_windows.dart';
 import '../data/export_service.dart';
 import '../data/freeboard_layout.dart';
 import '../data/function_graph_service.dart';
@@ -3909,21 +3910,43 @@ class _DocumentScreenState extends State<DocumentScreen>
             else
               ...library.documents.where((d) => d.id == id),
         ];
+        // タブが1つだけのときは帯を出さない(Goodnotesと同じ)。本体は同じ位置に置いたままにして、
+        // タブが増減しても作り直さない。
+        final showBar = tabs.length > 1;
         return Column(
           children: [
-            SafeArea(
-              bottom: false,
-              child: NoteTabBar(
-                tabs: tabs,
-                activeId: activeDoc.id,
-                onSelect: _switchToNote,
-                onClose: _closeTab,
-              ),
-            ),
+            if (showBar)
+              SafeArea(
+                bottom: false,
+                child: NoteTabBar(
+                  tabs: tabs,
+                  activeId: activeDoc.id,
+                  onSelect: _switchToNote,
+                  onClose: _closeTab,
+                  onReorder: (doc, to) {
+                    NoteTabs.move(doc.id, to > tabs.indexOf(doc) ? to - 1 : to);
+                    setState(() {});
+                  },
+                  onOpenInNewWindow: (doc) =>
+                      AppWindows.openWindow(documentId: doc.id),
+                  onCloseOthers: (keep) {
+                    for (final other in tabs) {
+                      if (other.id != keep.id) NoteTabs.close(other.id);
+                    }
+                    if (keep.id != _ctrl.doc.id) {
+                      _switchToNote(keep);
+                    } else {
+                      setState(() {});
+                    }
+                  },
+                ),
+              )
+            else
+              const SizedBox.shrink(),
             Expanded(
               child: MediaQuery.removePadding(
                 context: context,
-                removeTop: true,
+                removeTop: showBar,
                 child: child!,
               ),
             ),

@@ -26,9 +26,10 @@ class HarnessRepo extends StudyRepository {
   Uint8List? imageBytes(String key) => null;
 }
 
-StudyDocument harnessDoc({int pages = 3, String title = 'テストノート'}) =>
+StudyDocument harnessDoc(
+        {int pages = 3, String title = 'テストノート', String id = 'doc-h'}) =>
     StudyDocument(
-      id: 'doc-h',
+      id: id,
       title: title,
       subject: '',
       createdAt: DateTime(2026),
