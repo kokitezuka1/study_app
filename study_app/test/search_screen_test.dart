@@ -34,6 +34,32 @@ void main() {
     expect(needsTextImport(_page('d', text: '')), isFalse);
   });
 
+  test('ライブラリの検索欄は、題名・教科・フォルダ・本文・テキストボックスのどれでも見つける', () {
+    final doc = StudyDocument(
+      id: 'n',
+      title: '英語',
+      subject: '',
+      group: '理科',
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 1),
+      pages: [
+        _page('p1', text: 'Mitochondria', notes: [
+          TextNote(
+              id: 't',
+              rect: const Rect.fromLTWH(0, 0, 50, 20),
+              text: 'ribosome',
+              color: 0xFF000000,
+              fontSize: 16)
+        ])
+      ],
+    );
+    expect(noteMatchesQuery(doc, '英'), isTrue);
+    expect(noteMatchesQuery(doc, '理科'), isTrue);
+    expect(noteMatchesQuery(doc, 'mitochon'), isTrue);
+    expect(noteMatchesQuery(doc, 'ribo'), isTrue);
+    expect(noteMatchesQuery(doc, 'xyz'), isFalse);
+  });
+
   testWidgets('打ち込んだテキストボックスも検索でき、大文字小文字は区別しない', (tester) async {
     final doc = StudyDocument(
       id: 'n',

@@ -55,6 +55,26 @@ bool needsTextImport(StudyPage page) =>
     page.backgroundTemplateStyle == null &&
     !page.infiniteBoard;
 
+/// ライブラリの検索欄用: 題名・教科・フォルダ・本文(画像の文字・手書き・テキストボックス)の
+/// どれかに [lowerQuery](小文字にしたもの)が入っているノートか。
+bool noteMatchesQuery(StudyDocument doc, String lowerQuery) {
+  if (doc.title.toLowerCase().contains(lowerQuery) ||
+      doc.subject.toLowerCase().contains(lowerQuery) ||
+      doc.group.toLowerCase().contains(lowerQuery)) {
+    return true;
+  }
+  for (final page in doc.pages) {
+    if ((page.extractedText?.toLowerCase().contains(lowerQuery) ?? false) ||
+        (page.handwrittenText?.toLowerCase().contains(lowerQuery) ?? false)) {
+      return true;
+    }
+    for (final note in page.textNotes) {
+      if (note.text.toLowerCase().contains(lowerQuery)) return true;
+    }
+  }
+  return false;
+}
+
 /// 大文字小文字を区別せず [query] を探す(文字数が変わる小文字化をしないので、位置がずれない)。
 RegExp _queryPattern(String query) =>
     RegExp(RegExp.escape(query), caseSensitive: false, unicode: true);

@@ -222,7 +222,24 @@ class _LibraryScreenState extends State<LibraryScreen>
   _LibrarySort? _memoSort;
   final Map<String, Object?> _memoValues = {};
 
+  /// フォルダの保存(追加・名前変更・色)が変わるたびに増える。集計の使い回しを捨てる合図。
+  int _folderRev = 0;
+  int _memoFolderRev = -1;
+  void _onFoldersChanged() => _folderRev++;
+
+  /// ノートのフォルダの一覧。ノート・フォルダが変わるまで使い回す(描画のたびに数え直さない)。
+  Set<String> _allFolders(LibraryProvider lib) => _memo(
+      lib, 'allFolders', () => FolderStore.instance.allFolders(lib.documents));
+
+  List<String> _childFolders(LibraryProvider lib, String parent) =>
+      _memo(lib, 'children:$parent',
+          () => FolderStore.instance.childrenOf(parent, lib.documents));
+
   T _memo<T>(LibraryProvider lib, String key, T Function() compute) {
+    if (_memoFolderRev != _folderRev) {
+      _memoFolderRev = _folderRev;
+      _memoValues.clear();
+    }
     if (_memoRevision != lib.revision ||
         !identical(_memoDocs, lib.documents) ||
         _memoSort != _sort) {
@@ -259,6 +276,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     WidgetsBinding.instance.addObserver(this);
     AgendaService.instance.addListener(_onAgendaChanged);
     StudyGoals.instance.addListener(_onStudyChanged);
+    FolderStore.instance.addListener(_onFoldersChanged);
     // カードを答えたら、ウィジェットの「復習」の数も書き直す。
     FlashcardStore.instance.addListener(_onStudyChanged);
     SecretaryActions.openHandler = _openForSecretary;
@@ -855,6 +873,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     _searchFocus.dispose();
     AgendaService.instance.removeListener(_onAgendaChanged);
     StudyGoals.instance.removeListener(_onStudyChanged);
+    FolderStore.instance.removeListener(_onFoldersChanged);
     FlashcardStore.instance.removeListener(_onStudyChanged);
     unawaited(_notificationTaps?.cancel());
     unawaited(_deepLinks?.cancel());
@@ -1564,11 +1583,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     final query = _libraryQuery.trim().toLowerCase();
     final visibleDocuments = query.isEmpty
         ? lib.documents
-        : lib.documents.where((doc) {
-            return doc.title.toLowerCase().contains(query) ||
-                doc.subject.toLowerCase().contains(query) ||
-                doc.group.toLowerCase().contains(query);
-          }).toList();
+        : lib.documents.where((doc) => noteMatchesQuery(doc, query)).toList();
     final atHome = _page == _LibraryPage.folder && _folder.isEmpty;
     final title = switch (_page) {
       _LibraryPage.unfiled => '未分類',
@@ -1823,7 +1838,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       animation:
           Listenable.merge([FolderStore.instance, AssignmentService.instance]),
       builder: (context, _) {
-        final roots = FolderStore.instance.childrenOf('', lib.documents);
+        final roots = _childFolders(lib, '');
         return ListView(
           padding: const EdgeInsets.fromLTRB(10, 8, 10, 24),
           children: [
@@ -2196,12 +2211,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   List<StudyDocument> _visibleDocs(LibraryProvider lib) {
     final query = _libraryQuery.trim().toLowerCase();
     if (query.isNotEmpty) {
-      return lib.documents
-          .where((doc) =>
-              doc.title.toLowerCase().contains(query) ||
-              doc.subject.toLowerCase().contains(query) ||
-              doc.group.toLowerCase().contains(query))
-          .toList();
+      return lib.documents.where((doc) => noteMatchesQuery(doc, query)).toList();
     }
     return switch (_page) {
       _LibraryPage.trash => lib.trash,
@@ -3213,15 +3223,14 @@ class _LibraryScreenState extends State<LibraryScreen>
     required bool compact,
     Widget? header,
   }) {
-    final store = FolderStore.instance;
     // 消された・名前が変わったフォルダを開いたままにしない。
     if (_folder.isNotEmpty &&
-        !store.allFolders(lib.documents).contains(_folder)) {
+        !_allFolders(lib).contains(_folder)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) setState(() => _folder = '');
       });
     }
-    final folders = store.childrenOf(_folder, lib.documents);
+    final folders = _childFolders(lib, _folder);
     final folderPath = _folder;
     final docs = _memo(
         lib,
@@ -3460,7 +3469,7 @@ class _LibraryScreenState extends State<LibraryScreen>
         () => lib.documents
             .where((d) => FolderStore.isWithin(d.group, path))
             .length);
-    final sub = FolderStore.instance.childrenOf(path, lib.documents).length;
+    final sub = _childFolders(lib, path).length;
     final color = _folderColor(context, path);
     final docTarget = DragTarget<StudyDocument>(
       onWillAcceptWithDetails: (d) => d.data.group != path,
