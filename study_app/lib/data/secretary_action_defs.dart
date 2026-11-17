@@ -1775,6 +1775,7 @@ List<SecretaryAppAction> buildSecretaryActions() {
 
     // ================= 予定 =================
     ..._agendaActions(note),
+    ..._pdfActions(note),
 
     // ================= 目標 =================
     note('goal_add', '目標の日(試験日など)を足す', {

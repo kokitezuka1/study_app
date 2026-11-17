@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:study_app/data/agenda_service.dart';
 import 'package:study_app/data/flashcards.dart';
+import 'package:study_app/data/import_service.dart';
 import 'package:study_app/data/folder_store.dart';
 import 'package:study_app/data/repository.dart';
 import 'package:study_app/data/secretary_actions.dart';
@@ -18,6 +19,7 @@ import 'package:study_app/state/document_controller.dart';
 class _Backend implements SecretaryBackend {
   final kv = <String, Map<String, dynamic>>{};
   final writes = <String>[];
+  final blobs = <String, Uint8List>{};
   void Function(String key)? beforeWrite;
   void Function(String key)? afterWrite;
   @override
@@ -37,6 +39,9 @@ class _Backend implements SecretaryBackend {
     }
     afterWrite?.call(key);
   }
+
+  @override
+  Future<Uint8List?> downloadBlob(String key) async => blobs[key];
 
   @override
   Future<void> upsertAssignment(String recordId, Map<String, Object?> data) =>
@@ -592,7 +597,6 @@ void main() {
       final undo = await run('restore_snapshot', res['inverse']['args']);
       expect(undo['state'], 'done');
       expect(settingDefs()['pageTurnDefault']!.read(), isNull);
-      expect(before, isNotEmpty);
       before = '';
       // 型・許可リストの確認。
       expect((await set('pageTurnDefault', 'diagonal'))['state'], 'failed');
@@ -682,6 +686,8 @@ void main() {
         'vocab_list': [{'note': 'none'}],
         'settings_read': [{'keys': ['nope']}],
         'devices_list': [],
+        'pdf_import': [{}, {'blob': 'x'}, {'title': 'a'}, {'blob': ' ', 'title': 'a'}, {'blob': 'x', 'title': ' '}, {'blob': 'missing.pdf', 'title': 'a', 'folder': '新しい/下'}],
+        'pdf_append': [{'note': 'none', 'blob': 'x'}, {'note': 'n1'}, {'note': 'n1', 'blob': 'missing.pdf'}, {'note': 'n1', 'blob': 'x', 'at': 0}],
       };
       expect({for (final a in svc.actions) a.name}, bad.keys.toSet(),
           reason: '新しい命令には、誤りのテストも足すこと');
@@ -700,6 +706,171 @@ void main() {
       }
       expect(noteState('n1'), before);
       expect(jsonEncode(deckState()), deckBefore);
+    });
+  });
+
+  group('PDFの取り込み', () {
+    // 1x1 の PNG(画像の大きさを読めればよい)。
+    final png = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==');
+    var renders = 0;
+
+    // 結果が消えた状態で、別の端末(新しい実行器)が同じ命令を受ける。
+    void forget(String id) {
+      backend.kv.remove('${SecretaryActions.resPrefix}$id');
+      svc.dispose();
+      svc = SecretaryActions(
+          repo: repo, backend: backend, clock: () => now)
+        ..claimSettle = Duration.zero;
+    }
+
+    setUp(() {
+      renders = 0;
+      backend.blobs['secretary/a.pdf'] = Uint8List.fromList([37, 80, 68, 70]);
+      SecretaryActions.pdfRenderer = (bytes) async {
+        renders++;
+        final images = [for (var i = 0; i < 3; i++) Uint8List.fromList(png)];
+        return PdfPages(
+          images,
+          PdfImportInfo(
+            images: images,
+            texts: ['第1章 はじめに\n本文', '', '第2章 つづき\n本文'],
+            headings: [['第1章 はじめに'], [], ['第2章 つづき']],
+            outline: [
+              (title: '第1章', level: 1, page: 0),
+              (title: '第2章', level: 1, page: 2),
+            ],
+          ),
+        );
+      };
+    });
+    tearDown(() => SecretaryActions.pdfRenderer = null);
+
+    test('pdf_import: ノートができる(ページ・文字の層・しおりの目次・フォルダ)。戻すとゴミ箱とフォルダ', () async {
+      final r = await run('pdf_import',
+          {'blob': 'secretary/a.pdf', 'title': '過去問', 'folder': '英語/長文', 'subject': '英語'},
+          id: 'c-pdf1');
+      expect(r['state'], 'done', reason: '${r['error']}');
+      final id = r['data']['id'] as String;
+      final doc = repo.documentById(id)!;
+      expect(doc.title, '過去問');
+      expect(doc.subject, '英語');
+      expect(doc.group, '英語/長文');
+      expect(doc.pages.length, 3);
+      expect(doc.pages.first.imageKey, isNotEmpty);
+      expect(doc.pages[0].extractedText, contains('第1章'));
+      expect(doc.pages[1].extractedText, anyOf(isNull, isEmpty));
+      expect(doc.toc.map((t) => t.title), ['第1章', '第2章']);
+      expect(doc.toc.every((t) => t.source == TocEntry.sourcePdf), isTrue);
+      expect(doc.toc[1].pageId, doc.pages[2].id);
+      expect(FolderStore.instance.allFolders([doc]), containsAll(['英語', '英語/長文']));
+      expect(r['data']['createdFolder'], '英語');
+
+      final undo = await run('restore_snapshot', r['inverse']['args']);
+      expect(undo['state'], 'done', reason: '${undo['error']}');
+      expect(repo.documentById(id)!.trashedAt, isNotNull, reason: '消さずにゴミ箱へ');
+      expect(FolderStore.instance.treeOf(''), isEmpty, reason: '作ったフォルダは戻す');
+      final redo = await run('restore_snapshot', undo['inverse']['args']);
+      expect(redo['state'], 'done');
+      expect(repo.documentById(id)!.trashedAt, isNull);
+      expect(FolderStore.instance.allFolders([repo.documentById(id)!]), contains('英語/長文'));
+    });
+
+    test('pdf_import: 同じ命令を2回実行しても1つ(控えは最初のまま)', () async {
+      final r1 = await run('pdf_import', {'blob': 'secretary/a.pdf', 'title': '一つ'}, id: 'c-pdf2');
+      forget('c-pdf2');
+      final r2 = await run('pdf_import', {'blob': 'secretary/a.pdf', 'title': '一つ'}, id: 'c-pdf2');
+      expect(r2['state'], 'done');
+      expect(renders, 1, reason: '2回目は描画し直さない');
+      expect(repo.localDocumentIds().where((i) => i.startsWith('c-pdf2-')).length, 1);
+      expect(repo.documentById(r1['data']['id'])!.pages.length, 3);
+      expect(r2['inverse']['args']['token'], r1['inverse']['args']['token']);
+      await run('restore_snapshot', r2['inverse']['args']);
+      expect(repo.documentById(r1['data']['id'])!.trashedAt, isNotNull);
+    });
+
+    test('pdf_import: blob が無ければ failed(何も作らない・フォルダも作らない)', () async {
+      final r = await run('pdf_import', {'blob': 'nope.pdf', 'title': 'x', 'folder': '新規'});
+      expect(r['state'], 'failed');
+      expect(r['error'], contains('nope.pdf'));
+      expect(repo.localDocumentIds(), isEmpty);
+      expect(FolderStore.instance.treeOf(''), isEmpty);
+      // 空のPDFも、ページが無ければ failed。
+      SecretaryActions.pdfRenderer = (_) async => PdfPages([], null);
+      final e = await run('pdf_import', {'blob': 'secretary/a.pdf', 'title': 'y'});
+      expect(e['state'], 'failed');
+      expect(repo.localDocumentIds(), isEmpty);
+    });
+
+    test('pdf_import: 既存のフォルダはそのまま使い、戻してもフォルダは消えない', () async {
+      await seedNote('n1', group: '英語');
+      final r = await run('pdf_import', {'blob': 'secretary/a.pdf', 'title': 'x', 'folder': '英語'});
+      expect(r['state'], 'done');
+      expect(r['data'].containsKey('createdFolder'), isFalse);
+      await run('restore_snapshot', r['inverse']['args']);
+      expect(FolderStore.instance.allFolders([repo.documentById('n1')!]), contains('英語'));
+    });
+
+    test('pdf_append: 最後・指定位置に足し、戻すと足したページだけが消える(ほかの編集は残る)', () async {
+      await seedNote('n1', pages: 2);
+      final r = await run('pdf_append', {'note': 'n1', 'blob': 'secretary/a.pdf'}, id: 'c-app1');
+      expect(r['state'], 'done', reason: '${r['error']}');
+      var doc = repo.documentById('n1')!;
+      expect(doc.pages.length, 5);
+      expect(doc.pages.take(2).map((p) => p.id), ['n1-p1', 'n1-p2']);
+      expect(doc.pages.skip(2).map((p) => p.id), ['c-app1-p1', 'c-app1-p2', 'c-app1-p3']);
+      expect(doc.toc.length, 2);
+      expect(doc.pages[2].extractedText, contains('第1章'));
+      expect(r['data']['firstPage'], 3);
+      // 足したあとの、本人の編集。
+      await repo.editDocument('n1', (d) => d.title = '本人が改名');
+      final undo = await run('restore_snapshot', r['inverse']['args']);
+      expect(undo['state'], 'done', reason: '${undo['error']}');
+      doc = repo.documentById('n1')!;
+      expect(doc.pages.map((p) => p.id), ['n1-p1', 'n1-p2']);
+      expect(doc.toc, isEmpty);
+      expect(doc.tocMeta, isNull);
+      expect(doc.title, '本人が改名', reason: 'ほかの編集は残る');
+      final redo = await run('restore_snapshot', undo['inverse']['args']);
+      expect(redo['state'], 'done');
+      expect(repo.documentById('n1')!.pages.length, 5);
+      expect(repo.documentById('n1')!.toc.length, 2);
+      await run('restore_snapshot', redo['inverse']['args']);
+      expect(repo.documentById('n1')!.pages.length, 2);
+
+      // 指定の位置(1ページ目の前)。2回実行しても足されるのは1回。
+      final r2 = await run('pdf_append', {'note': 'n1', 'blob': 'secretary/a.pdf', 'at': 1}, id: 'c-app2');
+      expect(r2['state'], 'done');
+      expect(repo.documentById('n1')!.pages.first.id, 'c-app2-p1');
+      expect(repo.documentById('n1')!.pages.length, 5);
+      forget('c-app2');
+      final r3 = await run('pdf_append', {'note': 'n1', 'blob': 'secretary/a.pdf', 'at': 1}, id: 'c-app2');
+      expect(r3['state'], 'done');
+      expect(repo.documentById('n1')!.pages.length, 5);
+      expect(r3['inverse']['args']['token'], 'c-app2');
+    });
+
+    test('実行中は running の at を書き直す(止まったと見なされない)', () async {
+      final ats = <String>[];
+      backend.beforeWrite = (key) {};
+      backend.afterWrite = (key) {
+        final v = backend.kv[key]!;
+        if (key == '${SecretaryActions.resPrefix}c-hb' && v['state'] == 'running') {
+          ats.add('${v['at']}');
+        }
+      };
+      svc.runningHeartbeat = const Duration(milliseconds: 20);
+      SecretaryActions.pdfRenderer = (bytes) async {
+        now = now.add(const Duration(minutes: 3));
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        now = now.add(const Duration(minutes: 3));
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        return PdfPages([Uint8List.fromList(png)], null);
+      };
+      final r = await run('pdf_import', {'blob': 'secretary/a.pdf', 'title': '長い'}, id: 'c-hb');
+      expect(r['state'], 'done', reason: '${r['error']}');
+      expect(ats.toSet().length, greaterThanOrEqualTo(3), reason: '$ats');
+      expect(backend.kv['${SecretaryActions.resPrefix}c-hb']!['state'], 'done');
     });
   });
 

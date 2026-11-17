@@ -155,6 +155,34 @@ extension SecretarySnapshots on SecretaryActions {
             'json': _jsonCopy(doc.vocabulary[i].toJson()),
           };
         }
+      case 'pagesAdded':
+        {
+          final doc = repo.documentById('${d['note']}');
+          final cmd = '${d['prefix']}';
+          final pages = <Map<String, dynamic>>[];
+          final ids = <String>{};
+          if (doc != null) {
+            for (var i = 0; i < doc.pages.length; i++) {
+              if (_isPdfPageOf(cmd, doc.pages[i].id)) {
+                ids.add(doc.pages[i].id);
+                pages.add({'index': i, 'json': _jsonCopy(doc.pages[i].toJson())});
+              }
+            }
+          }
+          final based = (doc?.tocMeta?['basedOn'] as Map?) ?? const {};
+          return {
+            ...d,
+            'pages': pages,
+            'toc': [
+              for (final t in doc?.toc ?? const <TocEntry>[])
+                if (ids.contains(t.pageId)) _jsonCopy(t.toJson()),
+            ],
+            'based': {
+              for (final e in based.entries)
+                if (ids.contains(e.key)) '${e.key}': e.value,
+            },
+          };
+        }
       case 'folderTree':
         return {
           ...d,
@@ -393,6 +421,63 @@ extension SecretarySnapshots on SecretaryActions {
               final at = ((p['index'] as num?)?.toInt() ?? d.vocabulary.length)
                   .clamp(0, d.vocabulary.length);
               d.vocabulary.insert(at, v);
+            }
+          });
+        }
+      case 'pagesAdded':
+        {
+          final cmd = '${p['prefix']}';
+          final keep = <String, Map<String, dynamic>>{
+            for (final e in (p['pages'] as List? ?? const []))
+              if (e is Map)
+                '${(e['json'] as Map)['id']}': e.cast<String, dynamic>(),
+          };
+          final keepToc = <Map<String, dynamic>>[
+            for (final t in (p['toc'] as List? ?? const []))
+              if (t is Map) t.cast<String, dynamic>(),
+          ];
+          final based = (p['based'] as Map?)?.cast<String, dynamic>() ?? const {};
+          await repo.editDocument('${p['note']}', (d) {
+            // 足したページのうち、控えに無いものだけを外す(ほかのページ・書き込みには触らない)。
+            final removed = <String>{};
+            d.pages.removeWhere((x) {
+              if (_isPdfPageOf(cmd, x.id) && !keep.containsKey(x.id)) {
+                removed.add(x.id);
+                return true;
+              }
+              return false;
+            });
+            // 控えにあって今は無いページ(戻したことを戻す)は、元の位置に入れ直す。
+            final present = {for (final x in d.pages) x.id};
+            final missing = keep.entries
+                .where((e) => !present.contains(e.key))
+                .toList()
+              ..sort((a, b) => ((a.value['index'] as num?) ?? 0)
+                  .compareTo((b.value['index'] as num?) ?? 0));
+            for (final e in missing) {
+              final at = ((e.value['index'] as num?)?.toInt() ?? d.pages.length)
+                  .clamp(0, d.pages.length);
+              d.pages.insert(
+                  at,
+                  StudyPage.fromJson(
+                      (e.value['json'] as Map).cast<String, dynamic>()));
+            }
+            d.toc.removeWhere((t) => removed.contains(t.pageId));
+            final haveToc = {for (final t in d.toc) t.id};
+            for (final t in keepToc) {
+              if (!haveToc.contains(t['id'])) d.toc.add(TocEntry.fromJson(t));
+            }
+            final meta = d.tocMeta;
+            final basedNow = meta?['basedOn'];
+            if (meta != null && basedNow is Map) {
+              final next = Map<String, dynamic>.of(basedNow.cast<String, dynamic>())
+                ..removeWhere((k, _) => removed.contains(k));
+              next.addAll(based);
+              d.tocMeta = next.isEmpty && d.toc.isEmpty
+                  ? null
+                  : {...meta, 'basedOn': next};
+            } else if (based.isNotEmpty) {
+              d.tocMeta = {...?meta, 'basedOn': Map<String, dynamic>.of(based)};
             }
           });
         }

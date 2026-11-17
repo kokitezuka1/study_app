@@ -33,6 +33,7 @@ import 'theme_service.dart';
 import 'toc_service.dart';
 
 part 'secretary_action_defs.dart';
+part 'secretary_pdf_actions.dart';
 part 'secretary_snapshots.dart';
 
 /// 秘書(家のサーバーの secretaryd・MCP・Remote Control)が、アプリの中を操作するための「命令の口」。
@@ -69,16 +70,22 @@ class ActionOutcome {
 /// 命令の下ごしらえ。引数を確かめ、触るものの控えの対象([capture])を決める。
 /// 実行([run])は、控えを kv に書いたあとに呼ばれる。
 class ActionPlan {
-  const ActionPlan({this.capture = const [], required this.run});
+  const ActionPlan(
+      {this.capture = const [], required this.run, this.keepSnapshot = false});
 
   /// 読むだけの命令: 控えなしで結果を返す。
   ActionPlan.read(ActionOutcome Function() result)
       : capture = const [],
+        keepSnapshot = false,
         run = (() async => result());
 
   /// 触るものの記述(`{t: 'doc', id: ...}` など)。実行前の中身を控えに取る。
   final List<Map<String, dynamic>> capture;
   final Future<ActionOutcome> Function() run;
+
+  /// 同じ命令のやり直し(すでに実行済み)で、最初の控えをそのまま使う(上書きしない)。
+  /// 控えが見つからなければ、控えなしで結果を返す。
+  final bool keepSnapshot;
 }
 
 typedef ActionHandler = Future<ActionPlan> Function(
@@ -150,6 +157,10 @@ abstract class SecretaryBackend implements ChatEditBackend {
 
   /// キーの頭が [prefix] の kv(`[{key, data}]`)。新しい順。読めなければ空。
   Future<List<Map<String, dynamic>>> listKv(String prefix, {int limit = 200});
+
+  /// 家のサーバーの blobs(ファイル置き場)にあるファイルのバイト列。無ければ null。
+  /// つながっていなければ例外。
+  Future<Uint8List?> downloadBlob(String key);
 }
 
 /// アプリの家のサーバー同期につなぐ本物。
@@ -159,6 +170,13 @@ class HomeSecretaryBackend extends HomeChatEditBackend
 
   @override
   String get device => repo.homeSync.device;
+
+  @override
+  Future<Uint8List?> downloadBlob(String key) async {
+    final api = repo.homeSync.api;
+    if (api == null) throw ActionError('自宅サーバーにつながっていません');
+    return api.downloadBlob(key);
+  }
 
   @override
   Future<List<Map<String, dynamic>>> listKv(String prefix,
@@ -219,6 +237,12 @@ class SecretaryActions with WidgetsBindingObserver {
   /// 自分の running が止まったまま残っているとき、やり直してよいと見なす時間
   /// (作るものの id は命令の id から決まるので、やり直しても1つのまま)。
   Duration staleRunning = const Duration(minutes: 10);
+
+  /// 実行中の間、running の `at` を書き直す間隔(長い命令が「止まった」と見なされないように)。
+  Duration runningHeartbeat = const Duration(minutes: 1);
+
+  /// PDFを画像のページにする口(テストで差し替える。無ければアプリの取り込みと同じ [ImportService])。
+  static Future<PdfPages> Function(Uint8List bytes)? pdfRenderer;
 
   /// 前面の間、presence を書き直す間隔。
   Duration presenceEvery = const Duration(minutes: 5);
@@ -483,9 +507,28 @@ class SecretaryActions with WidgetsBindingObserver {
       if (now != null) _results[id] = now;
       if (now != null && now['device'] != backend.device) return;
     }
-    // 5. 実行。
+    // 5. 実行(長い命令の間は、running の at を書き直して「まだ動いている」と示す)。
     final ctx = ActionContext(this, id, clock());
     String? token;
+    var active = true;
+    Future<void> beat = Future.value();
+    final heartbeat = runningHeartbeat > Duration.zero
+        ? Timer.periodic(runningHeartbeat, (_) {
+            if (!active) return;
+            beat = beat.then((_) async {
+              if (!active) return;
+              try {
+                await _writeResult(id, {'state': 'running', 'ok': false});
+              } catch (_) {}
+            });
+          })
+        : null;
+    Future<void> stopBeat() async {
+      active = false;
+      heartbeat?.cancel();
+      await beat;
+    }
+
     try {
       validateArgs(action.args, args);
       final plan = await action.handler(ctx, args);
@@ -496,8 +539,16 @@ class SecretaryActions with WidgetsBindingObserver {
           'action': 'restore_snapshot',
           'args': {'token': token},
         };
+      } else if (plan.keepSnapshot && !action.readOnly) {
+        if (await readSnapshot(id) != null) {
+          inverse = {
+            'action': 'restore_snapshot',
+            'args': {'token': id},
+          };
+        }
       }
       final outcome = await plan.run();
+      await stopBeat();
       await _writeResult(id, {
         'state': 'done',
         'ok': true,
@@ -506,6 +557,7 @@ class SecretaryActions with WidgetsBindingObserver {
         if (inverse != null) 'inverse': inverse,
       });
     } on ActionError catch (e) {
+      await stopBeat();
       await _writeResult(id, {
         'state': 'failed',
         'ok': false,
@@ -520,6 +572,7 @@ class SecretaryActions with WidgetsBindingObserver {
       });
     } catch (e) {
       debugPrint('Secretary action ${action.name} crashed: $e');
+      await stopBeat();
       await _writeResult(id, {
         'state': 'failed',
         'ok': false,
