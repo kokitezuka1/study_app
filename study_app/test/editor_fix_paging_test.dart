@@ -344,7 +344,7 @@ void main() {
     });
 
     for (final (zoom, gap) in [(1.0, 3.0), (2.0, 3.0), (2.0, 1.0)]) {
-      testWidgets('消しゴムの大きさは、拡大(${zoom}倍)しても画面上で変わらない: 線から$gap離れた点', (tester) async {
+      testWidgets('消しゴムの大きさは、拡大($zoom倍)しても画面上で変わらない: 線から$gap離れた点', (tester) async {
         final (c, col) =
             await pumpColumn(tester, tool: EditorTool.eraser, zoom: zoom, boundary: false);
         c.setEraserType(EraserType.stroke);

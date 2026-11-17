@@ -473,7 +473,8 @@ class _EditorCanvasState extends State<EditorCanvas>
   late final Listenable _strokesRepaint =
       Listenable.merge([_eraseRepaint, _selDragTick]);
 
-  /// 選んだときの [DocumentController.contentRevision]。元に戻す・やり直しで中身が変わったら枠を作り直す。
+  /// 選んだときの、このページの [DocumentController.pageRevision]。元に戻す・やり直しで中身が変わったら枠を作り直す。
+  /// (ノート全体の版だと、別のページの保存・他の端末の取り込みでも回した枠が戻ってしまう。)
   int _selRevision = 0;
 
   // ---- 文字選択(Pencilで書いている間、指で文字を長押しして選ぶ) ----
@@ -3295,7 +3296,7 @@ class _EditorCanvasState extends State<EditorCanvas>
           const Duration(milliseconds: 280);
       final corrected = heldShape
           ? null
-          : ctrl.shapeCorrectionEnabled && held
+          : ctrl.shapeCorrectionEnabled && ctrl.currentPenStyle.holdToShape && held
               ? _shapeRecognizer.correct(
                   active,
                   minimumLength: widget.page.imageWidth * 0.045,
@@ -3320,7 +3321,7 @@ class _EditorCanvasState extends State<EditorCanvas>
         ctrl.transformSelection(widget.page, _sel, from, to);
         _selFrame = to;
         _selectionRect = to.bounds;
-        _selRevision = ctrl.contentRevision;
+        _selRevision = ctrl.pageRevision(widget.page.id);
       }
       setState(() {});
     }
@@ -3549,7 +3550,7 @@ class _EditorCanvasState extends State<EditorCanvas>
   void _resetSelectionFrame() {
     _selectionRect = _sel.bounds();
     _selFrame = _selectionRect == null ? null : FrameGeometry(_selectionRect!);
-    _selRevision = _ctrl.contentRevision;
+    _selRevision = _ctrl.pageRevision(widget.page.id);
   }
 
   /// 枠で使うつまみ(移動・回転・四隅)。テキストも回せる。
@@ -3751,7 +3752,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     if (_selFrame != null &&
         _sel.isNotEmpty &&
         !_draggingSelection &&
-        _selRevision != ctrl.contentRevision) {
+        _selRevision != ctrl.pageRevision(widget.page.id)) {
       // 元に戻す・やり直しで中身が変わったので、消えたものを外し、枠を選んだものの位置に合わせ直す。
       _sel.retainOn(widget.page);
       _resetSelectionFrame();
@@ -3930,7 +3931,8 @@ class _EditorCanvasState extends State<EditorCanvas>
                                     ? const []
                                     : widget.page.strokes,
                                 drawImage: false,
-                                revision: ctrl.pageRevision(widget.page.id),
+                                revision:
+                                    ctrl.pageBaseRevision(widget.page.id),
                                 lassoPoints: _lasso,
                                 selected:
                                     _sel.strokes.isEmpty ? null : _sel.strokes,

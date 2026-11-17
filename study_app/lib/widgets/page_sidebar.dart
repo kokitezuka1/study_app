@@ -369,7 +369,9 @@ class _PageSidebarState extends State<PageSidebar> {
                               key: ValueKey(page.id),
                               repository: context.read<StudyRepository>(),
                               page: page,
-                              revision: Object.hash(_ctrl.pageRevision(page.id),
+                              revision: Object.hash(
+                                  _ctrl.pageRevision(page.id),
+                                  page.strokes.length,
                                   _ctrl.doc.updatedAt.microsecondsSinceEpoch),
                             ),
                           ),

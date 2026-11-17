@@ -281,10 +281,23 @@ class DocumentController extends ChangeNotifier {
   /// ページの描き直しの目印。そのページを直したとき、またはノート全体に関わる
   /// 変更(元に戻す・他の端末の取り込みなど)があったときに増える。
   int pageRevision(String pageId) =>
+      pageBaseRevision(pageId) + (_pageAppends[pageId] ?? 0);
+
+  /// [pageRevision] から「線を末尾に1本足しただけ」の分を除いた目印。線の絵(PagePainter)の
+  /// 作り直しの判定に使う(足しただけなら前の絵に重ねられる)。
+  int pageBaseRevision(String pageId) =>
       _globalRevision + (_pageRevisions[pageId] ?? 0);
 
-  void _bumpContent([StudyPage? page]) {
+  final Map<String, int> _pageAppends = {};
+
+  void _bumpContent([StudyPage? page, bool appendOnly = false]) {
     contentRevision++;
+    if (appendOnly && page != null) {
+      // 線を末尾に1本足しただけ。[pageBaseRevision] は進めない(進めると、ページの線の絵が
+      // 毎回作り直しになり、前の絵に重ねる経路が使われない)。
+      _pageAppends[page.id] = (_pageAppends[page.id] ?? 0) + 1;
+      return;
+    }
     if (page == null) {
       _globalRevision++;
     } else {
@@ -816,7 +829,7 @@ class DocumentController extends ChangeNotifier {
     _pushUndo(() => page.strokes.remove(stroke));
     _lastAddedStroke = stroke;
     _lastAddedUndoDepth = _undoStack.length;
-    _save(page);
+    _save(page, true);
     _notifyPageContent(page);
   }
 
@@ -3597,14 +3610,14 @@ class DocumentController extends ChangeNotifier {
 
   /// [changed] を渡すと、そのページだけの変更として描き直しの目印を進める
   /// (渡さなければノート全体)。
-  void _save([StudyPage? changed]) {
+  void _save([StudyPage? changed, bool appendOnly = false]) {
     // 無限フリーボードは、書いたものが端に近づいたらその向きへ広げる。
     final page = currentPage;
     if (page.infiniteBoard) {
       final content = pageContentBounds(page);
       if (content != null) growBoardFor(page, content);
     }
-    _bumpContent(changed);
+    _bumpContent(changed, appendOnly);
     if (changed != null && !identical(changed, page) && page.infiniteBoard) {
       // 開いているページの広さを変えたかもしれないので、そちらの目印も進める。
       _bumpContent(page);

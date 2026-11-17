@@ -202,4 +202,22 @@ void main() {
     expect(b.strokes, isEmpty);
     await ctrl.flush();
   });
+
+  test('別のページの変更では、このページの版(選択枠を作り直す目印)が変わらない。取り消しでは変わる', () async {
+    final ctrl = DocumentController(_Repo(), _doc());
+    addTearDown(ctrl.dispose);
+    final p1 = ctrl.doc.pages[0];
+    final p2 = ctrl.doc.pages[1];
+    final s2 = _stroke('x', const [Offset(1, 1), Offset(5, 5)]);
+    ctrl.addStroke(p2, s2);
+    final before = ctrl.pageRevision(p1.id);
+    ctrl.discardStroke(p2, s2);
+    expect(ctrl.pageRevision(p1.id), before);
+    expect(ctrl.pageRevision(p2.id), isNot(before));
+    ctrl.addStroke(p1, _stroke('y', const [Offset(1, 1), Offset(5, 5)]));
+    final beforeUndo = ctrl.pageRevision(p1.id);
+    ctrl.undo();
+    expect(ctrl.pageRevision(p1.id), isNot(beforeUndo));
+    await ctrl.flush();
+  });
 }
