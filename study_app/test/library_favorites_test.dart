@@ -185,6 +185,8 @@ void main() {
       await tester.pump();
       expect(find.byKey(const ValueKey('document-card-b')), findsOneWidget);
       expect(find.byKey(const ValueKey('document-card-a')), findsNothing);
+      // お気に入りのノートのカードには、星が付く。
+      expect(find.byKey(const ValueKey('favorite-star-b')), findsOneWidget);
       expect(find.descendant(
               of: find.byKey(const ValueKey('favorite-folders')),
               matching: find.text('理科')),

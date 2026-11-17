@@ -4071,6 +4071,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     );
     final meta = [
       if (doc.subject.isNotEmpty) doc.subject,
+      _shortDate(doc.updatedAt),
       '${doc.pages.length}ページ',
       if (doc.stickerCount > 0) '付箋${doc.stickerCount}',
     ].join(' ・ ');
@@ -4175,11 +4176,25 @@ class _LibraryScreenState extends State<LibraryScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    doc.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall,
+                  Row(
+                    children: [
+                      if (doc.favorite)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: Icon(CupertinoIcons.star_fill,
+                              key: ValueKey('favorite-star-${doc.id}'),
+                              size: 13,
+                              color: AppleDesign.orange),
+                        ),
+                      Expanded(
+                        child: Text(
+                          doc.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall,
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 1),
                   Text(
@@ -4192,15 +4207,16 @@ class _LibraryScreenState extends State<LibraryScreen>
               ),
             ),
             SizedBox(
-              width: 30,
-              height: 30,
+              width: 44,
+              height: 44,
               child: Builder(
                 builder: (buttonContext) => IconButton(
                   tooltip: 'ノートの操作',
                   padding: EdgeInsets.zero,
                   iconSize: 18,
                   style: IconButton.styleFrom(
-                    minimumSize: const Size(30, 30),
+                    minimumSize: const Size(44, 44),
+                    tapTargetSize: MaterialTapTargetSize.padded,
                     backgroundColor: AppleDesign.fill(context),
                     foregroundColor: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -4213,6 +4229,14 @@ class _LibraryScreenState extends State<LibraryScreen>
         ),
       ],
     );
+  }
+
+  /// 「11/17」(今年でなければ「2025/11/17」)。
+  String _shortDate(DateTime at) {
+    final now = DateTime.now();
+    return at.year == now.year
+        ? '${at.month}/${at.day}'
+        : '${at.year}/${at.month}/${at.day}';
   }
 
   Widget _glassDot(Widget child) => Container(
