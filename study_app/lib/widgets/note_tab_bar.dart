@@ -84,7 +84,7 @@ class NoteTabBar extends StatelessWidget {
   final ValueChanged<StudyDocument> onSelect;
   final ValueChanged<StudyDocument> onClose;
 
-  static const height = 52.0;
+  static const height = 56.0;
 
   @override
   Widget build(BuildContext context) {
