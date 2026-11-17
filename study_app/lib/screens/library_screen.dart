@@ -47,6 +47,7 @@ import '../data/secretary_service.dart';
 import 'agenda_screen.dart';
 import 'secretary_screen.dart';
 import 'flashcards_screen.dart';
+import 'sapuri_screen.dart';
 import 'assignments_screen.dart';
 import 'document_screen.dart';
 import 'quiz_screen.dart';
@@ -475,6 +476,11 @@ class _LibraryScreenState extends State<LibraryScreen>
   Future<void> _openGoals() => Navigator.push(
         context,
         MaterialPageRoute(builder: (_) => const GoalsScreen()),
+      );
+
+  Future<void> _openSapuri() => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const SapuriScreen()),
       );
 
   Future<void> _openFlashcards() => Navigator.push(
@@ -1928,6 +1934,17 @@ class _LibraryScreenState extends State<LibraryScreen>
                   _openFlashcards();
                 },
               ),
+            ),
+            _sidebarRow(
+              context,
+              icon: CupertinoIcons.calendar,
+              label: '受講予定表',
+              count: 0,
+              selected: false,
+              onTap: () {
+                if (inDrawer) Navigator.maybePop(context);
+                _openSapuri();
+              },
             ),
             _sidebarRow(
               context,

@@ -18,6 +18,7 @@ import '../widgets/brief_card.dart';
 import '../widgets/class_question_sheet.dart';
 import '../widgets/context_menu.dart';
 import '../widgets/loading_dialog.dart';
+import '../widgets/sapuri_agenda_section.dart';
 import 'document_screen.dart';
 import 'flashcards_screen.dart';
 import 'typed_answer_screen.dart';
@@ -586,9 +587,12 @@ class _AgendaScreenState extends State<AgendaScreen> {
                   child: Column(
                     key: ValueKey('agenda-$_date-${agenda == null}'),
                     crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: agenda == null
-                        ? [_empty(context)]
-                        : _agendaView(context, agenda),
+                    children: [
+                      ...(agenda == null
+                          ? [_empty(context)]
+                          : _agendaView(context, agenda)),
+                      SapuriAgendaSection(date: _date),
+                    ],
                   ),
                 ),
               ],

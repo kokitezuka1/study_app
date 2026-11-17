@@ -10,6 +10,7 @@ import 'package:study_app/data/flashcards.dart';
 import 'package:study_app/data/import_service.dart';
 import 'package:study_app/data/folder_store.dart';
 import 'package:study_app/data/repository.dart';
+import 'package:study_app/data/sapuri_service.dart';
 import 'package:study_app/data/secretary_actions.dart';
 import 'package:study_app/data/secretary_service.dart';
 import 'package:study_app/data/study_goals.dart';
@@ -564,6 +565,49 @@ void main() {
       await roundTrip('agenda_unhide', {'date': date, 'item': 'i1'}, st);
     });
 
+    test('sapuri_read(URLを含まない)と sapuri_self_report(2回実行しても同じ・戻せる)', () async {
+      const url = 'https://private.example/secret-token-xyz';
+      await Hive.box('settings').put(
+          SapuriService.scheduleKey,
+          jsonEncode({
+            'updated': 'u',
+            'courses': {
+              'eng': {
+                'label': '英語',
+                'url': url,
+                'lectures': [
+                  {'n': 1, 'name': '一', 'status': 'done'},
+                  {'n': 2, 'name': '二', 'status': 'todo'},
+                ],
+              },
+            },
+            'weeks': [
+              {
+                'start': '2026-11-09',
+                'cells': {
+                  'eng': {'lectures': [1, 2], 'status': ['done', 'todo'], 'done': 1, 'total': 2, 'ratio': 0.5},
+                },
+              },
+            ],
+          }));
+      SapuriService.instance.reload();
+      final r = await run('sapuri_read', {});
+      expect(r['state'], 'done', reason: '${r['error']}');
+      expect(jsonEncode(r), isNot(contains('secret-token')));
+      expect(jsonEncode(r), isNot(contains('http')));
+      final lectures = r['data']['courses'].single['lectures'] as List;
+      expect(lectures.map((l) => l['verifiedStatus']), ['done', 'todo']);
+      final svc = SapuriService.instance;
+      Object? st() => [svc.isSelfReported('eng', 1), svc.isSelfReported('eng', 2)];
+      await roundTrip('sapuri_self_report', {'course': 'eng', 'lecture': 2, 'done': true}, st);
+      await run('sapuri_self_report', {'course': 'eng', 'lecture': 2, 'done': true});
+      await run('sapuri_self_report', {'course': 'eng', 'lecture': 2, 'done': true});
+      expect(svc.isSelfReported('eng', 2), isTrue);
+      // 表の確認済みの状態は変わらない。
+      expect(svc.schedule!.course('eng')!.lecture(2)!.status, SapuriStatus.todo);
+      await roundTrip('sapuri_self_report', {'course': 'eng', 'lecture': 2, 'done': false}, st);
+    });
+
     test('goal_add / goal_edit / goal_delete', () async {
       Object? st() => ([for (final g in StudyGoals.instance.goals) g.toMap()]..sort((a, b) => '${a['id']}'.compareTo('${b['id']}')));
       final add = await roundTrip('goal_add', {'title': '共通テスト', 'date': '2027-01-16'}, st);
@@ -660,6 +704,8 @@ void main() {
         'agenda_uncheck': [{'item': 'x', 'date': 'bad'}],
         'agenda_hide': [{'item': 'x', 'date': '2030-01-01'}],
         'agenda_unhide': [{'item': 'x', 'date': 'bad'}],
+        'sapuri_self_report': [{'course': 'none', 'lecture': 1, 'done': true}, {'course': 'eng', 'lecture': 99, 'done': true}, {'course': 'eng', 'done': true}],
+        'sapuri_read': [{'week': 'bad'}],
         'goal_add': [{'title': 'a', 'date': 'bad'}, {'title': '', 'date': '2027-01-01'}],
         'goal_edit': [{'id': 'none'}],
         'goal_delete': [{'id': 'none'}],

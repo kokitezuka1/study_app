@@ -406,7 +406,6 @@ class AgendaService extends ChangeNotifier {
 
   /// 手元と受け取ったチェックを、項目ごとに合わせる。付けた時刻と外した時刻の
   /// 新しい方が勝つ(片方が付けた項目を、もう片方の古い内容で消さない)。
-  @visibleForTesting
   static ({Map<String, String> checked, Map<String, String> unchecked})
       mergeChecks({
     required Map<String, String> localChecked,
