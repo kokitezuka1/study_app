@@ -1437,7 +1437,7 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
                           behind: (_queue.length - _index - 1).clamp(0, 2),
                           child: AppSurface(
                             key: ValueKey('card-${card.id}-$_index'),
-                            radius: AppleDesign.radius3xl,
+                            radius: AppleDesign.radiusLg,
                             child: Padding(
                               padding:
                                   const EdgeInsets.fromLTRB(26, 22, 26, 26),
@@ -1692,8 +1692,8 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
     final text = _recognized;
     if (text == null) return null;
     final (label, color) = switch (_verdict) {
-      true => ('合っていそう', Colors.green.shade600),
-      false => ('違うかも', Colors.red.shade600),
+      true => ('合っていそう', AppleDesign.green),
+      false => ('違うかも', AppleDesign.red),
       null => ('読み取れませんでした', theme.colorScheme.onSurfaceVariant),
     };
     return Row(
@@ -2154,7 +2154,7 @@ class _CardStack extends StatelessWidget {
                 decoration: ShapeDecoration(
                   color: Color.lerp(AppleDesign.surface(context),
                       AppleDesign.background(context), 0.35 * depth),
-                  shape: AppleDesign.shape(AppleDesign.radius3xl,
+                  shape: AppleDesign.shape(AppleDesign.radiusLg,
                       side: BorderSide(color: AppleDesign.hairline(context))),
                 ),
               ),

@@ -174,7 +174,7 @@ class _ToolbarCustomizeSheetState extends State<ToolbarCustomizeSheet> {
                         color: AppleDesign.label(context).withValues(
                             alpha: AppleDesign.isDark(context) ? 0.07 : 0.04),
                         borderRadius:
-                            BorderRadius.circular(AppleDesign.radius2xl),
+                            BorderRadius.circular(AppleDesign.radiusMd),
                         border:
                             Border.all(color: AppleDesign.hairline(context)),
                       ),

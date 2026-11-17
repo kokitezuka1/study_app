@@ -127,7 +127,7 @@ class _HomeServerSheetState extends State<HomeServerSheet> {
           padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
           decoration: BoxDecoration(
             color: AppleDesign.label(context).withValues(alpha: 0.05),
-            borderRadius: BorderRadius.circular(AppleDesign.radius2xl),
+            borderRadius: BorderRadius.circular(AppleDesign.radiusMd),
             border: Border.all(color: AppleDesign.hairline(context)),
           ),
           child: Row(
@@ -235,7 +235,7 @@ class _HomeServerSheetState extends State<HomeServerSheet> {
                 children: [
                   Icon(
                     _ok ? Icons.check_circle : Icons.error_outline,
-                    color: _ok ? const Color(0xFF34C759) : Colors.red,
+                    color: _ok ? AppleDesign.green : Colors.red,
                     size: 18,
                   ),
                   const SizedBox(width: 8),

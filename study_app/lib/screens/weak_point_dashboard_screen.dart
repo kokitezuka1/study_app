@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/apple_design.dart';
 import '../widgets/content_width.dart';
 import 'package:provider/provider.dart';
 
@@ -140,9 +141,9 @@ class WeakPointDashboardScreen extends StatelessWidget {
               trailing: e.value.weakTotal > 0
                   ? Chip(
                       label: Text('${e.value.weakTotal}'),
-                      backgroundColor: Colors.red.shade50,
-                      side: BorderSide(color: Colors.red.shade200),
-                      labelStyle: TextStyle(color: Colors.red.shade700),
+                      backgroundColor: AppleDesign.red.withValues(alpha: 0.12),
+                      side: BorderSide(color: AppleDesign.red.withValues(alpha: 0.4)),
+                      labelStyle: TextStyle(color: AppleDesign.red),
                     )
                   : Icon(Icons.check_circle_outline,
                       color: theme.colorScheme.outline),

@@ -2657,7 +2657,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                 TextButton(
                   onPressed: () => _confirmEmptyTrash(lib),
                   style: TextButton.styleFrom(
-                      foregroundColor: Colors.red.shade700),
+                      foregroundColor: AppleDesign.red),
                   child: const Text('ゴミ箱を空にする'),
                 ),
               ],
@@ -4129,7 +4129,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                                       child: _glassDot(const Icon(
                                           Icons.cloud_off,
                                           size: 13,
-                                          color: Colors.orangeAccent)),
+                                          color: AppleDesign.orange)),
                                     )
                                   : const SizedBox.shrink(),
                         ),

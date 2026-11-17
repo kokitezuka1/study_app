@@ -167,7 +167,7 @@ class AppTheme {
         elevation: 0,
         margin: EdgeInsets.zero,
         clipBehavior: Clip.antiAlias,
-        shape: AppleDesign.shape(AppleDesign.radius2xl),
+        shape: AppleDesign.shape(AppleDesign.radiusMd),
       ),
       dividerTheme:
           DividerThemeData(color: hairline, thickness: 0.5, space: 0.5),
@@ -351,7 +351,7 @@ class AppTheme {
         barrierColor: Colors.black.withValues(alpha: dark ? 0.5 : 0.25),
         titleTextStyle: textTheme.titleMedium,
         contentTextStyle: textTheme.bodyMedium,
-        shape: AppleDesign.shape(AppleDesign.radius3xl),
+        shape: AppleDesign.shape(AppleDesign.radiusLg),
       ),
       popupMenuTheme: PopupMenuThemeData(
         color: dark ? AppleDesign.surface2Dark : surface,
@@ -405,7 +405,7 @@ class AppTheme {
         surfaceTintColor: Colors.transparent,
         shape: const RoundedSuperellipseBorder(
           borderRadius: BorderRadius.horizontal(
-              right: Radius.circular(AppleDesign.radius3xl)),
+              right: Radius.circular(AppleDesign.radiusLg)),
         ),
       ),
       cupertinoOverrideTheme: CupertinoThemeData(

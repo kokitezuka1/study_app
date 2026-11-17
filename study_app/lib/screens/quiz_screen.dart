@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import '../widgets/apple_design.dart';
 import 'package:provider/provider.dart';
 
 import '../data/fsrs.dart';
@@ -226,7 +227,7 @@ class _QuizScreenState extends State<QuizScreen> {
               if (_wrong.isNotEmpty)
                 Text('× ${_wrong.length}',
                     style: TextStyle(
-                        color: Colors.red.shade700,
+                        color: AppleDesign.red,
                         fontWeight: FontWeight.w600)),
             ],
           ),
@@ -269,9 +270,9 @@ class _QuizScreenState extends State<QuizScreen> {
   Widget _gradeButtons(Sticker sticker) {
     final preview = previewSrs(sticker, DateTime.now());
     final colors = {
-      ReviewGrade.again: Colors.red.shade700,
-      ReviewGrade.hard: Colors.orange.shade800,
-      ReviewGrade.good: Colors.green.shade700,
+      ReviewGrade.again: AppleDesign.red,
+      ReviewGrade.hard: AppleDesign.orange,
+      ReviewGrade.good: AppleDesign.green,
       ReviewGrade.easy: Colors.blue.shade700,
     };
     return Row(
@@ -342,8 +343,8 @@ class _QuizScreenState extends State<QuizScreen> {
                   for (final t in _wrong)
                     Chip(
                       label: Text(_labelOf(t)),
-                      backgroundColor: Colors.red.shade50,
-                      side: BorderSide(color: Colors.red.shade200),
+                      backgroundColor: AppleDesign.red.withValues(alpha: 0.12),
+                      side: BorderSide(color: AppleDesign.red.withValues(alpha: 0.4)),
                     ),
                 ],
               ),
@@ -567,7 +568,7 @@ class _QuizPageViewState extends State<_QuizPageView> {
       badge = Icon(
         ok ? Icons.circle_outlined : Icons.close,
         size: 14,
-        color: ok ? Colors.green.shade700 : Colors.red.shade700,
+        color: ok ? AppleDesign.green : AppleDesign.red,
       );
     } else if (!inRound) {
       look = StickerLook.faint;
@@ -668,7 +669,7 @@ class _QuizPageViewState extends State<_QuizPageView> {
           color: color.withValues(alpha: 0.12),
           borderRadius: BorderRadius.circular(4),
           border: Border.all(
-            color: ok ? Colors.green.shade600 : Colors.red.shade600,
+            color: ok ? AppleDesign.green : AppleDesign.red,
             width: 2,
           ),
         ),
@@ -679,7 +680,7 @@ class _QuizPageViewState extends State<_QuizPageView> {
             child: Icon(
               ok ? Icons.circle_outlined : Icons.close,
               size: 14,
-              color: ok ? Colors.green.shade700 : Colors.red.shade700,
+              color: ok ? AppleDesign.green : AppleDesign.red,
             ),
           ),
         ),
@@ -699,7 +700,7 @@ class _QuizPageViewState extends State<_QuizPageView> {
             child: Icon(
               Icons.check_circle,
               size: 14,
-              color: Colors.green.shade600.withValues(alpha: 0.75),
+              color: AppleDesign.green.withValues(alpha: 0.75),
             ),
           ),
         ),

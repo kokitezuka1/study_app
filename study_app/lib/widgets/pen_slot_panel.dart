@@ -599,7 +599,7 @@ class _PenPreview extends StatelessWidget {
       height: 96,
       decoration: BoxDecoration(
         color: AppleDesign.label(context).withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(AppleDesign.radius2xl),
+        borderRadius: BorderRadius.circular(AppleDesign.radiusMd),
         border: Border.all(color: AppleDesign.hairline(context)),
       ),
       child: CustomPaint(painter: _PreviewPainter(slot)),

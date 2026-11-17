@@ -12,7 +12,7 @@ Future<int?> showColorPicker(BuildContext context, {required int initial}) {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 340),
         child: LiquidGlass(
-          borderRadius: AppleDesign.radius3xl,
+          borderRadius: AppleDesign.radiusLg,
           child: Material(
             type: MaterialType.transparency,
             child: _ColorPicker(initial: initial),

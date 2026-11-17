@@ -164,7 +164,7 @@ class _NoteSearchPanelState extends State<NoteSearchPanel> {
                             AppleDesign.label(context).withValues(alpha: 0.06),
                         border: OutlineInputBorder(
                           borderRadius:
-                              BorderRadius.circular(AppleDesign.radius2xl),
+                              BorderRadius.circular(AppleDesign.radiusMd),
                           borderSide: BorderSide.none,
                         ),
                       ),
@@ -278,7 +278,7 @@ class _NoteSearchPanelState extends State<NoteSearchPanel> {
           color: selected
               ? AppleDesign.tint(context).withValues(alpha: 0.12)
               : AppleDesign.label(context).withValues(alpha: 0.04),
-          borderRadius: BorderRadius.circular(AppleDesign.radius2xl),
+          borderRadius: BorderRadius.circular(AppleDesign.radiusMd),
           border: Border.all(color: AppleDesign.hairline(context)),
         ),
         child: Column(

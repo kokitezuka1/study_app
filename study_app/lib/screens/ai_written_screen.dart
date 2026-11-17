@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../widgets/apple_design.dart';
 
 import '../data/claude_service.dart';
 import '../models/models.dart';
@@ -281,7 +282,7 @@ class _ScoreCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final ok = result.score >= aiWrittenCorrectThreshold;
-    final color = ok ? Colors.green.shade600 : Colors.red.shade600;
+    final color = ok ? AppleDesign.green : AppleDesign.red;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
