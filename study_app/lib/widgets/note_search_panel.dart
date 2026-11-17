@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
 
@@ -44,7 +45,27 @@ class _NoteSearchPanelState extends State<NoteSearchPanel> {
   int _indexTotal = 0;
   bool _disposed = false;
 
+  /// 何件目の一致を見ているか(0始まり。まだ選んでいなければ-1)。
+  int _current = -1;
+
   DocumentController get ctrl => widget.ctrl;
+
+  /// 次(前)の一致へ進み、そのページを開く。端まで来たら反対側へ回る。
+  void _step(List<_PageHit> hits, int delta) {
+    final total = hits.fold<int>(0, (sum, h) => sum + h.count);
+    if (total == 0) return;
+    var next = _current < 0 ? (delta > 0 ? 0 : total - 1) : _current + delta;
+    next = (next % total + total) % total;
+    setState(() => _current = next);
+    var rest = next;
+    for (final hit in hits) {
+      if (rest < hit.count) {
+        widget.onOpenPage(hit.pageIndex);
+        return;
+      }
+      rest -= hit.count;
+    }
+  }
 
   @override
   void initState() {
@@ -135,118 +156,162 @@ class _NoteSearchPanelState extends State<NoteSearchPanel> {
   Widget build(BuildContext context) {
     final hits = _search(_query.text);
     final indexing = _indexTotal > 0 && _indexed < _indexTotal;
-    return Material(
-      color: AppleDesign.background(context),
-      child: SafeArea(
-        left: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 8, 6),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _query,
-                      autofocus: true,
-                      textInputAction: TextInputAction.search,
-                      onChanged: (value) {
-                        ctrl.setSearchQuery(value);
-                        setState(() {});
-                      },
-                      decoration: InputDecoration(
-                        hintText: '検索',
-                        prefixIcon: const Icon(LucideIcons.search300, size: 20),
-                        isDense: true,
-                        filled: true,
-                        fillColor:
-                            AppleDesign.label(context).withValues(alpha: 0.06),
-                        border: OutlineInputBorder(
-                          borderRadius:
-                              BorderRadius.circular(AppleDesign.radius2xl),
-                          borderSide: BorderSide.none,
+    final total = hits.fold<int>(0, (sum, h) => sum + h.count);
+    return CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.keyG, meta: true): () =>
+              _step(hits, 1),
+          const SingleActivator(LogicalKeyboardKey.keyG,
+              meta: true, shift: true): () => _step(hits, -1),
+          const SingleActivator(LogicalKeyboardKey.keyG, control: true): () =>
+              _step(hits, 1),
+          const SingleActivator(LogicalKeyboardKey.keyG,
+              control: true, shift: true): () => _step(hits, -1),
+        },
+        child: Material(
+          color: AppleDesign.background(context),
+          child: SafeArea(
+            left: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 12, 8, 6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _query,
+                          autofocus: true,
+                          textInputAction: TextInputAction.search,
+                          onChanged: (value) {
+                            ctrl.setSearchQuery(value);
+                            setState(() => _current = -1);
+                          },
+                          onSubmitted: (_) => _step(hits, 1),
+                          decoration: InputDecoration(
+                            hintText: '検索',
+                            prefixIcon:
+                                const Icon(LucideIcons.search300, size: 20),
+                            isDense: true,
+                            filled: true,
+                            fillColor: AppleDesign.label(context)
+                                .withValues(alpha: 0.06),
+                            border: OutlineInputBorder(
+                              borderRadius:
+                                  BorderRadius.circular(AppleDesign.radius2xl),
+                              borderSide: BorderSide.none,
+                            ),
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          ctrl.setSearchQuery('');
+                          widget.onClose();
+                        },
+                        child: const Text('キャンセル'),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: PopupMenuButton<bool>(
+                      initialValue: _currentPageOnly,
+                      onSelected: (value) =>
+                          setState(() => _currentPageOnly = value),
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: false, child: Text('すべてのページ')),
+                        PopupMenuItem(value: true, child: Text('このページ')),
+                      ],
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _currentPageOnly ? 'このページ' : 'すべてのページ',
+                              style: const TextStyle(
+                                  fontSize: 15, fontWeight: FontWeight.w600),
+                            ),
+                            const Icon(Icons.expand_more_rounded, size: 20),
+                          ],
                         ),
                       ),
                     ),
                   ),
-                  TextButton(
-                    onPressed: () {
-                      ctrl.setSearchQuery('');
-                      widget.onClose();
-                    },
-                    child: const Text('キャンセル'),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: PopupMenuButton<bool>(
-                  initialValue: _currentPageOnly,
-                  onSelected: (value) =>
-                      setState(() => _currentPageOnly = value),
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: false, child: Text('すべてのページ')),
-                    PopupMenuItem(value: true, child: Text('このページ')),
-                  ],
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
+                ),
+                if (total > 0)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 8, 4),
                     child: Row(
-                      mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          _currentPageOnly ? 'このページ' : 'すべてのページ',
-                          style: const TextStyle(
-                              fontSize: 15, fontWeight: FontWeight.w600),
+                          _current < 0 ? '$total件' : '${_current + 1}/$total',
+                          key: const ValueKey('search-counter'),
+                          style: AppleDesign.caption(context),
                         ),
-                        const Icon(Icons.expand_more_rounded, size: 20),
+                        const Spacer(),
+                        IconButton(
+                          key: const ValueKey('search-prev'),
+                          tooltip: '前の一致 (⇧⌘G)',
+                          constraints:
+                              const BoxConstraints(minWidth: 44, minHeight: 44),
+                          icon: const Icon(LucideIcons.chevronUp300),
+                          onPressed: () => _step(hits, -1),
+                        ),
+                        IconButton(
+                          key: const ValueKey('search-next'),
+                          tooltip: '次の一致 (⌘G)',
+                          constraints:
+                              const BoxConstraints(minWidth: 44, minHeight: 44),
+                          icon: const Icon(LucideIcons.chevronDown300),
+                          onPressed: () => _step(hits, 1),
+                        ),
                       ],
                     ),
                   ),
-                ),
-              ),
-            ),
-            if (indexing)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    LinearProgressIndicator(
-                      value: _indexed / _indexTotal,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    const SizedBox(height: 4),
-                    Text('文字を読み取っています $_indexed / $_indexTotal',
-                        style: AppleDesign.caption(context)
-                            .copyWith(fontSize: 12)),
-                  ],
-                ),
-              ),
-            Expanded(
-              child: _query.text.trim().isEmpty
-                  ? _emptyState(context)
-                  : hits.isEmpty
-                      ? Center(
-                          child: Text('見つかりませんでした',
-                              style: AppleDesign.caption(context)),
-                        )
-                      : ListView.separated(
-                          padding: const EdgeInsets.fromLTRB(10, 4, 10, 16),
-                          itemCount: hits.length,
-                          separatorBuilder: (_, __) =>
-                              const SizedBox(height: 6),
-                          itemBuilder: (context, index) =>
-                              _hitTile(context, hits[index]),
+                if (indexing)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        LinearProgressIndicator(
+                          value: _indexed / _indexTotal,
+                          borderRadius: BorderRadius.circular(4),
                         ),
+                        const SizedBox(height: 4),
+                        Text('文字を読み取っています $_indexed / $_indexTotal',
+                            style: AppleDesign.caption(context)
+                                .copyWith(fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                Expanded(
+                  child: _query.text.trim().isEmpty
+                      ? _emptyState(context)
+                      : hits.isEmpty
+                          ? Center(
+                              child: Text('見つかりませんでした',
+                                  style: AppleDesign.caption(context)),
+                            )
+                          : ListView.separated(
+                              padding: const EdgeInsets.fromLTRB(10, 4, 10, 16),
+                              itemCount: hits.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(height: 6),
+                              itemBuilder: (context, index) =>
+                                  _hitTile(context, hits[index]),
+                            ),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
-    );
+          ),
+        ));
   }
 
   Widget _emptyState(BuildContext context) => Center(
