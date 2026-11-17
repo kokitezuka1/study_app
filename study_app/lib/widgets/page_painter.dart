@@ -233,13 +233,40 @@ class PagePainter extends CustomPainter {
     if (strokes.isEmpty || (selected != null && selected!.isNotEmpty)) {
       return null;
     }
-    final signature = _strokesSignature(strokes);
-    final key = (revision, night, multiplyHighlights, signature, _imageWidth);
     final entry = _pictureCache[strokes];
+    final scan = _scanStrokes(strokes, prefixCount: entry?.count ?? 0);
+    final signature = scan.full;
+    final key = (revision, night, multiplyHighlights, signature, _imageWidth);
     if (entry != null && entry.key == key) return entry.picture;
+    // 末尾に1本足しただけなら、前の絵に新しい線だけを重ねる(ページ全体を描き直さない)。
+    // 蛍光ペンはペンの下に描くので、足したのがペンのときだけ(重なる順が変わらない)。
+    // 重ねた絵が深くなりすぎないよう、一定回数ごとに全体を記録し直す。
+    if (entry != null &&
+        entry.chain < _maxPictureChain &&
+        entry.baseKey == (revision, night, multiplyHighlights, _imageWidth) &&
+        strokes.length == entry.count + 1 &&
+        scan.prefix == entry.fold &&
+        !strokes.last.isMarker) {
+      final recorder = ui.PictureRecorder();
+      final c = Canvas(recorder);
+      c.drawPicture(entry.picture);
+      _plainPainter()._drawStroke(c, strokes.last);
+      final picture = recorder.endRecording();
+      entry.picture.dispose();
+      pagePainterPictureAppends++;
+      _pictureCache[strokes] = _CachedPicture(key, picture,
+          baseKey: (revision, night, multiplyHighlights, _imageWidth),
+          count: strokes.length,
+          fold: scan.fold,
+          chain: entry.chain + 1);
+      return picture;
+    }
     entry?.picture.dispose();
     final picture = _recordStrokes(strokes, null);
-    _pictureCache[strokes] = _CachedPicture(key, picture);
+    _pictureCache[strokes] = _CachedPicture(key, picture,
+        baseKey: (revision, night, multiplyHighlights, _imageWidth),
+        count: strokes.length,
+        fold: scan.fold);
     return picture;
   }
 
@@ -257,17 +284,19 @@ class PagePainter extends CustomPainter {
     return picture;
   }
 
+  /// 記録用の描き手。選択の変換もハイライトも入れない(選んでいない線だけを描く)。
+  PagePainter _plainPainter() => PagePainter(
+        strokes: const [],
+        drawImage: false,
+        imageSize: Size(_imageWidth, _imageHeight),
+        night: night,
+        multiplyHighlights: multiplyHighlights,
+      );
+
   ui.Picture _recordStrokes(List<Stroke> list, Set<Stroke>? exclude) {
     final recorder = ui.PictureRecorder();
     final c = Canvas(recorder);
-    // 記録には選択の変換もハイライトも入れない(選んでいない線だけを描く)。
-    final plain = PagePainter(
-      strokes: const [],
-      drawImage: false,
-      imageSize: Size(_imageWidth, _imageHeight),
-      night: night,
-      multiplyHighlights: multiplyHighlights,
-    );
+    final plain = _plainPainter();
     for (final s in list) {
       if (s.isMarker && !(exclude?.contains(s) ?? false)) {
         plain._drawStroke(c, s);
@@ -714,13 +743,27 @@ final _inkPathCache = _InkPathCache();
 /// 確定済みの線の絵のキャッシュ(線のリストごと)。
 int pagePainterPictureBuilds = 0;
 
+/// 前の絵に線を足して作った回数(テスト用)。
+int pagePainterPictureAppends = 0;
+
+/// 線を足して重ねる絵の、重ねる回数の上限。
+const _maxPictureChain = 24;
+
 class _CachedPicture {
-  _CachedPicture(this.key, this.picture) {
+  _CachedPicture(this.key, this.picture,
+      {this.baseKey, this.count = 0, this.fold = 0, this.chain = 0}) {
     pagePainterPictureBuilds++;
   }
 
   final Object key;
   final ui.Picture picture;
+
+  /// 線を足して作る絵の判定用: 線を足す前提条件(世代・表示設定・幅)、線の数、
+  /// その線までの内容の値、これまでに重ねた回数。
+  final Object? baseKey;
+  final int count;
+  final int fold;
+  final int chain;
 }
 
 final Expando<_CachedPicture> _pictureCache = Expando('strokePicture');
@@ -730,9 +773,20 @@ final Expando<_CachedPicture> _unselectedPictureCache =
     Expando('unselectedStrokePicture');
 
 /// 線のリストの中身を安く見分けるための値(線の同一性・点の数・端点・太さ・色・形)。
-int _strokesSignature(List<Stroke> strokes, {Set<Stroke>? exclude}) {
-  var h = strokes.length;
+int _strokesSignature(List<Stroke> strokes, {Set<Stroke>? exclude}) =>
+    _scanStrokes(strokes, exclude: exclude).full;
+
+/// 線の中身の値。[fold]は全部の線を畳み込んだ値、[prefix]は先頭[prefixCount]本まで、
+/// [full]は本数も混ぜた最終値。
+({int fold, int prefix, int full}) _scanStrokes(List<Stroke> strokes,
+    {Set<Stroke>? exclude, int prefixCount = 0}) {
+  var h = 0;
+  var prefix = 0;
+  if (prefixCount == 0) prefix = h;
+  var i = 0;
   for (final s in strokes) {
+    if (i == prefixCount) prefix = h;
+    i++;
     if (exclude != null && exclude.contains(s)) continue;
     final pts = s.points;
     h = Object.hash(
@@ -746,7 +800,8 @@ int _strokesSignature(List<Stroke> strokes, {Set<Stroke>? exclude}) {
       s.shape,
     );
   }
-  return h;
+  if (prefixCount >= strokes.length) prefix = h;
+  return (fold: h, prefix: prefix, full: Object.hash(h, strokes.length));
 }
 
 final Expando<((int, Offset, Offset, Offset), Path)> _smoothPathCache =

@@ -97,4 +97,35 @@ void main() {
     expect(alphaAt(shifted, 60, 40), greaterThan(0));
     expect(shiftedMore, isNot(shifted));
   });
+
+  test('末尾にペンの線を1本足しただけなら、前の絵に重ねて作り、全体を描き直したのと同じ絵になる', () async {
+    final strokes = [_stroke('a', 20), _stroke('b', 40)];
+    await _paint(strokes);
+    final base = pagePainterPictureAppends;
+    strokes.add(_stroke('c', 65));
+    final appended = await _paint(strokes);
+    expect(pagePainterPictureAppends - base, 1);
+    // 同じ内容を新しいリストで描く(キャッシュなし)と、見た目が一致する。
+    final fresh = await _paint([for (final s in strokes) s]);
+    expect(appended, fresh);
+
+    // 蛍光ペンを足すときは重なる順が変わるので、全体を描き直す。
+    final marker = Stroke(
+      id: 'm',
+      color: Colors.yellow.toARGB32(),
+      width: 14,
+      isMarker: true,
+      points: [const Offset(10, 30), const Offset(100, 32)],
+    );
+    strokes.add(marker);
+    final withMarker = await _paint(strokes);
+    expect(pagePainterPictureAppends - base, 1);
+    expect(withMarker, await _paint([for (final s in strokes) s]));
+
+    // 前の線が書き換わっていたら、足すのと同時でも古い絵を使わない。
+    strokes.first.color = Colors.red.toARGB32();
+    strokes.add(_stroke('d', 75));
+    final changed = await _paint(strokes);
+    expect(changed, await _paint([for (final s in strokes) s]));
+  });
 }
