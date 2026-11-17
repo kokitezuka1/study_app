@@ -65,6 +65,7 @@ import '../widgets/ai_study_sheet.dart';
 import '../widgets/apple_tool_palette.dart';
 import '../widgets/editor_canvas.dart';
 import '../widgets/note_settings_popover.dart';
+import '../widgets/adaptive_sheet.dart';
 import '../widgets/export_popover.dart';
 import '../widgets/note_title_label.dart';
 import '../widgets/note_popovers.dart';
@@ -309,8 +310,6 @@ class _ImageNoteEditSheet extends StatelessWidget {
                 child: ImageNoteThumb(imageKey: note.imageKey),
               ),
             ),
-            const SizedBox(height: 10),
-            const Text('キャンバス上では、四隅の丸で拡大・縮小、上の丸で回転できます。'),
             const SizedBox(height: 12),
             ListenableBuilder(
               listenable: ctrl,
@@ -402,7 +401,7 @@ class _DocumentScreenState extends State<DocumentScreen>
   bool _chatVisible = false;
 
   /// チャットを横の枠に出せる幅。
-  static const _chatPanelMinWidth = 700.0;
+  static final _chatPanelMinWidth = SidePanel.chat.minWidth;
   bool _functionGraphDetecting = false;
   final Set<String> _locatingVocabularyIds = {};
   final Set<String> _suggestedFunctionGraphs = {};
@@ -846,11 +845,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     var enabled = page.freeboardExpansion > 0;
     var expansion = enabled ? page.freeboardExpansion : 0.18;
     var infinite = page.infiniteBoard;
-    final selected = await showModalBottomSheet<(double, bool)>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (sheetContext) => StatefulBuilder(
+    final selected = await showAdaptiveSheet<(double, bool)>(context, builder: (sheetContext) => StatefulBuilder(
         builder: (context, setSheetState) => SafeArea(
           top: false,
           child: SingleChildScrollView(
@@ -2414,21 +2409,13 @@ class _DocumentScreenState extends State<DocumentScreen>
   }
 
   Future<void> _editSticker(StudyPage page, Sticker sticker) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) =>
+    return showAdaptiveSheet<void>(context, builder: (_) =>
           _StickerEditSheet(ctrl: _ctrl, page: page, sticker: sticker),
     );
   }
 
   Future<void> _editImageNote(StudyPage page, ImageNote note) async {
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => _ImageNoteEditSheet(ctrl: _ctrl, page: page, note: note),
+    final action = await showAdaptiveSheet<String>(context, builder: (_) => _ImageNoteEditSheet(ctrl: _ctrl, page: page, note: note),
     );
     if (action == 'crop' && mounted) await _cropImageNote(page, note);
   }
@@ -2600,20 +2587,15 @@ class _DocumentScreenState extends State<DocumentScreen>
     );
   }
 
-  Future<void> _toggleAiPanel() async {
-    if (MediaQuery.sizeOf(context).width >= 1050) {
+  Future<void> _toggleAiPanel([Rect? anchor]) async {
+    if (SidePanel.ai.fits(MediaQuery.sizeOf(context).width)) {
       setState(() {
         _sidebarVisible = !_sidebarVisible;
         if (_sidebarVisible) _chatVisible = false;
       });
       return;
     }
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
+    await showAdaptiveSheet<void>(context, anchor: anchor, builder: (sheetContext) => SafeArea(
         top: false,
         child: FractionallySizedBox(
           heightFactor: 0.84,
@@ -3085,7 +3067,7 @@ class _DocumentScreenState extends State<DocumentScreen>
               LayersPopover.show(context, anchor: anchor, ctrl: ctrl),
         ),
       ToolbarItem.search =>
-        spec(selected: _searchVisible, onTap: (_) => _toggleSearch()),
+        spec(selected: _searchVisible, onTap: _toggleSearch),
       ToolbarItem.record => spec(
           icon: recorder.recording ? LucideIcons.square300 : null,
           tooltip: recorder.recording ? '録音を止める' : null,
@@ -3131,7 +3113,7 @@ class _DocumentScreenState extends State<DocumentScreen>
                   ctrl.setStickersHidden(page, !ctrl.stickersHidden(page)),
             ),
       ToolbarItem.ai =>
-        spec(selected: _sidebarVisible, onTap: (_) => _toggleAiPanel()),
+        spec(selected: _sidebarVisible, onTap: _toggleAiPanel),
       ToolbarItem.share => spec(onTap: _showExportPopover),
       ToolbarItem.bookmark => spec(
           icon: ctrl.isBookmarked(page)
@@ -3251,7 +3233,7 @@ class _DocumentScreenState extends State<DocumentScreen>
       );
 
   /// この幅より狭い画面(iPhoneなど)ではスプリットスクリーンを出さない。
-  static const double _splitMinWidth = 900;
+  static final double _splitMinWidth = SidePanel.split.minWidth;
 
   /// アプリ内スプリットスクリーン: 別のノートを選んで右に並べる/閉じる。
   Future<void> _toggleSplitScreen() async {
@@ -3269,11 +3251,7 @@ class _DocumentScreenState extends State<DocumentScreen>
         .toList();
     if (!mounted) return null;
     var query = '';
-    return showModalBottomSheet<StudyDocument>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (sheetContext) => StatefulBuilder(
+    return showAdaptiveSheet<StudyDocument>(context, builder: (sheetContext) => StatefulBuilder(
         builder: (sheetContext, setSheetState) {
           final q = query.trim().toLowerCase();
           final shown = [
@@ -3399,10 +3377,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     );
   }
 
-  Future<void> _showGestureSettings() => showModalBottomSheet<void>(
-        context: context,
-        showDragHandle: true,
-        builder: (sheetContext) => AnimatedBuilder(
+  Future<void> _showGestureSettings() => showAdaptiveSheet<void>(context, builder: (sheetContext) => AnimatedBuilder(
           animation: _ctrl,
           builder: (context, _) => SafeArea(
             top: false,
@@ -3574,8 +3549,8 @@ class _DocumentScreenState extends State<DocumentScreen>
     }
   }
 
-  Future<void> _toggleSearch() async {
-    if (MediaQuery.sizeOf(context).width >= 900) {
+  Future<void> _toggleSearch([Rect? anchor]) async {
+    if (SidePanel.search.fits(MediaQuery.sizeOf(context).width)) {
       setState(() {
         _searchVisible = !_searchVisible;
         if (_searchVisible) {
@@ -3586,11 +3561,7 @@ class _DocumentScreenState extends State<DocumentScreen>
       if (!_searchVisible) _ctrl.setSearchQuery('');
       return;
     }
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (sheetContext) => FractionallySizedBox(
+    await showAdaptiveSheet<void>(context, anchor: anchor, builder: (sheetContext) => FractionallySizedBox(
         heightFactor: 0.8,
         child: NoteSearchPanel(
           ctrl: _ctrl,
@@ -3803,11 +3774,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     if (!mounted) return;
     String date(DateTime d) => '${d.year}/${d.month}/${d.day} '
         '${d.hour}:${d.minute.toString().padLeft(2, '0')}';
-    final chosen = await showModalBottomSheet<NoteVersion>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (sheetContext) => SafeArea(
+    final chosen = await showAdaptiveSheet<NoteVersion>(context, builder: (sheetContext) => SafeArea(
         top: false,
         child: ConstrainedBox(
           constraints: BoxConstraints(
@@ -4511,14 +4478,14 @@ class _DocumentScreenState extends State<DocumentScreen>
                 body: _withTabs(ctrl, phoneLayout, LayoutBuilder(
                   builder: (context, constraints) {
                     final inlineAi =
-                        _sidebarVisible && constraints.maxWidth >= 1050;
+                        _sidebarVisible && SidePanel.ai.fits(constraints.maxWidth);
                     return Focus(
                       autofocus: true,
                       onKeyEvent: _handleKeyEvent,
                       child: Row(
                         children: [
                           if (_pageSidebarVisible &&
-                              constraints.maxWidth >= 700) ...[
+                              SidePanel.pageList.fits(constraints.maxWidth)) ...[
                             SizedBox(
                               width: 216,
                               child: _pageSidebar(
@@ -4808,7 +4775,7 @@ class _DocumentScreenState extends State<DocumentScreen>
                           ),
                           if (_searchVisible &&
                               !_chatVisible &&
-                              constraints.maxWidth >= 900) ...[
+                              SidePanel.search.fits(constraints.maxWidth)) ...[
                             VerticalDivider(
                                 width: 1, color: AppleDesign.hairline(context)),
                             SizedBox(
@@ -4857,7 +4824,7 @@ class _DocumentScreenState extends State<DocumentScreen>
   /// ページ一覧(サムネイル)。iPad・Macではページの左にサイドバーとして出し(もう一度で閉じる)、
   /// 狭い画面(iPhone)では下からのシートに出す。
   Future<void> _openOverview() async {
-    if (MediaQuery.sizeOf(context).width >= 700) {
+    if (SidePanel.pageList.fits(MediaQuery.sizeOf(context).width)) {
       setState(() => _pageSidebarVisible = !_pageSidebarVisible);
       return;
     }

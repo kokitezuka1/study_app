@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import 'adaptive_sheet.dart';
 import 'apple_design.dart';
 import 'glass_controls.dart';
 import '../data/app_boxes.dart';
@@ -75,10 +76,10 @@ class ToolbarLayout {
 class ToolbarCustomizeSheet extends StatefulWidget {
   const ToolbarCustomizeSheet({super.key});
 
-  static Future<bool?> show(BuildContext context) => showModalBottomSheet<bool>(
-        context: context,
-        isScrollControlled: true,
-        showDragHandle: true,
+  static Future<bool?> show(BuildContext context, {Rect? anchor}) =>
+      showAdaptiveSheet<bool>(
+        context,
+        anchor: anchor,
         builder: (_) => const ToolbarCustomizeSheet(),
       );
 

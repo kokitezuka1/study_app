@@ -5,6 +5,7 @@ import '../data/toc_service.dart';
 import '../models/models.dart';
 import '../state/document_controller.dart';
 import '../state/toc_coordinator.dart';
+import 'adaptive_sheet.dart';
 import 'apple_design.dart';
 import 'context_menu.dart';
 import 'liquid_glass.dart';
@@ -102,10 +103,8 @@ class TocPanel extends StatefulWidget {
     required ValueChanged<int> onOpenPage,
     required VoidCallback onAddCurrent,
   }) =>
-      showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        showDragHandle: true,
+      showAdaptiveSheet<void>(
+        context,
         builder: (sheetContext) => SafeArea(
           child: TocPanel(
             ctrl: ctrl,

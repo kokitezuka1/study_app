@@ -8,6 +8,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../data/note_recorder.dart';
 import '../data/recording_insights.dart';
+import 'adaptive_sheet.dart';
 import 'apple_design.dart';
 import 'glass_controls.dart';
 
@@ -32,10 +33,9 @@ class RecordingDetailSheet extends StatefulWidget {
     String noteTitle = '',
     Future<void> Function(String title, String text)? onAddToNote,
   }) =>
-      showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        showDragHandle: true,
+      showAdaptiveSheet<void>(
+        context,
+        popoverWidth: 460,
         builder: (_) => FractionallySizedBox(
           heightFactor: 0.88,
           child: RecordingDetailSheet(
