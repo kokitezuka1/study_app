@@ -1714,12 +1714,16 @@ class DocumentController extends ChangeNotifier {
     bool? bold,
     bool? italic,
     bool? underline,
+    bool? strike,
+    String? fontFamily,
     int? align,
     int? boxStyle,
     int? boxColor,
     Rect Function(TextNote)? refit,
   }) {
     final old = (
+      note.strike,
+      note.fontFamily,
       note.color,
       note.fontSize,
       note.bold,
@@ -1735,12 +1739,16 @@ class DocumentController extends ChangeNotifier {
     note.bold = bold ?? note.bold;
     note.italic = italic ?? note.italic;
     note.underline = underline ?? note.underline;
+    note.strike = strike ?? note.strike;
+    note.fontFamily = fontFamily ?? note.fontFamily;
     note.align = align ?? note.align;
     note.boxStyle = boxStyle ?? note.boxStyle;
     note.boxColor = boxColor ?? note.boxColor;
     if (refit != null) note.rect = refit(note);
     final changed = old !=
         (
+          note.strike,
+          note.fontFamily,
           note.color,
           note.fontSize,
           note.bold,
@@ -1753,15 +1761,17 @@ class DocumentController extends ChangeNotifier {
         );
     if (!changed) return;
     _pushUndo(() {
-      note.color = old.$1;
-      note.fontSize = old.$2;
-      note.bold = old.$3;
-      note.italic = old.$4;
-      note.underline = old.$5;
-      note.align = old.$6;
-      note.boxStyle = old.$7;
-      note.boxColor = old.$8;
-      note.rect = old.$9;
+      note.strike = old.$1;
+      note.fontFamily = old.$2;
+      note.color = old.$3;
+      note.fontSize = old.$4;
+      note.bold = old.$5;
+      note.italic = old.$6;
+      note.underline = old.$7;
+      note.align = old.$8;
+      note.boxStyle = old.$9;
+      note.boxColor = old.$10;
+      note.rect = old.$11;
     });
     _save();
     notifyListeners();
@@ -2026,6 +2036,8 @@ class DocumentController extends ChangeNotifier {
         bold: t.bold,
         italic: t.italic,
         underline: t.underline,
+        strike: t.strike,
+        fontFamily: t.fontFamily,
         align: t.align,
         boxStyle: t.boxStyle,
         boxColor: t.boxColor,

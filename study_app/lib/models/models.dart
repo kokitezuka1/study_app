@@ -356,6 +356,8 @@ class TextNote {
     this.bold = false,
     this.italic = false,
     this.underline = false,
+    this.strike = false,
+    this.fontFamily = '',
     this.align = 0,
     this.boxStyle = 0,
     this.boxColor = 0xFFFFF59D,
@@ -363,6 +365,12 @@ class TextNote {
   });
 
   final String id;
+
+  /// 取り消し線。
+  bool strike;
+
+  /// フォント(空なら標準)。iOS・macOSに入っているフォント名。
+  String fontFamily;
 
   /// 文字を最後に直した時刻(エポックミリ秒)。0なら記録なし(古いデータ)。
   /// 2台で同じ箱を直したとき、新しい方の文字を残すために使う。
@@ -412,6 +420,8 @@ class TextNote {
         if (bold) 'b': 1,
         if (italic) 'i': 1,
         if (underline) 'u': 1,
+        if (strike) 'st': 1,
+        if (fontFamily.isNotEmpty) 'ff': fontFamily,
         if (align != 0) 'al': align,
         if (boxStyle != 0) 'bs': boxStyle,
         if (boxStyle != 0 || boxColor != 0xFFFFF59D) 'bc': boxColor,
@@ -431,6 +441,8 @@ class TextNote {
       bold: _asBool(j['b']),
       italic: _asBool(j['i']),
       underline: _asBool(j['u']),
+      strike: _asBool(j['st']),
+      fontFamily: j['ff'] as String? ?? '',
       align: (j['al'] as num?)?.toInt() ?? 0,
       boxStyle: (j['bs'] as num?)?.toInt() ?? 0,
       boxColor: (j['bc'] as num?)?.toInt() ?? 0xFFFFF59D,

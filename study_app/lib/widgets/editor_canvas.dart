@@ -70,6 +70,36 @@ enum ZoomCommand {
   fitWidth,
 }
 
+/// テキストボックスで選べるフォント(表示名, フォント名。空は標準)。iOS・macOSに入っているもの。
+const textFontChoices = <(String, String)>[
+  ('標準', ''),
+  ('ヒラギノ角ゴ', 'Hiragino Sans'),
+  ('ヒラギノ明朝', 'Hiragino Mincho ProN'),
+  ('丸ゴシック', 'Hiragino Maru Gothic ProN'),
+  ('等幅', 'Menlo'),
+];
+
+const _bullet = '・';
+
+/// すべての空でない行が「・」で始まっているか。
+bool hasBullets(String text) {
+  final lines = text.split('\n').where((l) => l.trim().isNotEmpty);
+  return lines.isNotEmpty && lines.every((l) => l.startsWith(_bullet));
+}
+
+/// 行頭の「・」をつける(すでに全部ついていれば外す)。
+String toggleBullets(String text) {
+  final remove = hasBullets(text);
+  return text
+      .split('\n')
+      .map((l) => l.trim().isEmpty
+          ? l
+          : remove
+              ? l.substring(_bullet.length)
+              : '$_bullet$l')
+      .join('\n');
+}
+
 class EditorCanvas extends StatefulWidget {
   const EditorCanvas({
     super.key,
@@ -4316,7 +4346,31 @@ class _EditorCanvasState extends State<EditorCanvas>
                           .withValues(alpha: 0.92),
                     ),
               foregroundDecoration: t.borderDecoration(scale),
-              child: TextField(
+              child: CallbackShortcuts(
+                bindings: {
+                  for (final mod in [true, false])
+                    SingleActivator(LogicalKeyboardKey.keyB,
+                        meta: mod, control: !mod): () => _ctrl.setTextNoteFormat(
+                        t,
+                        bold: !t.bold,
+                        refit: (n) =>
+                            _fittedTextRect(n, n.rect, _editingText(n))),
+                  for (final mod in [true, false])
+                    SingleActivator(LogicalKeyboardKey.keyI,
+                        meta: mod, control: !mod): () => _ctrl.setTextNoteFormat(
+                        t,
+                        italic: !t.italic,
+                        refit: (n) =>
+                            _fittedTextRect(n, n.rect, _editingText(n))),
+                  for (final mod in [true, false])
+                    SingleActivator(LogicalKeyboardKey.keyU,
+                        meta: mod, control: !mod): () => _ctrl.setTextNoteFormat(
+                        t,
+                        underline: !t.underline,
+                        refit: (n) =>
+                            _fittedTextRect(n, n.rect, _editingText(n))),
+                },
+                child: TextField(
                 controller: _textEditController,
                 focusNode: _textFocusNode,
                 autofocus: true,
@@ -4336,6 +4390,7 @@ class _EditorCanvasState extends State<EditorCanvas>
                   isDense: true,
                   contentPadding: EdgeInsets.zero,
                 ),
+              ),
               ),
             ),
           ),
@@ -4500,8 +4555,8 @@ class _EditorCanvasState extends State<EditorCanvas>
     Widget toggle(String key, IconData icon, bool on, VoidCallback onTap) =>
         IconButton(
           key: ValueKey(key),
-          visualDensity: VisualDensity.compact,
-          iconSize: 20,
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+          iconSize: 22,
           isSelected: on,
           style: IconButton.styleFrom(
             backgroundColor: on ? scheme.primaryContainer : null,
@@ -4524,6 +4579,8 @@ class _EditorCanvasState extends State<EditorCanvas>
       bool? bold,
       bool? italic,
       bool? underline,
+      bool? strike,
+      String? fontFamily,
       int? align,
       int? boxStyle,
       int? boxColor,
@@ -4533,6 +4590,8 @@ class _EditorCanvasState extends State<EditorCanvas>
           bold: bold,
           italic: italic,
           underline: underline,
+          strike: strike,
+          fontFamily: fontFamily,
           align: align,
           boxStyle: boxStyle,
           boxColor: boxColor,
@@ -4579,7 +4638,39 @@ class _EditorCanvasState extends State<EditorCanvas>
                       () => format(italic: !t.italic)),
                   toggle('text-underline', Icons.format_underlined, t.underline,
                       () => format(underline: !t.underline)),
+                  toggle('text-strike', Icons.format_strikethrough, t.strike,
+                      () => format(strike: !t.strike)),
                 ]),
+                label('フォント'),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(children: [
+                    for (final (i, (name, family)) in textFontChoices.indexed)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: GestureDetector(
+                          key: ValueKey('text-font-$i'),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => format(fontFamily: family),
+                          child: Container(
+                            height: 44,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: t.fontFamily == family
+                                  ? scheme.primaryContainer
+                                  : scheme.onSurface.withValues(alpha: 0.06),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(name,
+                                style: TextStyle(
+                                    fontFamily: family.isEmpty ? null : family,
+                                    fontSize: 14)),
+                          ),
+                        ),
+                      ),
+                  ]),
+                ),
                 label('揃え'),
                 Row(children: [
                   toggle('text-align-0', Icons.format_align_left, t.align == 0,
@@ -4588,6 +4679,12 @@ class _EditorCanvasState extends State<EditorCanvas>
                       t.align == 1, () => format(align: 1)),
                   toggle('text-align-2', Icons.format_align_right, t.align == 2,
                       () => format(align: 2)),
+                  const Spacer(),
+                  toggle(
+                      'text-bullets',
+                      Icons.format_list_bulleted,
+                      t.text.isNotEmpty && hasBullets(_editingText(t)),
+                      () => _toggleBullets(t)),
                 ]),
                 label('箱'),
                 Row(children: [
@@ -4633,6 +4730,26 @@ class _EditorCanvasState extends State<EditorCanvas>
         Rect.fromLTRB(r.left, r.top - (_editingTextNote != null ? 100 : 48) / z,
             r.right, r.bottom),
         panel);
+  }
+
+  /// いま編集中の文字(編集していなければ箱の文字)。
+  String _editingText(TextNote t) => _textEditController?.text ?? t.text;
+
+  /// 行頭の「・」をつける/外す(全部の行が「・」で始まっていれば外す)。
+  void _toggleBullets(TextNote t) {
+    final text = _editingText(t);
+    final next = toggleBullets(text);
+    final controller = _textEditController;
+    if (controller != null && _editingTextNote == t) {
+      controller.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: next.length),
+      );
+    } else {
+      _ctrl.updateTextNote(t, text: next);
+      t.rect = _fittedTextRect(t, t.rect, next);
+    }
+    setState(() {});
   }
 
   static const _textBoxColors = [
