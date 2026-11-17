@@ -11,6 +11,7 @@ import 'package:study_app/models/models.dart';
 import 'package:study_app/state/document_controller.dart';
 import 'package:study_app/widgets/editor_canvas.dart';
 import 'package:study_app/widgets/page_column.dart';
+import 'package:study_app/widgets/page_snap.dart';
 
 class _Repo extends StudyRepository {
   _Repo()
@@ -374,6 +375,50 @@ void main() {
       });
     }
 
+    testWidgets('表示ツール(読み取り専用)の指のドラッグで、縦つなぎがスクロールする(二重には動かない)', (tester) async {
+      final (c, col) =
+          await pumpColumn(tester, tool: EditorTool.view, boundary: false);
+      c.setReadOnly(true);
+      await tester.pump();
+      expect(col.y, 0);
+      final origin = tester.getTopLeft(find.byType(PageColumn));
+      final g = await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+      await g.down(origin + const Offset(400, 300));
+      for (var i = 1; i <= 5; i++) {
+        await g.moveBy(const Offset(0, -20));
+        await tester.pump(const Duration(milliseconds: 8));
+      }
+      expect(col.y, closeTo(100, 1), reason: '指と同じだけ(1:1)');
+      await g.up();
+      await tester.pump(const Duration(seconds: 2));
+      expect(col.y, greaterThanOrEqualTo(100));
+      final settled = col.y;
+      await tester.pump(const Duration(seconds: 3));
+      expect(col.y, settled, reason: '慣性は止まる');
+    });
+
+    testWidgets('拡大した縦つなぎの表示ツールのパン: 横にも指についてくる', (tester) async {
+      final (c, col) =
+          await pumpColumn(tester, tool: EditorTool.view, boundary: false);
+      c.setReadOnly(true);
+      col.setView(scale: 2, tx: 0, y: 0);
+      await tester.pump();
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await tester.pump();
+      final origin = tester.getTopLeft(find.byType(PageColumn));
+      final g = await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+      await g.down(origin + const Offset(500, 300));
+      for (var i = 1; i <= 5; i++) {
+        await g.moveBy(const Offset(-30, -10));
+        await tester.pump(const Duration(milliseconds: 8));
+      }
+      expect(col.tx, closeTo(-150, 1));
+      expect(col.y, closeTo(50, 1));
+      await g.up();
+      await tester.pump(const Duration(seconds: 2));
+    });
+
     testWidgets('下のページに触れると、そのページが「いまのページ」になる', (tester) async {
       final (c, col) = await pumpColumn(tester);
       expect(c.pageIndex, 0);
@@ -432,6 +477,37 @@ void main() {
       expect(c.doc.pages.first.strokes, isEmpty);
       await c.flush();
       await tester.pump(const Duration(milliseconds: 600));
+    });
+  });
+
+  group('見えているページとコントローラの位置のずれ', () {
+    test('横めくり: 真ん中のページが違えばずれている', () {
+      expect(pageViewDesynced(target: 2, shown: 2), isFalse);
+      expect(pageViewDesynced(target: 1, shown: 2), isTrue);
+      expect(pageViewDesynced(target: 1, shown: null), isFalse);
+    });
+
+    test('縦つなぎ: いまのページが画面に見えていれば、真ん中でなくてもずれていない', () {
+      expect(pageViewDesynced(target: 1, visible: (i) => i == 1 || i == 0),
+          isFalse);
+      expect(pageViewDesynced(target: 3, visible: (i) => i == 1 || i == 0),
+          isTrue);
+    });
+
+    testWidgets('PageViewを動かしてからコントローラ側が別のページを指すと、ずれを検出できる', (tester) async {
+      final pc = PageController();
+      addTearDown(pc.dispose);
+      await tester.pumpWidget(MaterialApp(
+        home: PageView.builder(
+          controller: pc,
+          itemCount: 5,
+          itemBuilder: (_, i) => Center(child: Text('p$i')),
+        ),
+      ));
+      pc.jumpToPage(3);
+      await tester.pump();
+      expect(pageViewDesynced(target: 3, shown: pc.page?.round()), isFalse);
+      expect(pageViewDesynced(target: 1, shown: pc.page?.round()), isTrue);
     });
   });
 }

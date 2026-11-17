@@ -105,3 +105,16 @@ class PageSnapDriver {
     });
   }
 }
+
+/// コントローラのページ位置[target]と、見えているページがずれているか。
+/// 横めくり(PageView)は真ん中のページ[shown]が同じか、縦つなぎ(PageColumn)は
+/// [target]のページが画面にいくらかでも見えているか([visible])で見る
+/// (縦つなぎでは、指で触れたページが「いまのページ」になり、画面の真ん中でなくてよい)。
+bool pageViewDesynced({
+  required int target,
+  int? shown,
+  bool Function(int index)? visible,
+}) {
+  if (visible != null) return !visible(target);
+  return shown != null && shown != target;
+}

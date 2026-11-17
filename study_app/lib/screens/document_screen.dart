@@ -3850,6 +3850,7 @@ class _DocumentScreenState extends State<DocumentScreen>
   /// プログラムからのページ移動(アニメーション)の最中の数。途中のページを
   /// 通り過ぎるたびに設定の保存・画面の作り直しをしないよう、終わってから位置を決める。
   int _pageAnimations = 0;
+  final GlobalKey _pageViewKey = GlobalKey(debugLabel: 'documentPageView');
   bool _desyncCheckQueued = false;
 
   void _animateToPage(int index,
@@ -3900,10 +3901,12 @@ class _DocumentScreenState extends State<DocumentScreen>
     if (_vertical) {
       // 縦つなぎ: 指で触れたページが今のページになる(真ん中でなくてよい)。見えていれば合っている。
       _column.pageCount = _ctrl.doc.pages.length;
-      if (!_column.isPageVisible(target)) _jumpToPage(target);
+      if (pageViewDesynced(target: target, visible: _column.isPageVisible)) {
+        _jumpToPage(target);
+      }
     } else {
       final shown = _pageController.page?.round();
-      if (shown != null && shown != target) _jumpToPage(target);
+      if (pageViewDesynced(target: target, shown: shown)) _jumpToPage(target);
     }
   }
 
@@ -4410,7 +4413,7 @@ class _DocumentScreenState extends State<DocumentScreen>
                                     builder: (context) {
                                       final vertical = ctrl.pageTurnMode ==
                                           PageTurnMode.vertical;
-                                      final pageView = vertical
+                                      final pageViewCore = vertical
                                           ? PageColumn(
                                               key: const ValueKey('column'),
                                               controller: _column,
@@ -4454,6 +4457,12 @@ class _DocumentScreenState extends State<DocumentScreen>
                                                     .step(d, doc.pages.length),
                                               ),
                                             );
+                                      // 画面の幅(スプリットビューで600ptをまたぐ)・タブの有無などで
+                                      // 置く親が変わっても、ページの表示(拡大・選択・入力中の文字)を
+                                      // 作り直さないよう、GlobalKeyで同じ状態のまま付け替える。
+                                      final pageView = KeyedSubtree(
+                                          key: _pageViewKey,
+                                          child: pageViewCore);
                                       final suggestionBar =
                                           _suggestionBar(ctrl);
                                       if (phoneLayout) {
