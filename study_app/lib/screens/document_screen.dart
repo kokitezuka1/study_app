@@ -984,14 +984,45 @@ class _DocumentScreenState extends State<DocumentScreen>
       ),
     );
     if (template == null || !mounted) return;
+    // 同じテンプレートのページが他にもあるときは、全ページに当てるか聞く。
+    var targets = [page];
+    final others = [
+      for (final p in _ctrl.doc.pages)
+        if (p != page && p.backgroundTemplateStyle != null) p
+    ];
+    if (others.isNotEmpty) {
+      final all = await showCupertinoDialog<bool>(
+        context: context,
+        builder: (dialogContext) => CupertinoAlertDialog(
+          title: const Text('テンプレートを変更'),
+          content: const Text('ほかのテンプレートのページにも同じ設定を当てますか?'),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('このページだけ'),
+            ),
+            CupertinoDialogAction(
+              key: const ValueKey('template-apply-all'),
+              isDefaultAction: true,
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('全ページに適用'),
+            ),
+          ],
+        ),
+      );
+      if (all == null || !mounted) return;
+      if (all) targets = [page, ...others];
+    }
     setState(() => _backgroundChanging = true);
     try {
-      final bytes = await _import.notebookPageBytes(
-        template,
-        width: page.imageWidth,
-        height: page.imageHeight,
-      );
-      await _ctrl.replacePageBackground(page, bytes, template);
+      for (final target in targets) {
+        final bytes = await _import.notebookPageBytes(
+          template,
+          width: target.imageWidth,
+          height: target.imageHeight,
+        );
+        await _ctrl.replacePageBackground(target, bytes, template);
+      }
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -2894,7 +2925,8 @@ class _DocumentScreenState extends State<DocumentScreen>
       ctrl.setPageIndex(start);
       if (_hasPageClients) _jumpToPage(start);
     } catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(userError('解答を取り込めませんでした', error))));
+      messenger.showSnackBar(
+          SnackBar(content: Text(userError('解答を取り込めませんでした', error))));
     }
   }
 
@@ -2935,7 +2967,8 @@ class _DocumentScreenState extends State<DocumentScreen>
       messenger.showSnackBar(
           const SnackBar(content: Text('提出しました。採点が終わると「問題」に点数が出ます')));
     } catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(userError('提出できませんでした', error))));
+      messenger.showSnackBar(
+          SnackBar(content: Text(userError('提出できませんでした', error))));
     }
   }
 
@@ -4029,15 +4062,29 @@ class _DocumentScreenState extends State<DocumentScreen>
 
   Future<void> _addTemplatePage(NotebookPageTemplate template) async {
     final page = _ctrl.currentPage;
-    // 白紙や罫線のページが続くときは、同じ大きさでそろえる。
+    final options = AddPageOptions.last;
+    // 大きさを選んでいなければ、今のページと同じ大きさにそろえる(取り込んだプリントは標準の大きさ)。
     final sameSize = page.backgroundTemplateStyle != null;
+    final chosen = options.size.pixels(landscape: options.landscape);
+    final width = chosen?.$1 ?? (sameSize ? page.imageWidth : 1600.0);
+    final height = chosen?.$2 ?? (sameSize ? page.imageHeight : 2263.0);
     final bytes = await _import.notebookPageBytes(
       template,
-      width: sameSize ? page.imageWidth : 1600,
-      height: sameSize ? page.imageHeight : 2100,
+      width: width,
+      height: height,
+      paper: options.paper,
     );
     if (!mounted) return;
-    await _ctrl.addPages([bytes], afterCurrent: true, template: template);
+    await _ctrl.addPages(
+      [bytes],
+      afterCurrent: options.position == AddPagePosition.after,
+      at: switch (options.position) {
+        AddPagePosition.before => _ctrl.pageIndex,
+        AddPagePosition.last => _ctrl.doc.pages.length,
+        AddPagePosition.after => null,
+      },
+      template: template,
+    );
     _syncPageView();
   }
 

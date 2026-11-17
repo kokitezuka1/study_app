@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:study_app/data/notebook_template.dart';
 import 'package:study_app/widgets/export_popover.dart';
 
 import 'support/doc_screen_harness.dart';
@@ -64,5 +65,25 @@ void main() {
     expect(parsePageRange('8-20', 10), [7, 8, 9]);
     expect(parsePageRange('abc', 10), isNull);
     expect(parsePageRange('', 10), isNull);
+  });
+
+  test('用紙の大きさは実寸の比率になる', () {
+    final a4 = NotebookPaperSize.a4.pixels()!;
+    expect(a4.$2 / a4.$1, closeTo(297 / 210, 0.001));
+    final a5 = NotebookPaperSize.a5.pixels(landscape: true)!;
+    expect(a5.$1 / a5.$2, closeTo(210 / 148, 0.001));
+    expect(NotebookPaperSize.same.pixels(), isNull);
+  });
+
+  testWidgets('ページを追加ポップオーバー: 位置の選択が保持される', (tester) async {
+    final doc = harnessDoc();
+    await pumpDocumentScreen(tester, doc);
+    await tester.tap(find.byKey(const ValueKey('toolbar-addPage')));
+    await tester.pumpAndSettle();
+    expect(find.text('位置'), findsOneWidget);
+    await tester.tap(find.text('前'));
+    await tester.pump();
+    expect(AddPageOptions.last.position, AddPagePosition.before);
+    AddPageOptions.last = AddPageOptions();
   });
 }

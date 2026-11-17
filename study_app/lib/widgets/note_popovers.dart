@@ -40,7 +40,7 @@ class AddPageCamera extends AddPageChoice {
 
 /// 上部ツールバーの「ページを追加」(自由ノートと同じく、上にテンプレートの
 /// 見本を横に並べ、下にその他の取り込み方法)。
-class AddPagePopover extends StatelessWidget {
+class AddPagePopover extends StatefulWidget {
   const AddPagePopover({
     super.key,
     required this.current,
@@ -69,6 +69,28 @@ class AddPagePopover extends StatelessWidget {
       );
 
   @override
+  State<AddPagePopover> createState() => _AddPagePopoverState();
+}
+
+class _AddPagePopoverState extends State<AddPagePopover> {
+  NotebookPageTemplate? get current => widget.current;
+  bool get scannerAvailable => widget.scannerAvailable;
+  AddPageOptions get options => AddPageOptions.last;
+
+  Widget _optionRow(String label, Widget control) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 44,
+              child: Text(label, style: AppleDesign.caption(context)),
+            ),
+            Expanded(child: control),
+          ],
+        ),
+      );
+
+  @override
   Widget build(BuildContext context) {
     final templates = <(String, NotebookPageTemplate)>[
       if (current != null) ('現在のテンプレート', current!),
@@ -76,7 +98,8 @@ class AddPagePopover extends StatelessWidget {
         if (current == null || style != current!.style)
           (style.label, NotebookPageTemplate(style: style)),
     ];
-    return Padding(
+    return SingleChildScrollView(
+        child: Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -127,6 +150,41 @@ class AddPagePopover extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 10),
+          _optionRow(
+            '位置',
+            GlassSegmented<AddPagePosition>(
+              segments: [for (final p in AddPagePosition.values) (p, p.label)],
+              selected: options.position,
+              onChanged: (v) => setState(() => options.position = v),
+            ),
+          ),
+          _optionRow(
+            '用紙',
+            GlassSegmented<NotebookPaper>(
+              segments: [for (final p in NotebookPaper.values) (p, p.label)],
+              selected: options.paper,
+              onChanged: (v) => setState(() => options.paper = v),
+            ),
+          ),
+          _optionRow(
+            '向き',
+            GlassSegmented<bool>(
+              segments: const [(false, '縦'), (true, '横')],
+              selected: options.landscape,
+              onChanged: (v) => setState(() => options.landscape = v),
+            ),
+          ),
+          _optionRow(
+            '大きさ',
+            GlassSegmented<NotebookPaperSize>(
+              segments: [
+                for (final p in NotebookPaperSize.values)
+                  (p, p == NotebookPaperSize.same ? '同じ' : p.label)
+              ],
+              selected: options.size,
+              onChanged: (v) => setState(() => options.size = v),
+            ),
+          ),
           GlassGroup(children: [
             GlassRow(
               icon: LucideIcons.layoutTemplate300,
@@ -160,7 +218,7 @@ class AddPagePopover extends StatelessWidget {
           ]),
         ],
       ),
-    );
+    ));
   }
 }
 
