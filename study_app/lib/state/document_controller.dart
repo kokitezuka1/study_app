@@ -841,6 +841,7 @@ class DocumentController extends ChangeNotifier {
     double rotationDegrees = 0,
   }) {
     if (strokes.isEmpty || (scale == 1 && rotationDegrees == 0)) return;
+    _boundsEpoch++;
     _handwritingEdited(page);
     final oldPoints = {
       for (final stroke in strokes) stroke: List.of(stroke.points)
@@ -891,6 +892,7 @@ class DocumentController extends ChangeNotifier {
     final t = FrameTransform(from, to);
     if (selection.isEmpty || t.isIdentity) return;
     if (selection.strokes.isNotEmpty) _handwritingEdited(page);
+    _boundsEpoch++;
     final oldPoints = {for (final s in selection.strokes) s: List.of(s.points)};
     final oldWidths = {for (final s in selection.strokes) s: s.width};
     final oldImages = {
@@ -1187,11 +1189,29 @@ class DocumentController extends ChangeNotifier {
   Rect strokeBounds(Stroke s) => _boundsOf(s);
 
   /// ストロークの外接する四角(点が増えたら作り直す)。消しゴムから遠いものを素早く除く。
-  final Expando<(int, Rect)> _strokeBounds = Expando();
+  /// 点の数だけでなく、先頭・中ほど・末尾の点と[_boundsEpoch]も照らす
+  /// (投げ縄の移動・回転・拡大縮小や取り消しで点が同じ数のまま動いても、古い範囲を使わない)。
+  final Expando<(int, Offset, Offset, Offset, int, Rect)> _strokeBounds =
+      Expando();
+
+  /// 点を直接書き換える操作(移動・回転・拡大縮小・取り消し・やり直し)のたびに進める。
+  int _boundsEpoch = 0;
 
   Rect _boundsOf(Stroke s) {
     final cached = _strokeBounds[s];
-    if (cached != null && cached.$1 == s.points.length) return cached.$2;
+    final pts = s.points;
+    final n = pts.length;
+    final first = n == 0 ? Offset.zero : pts.first;
+    final mid = n == 0 ? Offset.zero : pts[n ~/ 2];
+    final last = n == 0 ? Offset.zero : pts.last;
+    if (cached != null &&
+        cached.$1 == n &&
+        cached.$2 == first &&
+        cached.$3 == mid &&
+        cached.$4 == last &&
+        cached.$5 == _boundsEpoch) {
+      return cached.$6;
+    }
     var left = double.infinity, top = double.infinity;
     var right = -double.infinity, bottom = -double.infinity;
     for (final p in s.points) {
@@ -1202,7 +1222,7 @@ class DocumentController extends ChangeNotifier {
     }
     final rect =
         s.points.isEmpty ? Rect.zero : Rect.fromLTRB(left, top, right, bottom);
-    _strokeBounds[s] = (s.points.length, rect);
+    _strokeBounds[s] = (n, first, mid, last, _boundsEpoch, rect);
     return rect;
   }
 
@@ -2356,15 +2376,36 @@ class DocumentController extends ChangeNotifier {
     if (_undoStack.length - start < 2) return;
     final reverts = _undoStack.sublist(start);
     _undoStack.removeRange(start, _undoStack.length);
-    _pushUndo(() {
+    void undoAll() {
       for (final revert in reverts.reversed) {
         revert();
       }
-    });
+    }
+
+    final redos = [for (final r in reverts) _redoOf[r]];
+    if (redos.every((r) => r != null)) {
+      _pushStructuralUndo(undoAll, () {
+        for (final redo in redos) {
+          redo!();
+        }
+      });
+    } else {
+      _pushUndo(undoAll);
+    }
   }
 
   /// やり直し用: 取り消す直前の、編集中ページ(見開きなら2ページ)の内容。
-  final List<Map<String, Map<String, dynamic>>> _redoStack = [];
+  final List<_RedoEntry> _redoStack = [];
+
+  /// ページの追加・回転・複製・移動・削除のような「ページの並び・中身ごとの入れ替え」は、
+  /// ページのid単位の写し(_snapshotPages)では戻せない。取り消すクロージャごとに、
+  /// やり直すクロージャも対にして持つ。
+  final Expando<VoidCallback> _redoOf = Expando<VoidCallback>('redo');
+
+  void _pushStructuralUndo(VoidCallback undo, VoidCallback redo) {
+    _redoOf[undo] = redo;
+    _pushUndo(undo);
+  }
 
   bool get canRedo => !readOnly && _redoStack.isNotEmpty;
 
@@ -2407,6 +2448,13 @@ class DocumentController extends ChangeNotifier {
       page.layerSettings.visible.addAll(saved.layerSettings.visible);
       page.layerSettings.locked.addAll(saved.layerSettings.locked);
       page.freeboardExpansion = saved.freeboardExpansion;
+      page.infiniteBoard = saved.infiniteBoard;
+      page.boardLeft = saved.boardLeft;
+      page.boardTop = saved.boardTop;
+      page.boardRight = saved.boardRight;
+      page.boardBottom = saved.boardBottom;
+      page.imageWidth = saved.imageWidth;
+      page.imageHeight = saved.imageHeight;
       page.imageKey = saved.imageKey;
       page.originalImageKey = saved.originalImageKey;
       page.backgroundTemplateStyle = saved.backgroundTemplateStyle;
@@ -2420,9 +2468,18 @@ class DocumentController extends ChangeNotifier {
     if (readOnly) return;
     textEditCheckpoint?.call();
     if (_undoStack.isEmpty) return;
-    final before = _snapshotPages();
-    _undoStack.removeLast()();
-    _redoStack.add(before);
+    _boundsEpoch++;
+    final revert = _undoStack.removeLast();
+    final redoAction = _redoOf[revert];
+    if (redoAction != null) {
+      // ページの並び・中身ごとの操作: やり直しも対のクロージャで行う。
+      revert();
+      _redoStack.add(_RedoEntry.action(redoAction, revert));
+    } else {
+      final before = _snapshotPages();
+      revert();
+      _redoStack.add(_RedoEntry.snapshot(before));
+    }
     _handwritingEdited(currentPage);
     _bumpContent();
     _save();
@@ -2434,9 +2491,19 @@ class DocumentController extends ChangeNotifier {
     if (readOnly) return;
     textEditCheckpoint?.call();
     if (_redoStack.isEmpty) return;
-    final after = _snapshotPages();
-    _restorePages(_redoStack.removeLast());
-    _undoStack.add(() => _restorePages(after));
+    _boundsEpoch++;
+    final entry = _redoStack.removeLast();
+    final action = entry.action;
+    if (action != null) {
+      action();
+      _undoStack.add(entry.undo!);
+      _handwritingEdited(currentPage);
+      _bumpContent();
+    } else {
+      final after = _snapshotPages();
+      _restorePages(entry.snapshot!);
+      _undoStack.add(() => _restorePages(after));
+    }
     _save();
     notifyListeners();
   }
@@ -2585,11 +2652,25 @@ class DocumentController extends ChangeNotifier {
   }
 
   void _pushPagesAddedUndo(List<StudyPage> added) {
-    _pushUndo(() {
+    final removed = <(int, StudyPage)>[];
+    _pushStructuralUndo(() {
+      removed.clear();
       for (final p in added) {
-        if (doc.pages.length > 1) doc.pages.remove(p);
+        final at = doc.pages.indexOf(p);
+        if (at >= 0 && doc.pages.length > 1) {
+          doc.pages.removeAt(at);
+          removed.add((at, p));
+        }
       }
       pageIndex = pageIndex.clamp(0, doc.pages.length - 1);
+    }, () {
+      // 取り除いた順の逆(位置の小さい順)に、元の位置へ戻す。
+      for (final (at, p) in removed.reversed) {
+        doc.pages.insert(at.clamp(0, doc.pages.length), p);
+      }
+      if (removed.isNotEmpty) {
+        pageIndex = doc.pages.indexOf(removed.first.$2);
+      }
     });
   }
 
@@ -2622,11 +2703,18 @@ class DocumentController extends ChangeNotifier {
     final at = doc.pages.indexOf(source) + 1;
     doc.pages.insert(at, copy);
     pageIndex = select ? at : doc.pages.indexWhere((p) => p.id == currentId);
-    _pushUndo(() {
+    _pushStructuralUndo(() {
       final keep = currentPage.id;
       doc.pages.remove(copy);
       final kept = doc.pages.indexWhere((p) => p.id == keep);
       pageIndex = (kept < 0 ? at - 1 : kept).clamp(0, doc.pages.length - 1);
+    }, () {
+      if (doc.pages.contains(copy)) return;
+      final keep = currentPage.id;
+      doc.pages.insert(at.clamp(0, doc.pages.length), copy);
+      pageIndex = select
+          ? doc.pages.indexOf(copy)
+          : doc.pages.indexWhere((p) => p.id == keep);
     });
     _save();
     notifyListeners();
@@ -2718,11 +2806,18 @@ class DocumentController extends ChangeNotifier {
       entry.sourceRect = turnRect(rect);
     }
     doc.pages[index] = rotated;
-    _pushUndo(() {
+    final turnedRects = [for (final (entry, _) in vocabulary) entry.sourceRect];
+    _pushStructuralUndo(() {
       final at = doc.pages.indexOf(rotated);
       if (at >= 0) doc.pages[at] = source;
       for (final (entry, rect) in vocabulary) {
         entry.sourceRect = rect;
+      }
+    }, () {
+      final at = doc.pages.indexOf(source);
+      if (at >= 0) doc.pages[at] = rotated;
+      for (var i = 0; i < vocabulary.length; i++) {
+        vocabulary[i].$1.sourceRect = turnedRects[i];
       }
     });
     _save();
@@ -2745,10 +2840,16 @@ class DocumentController extends ChangeNotifier {
     doc.pages.insert(to, page);
     pageIndex = doc.pages.indexWhere((p) => p.id == currentId);
     if (undoable) {
-      _pushUndo(() {
+      _pushStructuralUndo(() {
+        final keep = currentPage.id;
         if (!doc.pages.remove(page)) return;
         doc.pages.insert(from.clamp(0, doc.pages.length), page);
-        pageIndex = pageIndex.clamp(0, doc.pages.length - 1);
+        pageIndex = doc.pages.indexWhere((p) => p.id == keep);
+      }, () {
+        final keep = currentPage.id;
+        if (!doc.pages.remove(page)) return;
+        doc.pages.insert(to.clamp(0, doc.pages.length), page);
+        pageIndex = doc.pages.indexWhere((p) => p.id == keep);
       });
     }
     _save();
@@ -2762,9 +2863,14 @@ class DocumentController extends ChangeNotifier {
     if (index < 0 || doc.pages.length <= 1) return false;
     doc.pages.removeAt(index);
     pageIndex = pageIndex.clamp(0, doc.pages.length - 1);
-    _pushUndo(() {
+    _pushStructuralUndo(() {
       doc.pages.insert(index.clamp(0, doc.pages.length), page);
       pageIndex = doc.pages.indexOf(page);
+    }, () {
+      final at = doc.pages.indexOf(page);
+      if (at < 0 || doc.pages.length <= 1) return;
+      doc.pages.removeAt(at);
+      pageIndex = pageIndex.clamp(0, doc.pages.length - 1);
     });
     _save();
     notifyListeners();
@@ -3503,4 +3609,18 @@ class DocumentController extends ChangeNotifier {
     }
     super.dispose();
   }
+}
+
+/// やり直しの1件。ページ内の編集は取り消し直前の写し([snapshot])から戻し、
+/// ページの並び・中身ごとの入れ替えは対のクロージャ([action]/[undo])で行う。
+class _RedoEntry {
+  _RedoEntry.snapshot(Map<String, Map<String, dynamic>> this.snapshot)
+      : action = null,
+        undo = null;
+  _RedoEntry.action(VoidCallback this.action, VoidCallback this.undo)
+      : snapshot = null;
+
+  final Map<String, Map<String, dynamic>>? snapshot;
+  final VoidCallback? action;
+  final VoidCallback? undo;
 }

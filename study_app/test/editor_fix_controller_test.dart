@@ -1,0 +1,138 @@
+import 'dart:typed_data';
+import 'dart:ui';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:study_app/data/repository.dart';
+import 'package:study_app/models/models.dart';
+import 'package:study_app/state/document_controller.dart';
+import 'package:study_app/widgets/selection_frame.dart';
+
+class _Repo extends StudyRepository {
+  int saved = 0;
+  @override
+  Future<String> saveImage(Uint8List bytes, {bool sync = true}) async =>
+      'image-${++saved}';
+  @override
+  Future<Uint8List?> ensureImageBytes(String key) async =>
+      Uint8List.fromList([1, 2, 3]);
+  @override
+  Future<void> save(StudyDocument doc) async {}
+}
+
+StudyDocument _doc({bool readOnly = false}) => StudyDocument(
+      id: 'doc',
+      title: 'ノート',
+      subject: '',
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+      pages: [
+        for (var i = 1; i <= 3; i++)
+          StudyPage(
+              id: 'p$i', imageKey: 'k$i', imageWidth: 100, imageHeight: 200),
+      ],
+    );
+
+Stroke _stroke(String id, List<Offset> points) =>
+    Stroke(id: id, color: 0xFF000000, width: 2, isMarker: false, points: points);
+
+void main() {
+  test('回転 → 元に戻す → やり直す で、ページの大きさ・中身が壊れない', () async {
+    final ctrl = DocumentController(_Repo(), _doc());
+    addTearDown(ctrl.dispose);
+    final page = ctrl.currentPage;
+    ctrl.addStroke(page, _stroke('a', const [Offset(10, 20), Offset(30, 20)]));
+    await ctrl.rotateCurrentPage(rotatedImage: Uint8List.fromList([9]));
+    expect(ctrl.currentPage.imageWidth, 200);
+
+    ctrl.undo();
+    expect(ctrl.currentPage.imageWidth, 100);
+    expect(ctrl.currentPage.strokes.single.points,
+        const [Offset(10, 20), Offset(30, 20)]);
+
+    ctrl.redo();
+    final rotated = ctrl.currentPage;
+    expect(rotated.imageWidth, 200);
+    expect(rotated.imageHeight, 100);
+    expect(rotated.strokes.single.points,
+        const [Offset(180, 10), Offset(180, 30)]);
+
+    ctrl.undo();
+    expect(ctrl.currentPage.imageWidth, 100);
+    expect(ctrl.currentPage.imageHeight, 200);
+    expect(identical(ctrl.currentPage, page), isTrue);
+    await ctrl.flush();
+  });
+
+  test('ページを複製 → 元に戻す → やり直す で、複製が戻る(やり直しが空振りしない)', () async {
+    final ctrl = DocumentController(_Repo(), _doc());
+    addTearDown(ctrl.dispose);
+    final copy = await ctrl.duplicateCurrentPage();
+    expect(ctrl.doc.pages, hasLength(4));
+    ctrl.undo();
+    expect(ctrl.doc.pages, hasLength(3));
+    expect(ctrl.canRedo, isTrue);
+    ctrl.redo();
+    expect(ctrl.doc.pages, hasLength(4));
+    expect(ctrl.doc.pages[1], same(copy));
+    expect(ctrl.pageIndex, 1);
+    ctrl.undo();
+    expect(ctrl.doc.pages, hasLength(3));
+    await ctrl.flush();
+  });
+
+  test('ページ追加(元に戻せる) → undo → redo', () async {
+    final ctrl = DocumentController(_Repo(), _doc());
+    addTearDown(ctrl.dispose);
+    // 画像のデコードはテスト環境では行えないので、insertPageAt で追加する。
+    final extra =
+        StudyPage(id: 'x', imageKey: 'kx', imageWidth: 100, imageHeight: 200);
+    ctrl.insertPageAt(1, extra);
+    expect(ctrl.doc.pages.map((p) => p.id), ['p1', 'x', 'p2', 'p3']);
+    ctrl.undo();
+    expect(ctrl.doc.pages.map((p) => p.id), ['p1', 'p2', 'p3']);
+    ctrl.redo();
+    expect(ctrl.doc.pages.map((p) => p.id), ['p1', 'x', 'p2', 'p3']);
+    expect(ctrl.currentPage.id, 'x');
+    ctrl.undo();
+    expect(ctrl.doc.pages.map((p) => p.id), ['p1', 'p2', 'p3']);
+    await ctrl.flush();
+  });
+
+  test('ページの移動・削除(元に戻せる)も undo/redo できる', () async {
+    final ctrl = DocumentController(_Repo(), _doc());
+    addTearDown(ctrl.dispose);
+    ctrl.movePage(0, 2, undoable: true);
+    expect(ctrl.doc.pages.map((p) => p.id), ['p2', 'p3', 'p1']);
+    ctrl.undo();
+    expect(ctrl.doc.pages.map((p) => p.id), ['p1', 'p2', 'p3']);
+    ctrl.redo();
+    expect(ctrl.doc.pages.map((p) => p.id), ['p2', 'p3', 'p1']);
+    ctrl.undo();
+
+    expect(ctrl.removePageUndoable(ctrl.doc.pages[1]), isTrue);
+    expect(ctrl.doc.pages.map((p) => p.id), ['p1', 'p3']);
+    ctrl.undo();
+    expect(ctrl.doc.pages.map((p) => p.id), ['p1', 'p2', 'p3']);
+    ctrl.redo();
+    expect(ctrl.doc.pages.map((p) => p.id), ['p1', 'p3']);
+    await ctrl.flush();
+  });
+
+  test('投げ縄で動かした線も、消しゴムで消せる(外接矩形の古いキャッシュを使わない)', () async {
+    final ctrl = DocumentController(_Repo(), _doc());
+    addTearDown(ctrl.dispose);
+    final page = ctrl.currentPage;
+    final s = _stroke('s', const [Offset(20, 20), Offset(40, 20), Offset(60, 20)]);
+    ctrl.addStroke(page, s);
+    // 消しゴムの判定でキャッシュを作る。
+    ctrl.eraseAlong(page, const Offset(150, 150), const Offset(151, 150), 4);
+    expect(page.strokes, hasLength(1));
+    final from = FrameGeometry(const Rect.fromLTWH(20, 20, 40, 1));
+    final to = FrameGeometry(const Rect.fromLTWH(20, 120, 40, 1));
+    ctrl.transformSelection(page, SelectionSet(strokes: [s]), from, to);
+    expect(s.points.first.dy, closeTo(120, 1e-6));
+    ctrl.eraseAlong(page, const Offset(10, 120), const Offset(70, 120), 6);
+    expect(page.strokes, isEmpty, reason: '動かした先で消せる');
+    await ctrl.flush();
+  });
+}
