@@ -1193,10 +1193,37 @@ class DocumentController extends ChangeNotifier {
     // 「自動で選択解除」: 消し終わったら前のツールに戻る。
     final deselect = eraserAutoDeselect && tool == EditorTool.eraser;
     _handwritingEdited(page);
-    _pushUndo(() {
-      page.strokes
-        ..clear()
-        ..addAll(before);
+    // ページの線リスト全体を入れ替えず、消えた線・できた切れ端だけを戻す/やり直す
+    // (間に別の端末から取り込んだ線を、消してしまわないように)。
+    final afterList = List<Stroke>.of(page.strokes);
+    final beforeSet = Set<Stroke>.identity()..addAll(before);
+    final afterSet = Set<Stroke>.identity()..addAll(afterList);
+    final removed = <(int, Stroke)>[
+      for (var i = 0; i < before.length; i++)
+        if (!afterSet.contains(before[i])) (i, before[i]),
+    ];
+    final added = <(int, Stroke)>[
+      for (var i = 0; i < afterList.length; i++)
+        if (!beforeSet.contains(afterList[i])) (i, afterList[i]),
+    ];
+    void insertAll(List<(int, Stroke)> items) {
+      for (final (index, stroke) in items) {
+        if (page.strokes.any((x) => identical(x, stroke))) continue;
+        page.strokes.insert(math.min(index, page.strokes.length), stroke);
+      }
+    }
+
+    void dropAll(List<(int, Stroke)> items) {
+      final drop = Set<Stroke>.identity()..addAll(items.map((e) => e.$2));
+      page.strokes.removeWhere(drop.contains);
+    }
+
+    _pushStructuralUndo(() {
+      dropAll(added);
+      insertAll(removed);
+    }, () {
+      dropAll(removed);
+      insertAll(added);
     });
     _save(page);
     _notifyPageContent(page);

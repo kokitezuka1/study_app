@@ -220,4 +220,45 @@ void main() {
     expect(ctrl.pageRevision(p1.id), isNot(beforeUndo));
     await ctrl.flush();
   });
+
+  test('消しゴムの取り消し/やり直しは、間に取り込んだ別の端末の線を消さない', () async {
+    final ctrl = DocumentController(_Repo(), _doc());
+    addTearDown(ctrl.dispose);
+    final page = ctrl.currentPage;
+    page.strokes
+      ..add(_stroke('a', const [Offset(20, 100), Offset(40, 100)]))
+      ..add(_stroke('b', const [Offset(120, 100), Offset(140, 100)]));
+    ctrl.eraseAlong(page, const Offset(15, 100), const Offset(45, 100), 6);
+    expect(page.strokes.map((s) => s.id), ['b']);
+    // 消したあとに、ほかの端末で書かれた線が入ってくる。
+    page.strokes.add(_stroke('remote', const [Offset(200, 10), Offset(220, 10)]));
+
+    ctrl.undo();
+    expect(page.strokes.map((s) => s.id).toSet(), {'a', 'b', 'remote'});
+    ctrl.redo();
+    expect(page.strokes.map((s) => s.id).toSet(), {'b', 'remote'});
+    ctrl.undo();
+    expect(page.strokes.map((s) => s.id).toSet(), {'a', 'b', 'remote'});
+    await ctrl.flush();
+  });
+
+  test('標準消しゴム(線を切る): 取り消しで元の線に戻り、やり直しで切れ端に戻る', () async {
+    final ctrl = DocumentController(_Repo(), _doc());
+    addTearDown(ctrl.dispose);
+    ctrl.setEraserType(EraserType.standard);
+    final page = ctrl.currentPage;
+    final whole = _stroke('w', [
+      for (var x = 0; x <= 100; x += 5) Offset(x.toDouble(), 50),
+    ]);
+    page.strokes.add(whole);
+    ctrl.eraseAlong(page, const Offset(50, 50), const Offset(50, 50), 6);
+    final pieces = page.strokes.length;
+    expect(pieces, greaterThan(1));
+    ctrl.undo();
+    expect(page.strokes, [whole]);
+    ctrl.redo();
+    expect(page.strokes.length, pieces);
+    expect(page.strokes.contains(whole), isFalse);
+    await ctrl.flush();
+  });
 }
