@@ -292,55 +292,121 @@ import Vision
   }
 }
 
-/// ほかのアプリ(写真・ファイル・Safariなど)からページへドラッグした画像を受け取り、
-/// 落とした位置と一緒にFlutterへ渡す。Flutter側(document_screen.dart)がページに画像を置く。
+/// ほかのアプリ(写真・ファイル・Safariなど)からページへドラッグした画像・PDF・文字を受け取り、
+/// 落とした位置と一緒にFlutterへ渡す。Flutter側(document_screen.dart)がページに置く。
+/// 読み取り専用のノートや、ノートを開いていないときは受け取らない(.forbidden)。
 final class ImageDropBridge: NSObject, UIDropInteractionDelegate {
   private let channel: FlutterMethodChannel
   weak var view: UIView?
 
+  /// Flutter側が「いまドロップを受けられる」と伝えているか(読み取り専用・ノートを閉じているときはfalse)。
+  private var enabled = false
+
+  /// ページを置ける範囲(画面座標)。空なら範囲では絞らない。
+  private var areas: [CGRect] = []
+
   init(messenger: FlutterBinaryMessenger) {
     channel = FlutterMethodChannel(name: "study_app/drop", binaryMessenger: messenger)
+    super.init()
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "setDropState" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let args = call.arguments as? [String: Any]
+      self?.enabled = args?["enabled"] as? Bool ?? false
+      let rects = args?["areas"] as? [[Double]] ?? []
+      self?.areas = rects.compactMap {
+        $0.count == 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) : nil
+      }
+      result(nil)
+    }
+  }
+
+  private static let pdfType = "com.adobe.pdf"
+
+  private func hasPdf(_ session: UIDropSession) -> Bool {
+    session.items.contains { $0.itemProvider.hasItemConformingToTypeIdentifier(Self.pdfType) }
   }
 
   func dropInteraction(_ interaction: UIDropInteraction, canHandle session: UIDropSession) -> Bool {
-    session.canLoadObjects(ofClass: UIImage.self)
+    session.canLoadObjects(ofClass: UIImage.self) || hasPdf(session)
+      || session.canLoadObjects(ofClass: NSString.self)
   }
 
   func dropInteraction(
     _ interaction: UIDropInteraction, sessionDidUpdate session: UIDropSession
   ) -> UIDropProposal {
-    UIDropProposal(operation: .copy)
+    guard enabled else { return UIDropProposal(operation: .forbidden) }
+    if !areas.isEmpty {
+      let point = session.location(in: view ?? interaction.view ?? UIView())
+      if !areas.contains(where: { $0.contains(point) }) {
+        return UIDropProposal(operation: .forbidden)
+      }
+    }
+    return UIDropProposal(operation: .copy)
   }
 
   func dropInteraction(_ interaction: UIDropInteraction, performDrop session: UIDropSession) {
+    guard enabled else { return }
     let point = session.location(in: view ?? interaction.view ?? UIView())
     let group = DispatchGroup()
     var images: [Int: FlutterStandardTypedData] = [:]
-    for (i, item) in session.items.enumerated()
-    where item.itemProvider.canLoadObject(ofClass: UIImage.self) {
-      group.enter()
-      item.itemProvider.loadObject(ofClass: UIImage.self) { object, _ in
-        // HEICなども、Flutterで読めるJPEG(透過があればPNG)にして渡す。
-        if let image = object as? UIImage {
-          let hasAlpha: Bool = {
-            guard let alpha = image.cgImage?.alphaInfo else { return false }
-            return ![.none, .noneSkipFirst, .noneSkipLast].contains(alpha)
-          }()
-          let data = hasAlpha ? image.pngData() : image.jpegData(compressionQuality: 0.9)
+    var pdfs: [Int: FlutterStandardTypedData] = [:]
+    var texts: [Int: String] = [:]
+    for (i, item) in session.items.enumerated() {
+      let provider = item.itemProvider
+      if provider.hasItemConformingToTypeIdentifier(Self.pdfType) {
+        group.enter()
+        provider.loadDataRepresentation(forTypeIdentifier: Self.pdfType) { data, _ in
           DispatchQueue.main.async {
-            if let data { images[i] = FlutterStandardTypedData(bytes: data) }
+            if let data { pdfs[i] = FlutterStandardTypedData(bytes: data) }
             group.leave()
           }
-        } else {
-          DispatchQueue.main.async { group.leave() }
+        }
+      } else if provider.canLoadObject(ofClass: UIImage.self) {
+        group.enter()
+        provider.loadObject(ofClass: UIImage.self) { object, _ in
+          // HEICなども、Flutterで読めるJPEG(透過があればPNG)にして渡す。
+          if let image = object as? UIImage {
+            let hasAlpha: Bool = {
+              guard let alpha = image.cgImage?.alphaInfo else { return false }
+              return ![.none, .noneSkipFirst, .noneSkipLast].contains(alpha)
+            }()
+            let data = hasAlpha ? image.pngData() : image.jpegData(compressionQuality: 0.9)
+            DispatchQueue.main.async {
+              if let data { images[i] = FlutterStandardTypedData(bytes: data) }
+              group.leave()
+            }
+          } else {
+            DispatchQueue.main.async { group.leave() }
+          }
+        }
+      } else if provider.canLoadObject(ofClass: NSString.self) {
+        group.enter()
+        _ = provider.loadObject(ofClass: NSString.self) { object, _ in
+          DispatchQueue.main.async {
+            if let text = object as? String, !text.isEmpty { texts[i] = text }
+            group.leave()
+          }
         }
       }
     }
     group.notify(queue: .main) { [weak self] in
-      let list = images.keys.sorted().compactMap { images[$0] }
-      guard !list.isEmpty else { return }
-      self?.channel.invokeMethod(
-        "dropImages", arguments: ["x": Double(point.x), "y": Double(point.y), "images": list])
+      let position: [String: Any] = ["x": Double(point.x), "y": Double(point.y)]
+      let imageList = images.keys.sorted().compactMap { images[$0] }
+      if !imageList.isEmpty {
+        self?.channel.invokeMethod("dropImages", arguments: position.merging(["images": imageList]) { $1 })
+      }
+      let pdfList = pdfs.keys.sorted().compactMap { pdfs[$0] }
+      if !pdfList.isEmpty {
+        self?.channel.invokeMethod("dropPdfs", arguments: position.merging(["pdfs": pdfList]) { $1 })
+      }
+      let textList = texts.keys.sorted().compactMap { texts[$0] }
+      if !textList.isEmpty {
+        self?.channel.invokeMethod(
+          "dropText", arguments: position.merging(["text": textList.joined(separator: "\n")]) { $1 })
+      }
     }
   }
 }

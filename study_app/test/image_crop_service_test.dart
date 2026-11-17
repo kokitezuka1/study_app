@@ -21,7 +21,7 @@ void main() {
     expect(decoded.height, 30);
   });
 
-  testWidgets('切り取り画面を表示してピンチ操作の案内を出す', (tester) async {
+  testWidgets('切り取り画面を表示してつまみ操作の案内を出す', (tester) async {
     final source = img.Image(width: 120, height: 80);
     img.fill(source, color: img.ColorRgb8(30, 120, 220));
 
@@ -29,7 +29,6 @@ void main() {
       MaterialApp(
         home: ImageCropScreen(
           bytes: img.encodePng(source),
-          aspectRatio: 1.5,
         ),
       ),
     );
@@ -40,7 +39,7 @@ void main() {
     await tester.pump();
 
     expect(find.text('切り取り'), findsOneWidget);
-    expect(find.text('ピンチで拡大・縮小、ドラッグで位置を調整'), findsOneWidget);
+    expect(find.text('四隅や辺のつまみをドラッグして範囲を決めます'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

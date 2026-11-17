@@ -13,6 +13,7 @@ import '../models/models.dart';
 import '../widgets/page_painter.dart';
 import '../widgets/text_note_style.dart';
 import 'freeboard_layout.dart';
+import 'share_helper.dart';
 import 'repository.dart';
 
 /// ノートをPDFにして共有シートに渡す(ライブラリの長押しメニュー用)。
@@ -21,6 +22,7 @@ Future<void> shareDocumentPdf(
   StudyDocument doc,
   StudyRepository repo, {
   void Function(Object error)? onError,
+  Rect? origin,
 }) async {
   if (doc.pages.isEmpty) return;
   try {
@@ -29,10 +31,11 @@ Future<void> shareDocumentPdf(
     final safeTitle = doc.title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
     final file = File('${dir.path}/$safeTitle.pdf');
     await file.writeAsBytes(bytes);
-    await SharePlus.instance.share(ShareParams(
+    await shareFilesWithOrigin(
       files: [XFile(file.path, mimeType: 'application/pdf')],
       subject: doc.title,
-    ));
+      origin: origin,
+    );
   } catch (e) {
     onError?.call(e);
   }
@@ -42,9 +45,13 @@ Future<void> shareDocumentPdf(
 Future<void> shareDocumentsPdf(
   List<StudyDocument> docs,
   StudyRepository repo, {
+  BuildContext? context,
+  Rect? origin,
   void Function(int done)? onProgress,
   void Function(Object error)? onError,
 }) async {
+  // 出す位置は、待つ前(画面がまだあるうち)に決めておく。
+  final shareOrigin = shareOriginFor(context: context, origin: origin);
   try {
     final dir = await getTemporaryDirectory();
     final files = <XFile>[];
@@ -62,7 +69,7 @@ Future<void> shareDocumentsPdf(
       onProgress?.call(files.length);
     }
     if (files.isEmpty) return;
-    await SharePlus.instance.share(ShareParams(files: files));
+    await shareFilesWithOrigin(files: files, origin: shareOrigin);
   } catch (e) {
     onError?.call(e);
   }
@@ -71,10 +78,41 @@ Future<void> shareDocumentsPdf(
 /// 各ページを画像+手書き+付箋+テキスト/画像メモ込みでラスタライズし、
 /// 1ページ1画像のPDFとして書き出す(印刷・共有用)。
 class PdfExportService {
-  Future<Uint8List> buildPdf(StudyDocument doc, StudyRepository repo) async {
+  /// 書き出すページ(0始まりの番号)。[pages] がnullなら全ページ。
+  List<StudyPage> _select(StudyDocument doc, List<int>? pages) => pages == null
+      ? doc.pages
+      : [
+          for (final i in pages)
+            if (i >= 0 && i < doc.pages.length) doc.pages[i]
+        ];
+
+  /// 各ページを画像(PNG)にする。書き込み・背景を含めるかを選べる。
+  Future<List<Uint8List>> buildPngs(
+    StudyDocument doc,
+    StudyRepository repo, {
+    List<int>? pages,
+    bool includeAnnotations = true,
+    bool includeBackground = true,
+  }) async =>
+      [
+        for (final page in _select(doc, pages))
+          await _renderPagePng(page, repo,
+              includeAnnotations: includeAnnotations,
+              includeBackground: includeBackground),
+      ];
+
+  Future<Uint8List> buildPdf(
+    StudyDocument doc,
+    StudyRepository repo, {
+    List<int>? pages,
+    bool includeAnnotations = true,
+    bool includeBackground = true,
+  }) async {
     final pdf = pw.Document();
-    for (final page in doc.pages) {
-      final png = await _renderPagePng(page, repo);
+    for (final page in _select(doc, pages)) {
+      final png = await _renderPagePng(page, repo,
+          includeAnnotations: includeAnnotations,
+          includeBackground: includeBackground);
       final image = pw.MemoryImage(png);
       pdf.addPage(
         pw.Page(
@@ -88,7 +126,12 @@ class PdfExportService {
     return pdf.save();
   }
 
-  Future<Uint8List> _renderPagePng(StudyPage page, StudyRepository repo) async {
+  Future<Uint8List> _renderPagePng(
+    StudyPage page,
+    StudyRepository repo, {
+    bool includeAnnotations = true,
+    bool includeBackground = true,
+  }) async {
     final baseImage = await repo.uiImage(page.imageKey);
     final insets = freeboardInsets(page);
     final width = page.imageWidth + insets.horizontal;
@@ -104,7 +147,8 @@ class PdfExportService {
       strokes: const [],
       workspaceInsets: insets,
       boardColor: Colors.white,
-      pageImageVisible: page.layerSettings.isVisible(PageLayer.background),
+      pageImageVisible: includeBackground &&
+          page.layerSettings.isVisible(PageLayer.background),
     ).paint(canvas, Size(width, height));
     baseImage.dispose();
 
@@ -134,7 +178,8 @@ class PdfExportService {
     }
     canvas.restore();
 
-    if (page.layerSettings.isVisible(PageLayer.handwriting)) {
+    if (includeAnnotations &&
+        page.layerSettings.isVisible(PageLayer.handwriting)) {
       PagePainter(
         imageSize: Size(page.imageWidth, page.imageHeight),
         strokes: page.strokes,
@@ -146,13 +191,14 @@ class PdfExportService {
     canvas.save();
     canvas.translate(insets.left, insets.top);
 
-    if (page.layerSettings.isVisible(PageLayer.text)) {
+    if (includeAnnotations && page.layerSettings.isVisible(PageLayer.text)) {
       for (final t in page.textNotes) {
         if (t.text.isNotEmpty) _drawTextNote(canvas, t);
       }
     }
 
-    if (page.layerSettings.isVisible(PageLayer.studyMarks)) {
+    if (includeAnnotations &&
+        page.layerSettings.isVisible(PageLayer.studyMarks)) {
       for (var i = 0; i < page.stickers.length; i++) {
         _drawSticker(canvas, page.stickers[i], i + 1);
       }

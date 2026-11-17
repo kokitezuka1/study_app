@@ -105,6 +105,7 @@ class PenCaseRail extends StatelessWidget {
     final result = await showGlassPopover<Object>(
       context: context,
       anchor: Rect.fromLTWH(anchor.left, anchor.bottom - 40, anchor.width, 40),
+      side: popoverSideAwayFromEdge(context, anchor),
       width: 280,
       builder: (context) => _PenTypeMenu(selected: selected),
     );
@@ -228,6 +229,7 @@ class _PenListState extends State<_PenList> {
               child: SecondaryClickRegion(
                 onMenu: (at) => _showMenu(itemContext, slot, at),
                 child: _PenSlotTile(
+                  mirrored: ctrl.railOnLeft,
                   slot: slot,
                   selected: active == index,
                   onTap: () {
@@ -354,9 +356,7 @@ class _RailIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = AppleDesign.tint(context);
-    final color = selected
-        ? accent
-        : AppleDesign.label(context);
+    final color = selected ? accent : AppleDesign.label(context);
     return Tooltip(
       message: tooltip,
       child: Pressable(
@@ -395,6 +395,7 @@ class _RailIcon extends StatelessWidget {
 /// ペンケースの1本。選ぶと左へ少し飛び出す。
 class _PenSlotTile extends StatelessWidget {
   const _PenSlotTile({
+    this.mirrored = false,
     required this.slot,
     required this.selected,
     required this.onTap,
@@ -403,6 +404,9 @@ class _PenSlotTile extends StatelessWidget {
   final PenSlot slot;
   final bool selected;
   final VoidCallback onTap;
+
+  /// レールが左のとき、ペンの絵を左右反転して右向きにし、選ぶと右へ出る。
+  final bool mirrored;
 
   @override
   Widget build(BuildContext context) {
@@ -418,10 +422,13 @@ class _PenSlotTile extends StatelessWidget {
           child: AnimatedSlide(
             duration: Motion.fast,
             curve: Motion.enter,
-            offset: Offset(selected ? -0.22 : 0.08, 0),
-            child: CustomPaint(
-              painter: PenGlyphPainter(slot),
-              size: const Size(PenCaseRail.width, 44),
+            offset: Offset((selected ? -0.22 : 0.08) * (mirrored ? -1 : 1), 0),
+            child: Transform.flip(
+              flipX: mirrored,
+              child: CustomPaint(
+                painter: PenGlyphPainter(slot),
+                size: const Size(PenCaseRail.width, 44),
+              ),
             ),
           ),
         ),

@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart' show TransformationController;
 import '../data/app_boxes.dart';
 import '../data/doc_crdt.dart';
 import '../data/hlc.dart';
+import '../data/flatten_png.dart';
 import '../data/freeboard_layout.dart';
 import '../data/marker_suggestion_service.dart';
 import '../data/pen_style_store.dart';
@@ -1714,12 +1715,16 @@ class DocumentController extends ChangeNotifier {
     bool? bold,
     bool? italic,
     bool? underline,
+    bool? strike,
+    String? fontFamily,
     int? align,
     int? boxStyle,
     int? boxColor,
     Rect Function(TextNote)? refit,
   }) {
     final old = (
+      note.strike,
+      note.fontFamily,
       note.color,
       note.fontSize,
       note.bold,
@@ -1735,12 +1740,16 @@ class DocumentController extends ChangeNotifier {
     note.bold = bold ?? note.bold;
     note.italic = italic ?? note.italic;
     note.underline = underline ?? note.underline;
+    note.strike = strike ?? note.strike;
+    note.fontFamily = fontFamily ?? note.fontFamily;
     note.align = align ?? note.align;
     note.boxStyle = boxStyle ?? note.boxStyle;
     note.boxColor = boxColor ?? note.boxColor;
     if (refit != null) note.rect = refit(note);
     final changed = old !=
         (
+          note.strike,
+          note.fontFamily,
           note.color,
           note.fontSize,
           note.bold,
@@ -1753,15 +1762,17 @@ class DocumentController extends ChangeNotifier {
         );
     if (!changed) return;
     _pushUndo(() {
-      note.color = old.$1;
-      note.fontSize = old.$2;
-      note.bold = old.$3;
-      note.italic = old.$4;
-      note.underline = old.$5;
-      note.align = old.$6;
-      note.boxStyle = old.$7;
-      note.boxColor = old.$8;
-      note.rect = old.$9;
+      note.strike = old.$1;
+      note.fontFamily = old.$2;
+      note.color = old.$3;
+      note.fontSize = old.$4;
+      note.bold = old.$5;
+      note.italic = old.$6;
+      note.underline = old.$7;
+      note.align = old.$8;
+      note.boxStyle = old.$9;
+      note.boxColor = old.$10;
+      note.rect = old.$11;
     });
     _save();
     notifyListeners();
@@ -1988,11 +1999,17 @@ class DocumentController extends ChangeNotifier {
     return note;
   }
 
-  Future<void> replaceImageNoteImage(ImageNote note, Uint8List bytes) async {
+  Future<void> replaceImageNoteImage(ImageNote note, Uint8List bytes,
+      {Rect? rect}) async {
     final oldKey = note.imageKey;
+    final oldRect = note.rect;
     final newKey = await _repo.saveImage(bytes, sync: doc.syncEnabled);
     note.imageKey = newKey;
-    _pushUndo(() => note.imageKey = oldKey);
+    if (rect != null) note.rect = rect;
+    _pushUndo(() {
+      note.imageKey = oldKey;
+      note.rect = oldRect;
+    });
     _save();
     notifyListeners();
   }
@@ -2026,6 +2043,8 @@ class DocumentController extends ChangeNotifier {
         bold: t.bold,
         italic: t.italic,
         underline: t.underline,
+        strike: t.strike,
+        fontFamily: t.fontFamily,
         align: t.align,
         boxStyle: t.boxStyle,
         boxColor: t.boxColor,
@@ -2095,6 +2114,62 @@ class DocumentController extends ChangeNotifier {
     );
     return renderSelectionPng(content, _repo,
         pageSize: Size(page.imageWidth, page.imageHeight));
+  }
+
+  /// 選んだ手書きを文字に読み取り、同じ場所のテキストボックスに置き換える(元に戻すは1回)。
+  /// [recognize] は手書きの画像(白地)を渡して文字を返す関数(端末の文字認識。読めなければnull)。
+  /// 読み取れなかったときは何も変えず null を返す。
+  Future<TextNote?> convertSelectionToText(
+    StudyPage page,
+    SelectionSet selection,
+    Future<String?> Function(Uint8List png) recognize,
+  ) async {
+    final strokes = [
+      for (final s in page.strokes)
+        if (selection.strokes.contains(s) && !s.isMarker) s,
+    ];
+    if (strokes.isEmpty) return null;
+    final only = SelectionSet(strokes: strokes);
+    final bounds = only.bounds();
+    if (bounds == null) return null;
+    final png = await renderSelectionImage(page, only);
+    if (png == null) return null;
+    final text = (await recognize(await pngOnWhite(png)))?.trim() ?? '';
+    if (text.isEmpty) return null;
+
+    final lines = text.split('\n').length;
+    final base = textFontSize(page);
+    final fontSize = (bounds.height / lines / 1.4).clamp(base * 0.6, base * 2.5);
+    final rect = Rect.fromLTWH(
+      bounds.left,
+      bounds.top,
+      math.max(bounds.width * 1.15, fontSize * 3),
+      bounds.height,
+    );
+    final note = TextNote(
+      id: newId(),
+      rect: rect,
+      text: text,
+      color: strokes.first.color,
+      fontSize: fontSize,
+      editedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    final removed = <(int, Stroke)>[
+      for (var i = 0; i < page.strokes.length; i++)
+        if (strokes.contains(page.strokes[i])) (i, page.strokes[i]),
+    ];
+    _handwritingEdited(page);
+    page.strokes.removeWhere(strokes.contains);
+    page.textNotes.add(note);
+    _pushUndo(() {
+      page.textNotes.remove(note);
+      for (final (index, stroke) in removed) {
+        page.strokes.insert(index.clamp(0, page.strokes.length), stroke);
+      }
+    });
+    _save(page);
+    _notifyPageContent(page);
+    return note;
   }
 
   /// 切り取り: コピーして消す。元に戻すは1回(消す前の並び順も戻る)。

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import 'adaptive_sheet.dart';
 import 'apple_design.dart';
 
 /// 翻訳の結果を出すシート。訳す先の言語を切り替えると訳し直す。
@@ -24,11 +25,8 @@ class TranslationSheet extends StatefulWidget {
     required Future<String> Function(String to) translate,
     String initialTarget = '日本語',
   }) =>
-      showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        useSafeArea: true,
-        showDragHandle: true,
+      showAdaptiveSheet<void>(
+        context,
         builder: (_) => FractionallySizedBox(
           heightFactor: 0.75,
           child: TranslationSheet(

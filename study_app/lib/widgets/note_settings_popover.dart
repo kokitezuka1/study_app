@@ -8,6 +8,23 @@ import 'apple_design.dart';
 import 'glass_controls.dart';
 import 'liquid_glass.dart';
 
+/// 上部バーに入りきらない(または並べていない)ボタン。「その他」の先頭に並べる。
+class ToolbarOverflowEntry {
+  const ToolbarOverflowEntry({
+    required this.icon,
+    required this.label,
+    this.onTap,
+    this.selected = false,
+  });
+
+  final IconData icon;
+  final String label;
+
+  /// 押したときの操作。ポップオーバーの基準には「その他」ボタンの位置を渡す。
+  final void Function(Rect anchor)? onTap;
+  final bool selected;
+}
+
 /// 設定パネルから呼ぶ、ノート画面側の操作。未対応の操作はnullにすると隠れる。
 class NoteSettingsActions {
   const NoteSettingsActions({
@@ -45,16 +62,22 @@ class NoteSettingsActions {
     this.classQuestion,
     this.gestures,
     this.podcast,
+    this.toolbarOverflow = const [],
   });
 
-  final VoidCallback export;
+  /// バーに入りきらないボタン(「その他」の先頭に出す)。
+  final List<ToolbarOverflowEntry> toolbarOverflow;
+
+  final void Function(Rect anchor) export;
   final VoidCallback changeTemplate;
-  final VoidCallback addPage;
+
+  /// 押した行の位置を受け取る(ポップオーバーをその行の横に出すため)。
+  final void Function(Rect anchor) addPage;
   final VoidCallback copyPage;
   final VoidCallback rotatePage;
   final VoidCallback freeboard;
   final VoidCallback deletePage;
-  final VoidCallback pageTurn;
+  final void Function(Rect anchor) pageTurn;
   final VoidCallback basicInfo;
   final bool aiAssistantVisible;
   final ValueChanged<bool> setAiAssistantVisible;
@@ -106,7 +129,11 @@ class NoteSettingsPopover extends StatefulWidget {
     super.key,
     required this.ctrl,
     required this.actions,
+    this.anchor = Rect.zero,
   });
+
+  /// 「その他」ボタンの位置。
+  final Rect anchor;
 
   final DocumentController ctrl;
   final NoteSettingsActions actions;
@@ -122,7 +149,8 @@ class NoteSettingsPopover extends StatefulWidget {
         anchor: anchor,
         side: AxisDirection.down,
         width: 420,
-        builder: (_) => NoteSettingsPopover(ctrl: ctrl, actions: actions),
+        builder: (_) =>
+            NoteSettingsPopover(ctrl: ctrl, actions: actions, anchor: anchor),
       );
 
   @override
@@ -146,6 +174,16 @@ class _NoteSettingsPopoverState extends State<NoteSettingsPopover> {
           Navigator.pop(context);
           WidgetsBinding.instance.addPostFrameCallback((_) => action());
         };
+
+  /// 押した行の位置を取ってから、パネルを閉じて操作する(行の横にポップオーバーを出す用)。
+  VoidCallback _closeAtRow(
+      BuildContext rowContext, void Function(Rect) action) {
+    return () {
+      final rect = globalRectOf(rowContext);
+      Navigator.pop(context);
+      WidgetsBinding.instance.addPostFrameCallback((_) => action(rect));
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -231,11 +269,26 @@ class _NoteSettingsPopoverState extends State<NoteSettingsPopover> {
   }
 
   List<Widget> _general() => [
+        if (actions.toolbarOverflow.isNotEmpty)
+          GlassGroup(title: 'ツールバーにないボタン', children: [
+            for (final entry in actions.toolbarOverflow)
+              GlassRow(
+                key: ValueKey('overflow-${entry.label}'),
+                icon: entry.icon,
+                label: entry.label,
+                iconColor: entry.selected ? AppleDesign.tint(context) : null,
+                onTap: entry.onTap == null
+                    ? null
+                    : _close(() => entry.onTap!(widget.anchor)),
+              ),
+          ]),
         GlassGroup(children: [
-          GlassRow(
-            icon: LucideIcons.share300,
-            label: 'エクスポート',
-            onTap: _close(actions.export),
+          Builder(
+            builder: (rowContext) => GlassRow(
+              icon: LucideIcons.share300,
+              label: 'エクスポート',
+              onTap: _closeAtRow(rowContext, actions.export),
+            ),
           ),
           if (actions.addOutline != null)
             GlassRow(
@@ -333,12 +386,13 @@ class _NoteSettingsPopoverState extends State<NoteSettingsPopover> {
           ),
         ]),
         GlassGroup(title: '閲覧', children: [
-          GlassRow(
-            icon: LucideIcons.galleryVertical300,
-            label: 'ページめくりの方法',
-            value: ctrl.pageTurnMode.label,
-            onTap: _close(actions.pageTurn),
-          ),
+          Builder(
+              builder: (rowContext) => GlassRow(
+                    icon: LucideIcons.galleryVertical300,
+                    label: 'ページめくりの方法',
+                    value: ctrl.pageTurnMode.label,
+                    onTap: _closeAtRow(rowContext, actions.pageTurn),
+                  )),
           GlassRow(
             icon: LucideIcons.panelRight300,
             label: 'サイドバーの位置',
@@ -390,11 +444,13 @@ class _NoteSettingsPopoverState extends State<NoteSettingsPopover> {
 
   List<Widget> _canvas() => [
         GlassGroup(children: [
-          GlassRow(
-            icon: LucideIcons.filePlus2300,
-            label: 'ページの追加設定',
-            chevron: true,
-            onTap: _close(actions.addPage),
+          Builder(
+            builder: (rowContext) => GlassRow(
+              icon: LucideIcons.filePlus2300,
+              label: 'ページの追加設定',
+              chevron: true,
+              onTap: _closeAtRow(rowContext, actions.addPage),
+            ),
           ),
           GlassRow(
             icon: LucideIcons.copy300,

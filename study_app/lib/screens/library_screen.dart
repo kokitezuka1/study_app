@@ -2374,9 +2374,14 @@ class _LibraryScreenState extends State<LibraryScreen>
   Future<void> _exportSelected(LibraryProvider lib) async {
     final docs = _selectedDocs(lib);
     final repo = context.read<StudyRepository>();
+    // iPadの共有シートは出す位置が要る。選択バー(画面の下の中央)のあたりから出す。
+    final size = MediaQuery.sizeOf(context);
+    final origin = Rect.fromCenter(
+        center: Offset(size.width / 2, size.height - 40), width: 44, height: 44);
     _endSelecting();
     await ActivityCenter.instance.run('PDFを書き出しています', (task) {
       return shareDocumentsPdf(docs, repo,
+          origin: origin,
           onProgress: (done) => task.update(progress: done / docs.length),
           onError: (e) => _message('書き出しに失敗しました: $e'));
     });

@@ -4,11 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import 'adaptive_sheet.dart';
 import 'apple_design.dart';
 import 'glass_controls.dart';
 import '../data/app_boxes.dart';
 
-/// 上部ツールバーに並べられるボタン(「戻る」と「設定」は常に表示)。
+/// 上部ツールバーに並べられるボタン(「戻る」と「その他」は常に表示)。
 enum ToolbarItem {
   overview('ページ一覧', LucideIcons.layoutGrid300),
   undo('元に戻す', LucideIcons.undo2300),
@@ -25,7 +26,9 @@ enum ToolbarItem {
   duplicate('複製して読む', LucideIcons.bookCopy300),
   study('暗記モード', LucideIcons.graduationCap300),
   stickers('暗記マーカーの表示/非表示', LucideIcons.eyeOff300),
-  ai('AIアシスタント', LucideIcons.messageSquareText300);
+  ai('AIアシスタント', LucideIcons.messageSquareText300),
+  share('共有', LucideIcons.share300),
+  bookmark('しおり', LucideIcons.bookmark300);
 
   const ToolbarItem(this.label, this.icon);
   final String label;
@@ -38,21 +41,18 @@ class ToolbarLayout {
 
   static const _key = 'toolbarLayout';
 
+  /// 初期の並び(Goodnotesと同じ、よく使うものだけ)。翻訳・Podcast・プレゼン・録音などは
+  /// 「カスタマイズ」でバーに足せるほか、バーに無いボタンは「その他」から開ける。
+  /// すでに自分で並べ替えた人の並びは、そのまま使う。
   static const defaults = [
     ToolbarItem.overview,
+    ToolbarItem.search,
+    ToolbarItem.bookmark,
+    ToolbarItem.share,
     ToolbarItem.undo,
     ToolbarItem.redo,
     ToolbarItem.addPage,
-    ToolbarItem.layers,
-    ToolbarItem.search,
-    ToolbarItem.record,
-    ToolbarItem.recordings,
-    ToolbarItem.present,
-    ToolbarItem.translate,
-    ToolbarItem.podcast,
-    ToolbarItem.study,
-    ToolbarItem.stickers,
-    ToolbarItem.ai,
+    ToolbarItem.outline,
   ];
 
   static Box<dynamic>? get _box => AppBoxes.maybe('settings');
@@ -76,10 +76,10 @@ class ToolbarLayout {
 class ToolbarCustomizeSheet extends StatefulWidget {
   const ToolbarCustomizeSheet({super.key});
 
-  static Future<bool?> show(BuildContext context) => showModalBottomSheet<bool>(
-        context: context,
-        isScrollControlled: true,
-        showDragHandle: true,
+  static Future<bool?> show(BuildContext context, {Rect? anchor}) =>
+      showAdaptiveSheet<bool>(
+        context,
+        anchor: anchor,
         builder: (_) => const ToolbarCustomizeSheet(),
       );
 
@@ -152,7 +152,7 @@ class _ToolbarCustomizeSheetState extends State<ToolbarCustomizeSheet> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Text('右端のつまみをドラッグして並べ替えます。「戻る」と「設定」は常に表示されます。',
+              child: Text('右端のつまみをドラッグして並べ替えます。「戻る」と「その他」は常に表示されます。',
                   style: AppleDesign.caption(context)),
             ),
             Flexible(

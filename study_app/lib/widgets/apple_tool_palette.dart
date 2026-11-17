@@ -712,12 +712,8 @@ class AppleToolPalette extends StatelessWidget {
   }
 
   List<Widget> _primaryTools(ThemeData theme, bool expanded) {
-    if (penCaseRail) {
-      return [
-        if (defaultTargetPlatform == TargetPlatform.iOS) _palmRejection(),
-        _insertTools(theme),
-      ];
-    }
+    // ペンケースのレール表示のときは、この下の帯自体を出さない(Apple Pencilの切り替えは
+    // 「その他」→書き込み の設定にある)。
     final items = <Widget>[
       _toolButton(
         theme,
@@ -994,11 +990,35 @@ class AppleToolPalette extends StatelessWidget {
         if (ctrl.tool == EditorTool.eraser) ...[
           _smallDivider(theme),
           for (final type in EraserType.values) ...[
-            ChoiceChip(
-              label: Text(EraserSettings.typeLabel(type)),
-              tooltip: EraserSettings.typeHelp(type),
-              selected: ctrl.eraserType == type,
-              onSelected: (_) => ctrl.setEraserType(type),
+            Tooltip(
+              message: EraserSettings.typeHelp(type),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => ctrl.setEraserType(type),
+                child: Container(
+                  height: 36,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: ctrl.eraserType == type
+                        ? theme.colorScheme.primary.withValues(alpha: 0.16)
+                        : theme.colorScheme.onSurface.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Text(
+                    EraserSettings.typeLabel(type),
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: ctrl.eraserType == type
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                      color: ctrl.eraserType == type
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.onSurface,
+                    ),
+                  ),
+                ),
+              ),
             ),
             const SizedBox(width: 5),
           ],

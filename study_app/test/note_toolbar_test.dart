@@ -32,14 +32,14 @@ StudyDocument _doc() => StudyDocument(
     );
 
 NoteSettingsActions _actions(List<String> log) => NoteSettingsActions(
-      export: () => log.add('export'),
+      export: (_) => log.add('export'),
       changeTemplate: () => log.add('template'),
-      addPage: () => log.add('addPage'),
+      addPage: (_) => log.add('addPage'),
       copyPage: () => log.add('copy'),
       rotatePage: () => log.add('rotate'),
       freeboard: () => log.add('freeboard'),
       deletePage: () => log.add('delete'),
-      pageTurn: () => log.add('pageTurn'),
+      pageTurn: (_) => log.add('pageTurn'),
       basicInfo: () => log.add('info'),
       aiAssistantVisible: false,
       setAiAssistantVisible: (_) {},

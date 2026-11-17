@@ -10,10 +10,12 @@ import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../data/recording_insights.dart';
 import '../data/assignment_service.dart';
+import '../data/app_windows.dart';
 import '../data/export_service.dart';
 import '../data/freeboard_layout.dart';
 import '../data/function_graph_service.dart';
@@ -36,6 +38,8 @@ import '../data/note_ai_editor.dart';
 import '../data/pdf_export_service.dart';
 import '../data/pencil_input_service.dart';
 import '../data/raw_export_service.dart';
+import '../data/share_helper.dart';
+import '../data/user_error.dart';
 import '../data/quiz_progress.dart';
 import '../data/repository.dart';
 import '../ink/native_ink_bridge.dart';
@@ -61,6 +65,9 @@ import '../widgets/ai_study_sheet.dart';
 import '../widgets/apple_tool_palette.dart';
 import '../widgets/editor_canvas.dart';
 import '../widgets/note_settings_popover.dart';
+import '../widgets/adaptive_sheet.dart';
+import '../widgets/export_popover.dart';
+import '../widgets/note_title_label.dart';
 import '../widgets/note_popovers.dart';
 import '../widgets/toc_panel.dart';
 import '../state/toc_coordinator.dart';
@@ -71,6 +78,7 @@ import '../widgets/secretary_flight.dart';
 import '../widgets/podcast_sheet.dart';
 import '../widgets/pencil_arc_palette.dart';
 import '../widgets/pen_slot_panel.dart';
+import '../widgets/pen_preset_strip.dart';
 import '../widgets/recordings_popover.dart';
 import '../widgets/translation_sheet.dart';
 import '../widgets/toolbar_customize.dart';
@@ -302,8 +310,6 @@ class _ImageNoteEditSheet extends StatelessWidget {
                 child: ImageNoteThumb(imageKey: note.imageKey),
               ),
             ),
-            const SizedBox(height: 10),
-            const Text('キャンバス上では、四隅の丸で拡大・縮小、上の丸で回転できます。'),
             const SizedBox(height: 12),
             ListenableBuilder(
               listenable: ctrl,
@@ -395,7 +401,7 @@ class _DocumentScreenState extends State<DocumentScreen>
   bool _chatVisible = false;
 
   /// チャットを横の枠に出せる幅。
-  static const _chatPanelMinWidth = 700.0;
+  static final _chatPanelMinWidth = SidePanel.chat.minWidth;
   bool _functionGraphDetecting = false;
   final Set<String> _locatingVocabularyIds = {};
   final Set<String> _suggestedFunctionGraphs = {};
@@ -409,16 +415,26 @@ class _DocumentScreenState extends State<DocumentScreen>
 
   /// ほかのアプリからページへドラッグした画像を、落とした位置に置く。
   Future<Object?> _onDrop(MethodCall call) async {
-    if (call.method != 'dropImages' || !mounted) return null;
-    final args = call.arguments as Map;
-    final at =
-        Offset((args['x'] as num).toDouble(), (args['y'] as num).toDouble());
-    final images = [
-      for (final i in args['images'] as List? ?? const [])
-        if (i is Uint8List) i,
-    ];
+    if (!mounted) return null;
+    // 読み取り専用のノートには置かない(iOS側でもドロップを断っているが、念のため)。
+    if (_ctrl.readOnly) return null;
+    switch (call.method) {
+      case 'dropImages':
+        return _onDropImages(call.arguments as Map);
+      case 'dropPdfs':
+        return _onDropPdfs(call.arguments as Map);
+      case 'dropText':
+        return _onDropText(call.arguments as Map);
+    }
+    return null;
+  }
+
+  Offset _dropPoint(Map args) =>
+      Offset((args['x'] as num).toDouble(), (args['y'] as num).toDouble());
+
+  /// 落とした位置にあるページ(見開きなら隣も候補)と、そのページ上の座標。
+  (StudyPage, Offset)? _pageAtDrop(Offset at) {
     final doc = _ctrl.doc;
-    // 見開きなら隣のページも候補。落とした位置にあるページへ置く。
     final candidates = [
       _ctrl.pageIndex,
       if (_ctrl.pageIndex + 1 < doc.pages.length) _ctrl.pageIndex + 1,
@@ -427,21 +443,78 @@ class _DocumentScreenState extends State<DocumentScreen>
     for (final index in candidates) {
       final page = doc.pages[index];
       final p = EditorCanvas.imagePointAt(page.id, at);
-      if (p == null) continue;
-      final w = page.imageWidth * 0.4;
-      for (final (n, bytes) in images.indexed) {
-        final shift = Offset(n * w * 0.08, n * w * 0.08);
-        await _ctrl.addImageNote(page,
-            Rect.fromCenter(center: p + shift, width: w, height: w), bytes);
-      }
-      _ctrl.setTool(EditorTool.image);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('画像を${images.length}枚置きました。「写真・図」で動かしたり回したりできます')));
-      }
-      return null;
+      if (p != null) return (page, p);
     }
     return null;
+  }
+
+  Future<Object?> _onDropImages(Map args) async {
+    final images = [
+      for (final i in args['images'] as List? ?? const [])
+        if (i is Uint8List) i,
+    ];
+    final hit = _pageAtDrop(_dropPoint(args));
+    if (hit == null) return null;
+    final (page, p) = hit;
+    final w = page.imageWidth * 0.4;
+    for (final (n, bytes) in images.indexed) {
+      final shift = Offset(n * w * 0.08, n * w * 0.08);
+      await _ctrl.addImageNote(
+          page, Rect.fromCenter(center: p + shift, width: w, height: w), bytes);
+    }
+    _ctrl.setTool(EditorTool.image);
+    return null;
+  }
+
+  /// PDFを落としたら、いまのページのあとにページとして入れる。
+  Future<Object?> _onDropPdfs(Map args) async {
+    if (_pageAtDrop(_dropPoint(args)) == null) return null;
+    for (final pdf in args['pdfs'] as List? ?? const []) {
+      if (pdf is! Uint8List) continue;
+      try {
+        final images = await withLoadingDialog(
+            context, 'PDFを取り込んでいます…', () => _import.fromPdfBytes(pdf));
+        if (images.isEmpty || !mounted) continue;
+        await _ctrl.addPages(images, afterCurrent: true);
+        _syncPageView();
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(userError('PDFを取り込めませんでした', error))));
+        }
+      }
+    }
+    return null;
+  }
+
+  /// 文字を落としたら、その位置にテキストボックスとして置く。
+  Future<Object?> _onDropText(Map args) async {
+    final text = (args['text'] as String? ?? '').trim();
+    if (text.isEmpty) return null;
+    final hit = _pageAtDrop(_dropPoint(args));
+    if (hit == null) return null;
+    final (page, p) = hit;
+    final width = page.imageWidth * 0.5;
+    final fontSize = _ctrl.textFontSize(page);
+    final lines = text.split('\n').length;
+    final note = _ctrl.addTextNote(
+      page,
+      Rect.fromLTWH(p.dx, p.dy, width, fontSize * 1.4 * lines + fontSize * 0.3),
+    );
+    _ctrl.updateTextNote(note, text: text);
+    return null;
+  }
+
+  bool? _dropEnabledSent;
+
+  /// iOS側へ「いまドロップを受けられるか」を伝える(読み取り専用なら断らせる)。
+  void _reportDropState() {
+    if (widget.embedded) return;
+    final enabled = !_ctrl.readOnly;
+    if (_dropEnabledSent == enabled) return;
+    _dropEnabledSent = enabled;
+    unawaited(_dropChannel.invokeMethod<void>(
+        'setDropState', {'enabled': enabled}).catchError((Object _) {}));
   }
 
   @override
@@ -471,7 +544,11 @@ class _DocumentScreenState extends State<DocumentScreen>
     _column.onPastEnd = _addPageAfterLast;
     _column.pageCount = _ctrl.doc.pages.length;
     // 右側に並べたノートは、ドロップの受け口を左(元の画面)に任せる。
-    if (!widget.embedded) _dropChannel.setMethodCallHandler(_onDrop);
+    if (!widget.embedded) {
+      _dropChannel.setMethodCallHandler(_onDrop);
+      _ctrl.addListener(_reportDropState);
+      _reportDropState();
+    }
     DocumentController.inkFocus.value = _ctrl;
     _pencilInteractionSub = context
         .read<PencilInputService>()
@@ -502,7 +579,12 @@ class _DocumentScreenState extends State<DocumentScreen>
     _unlockInput.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _pencilInteractionSub.cancel();
-    if (!widget.embedded) _dropChannel.setMethodCallHandler(null);
+    if (!widget.embedded) {
+      _ctrl.removeListener(_reportDropState);
+      _dropChannel.setMethodCallHandler(null);
+      unawaited(_dropChannel.invokeMethod<void>(
+          'setDropState', {'enabled': false}).catchError((Object _) {}));
+    }
     if (identical(DocumentController.inkFocus.value, _ctrl)) {
       DocumentController.inkFocus.value = null;
     }
@@ -752,7 +834,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('グラフを追加できませんでした: $error')),
+          SnackBar(content: Text(userError('グラフを追加できませんでした', error))),
         );
       }
     }
@@ -763,11 +845,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     var enabled = page.freeboardExpansion > 0;
     var expansion = enabled ? page.freeboardExpansion : 0.18;
     var infinite = page.infiniteBoard;
-    final selected = await showModalBottomSheet<(double, bool)>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (sheetContext) => StatefulBuilder(
+    final selected = await showAdaptiveSheet<(double, bool)>(context, builder: (sheetContext) => StatefulBuilder(
         builder: (context, setSheetState) => SafeArea(
           top: false,
           child: SingleChildScrollView(
@@ -982,18 +1060,49 @@ class _DocumentScreenState extends State<DocumentScreen>
       ),
     );
     if (template == null || !mounted) return;
+    // 同じテンプレートのページが他にもあるときは、全ページに当てるか聞く。
+    var targets = [page];
+    final others = [
+      for (final p in _ctrl.doc.pages)
+        if (p != page && p.backgroundTemplateStyle != null) p
+    ];
+    if (others.isNotEmpty) {
+      final all = await showCupertinoDialog<bool>(
+        context: context,
+        builder: (dialogContext) => CupertinoAlertDialog(
+          title: const Text('テンプレートを変更'),
+          content: const Text('ほかのテンプレートのページにも同じ設定を当てますか?'),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('このページだけ'),
+            ),
+            CupertinoDialogAction(
+              key: const ValueKey('template-apply-all'),
+              isDefaultAction: true,
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('全ページに適用'),
+            ),
+          ],
+        ),
+      );
+      if (all == null || !mounted) return;
+      if (all) targets = [page, ...others];
+    }
     setState(() => _backgroundChanging = true);
     try {
-      final bytes = await _import.notebookPageBytes(
-        template,
-        width: page.imageWidth,
-        height: page.imageHeight,
-      );
-      await _ctrl.replacePageBackground(page, bytes, template);
+      for (final target in targets) {
+        final bytes = await _import.notebookPageBytes(
+          template,
+          width: target.imageWidth,
+          height: target.imageHeight,
+        );
+        await _ctrl.replacePageBackground(target, bytes, template);
+      }
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('背景を変更できませんでした: $error')),
+          SnackBar(content: Text(userError('背景を変更できませんでした', error))),
         );
       }
     } finally {
@@ -1185,7 +1294,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('写真を入れられませんでした: $error')),
+        SnackBar(content: Text(userError('写真を入れられませんでした', error))),
       );
     }
   }
@@ -1390,7 +1499,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     } catch (error) {
       if (announce && mounted) {
         messenger.showSnackBar(
-          SnackBar(content: Text('単語の位置を認識できませんでした: $error')),
+          SnackBar(content: Text(userError('単語の位置を認識できませんでした', error))),
         );
       }
     } finally {
@@ -1514,7 +1623,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('暗記箇所を提案できませんでした: $error')),
+          SnackBar(content: Text(userError('暗記箇所を提案できませんでした', error))),
         );
       }
     } finally {
@@ -1735,48 +1844,124 @@ class _DocumentScreenState extends State<DocumentScreen>
     );
   }
 
-  Future<void> _exportPdf() async {
-    final messenger = ScaffoldMessenger.of(context);
-    final repo = context.read<StudyRepository>();
+  /// 書き出しのエラーは短く日本語で伝え、詳細はログにだけ残す。
+  void _exportFailed(String what, Object error) {
+    debugPrint('$what: $error');
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('$whatに失敗しました')));
+  }
+
+  String _safeTitle() =>
+      _ctrl.doc.title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+
+  /// 上部バーの「共有」から開く: 範囲・形式・書き込みの有無を選んで、共有か印刷。
+  /// ボタンの位置が分からないとき(古いメニューなど)の、画面上部中央あたりの基準。
+  Rect _fallbackAnchor() {
+    final size = MediaQuery.sizeOf(context);
+    return Rect.fromLTWH(size.width / 2 - 22, 60, 44, 44);
+  }
+
+  Future<void> _showExportPopover(Rect anchor) async {
     final doc = _ctrl.doc;
     if (doc.pages.isEmpty) return;
-    messenger.showSnackBar(const SnackBar(content: Text('PDFを作成しています...')));
-    try {
-      final bytes = await PdfExportService().buildPdf(doc, repo);
-      final dir = await getTemporaryDirectory();
-      final safeTitle = doc.title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-      final file = File('${dir.path}/$safeTitle.pdf');
-      await file.writeAsBytes(bytes);
-      if (!mounted) return;
-      await SharePlus.instance.share(ShareParams(
-        files: [XFile(file.path, mimeType: 'application/pdf')],
-        subject: doc.title,
-      ));
-    } catch (e) {
-      if (!mounted) return;
-      messenger.showSnackBar(SnackBar(content: Text('PDFの作成に失敗しました: $e')));
+    final request = await ExportPopover.show(
+      context,
+      anchor: anchor,
+      pageCount: doc.pages.length,
+      currentPage: _ctrl.pageIndex,
+      hasWeakPoints: _hasWeakPoints,
+    );
+    if (request == null || !mounted) return;
+    switch (request.action) {
+      case ExportAction.weak:
+        await _exportWeakPoints();
+      case ExportAction.raw:
+        await _exportRawData(anchor);
+      case ExportAction.share:
+      case ExportAction.print:
+        await _exportPages(request, anchor);
     }
   }
 
-  Future<void> _exportRawData() async {
-    final messenger = ScaffoldMessenger.of(context);
+  Future<void> _exportPages(ExportRequest request, Rect anchor) async {
     final repo = context.read<StudyRepository>();
     final doc = _ctrl.doc;
-    messenger.showSnackBar(const SnackBar(content: Text('生データを書き出しています...')));
+    final service = PdfExportService();
     try {
-      final bytes = await RawExportService().buildZip(doc, repo);
+      await _ctrl.flush();
+      if (!mounted) return;
+      if (request.format == ExportFormat.png) {
+        final files = await withLoadingDialog(context, '画像を作成しています…', () async {
+          final pngs = await service.buildPngs(doc, repo,
+              pages: request.pages,
+              includeAnnotations: request.annotations,
+              includeBackground: request.background);
+          final dir = await getTemporaryDirectory();
+          final out = <XFile>[];
+          for (final (i, png) in pngs.indexed) {
+            final file =
+                File('${dir.path}/${_safeTitle()}-${request.pages[i] + 1}.png');
+            await file.writeAsBytes(png);
+            out.add(XFile(file.path, mimeType: 'image/png'));
+          }
+          return out;
+        });
+        if (!mounted) return;
+        await shareFilesWithOrigin(
+            files: files, subject: doc.title, context: context, origin: anchor);
+        return;
+      }
+      final bytes = await withLoadingDialog(
+        context,
+        'PDFを作成しています…',
+        () => service.buildPdf(doc, repo,
+            pages: request.pages,
+            includeAnnotations: request.annotations,
+            includeBackground: request.background),
+      );
+      if (!mounted) return;
+      if (request.action == ExportAction.print) {
+        await Printing.layoutPdf(
+          name: doc.title,
+          onLayout: (_) async => bytes,
+        );
+        return;
+      }
       final dir = await getTemporaryDirectory();
-      final safeTitle = doc.title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-      final file = File('${dir.path}/$safeTitle.zip');
+      final file = File('${dir.path}/${_safeTitle()}.pdf');
       await file.writeAsBytes(bytes);
       if (!mounted) return;
-      await SharePlus.instance.share(ShareParams(
+      await shareFilesWithOrigin(
+        files: [XFile(file.path, mimeType: 'application/pdf')],
+        subject: doc.title,
+        context: context,
+        origin: anchor,
+      );
+    } catch (e) {
+      _exportFailed(
+          request.action == ExportAction.print ? '印刷' : 'ノートの書き出し', e);
+    }
+  }
+
+  Future<void> _exportRawData(Rect anchor) async {
+    final repo = context.read<StudyRepository>();
+    final doc = _ctrl.doc;
+    try {
+      final bytes = await withLoadingDialog(
+          context, '書き出しています…', () => RawExportService().buildZip(doc, repo));
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/${_safeTitle()}.zip');
+      await file.writeAsBytes(bytes);
+      if (!mounted) return;
+      await shareFilesWithOrigin(
         files: [XFile(file.path, mimeType: 'application/zip')],
         subject: doc.title,
-      ));
+        context: context,
+        origin: anchor,
+      );
     } catch (e) {
-      if (!mounted) return;
-      messenger.showSnackBar(SnackBar(content: Text('生データの書き出しに失敗しました: $e')));
+      _exportFailed('生データの書き出し', e);
     }
   }
 
@@ -1799,7 +1984,7 @@ class _DocumentScreenState extends State<DocumentScreen>
 
     if (error != null) {
       messenger.showSnackBar(
-        SnackBar(content: Text('AI生成に失敗しました: $error')),
+        SnackBar(content: Text(userError('AI生成に失敗しました', error))),
       );
       return;
     }
@@ -1917,7 +2102,7 @@ class _DocumentScreenState extends State<DocumentScreen>
 
     if (error != null) {
       messenger.showSnackBar(
-        SnackBar(content: Text('AI生成に失敗しました: $error')),
+        SnackBar(content: Text(userError('AI生成に失敗しました', error))),
       );
       return;
     }
@@ -2053,7 +2238,7 @@ class _DocumentScreenState extends State<DocumentScreen>
 
     if (error != null) {
       messenger.showSnackBar(
-        SnackBar(content: Text('AI生成に失敗しました: $error')),
+        SnackBar(content: Text(userError('AI生成に失敗しました', error))),
       );
       return;
     }
@@ -2224,21 +2409,13 @@ class _DocumentScreenState extends State<DocumentScreen>
   }
 
   Future<void> _editSticker(StudyPage page, Sticker sticker) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) =>
+    return showAdaptiveSheet<void>(context, builder: (_) =>
           _StickerEditSheet(ctrl: _ctrl, page: page, sticker: sticker),
     );
   }
 
   Future<void> _editImageNote(StudyPage page, ImageNote note) async {
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => _ImageNoteEditSheet(ctrl: _ctrl, page: page, note: note),
+    final action = await showAdaptiveSheet<String>(context, builder: (_) => _ImageNoteEditSheet(ctrl: _ctrl, page: page, note: note),
     );
     if (action == 'crop' && mounted) await _cropImageNote(page, note);
   }
@@ -2254,18 +2431,19 @@ class _DocumentScreenState extends State<DocumentScreen>
       }
       return;
     }
-    final cropped = await Navigator.push<Uint8List>(
-      context,
-      MaterialPageRoute(
-        fullscreenDialog: true,
-        builder: (_) => ImageCropScreen(
-          bytes: bytes,
-          aspectRatio: note.rect.width / note.rect.height,
-        ),
-      ),
-    );
+    final cropped = await ImageCropScreen.show(context, bytes);
     if (cropped == null || !mounted) return;
-    await _ctrl.replaceImageNoteImage(note, cropped);
+    // 自由な四角で切ったので、画像メモの枠も切り取り後の縦横比に合わせる(幅はそのまま)。
+    final decoded = await decodeUiImage(cropped);
+    final aspect = decoded.width / decoded.height;
+    decoded.dispose();
+    final center = note.rect.center;
+    final width = note.rect.width;
+    await _ctrl.replaceImageNoteImage(
+      note,
+      cropped,
+      rect: Rect.fromCenter(center: center, width: width, height: width / aspect),
+    );
   }
 
   Future<void> _startQuiz() async {
@@ -2410,20 +2588,15 @@ class _DocumentScreenState extends State<DocumentScreen>
     );
   }
 
-  Future<void> _toggleAiPanel() async {
-    if (MediaQuery.sizeOf(context).width >= 1050) {
+  Future<void> _toggleAiPanel([Rect? anchor]) async {
+    if (SidePanel.ai.fits(MediaQuery.sizeOf(context).width)) {
       setState(() {
         _sidebarVisible = !_sidebarVisible;
         if (_sidebarVisible) _chatVisible = false;
       });
       return;
     }
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
+    await showAdaptiveSheet<void>(context, anchor: anchor, builder: (sheetContext) => SafeArea(
         top: false,
         child: FractionallySizedBox(
           heightFactor: 0.84,
@@ -2531,62 +2704,6 @@ class _DocumentScreenState extends State<DocumentScreen>
     }
   }
 
-  Future<void> _openExportOptions() async {
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    '書き出し・共有',
-                    style: Theme.of(sheetContext).textTheme.titleLarge,
-                  ),
-                ),
-              ),
-              ListTile(
-                leading: const Icon(Icons.psychology_outlined),
-                title: const Text('苦手を書き出す'),
-                subtitle: const Text('Claudeに渡せる学習データ'),
-                enabled: _hasWeakPoints,
-                onTap: _hasWeakPoints
-                    ? () => Navigator.pop(sheetContext, 'exportWeak')
-                    : null,
-              ),
-              ListTile(
-                leading: const Icon(Icons.picture_as_pdf_outlined),
-                title: const Text('PDFで書き出す・送る'),
-                onTap: () => Navigator.pop(sheetContext, 'exportPdf'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.archive_outlined),
-                title: const Text('他の端末にノートを送る'),
-                subtitle: const Text('書き込みも含むzip形式'),
-                onTap: () => Navigator.pop(sheetContext, 'exportRaw'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (!mounted || action == null) return;
-    switch (action) {
-      case 'exportWeak':
-        await _exportWeakPoints();
-      case 'exportPdf':
-        await _exportPdf();
-      case 'exportRaw':
-        await _exportRawData();
-    }
-  }
-
   // ---- 上部のフローティングツールバー(自由ノートの配置、Liquid Glassの見た目) ----
 
   Widget _topToolbar(DocumentController ctrl) => AnimatedBuilder(
@@ -2611,66 +2728,104 @@ class _DocumentScreenState extends State<DocumentScreen>
   };
 
   Widget _topToolbarContent(DocumentController ctrl) {
+    return LayoutBuilder(
+      builder: (context, constraints) =>
+          _topToolbarBody(ctrl, constraints.maxWidth),
+    );
+  }
+
+  /// バーに並べる分と、入りきらずに「その他」へ回す分を、幅から決める。
+  /// 戻る・読み取り専用・その他・ページ番号は常にバーに残す。
+  Widget _topToolbarBody(DocumentController ctrl, double maxWidth) {
     final doc = ctrl.doc;
     final recorder = NoteRecorder.instance;
     final recordingHere =
         recorder.recording && recorder.recordingDocId == doc.id;
+    const button = 44.0;
+    final hasAssignment = AssignmentService.instance.forNote(doc.id) != null;
+    final fixed = 28 +
+        button * 3 +
+        (ctrl.readOnly ? 96 : 0) +
+        (hasAssignment ? 110 : 0) +
+        (ctrl.currentToc != null ? 250 : 76) +
+        (maxWidth > 640 ? 120 : 40);
+    var room = maxWidth - fixed;
+    final shown = <ToolbarItem>[];
+    for (final item in ToolbarLayout.load()) {
+      if (ctrl.readOnly && _editingToolbarItems.contains(item)) continue;
+      if (_toolbarSpec(ctrl, item) == null) continue;
+      final width =
+          button + (item == ToolbarItem.record && recordingHere ? 52 : 0);
+      if (width > room) break;
+      room -= width;
+      shown.add(item);
+    }
+    final overflow = [
+      for (final item in ToolbarItem.values)
+        if (!shown.contains(item) &&
+            (!ctrl.readOnly || !_editingToolbarItems.contains(item)))
+          if (_toolbarSpec(ctrl, item) case final spec?)
+            ToolbarOverflowEntry(
+              icon: spec.icon,
+              label: spec.label,
+              selected: spec.selected,
+              onTap: spec.onTap,
+            ),
+    ];
     return LiquidGlass(
       borderRadius: 30,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              GlassToolbarButton(
-                icon: LucideIcons.chevronLeft300,
-                tooltip: widget.embedded ? '閉じる' : '戻る',
-                onTap: (_) => widget.embedded
-                    ? widget.onClose!()
-                    : Navigator.maybePop(context),
-              ),
-              // 読み取り専用(Goodnotes): 鍵のボタンで切り替える。オンの間はバーの色が変わり、
-              // 書き込みに関わるボタンは隠れる。
-              GlassToolbarButton(
-                key: const ValueKey('read-only-toggle'),
-                icon: ctrl.readOnly
-                    ? LucideIcons.lock300
-                    : LucideIcons.pencilOff300,
-                tooltip: ctrl.readOnly ? '読み取り専用をやめる' : '読み取り専用にする',
-                selected: ctrl.readOnly,
-                onTap: (_) => ctrl.toggleReadOnly(),
-              ),
-              if (ctrl.readOnly)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Text(
-                    '読み取り専用',
-                    key: const ValueKey('read-only-label'),
-                    style: AppleDesign.caption(context).copyWith(
-                      color: AppleDesign.tint(context),
-                      fontWeight: FontWeight.w700,
-                    ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GlassToolbarButton(
+              key: const ValueKey('toolbar-back'),
+              icon: LucideIcons.chevronLeft300,
+              tooltip: widget.embedded ? '閉じる' : '戻る',
+              onTap: (_) => widget.embedded
+                  ? widget.onClose!()
+                  : Navigator.maybePop(context),
+            ),
+            // 読み取り専用(Goodnotes): 鉛筆のボタンで切り替える。オンの間はバーの色が変わり、
+            // 書き込みに関わるボタンは隠れる。
+            GlassToolbarButton(
+              key: const ValueKey('read-only-toggle'),
+              icon: ctrl.readOnly
+                  ? LucideIcons.pencilOff300
+                  : LucideIcons.pencil300,
+              tooltip: ctrl.readOnly ? '読み取り専用をやめる' : '読み取り専用にする',
+              selected: ctrl.readOnly,
+              onTap: (_) => ctrl.toggleReadOnly(),
+            ),
+            if (ctrl.readOnly)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Text(
+                  '読み取り専用',
+                  key: const ValueKey('read-only-label'),
+                  style: AppleDesign.caption(context).copyWith(
+                    color: AppleDesign.tint(context),
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-              for (final item in ToolbarLayout.load())
-                if (!ctrl.readOnly || !_editingToolbarItems.contains(item))
-                  ..._toolbarButton(ctrl, item, recordingHere),
-              if (_assignmentButton(ctrl) case final button?) button,
-              GlassToolbarButton(
-                icon: LucideIcons.circlePlus300,
-                tooltip: '設定',
-                onTap: (anchor) => NoteSettingsPopover.show(
-                  context,
-                  anchor: anchor,
-                  ctrl: ctrl,
-                  actions: _settingsActions(ctrl),
-                ),
               ),
-              _pageLabel(ctrl, doc),
-            ],
-          ),
+            for (final item in shown)
+              ..._toolbarButton(ctrl, item, recordingHere),
+            if (_assignmentButton(ctrl) case final assignment?) assignment,
+            GlassToolbarButton(
+              key: const ValueKey('toolbar-more'),
+              icon: LucideIcons.ellipsis300,
+              tooltip: 'その他',
+              onTap: (anchor) => NoteSettingsPopover.show(
+                context,
+                anchor: anchor,
+                ctrl: ctrl,
+                actions: _settingsActions(ctrl, overflow: overflow),
+              ),
+            ),
+            Flexible(child: _pageLabel(ctrl, doc)),
+          ],
         ),
       ),
     );
@@ -2682,15 +2837,27 @@ class _DocumentScreenState extends State<DocumentScreen>
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     final chapter = ctrl.currentToc;
-    final number = Text('${ctrl.pageIndex + 1} / ${doc.pages.length}',
-        style: caption);
+    final number =
+        Text('${ctrl.pageIndex + 1} / ${doc.pages.length}', style: caption);
+    final title = NoteTitleLabel(
+      title: doc.title,
+      enabled: !ctrl.readOnly,
+      onRename: (value) => ctrl.setDocumentInfo(title: value, undoable: true),
+    );
     if (chapter == null) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10),
-        child: number,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(child: title),
+            const SizedBox(width: 10),
+            number,
+          ],
+        ),
       );
     }
-    return Builder(
+    final chapterLabel = Builder(
       builder: (labelContext) => Tooltip(
         message: '目次を開く',
         child: GestureDetector(
@@ -2722,6 +2889,15 @@ class _DocumentScreenState extends State<DocumentScreen>
           ),
         ),
       ),
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+            child: Padding(
+                padding: const EdgeInsets.only(left: 10), child: title)),
+        chapterLabel,
+      ],
     );
   }
 
@@ -2813,26 +2989,28 @@ class _DocumentScreenState extends State<DocumentScreen>
       ctrl.setPageIndex(start);
       if (_hasPageClients) _jumpToPage(start);
     } catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text('解答を取り込めませんでした: $error')));
+      messenger.showSnackBar(
+          SnackBar(content: Text(userError('解答を取り込めませんでした', error))));
     }
   }
 
   Future<void> _submitAssignment(
       DocumentController ctrl, Assignment assignment) async {
     final again = assignment.status == 'submitted';
-    final ok = await showDialog<bool>(
+    final ok = await showCupertinoDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => CupertinoAlertDialog(
         title: Text(again ? '提出し直す' : '提出する'),
         content: Text(again
             ? '今のページで提出し直します。前の提出の代わりに、こちらが採点されます。'
             : '${ctrl.doc.pages.length}ページを家のサーバーに送り、採点してもらいます。'),
         actions: [
-          TextButton(
+          CupertinoDialogAction(
             onPressed: () => Navigator.pop(dialogContext, false),
             child: const Text('キャンセル'),
           ),
-          FilledButton(
+          CupertinoDialogAction(
+            isDefaultAction: true,
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(again ? '提出し直す' : '提出'),
           ),
@@ -2854,113 +3032,78 @@ class _DocumentScreenState extends State<DocumentScreen>
       messenger.showSnackBar(
           const SnackBar(content: Text('提出しました。採点が終わると「問題」に点数が出ます')));
     } catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text('提出できませんでした: $error')));
+      messenger.showSnackBar(
+          SnackBar(content: Text(userError('提出できませんでした', error))));
     }
   }
 
-  /// 「ツールバーのカスタマイズ」で選んだボタン。
-  List<Widget> _toolbarButton(
-    DocumentController ctrl,
-    ToolbarItem item,
-    bool recordingHere,
-  ) {
+  /// ツールバーのボタン1つぶんの中身(バーに並べるときも、「その他」に回すときも同じもの)。
+  /// 出さないとき(暗記マーカーが無いなど)はnull。
+  _ToolbarSpec? _toolbarSpec(DocumentController ctrl, ToolbarItem item) {
     final doc = ctrl.doc;
     final page = ctrl.currentPage;
     final recorder = NoteRecorder.instance;
-    GlassToolbarButton button({
+    _ToolbarSpec spec({
       void Function(Rect anchor)? onTap,
       IconData? icon,
       String? tooltip,
       bool selected = false,
       bool badge = false,
     }) =>
-        GlassToolbarButton(
+        _ToolbarSpec(
           icon: icon ?? item.icon,
-          tooltip: tooltip ?? item.label,
+          label: tooltip ?? item.label,
           selected: selected,
           badge: badge,
           onTap: onTap,
         );
     return switch (item) {
-      ToolbarItem.overview => [
-          button(onTap: doc.pages.length > 1 ? (_) => _openOverview() : null),
-        ],
-      ToolbarItem.undo => [
-          button(onTap: ctrl.canUndo ? (_) => ctrl.undo() : null),
-        ],
-      ToolbarItem.redo => [
-          button(onTap: ctrl.canRedo ? (_) => ctrl.redo() : null),
-        ],
-      ToolbarItem.addPage => [button(onTap: _showAddPagePopover)],
-      ToolbarItem.layers => [
-          button(
-            onTap: (anchor) =>
-                LayersPopover.show(context, anchor: anchor, ctrl: ctrl),
+      ToolbarItem.overview =>
+        spec(onTap: doc.pages.length > 1 ? (_) => _openOverview() : null),
+      ToolbarItem.undo => spec(onTap: ctrl.canUndo ? (_) => ctrl.undo() : null),
+      ToolbarItem.redo => spec(onTap: ctrl.canRedo ? (_) => ctrl.redo() : null),
+      ToolbarItem.addPage => spec(onTap: _showAddPagePopover),
+      ToolbarItem.layers => spec(
+          onTap: (anchor) =>
+              LayersPopover.show(context, anchor: anchor, ctrl: ctrl),
+        ),
+      ToolbarItem.search =>
+        spec(selected: _searchVisible, onTap: _toggleSearch),
+      ToolbarItem.record => spec(
+          icon: recorder.recording ? LucideIcons.square300 : null,
+          tooltip: recorder.recording ? '録音を止める' : null,
+          selected: recorder.recording,
+          badge: recorder.recording,
+          onTap: (_) => _toggleRecording(),
+        ),
+      ToolbarItem.recordings => spec(
+          onTap: (anchor) => RecordingsPopover.show(
+            context,
+            anchor: anchor,
+            docId: doc.id,
+            onOpenPage: _goToPage,
+            noteTitle: doc.title,
+            onAddToNote: _addTextPages,
           ),
-        ],
-      ToolbarItem.search => [
-          button(selected: _searchVisible, onTap: (_) => _toggleSearch()),
-        ],
-      ToolbarItem.record => [
-          button(
-            icon: recorder.recording ? LucideIcons.square300 : null,
-            tooltip: recorder.recording ? '録音を止める' : null,
-            selected: recorder.recording,
-            badge: recorder.recording,
-            onTap: (_) => _toggleRecording(),
-          ),
-          if (recordingHere)
-            Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: ValueListenableBuilder<int>(
-                valueListenable: recorder.secondTick,
-                builder: (context, _, __) => Text(
-                  NoteRecorder.format(recorder.elapsed),
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFFFF3B30),
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ToolbarItem.recordings => [
-          button(
-            onTap: (anchor) => RecordingsPopover.show(
-              context,
-              anchor: anchor,
-              docId: doc.id,
-              onOpenPage: _goToPage,
-              noteTitle: doc.title,
-              onAddToNote: _addTextPages,
-            ),
-          ),
-        ],
-      ToolbarItem.present => [button(onTap: (_) => _togglePresentation())],
-      ToolbarItem.translate => [button(onTap: (_) => _translatePage())],
-      ToolbarItem.podcast => [
-          button(
-            badge: PodcastService.instance
-                .jobsFor(doc.id)
-                .any((job) => !job.finished),
-            onTap: (_) => _openPodcast(),
-          ),
-        ],
-      ToolbarItem.outline => [button(onTap: _showOutline)],
-      ToolbarItem.duplicate => [
-          button(
-            selected: _duplicateIndex != null,
-            onTap: (_) => _toggleDuplicateReading(),
-          ),
-        ],
-      ToolbarItem.study => [
-          button(onTap: doc.stickerCount > 0 ? (_) => _startQuiz() : null),
-        ],
-      ToolbarItem.stickers => [
-          if (page.stickers.isNotEmpty)
-            button(
+        ),
+      ToolbarItem.present => spec(onTap: (_) => _togglePresentation()),
+      ToolbarItem.translate => spec(onTap: (_) => _translatePage()),
+      ToolbarItem.podcast => spec(
+          badge: PodcastService.instance
+              .jobsFor(doc.id)
+              .any((job) => !job.finished),
+          onTap: (_) => _openPodcast(),
+        ),
+      ToolbarItem.outline => spec(onTap: _showOutline),
+      ToolbarItem.duplicate => spec(
+          selected: _duplicateIndex != null,
+          onTap: (_) => _toggleDuplicateReading(),
+        ),
+      ToolbarItem.study =>
+        spec(onTap: doc.stickerCount > 0 ? (_) => _startQuiz() : null),
+      ToolbarItem.stickers => page.stickers.isEmpty
+          ? null
+          : spec(
               icon: ctrl.stickersHidden(page)
                   ? LucideIcons.eyeOff300
                   : LucideIcons.eye300,
@@ -2970,11 +3113,55 @@ class _DocumentScreenState extends State<DocumentScreen>
               onTap: (_) =>
                   ctrl.setStickersHidden(page, !ctrl.stickersHidden(page)),
             ),
-        ],
-      ToolbarItem.ai => [
-          button(selected: _sidebarVisible, onTap: (_) => _toggleAiPanel()),
-        ],
+      ToolbarItem.ai =>
+        spec(selected: _sidebarVisible, onTap: _toggleAiPanel),
+      ToolbarItem.share => spec(onTap: _showExportPopover),
+      ToolbarItem.bookmark => spec(
+          icon: ctrl.isBookmarked(page)
+              ? LucideIcons.bookmarkCheck300
+              : LucideIcons.bookmark300,
+          tooltip: ctrl.isBookmarked(page) ? 'しおりを外す' : 'このページにしおりを付ける',
+          selected: ctrl.isBookmarked(page),
+          onTap: (_) => ctrl.toggleBookmark(page),
+        ),
     };
+  }
+
+  /// 「ツールバーのカスタマイズ」で選んだボタン。
+  List<Widget> _toolbarButton(
+    DocumentController ctrl,
+    ToolbarItem item,
+    bool recordingHere,
+  ) {
+    final spec = _toolbarSpec(ctrl, item);
+    if (spec == null) return const [];
+    final recorder = NoteRecorder.instance;
+    return [
+      GlassToolbarButton(
+        key: ValueKey('toolbar-${item.name}'),
+        icon: spec.icon,
+        tooltip: spec.label,
+        selected: spec.selected,
+        badge: spec.badge,
+        onTap: spec.onTap,
+      ),
+      if (item == ToolbarItem.record && recordingHere)
+        Padding(
+          padding: const EdgeInsets.only(right: 4),
+          child: ValueListenableBuilder<int>(
+            valueListenable: recorder.secondTick,
+            builder: (context, _, __) => Text(
+              NoteRecorder.format(recorder.elapsed),
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFFFF3B30),
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ),
+    ];
   }
 
   // ---- プレゼンテーション・複製して読む・翻訳・アウトライン ----
@@ -3047,7 +3234,7 @@ class _DocumentScreenState extends State<DocumentScreen>
       );
 
   /// この幅より狭い画面(iPhoneなど)ではスプリットスクリーンを出さない。
-  static const double _splitMinWidth = 900;
+  static final double _splitMinWidth = SidePanel.split.minWidth;
 
   /// アプリ内スプリットスクリーン: 別のノートを選んで右に並べる/閉じる。
   Future<void> _toggleSplitScreen() async {
@@ -3065,11 +3252,7 @@ class _DocumentScreenState extends State<DocumentScreen>
         .toList();
     if (!mounted) return null;
     var query = '';
-    return showModalBottomSheet<StudyDocument>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (sheetContext) => StatefulBuilder(
+    return showAdaptiveSheet<StudyDocument>(context, builder: (sheetContext) => StatefulBuilder(
         builder: (sheetContext, setSheetState) {
           final q = query.trim().toLowerCase();
           final shown = [
@@ -3195,10 +3378,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     );
   }
 
-  Future<void> _showGestureSettings() => showModalBottomSheet<void>(
-        context: context,
-        showDragHandle: true,
-        builder: (sheetContext) => AnimatedBuilder(
+  Future<void> _showGestureSettings() => showAdaptiveSheet<void>(context, builder: (sheetContext) => AnimatedBuilder(
           animation: _ctrl,
           builder: (context, _) => SafeArea(
             top: false,
@@ -3364,14 +3544,14 @@ class _DocumentScreenState extends State<DocumentScreen>
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('録音を始められませんでした: $error')),
+          SnackBar(content: Text(userError('録音を始められませんでした', error))),
         );
       }
     }
   }
 
-  Future<void> _toggleSearch() async {
-    if (MediaQuery.sizeOf(context).width >= 900) {
+  Future<void> _toggleSearch([Rect? anchor]) async {
+    if (SidePanel.search.fits(MediaQuery.sizeOf(context).width)) {
       setState(() {
         _searchVisible = !_searchVisible;
         if (_searchVisible) {
@@ -3382,11 +3562,7 @@ class _DocumentScreenState extends State<DocumentScreen>
       if (!_searchVisible) _ctrl.setSearchQuery('');
       return;
     }
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (sheetContext) => FractionallySizedBox(
+    await showAdaptiveSheet<void>(context, anchor: anchor, builder: (sheetContext) => FractionallySizedBox(
         heightFactor: 0.8,
         child: NoteSearchPanel(
           ctrl: _ctrl,
@@ -3599,11 +3775,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     if (!mounted) return;
     String date(DateTime d) => '${d.year}/${d.month}/${d.day} '
         '${d.hour}:${d.minute.toString().padLeft(2, '0')}';
-    final chosen = await showModalBottomSheet<NoteVersion>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (sheetContext) => SafeArea(
+    final chosen = await showAdaptiveSheet<NoteVersion>(context, builder: (sheetContext) => SafeArea(
         top: false,
         child: ConstrainedBox(
           constraints: BoxConstraints(
@@ -3707,21 +3879,43 @@ class _DocumentScreenState extends State<DocumentScreen>
             else
               ...library.documents.where((d) => d.id == id),
         ];
+        // タブが1つだけのときは帯を出さない(Goodnotesと同じ)。本体は同じ位置に置いたままにして、
+        // タブが増減しても作り直さない。
+        final showBar = tabs.length > 1;
         return Column(
           children: [
-            SafeArea(
-              bottom: false,
-              child: NoteTabBar(
-                tabs: tabs,
-                activeId: activeDoc.id,
-                onSelect: _switchToNote,
-                onClose: _closeTab,
-              ),
-            ),
+            if (showBar)
+              SafeArea(
+                bottom: false,
+                child: NoteTabBar(
+                  tabs: tabs,
+                  activeId: activeDoc.id,
+                  onSelect: _switchToNote,
+                  onClose: _closeTab,
+                  onReorder: (doc, to) {
+                    NoteTabs.move(doc.id, to > tabs.indexOf(doc) ? to - 1 : to);
+                    setState(() {});
+                  },
+                  onOpenInNewWindow: (doc) =>
+                      AppWindows.openWindow(documentId: doc.id),
+                  onCloseOthers: (keep) {
+                    for (final other in tabs) {
+                      if (other.id != keep.id) NoteTabs.close(other.id);
+                    }
+                    if (keep.id != _ctrl.doc.id) {
+                      _switchToNote(keep);
+                    } else {
+                      setState(() {});
+                    }
+                  },
+                ),
+              )
+            else
+              const SizedBox.shrink(),
             Expanded(
               child: MediaQuery.removePadding(
                 context: context,
-                removeTop: true,
+                removeTop: showBar,
                 child: child!,
               ),
             ),
@@ -3758,28 +3952,20 @@ class _DocumentScreenState extends State<DocumentScreen>
     Navigator.of(context).maybePop();
   }
 
-  NoteSettingsActions _settingsActions(DocumentController ctrl) =>
+  NoteSettingsActions _settingsActions(DocumentController ctrl,
+          {List<ToolbarOverflowEntry> overflow = const []}) =>
       NoteSettingsActions(
-        export: _openExportOptions,
+        toolbarOverflow: overflow,
+        export: _showExportPopover,
         changeTemplate: _changeBackgroundTemplate,
-        addPage: () {
-          final box = context.findRenderObject() as RenderBox?;
-          final origin = box?.localToGlobal(Offset.zero) ?? Offset.zero;
-          _showAddPagePopover(
-              Rect.fromLTWH(origin.dx + 300, origin.dy + 40, 44, 44));
-        },
+        addPage: _showAddPagePopover,
         copyPage: _copyPage,
         rotatePage: _rotatePage,
         freeboard: _showFreeboardSettings,
         deletePage: _deletePage,
-        pageTurn: () {
-          final box = context.findRenderObject() as RenderBox?;
-          final origin = box?.localToGlobal(Offset.zero) ?? Offset.zero;
-          PageTurnSettings.show(
-            context,
-            ctrl: ctrl,
-            anchor: Rect.fromLTWH(origin.dx + 300, origin.dy + 40, 44, 44),
-          ).then((_) => _syncPageView());
+        pageTurn: (anchor) {
+          PageTurnSettings.show(context, ctrl: ctrl, anchor: anchor)
+              .then((_) => _syncPageView());
         },
         basicInfo: _showBasicInfo,
         aiAssistantVisible: _sidebarVisible,
@@ -3897,7 +4083,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('ページを追加できませんでした: $error')),
+          SnackBar(content: Text(userError('ページを追加できませんでした', error))),
         );
       }
       return;
@@ -3924,9 +4110,8 @@ class _DocumentScreenState extends State<DocumentScreen>
           NotebookPageStyle.blank;
       final template = NotebookPageTemplate(
         style: style,
-        spacingMm: last.backgroundTemplateStyle == null
-            ? 8
-            : last.backgroundSpacingMm,
+        spacingMm:
+            last.backgroundTemplateStyle == null ? 8 : last.backgroundSpacingMm,
       );
       final bytes = await _import.notebookPageBytes(
         template,
@@ -3949,15 +4134,29 @@ class _DocumentScreenState extends State<DocumentScreen>
 
   Future<void> _addTemplatePage(NotebookPageTemplate template) async {
     final page = _ctrl.currentPage;
-    // 白紙や罫線のページが続くときは、同じ大きさでそろえる。
+    final options = AddPageOptions.last;
+    // 大きさを選んでいなければ、今のページと同じ大きさにそろえる(取り込んだプリントは標準の大きさ)。
     final sameSize = page.backgroundTemplateStyle != null;
+    final chosen = options.size.pixels(landscape: options.landscape);
+    final width = chosen?.$1 ?? (sameSize ? page.imageWidth : 1600.0);
+    final height = chosen?.$2 ?? (sameSize ? page.imageHeight : 2263.0);
     final bytes = await _import.notebookPageBytes(
       template,
-      width: sameSize ? page.imageWidth : 1600,
-      height: sameSize ? page.imageHeight : 2100,
+      width: width,
+      height: height,
+      paper: options.paper,
     );
     if (!mounted) return;
-    await _ctrl.addPages([bytes], afterCurrent: true, template: template);
+    await _ctrl.addPages(
+      [bytes],
+      afterCurrent: options.position == AddPagePosition.after,
+      at: switch (options.position) {
+        AddPagePosition.before => _ctrl.pageIndex,
+        AddPagePosition.last => _ctrl.doc.pages.length,
+        AddPagePosition.after => null,
+      },
+      template: template,
+    );
     _syncPageView();
   }
 
@@ -3971,9 +4170,6 @@ class _DocumentScreenState extends State<DocumentScreen>
       return;
     }
     _syncPageView();
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('ページをコピーして、次のページに入れました')),
-    );
   }
 
   Future<void> _rotatePage() async {
@@ -4000,44 +4196,43 @@ class _DocumentScreenState extends State<DocumentScreen>
     final subject = TextEditingController(text: doc.subject);
     String date(DateTime d) =>
         '${d.year}/${d.month}/${d.day} ${d.hour}:${d.minute.toString().padLeft(2, '0')}';
-    final saved = await showDialog<bool>(
+    final saved = await showCupertinoDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => CupertinoAlertDialog(
         title: const Text('基本情報'),
-        content: SizedBox(
-          width: 360,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                controller: title,
-                decoration: const InputDecoration(labelText: 'ノート名'),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: subject,
-                decoration: const InputDecoration(labelText: '教科'),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                [
-                  'ページ数: ${doc.pages.length}',
-                  '暗記マーカー・付箋: ${doc.stickerCount}',
-                  '作成: ${date(doc.createdAt)}',
-                  '更新: ${date(doc.updatedAt)}',
-                ].join('\n'),
-                style: AppleDesign.caption(dialogContext),
-              ),
-            ],
-          ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SizedBox(height: 12),
+            CupertinoTextField(
+              controller: title,
+              placeholder: 'ノート名',
+            ),
+            const SizedBox(height: 8),
+            CupertinoTextField(
+              controller: subject,
+              placeholder: '教科',
+            ),
+            const SizedBox(height: 12),
+            Text(
+              [
+                'ページ数: ${doc.pages.length}',
+                '暗記マーカー・付箋: ${doc.stickerCount}',
+                '作成: ${date(doc.createdAt)}',
+                '更新: ${date(doc.updatedAt)}',
+              ].join('\n'),
+              style: AppleDesign.caption(dialogContext),
+            ),
+          ],
         ),
         actions: [
-          TextButton(
+          CupertinoDialogAction(
             onPressed: () => Navigator.pop(dialogContext, false),
             child: const Text('キャンセル'),
           ),
-          FilledButton(
+          CupertinoDialogAction(
+            isDefaultAction: true,
             onPressed: () => Navigator.pop(dialogContext, true),
             child: const Text('保存'),
           ),
@@ -4167,7 +4362,9 @@ class _DocumentScreenState extends State<DocumentScreen>
                               if (v == 'displaySettings') {
                                 _openDisplaySettings();
                               }
-                              if (v == 'export') _openExportOptions();
+                              if (v == 'export') {
+                                _showExportPopover(_fallbackAnchor());
+                              }
                               if (v == 'deletePage') _deletePage();
                             },
                             itemBuilder: (context) => [
@@ -4282,20 +4479,20 @@ class _DocumentScreenState extends State<DocumentScreen>
                 body: _withTabs(ctrl, phoneLayout, LayoutBuilder(
                   builder: (context, constraints) {
                     final inlineAi =
-                        _sidebarVisible && constraints.maxWidth >= 1050;
+                        _sidebarVisible && SidePanel.ai.fits(constraints.maxWidth);
                     return Focus(
                       autofocus: true,
                       onKeyEvent: _handleKeyEvent,
                       child: Row(
                         children: [
                           if (_pageSidebarVisible &&
-                              constraints.maxWidth >= 700) ...[
+                              SidePanel.pageList.fits(constraints.maxWidth)) ...[
                             SizedBox(
                               width: 216,
                               child: _pageSidebar(
                                 onOpen: _goToPage,
-                                onClose: () => setState(
-                                    () => _pageSidebarVisible = false),
+                                onClose: () =>
+                                    setState(() => _pageSidebarVisible = false),
                               ),
                             ),
                             VerticalDivider(
@@ -4394,8 +4591,8 @@ class _DocumentScreenState extends State<DocumentScreen>
                                                     _snap.dragBy(d.dx),
                                                 onPanEnd: (v) => _snap.dragEnd(
                                                     v.dx, doc.pages.length),
-                                                onPageSwipe: (d) => _snap
-                                                    .step(d, doc.pages.length),
+                                                onPageSwipe: (d) => _snap.step(
+                                                    d, doc.pages.length),
                                               ),
                                             );
                                       final suggestionBar =
@@ -4476,8 +4673,12 @@ class _DocumentScreenState extends State<DocumentScreen>
                                               top: MediaQuery.paddingOf(context)
                                                       .top +
                                                   70,
-                                              left: 12,
-                                              right: PenCaseRail.width + 24,
+                                              left: ctrl.railOnLeft
+                                                  ? PenCaseRail.width + 24
+                                                  : 12,
+                                              right: ctrl.railOnLeft
+                                                  ? 12
+                                                  : PenCaseRail.width + 24,
                                               child:
                                                   Center(child: suggestionBar),
                                             ),
@@ -4505,14 +4706,34 @@ class _DocumentScreenState extends State<DocumentScreen>
                                               child: ctrl.readOnly
                                                   ? const SizedBox.shrink()
                                                   : PenCaseRail(
-                                                ctrl: ctrl,
-                                                onOpenVocabulary:
-                                                    _openVocabulary,
-                                                onPickImage:
-                                                    _onImageToolPressed,
-                                              ),
+                                                      ctrl: ctrl,
+                                                      onOpenVocabulary:
+                                                          _openVocabulary,
+                                                      onPickImage:
+                                                          _onImageToolPressed,
+                                                    ),
                                             ),
                                           ),
+                                          // 選んでいるペンの色・太さのプリセット(レールのすぐ内側)。
+                                          if (!ctrl.readOnly)
+                                            Positioned(
+                                              right: ctrl.railOnLeft
+                                                  ? null
+                                                  : PenCaseRail.width + 20,
+                                              left: ctrl.railOnLeft
+                                                  ? PenCaseRail.width + 20
+                                                  : null,
+                                              top: MediaQuery.paddingOf(context)
+                                                      .top +
+                                                  72,
+                                              bottom: 12,
+                                              child: Center(
+                                                child: PenPresetStrip(
+                                                  ctrl: ctrl,
+                                                  railOnLeft: ctrl.railOnLeft,
+                                                ),
+                                              ),
+                                            ),
                                           Positioned(
                                             bottom: 20,
                                             right: ctrl.railOnLeft
@@ -4555,7 +4776,7 @@ class _DocumentScreenState extends State<DocumentScreen>
                           ),
                           if (_searchVisible &&
                               !_chatVisible &&
-                              constraints.maxWidth >= 900) ...[
+                              SidePanel.search.fits(constraints.maxWidth)) ...[
                             VerticalDivider(
                                 width: 1, color: AppleDesign.hairline(context)),
                             SizedBox(
@@ -4604,7 +4825,7 @@ class _DocumentScreenState extends State<DocumentScreen>
   /// ページ一覧(サムネイル)。iPad・Macではページの左にサイドバーとして出し(もう一度で閉じる)、
   /// 狭い画面(iPhone)では下からのシートに出す。
   Future<void> _openOverview() async {
-    if (MediaQuery.sizeOf(context).width >= 700) {
+    if (SidePanel.pageList.fits(MediaQuery.sizeOf(context).width)) {
       setState(() => _pageSidebarVisible = !_pageSidebarVisible);
       return;
     }
@@ -4614,10 +4835,12 @@ class _DocumentScreenState extends State<DocumentScreen>
       useSafeArea: true,
       builder: (sheetContext) => FractionallySizedBox(
         heightFactor: 0.9,
-        child: _pageSidebar(onOpen: (index) {
-          Navigator.pop(sheetContext);
-          _goToPage(index);
-        }, onClose: () => Navigator.pop(sheetContext)),
+        child: _pageSidebar(
+            onOpen: (index) {
+              Navigator.pop(sheetContext);
+              _goToPage(index);
+            },
+            onClose: () => Navigator.pop(sheetContext)),
       ),
     );
   }
@@ -4637,7 +4860,8 @@ class _DocumentScreenState extends State<DocumentScreen>
 
   /// サイドバーの「前に追加・後ろに追加」: そのページと同じ大きさ・用紙の白紙を[at]に入れる。
   Future<void> _insertBlankPageAt(int at) async {
-    final neighbor = _ctrl.doc.pages[(at - 1).clamp(0, _ctrl.doc.pages.length - 1)];
+    final neighbor =
+        _ctrl.doc.pages[(at - 1).clamp(0, _ctrl.doc.pages.length - 1)];
     final style = notebookPageStyleFromName(neighbor.backgroundTemplateStyle) ??
         NotebookPageStyle.blank;
     final template = NotebookPageTemplate(
@@ -4814,6 +5038,24 @@ class _DocumentScreenState extends State<DocumentScreen>
       _addImageToCurrentPage();
       return KeyEventResult.handled;
     }
+    // 縦めくり: ↑↓・PageUp/PageDown・Space(Shiftで戻る)でページを送る。
+    if (_vertical) {
+      final key = event.logicalKey;
+      final shift = HardwareKeyboard.instance.isShiftPressed;
+      final forward = key == LogicalKeyboardKey.arrowDown ||
+          key == LogicalKeyboardKey.pageDown ||
+          (key == LogicalKeyboardKey.space && !shift);
+      final backward = key == LogicalKeyboardKey.arrowUp ||
+          key == LogicalKeyboardKey.pageUp ||
+          (key == LogicalKeyboardKey.space && shift);
+      if (forward || backward) {
+        final target = _ctrl.pageIndex + (forward ? 1 : -1);
+        if (target >= 0 && target < _ctrl.doc.pages.length) {
+          _animateToPage(target);
+        }
+        return KeyEventResult.handled;
+      }
+    }
     if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
       if (_ctrl.pageIndex > 0) {
         _animateToPage(
@@ -4989,7 +5231,9 @@ class _DocumentScreenState extends State<DocumentScreen>
     }
 
     return Padding(
-      padding: const EdgeInsets.only(right: PenCaseRail.width + 20),
+      padding: ctrl.railOnLeft
+          ? const EdgeInsets.only(left: PenCaseRail.width + 20)
+          : const EdgeInsets.only(right: PenCaseRail.width + 20),
       child: SharedZoomViewer(
         zoom: _spreadZoom,
         panEnabled: ctrl.tool == EditorTool.view,
@@ -5013,24 +5257,23 @@ class _DocumentScreenState extends State<DocumentScreen>
               child: right < pages.length
                   ? pane(right)
                   : Center(
-                      child: Pressable(
-                        onTap: _addPages,
-                        child: LiquidGlass(
-                          borderRadius: AppleDesign.radiusLg,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 24, vertical: 18),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(LucideIcons.filePlus300,
-                                  size: 28, color: AppleDesign.tint(context)),
-                              const SizedBox(height: 8),
-                              Text('ページを追加',
-                                  style:
-                                      Theme.of(context).textTheme.titleSmall),
-                              Text('右のページはまだありません',
-                                  style: AppleDesign.caption(context)),
-                            ],
+                      child: Tooltip(
+                        message: 'ページを追加',
+                        child: Pressable(
+                          key: const ValueKey('spread-empty-page'),
+                          onTap: _addPages,
+                          child: Container(
+                            width: 56,
+                            height: 56,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: AppleDesign.label(context)
+                                  .withValues(alpha: 0.05),
+                            ),
+                            child: Icon(LucideIcons.plus300,
+                                size: 24,
+                                color: AppleDesign.secondaryLabel(context)
+                                    .withValues(alpha: 0.6)),
                           ),
                         ),
                       ),
@@ -5043,7 +5286,22 @@ class _DocumentScreenState extends State<DocumentScreen>
   }
 }
 
-/// Apple Pencil Proのスクイーズ位置に表示するコンテキストパレット。
+/// 上部ツールバーのボタン1つぶんの見た目と動作。
+class _ToolbarSpec {
+  const _ToolbarSpec({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.badge,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final bool badge;
+  final void Function(Rect anchor)? onTap;
+}
 
 /// 指では直接動かさず(キャンバスが受け取った動きで動かす)、離したときの慣性だけ使う。
 class _FlingOnlyPhysics extends ClampingScrollPhysics {

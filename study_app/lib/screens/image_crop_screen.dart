@@ -6,17 +6,91 @@ import 'package:flutter/material.dart';
 
 import '../data/image_crop_service.dart';
 import '../data/repository.dart';
+import '../widgets/adaptive_sheet.dart';
+import '../widgets/apple_design.dart';
 
-/// 固定された切り取り枠の下で画像をピンチ拡大・移動する、iOS写真風の画面。
+/// 切り取る範囲(0〜1の割合)。四隅と四辺のつまみで自由な四角に変えられる。
+class CropRect {
+  const CropRect(this.left, this.top, this.right, this.bottom);
+
+  static const full = CropRect(0, 0, 1, 1);
+
+  final double left, top, right, bottom;
+
+  double get width => right - left;
+  double get height => bottom - top;
+
+  /// 最小の大きさ(割合)。これより小さくはできない。
+  static const minSide = 0.08;
+
+  /// 左右・上下の辺を[dx],[dy]だけ動かす(つまみの位置[handle]に応じて)。
+  CropRect dragged(CropHandle handle, double dx, double dy) {
+    var l = left, t = top, r = right, b = bottom;
+    if (handle == CropHandle.move) {
+      final mx = dx.clamp(-l, 1 - r).toDouble();
+      final my = dy.clamp(-t, 1 - b).toDouble();
+      return CropRect(l + mx, t + my, r + mx, b + my);
+    }
+    if (handle.movesLeft) l = (l + dx).clamp(0, r - minSide).toDouble();
+    if (handle.movesRight) r = (r + dx).clamp(l + minSide, 1).toDouble();
+    if (handle.movesTop) t = (t + dy).clamp(0, b - minSide).toDouble();
+    if (handle.movesBottom) b = (b + dy).clamp(t + minSide, 1).toDouble();
+    return CropRect(l, t, r, b);
+  }
+}
+
+enum CropHandle {
+  move,
+  topLeft,
+  top,
+  topRight,
+  right,
+  bottomRight,
+  bottom,
+  bottomLeft,
+  left;
+
+  bool get movesLeft => this == topLeft || this == left || this == bottomLeft;
+  bool get movesRight =>
+      this == topRight || this == right || this == bottomRight;
+  bool get movesTop => this == topLeft || this == top || this == topRight;
+  bool get movesBottom =>
+      this == bottomLeft || this == bottom || this == bottomRight;
+}
+
+/// 画像を自由な四角に切り取る画面(四隅・四辺のつまみで範囲を変える)。
+/// iPad・Macでは画面全体ではなく、フォームシートの大きさのダイアログで開く。
 class ImageCropScreen extends StatefulWidget {
-  const ImageCropScreen({
-    super.key,
-    required this.bytes,
-    required this.aspectRatio,
-  });
+  const ImageCropScreen({super.key, required this.bytes});
 
   final Uint8List bytes;
-  final double aspectRatio;
+
+  /// 切り取った画像(JPEG)を返す。やめたらnull。
+  static Future<Uint8List?> show(BuildContext context, Uint8List bytes) {
+    if (!isTabletWidth(context)) {
+      return Navigator.push<Uint8List>(
+        context,
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (_) => ImageCropScreen(bytes: bytes),
+        ),
+      );
+    }
+    return showDialog<Uint8List>(
+      context: context,
+      builder: (_) => Dialog(
+        clipBehavior: Clip.antiAlias,
+        backgroundColor: Colors.black,
+        insetPadding: const EdgeInsets.all(40),
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppleDesign.radiusLg)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720, maxHeight: 760),
+          child: ImageCropScreen(bytes: bytes),
+        ),
+      ),
+    );
+  }
 
   @override
   State<ImageCropScreen> createState() => _ImageCropScreenState();
@@ -25,14 +99,11 @@ class ImageCropScreen extends StatefulWidget {
 class _ImageCropScreenState extends State<ImageCropScreen> {
   ui.Image? _decoded;
   Object? _loadError;
-  double _zoom = 1;
-  Offset _offset = Offset.zero;
-  double _startZoom = 1;
-  Offset _startOffset = Offset.zero;
-  Offset _startFocal = Offset.zero;
-  Size _viewport = Size.zero;
-  Size _baseDisplay = Size.zero;
+  CropRect _crop = CropRect.full;
+  CropHandle? _handle;
   bool _saving = false;
+
+  static const _grab = 28.0;
 
   @override
   void initState() {
@@ -59,67 +130,48 @@ class _ImageCropScreenState extends State<ImageCropScreen> {
     super.dispose();
   }
 
-  void _onScaleStart(ScaleStartDetails details) {
-    _startZoom = _zoom;
-    _startOffset = _offset;
-    _startFocal = details.localFocalPoint;
-  }
-
-  void _onScaleUpdate(ScaleUpdateDetails details) {
-    final viewport = _viewport;
-    if (viewport.isEmpty) return;
-    final nextZoom = (_startZoom * details.scale).clamp(1.0, 6.0).toDouble();
-    final ratio = nextZoom / _startZoom;
-    final center = Offset(viewport.width / 2, viewport.height / 2);
-    final nextOffset = _startOffset +
-        (details.localFocalPoint - _startFocal) +
-        (_startFocal - center - _startOffset) * (1 - ratio);
-    setState(() {
-      _zoom = nextZoom;
-      _offset = _clampOffset(nextOffset, nextZoom);
-    });
-  }
-
-  Offset _clampOffset(Offset value, double zoom) {
-    final maxX = math.max(
-      0.0,
-      (_baseDisplay.width * zoom - _viewport.width) / 2,
-    );
-    final maxY = math.max(
-      0.0,
-      (_baseDisplay.height * zoom - _viewport.height) / 2,
-    );
-    return Offset(
-      value.dx.clamp(-maxX, maxX).toDouble(),
-      value.dy.clamp(-maxY, maxY).toDouble(),
-    );
+  CropHandle? _hit(Offset p, Size size) {
+    final l = _crop.left * size.width;
+    final r = _crop.right * size.width;
+    final t = _crop.top * size.height;
+    final b = _crop.bottom * size.height;
+    final nearL = (p.dx - l).abs() <= _grab;
+    final nearR = (p.dx - r).abs() <= _grab;
+    final nearT = (p.dy - t).abs() <= _grab;
+    final nearB = (p.dy - b).abs() <= _grab;
+    final inX = p.dx > l - _grab && p.dx < r + _grab;
+    final inY = p.dy > t - _grab && p.dy < b + _grab;
+    if (nearT && nearL) return CropHandle.topLeft;
+    if (nearT && nearR) return CropHandle.topRight;
+    if (nearB && nearL) return CropHandle.bottomLeft;
+    if (nearB && nearR) return CropHandle.bottomRight;
+    if (nearT && inX) return CropHandle.top;
+    if (nearB && inX) return CropHandle.bottom;
+    if (nearL && inY) return CropHandle.left;
+    if (nearR && inY) return CropHandle.right;
+    if (p.dx > l && p.dx < r && p.dy > t && p.dy < b) return CropHandle.move;
+    return null;
   }
 
   Future<void> _finish() async {
     final image = _decoded;
-    if (image == null || _saving || _viewport.isEmpty) return;
+    if (image == null || _saving) return;
     setState(() => _saving = true);
     try {
-      final baseScale = _baseDisplay.width / image.width;
-      final renderedScale = baseScale * _zoom;
-      final imageTopLeft = Offset(
-        (_viewport.width - _baseDisplay.width * _zoom) / 2 + _offset.dx,
-        (_viewport.height - _baseDisplay.height * _zoom) / 2 + _offset.dy,
+      final rect = Rect.fromLTRB(
+        _crop.left * image.width,
+        _crop.top * image.height,
+        _crop.right * image.width,
+        _crop.bottom * image.height,
       );
-      final crop = Rect.fromLTWH(
-        -imageTopLeft.dx / renderedScale,
-        -imageTopLeft.dy / renderedScale,
-        _viewport.width / renderedScale,
-        _viewport.height / renderedScale,
-      );
-      final result = await cropImageBytes(widget.bytes, crop);
+      final result = await cropImageBytes(widget.bytes, rect);
       if (mounted) Navigator.pop(context, result);
     } catch (error) {
+      debugPrint('画像の切り取り: $error');
       if (!mounted) return;
       setState(() => _saving = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('画像を切り取れませんでした: $error')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('画像を切り取れませんでした')));
     }
   }
 
@@ -139,6 +191,7 @@ class _ImageCropScreenState extends State<ImageCropScreen> {
         leadingWidth: 70,
         actions: [
           TextButton(
+            key: const ValueKey('crop-done'),
             onPressed: image == null || _saving ? null : _finish,
             child: _saving
                 ? const SizedBox.square(
@@ -153,139 +206,110 @@ class _ImageCropScreenState extends State<ImageCropScreen> {
           ? Center(
               child: _loadError == null
                   ? const CircularProgressIndicator()
-                  : Text(
-                      '画像を読み込めませんでした',
-                      style: Theme.of(context)
-                          .textTheme
-                          .bodyLarge
-                          ?.copyWith(color: Colors.white),
-                    ),
+                  : const Text('画像を読み込めませんでした',
+                      style: TextStyle(color: Colors.white)),
             )
-          : LayoutBuilder(
-              builder: (context, constraints) {
-                final aspect = widget.aspectRatio.clamp(0.3, 3.0).toDouble();
-                var width =
-                    math.min(constraints.maxWidth - 32, 720.0).toDouble();
-                var height = width / aspect;
-                final maxHeight = math.max(100.0, constraints.maxHeight - 80);
-                if (height > maxHeight) {
-                  height = maxHeight;
-                  width = height * aspect;
-                }
-                final viewport = Size(width, height);
-                final baseScale = math.max(
-                  width / image.width,
-                  height / image.height,
-                );
-                _viewport = viewport;
-                _baseDisplay = Size(
-                  image.width * baseScale,
-                  image.height * baseScale,
-                );
-                _offset = _clampOffset(_offset, _zoom);
-                return Column(
-                  children: [
-                    Expanded(
-                      child: Center(
-                        child: Container(
-                          width: width,
-                          height: height,
-                          decoration: BoxDecoration(
-                            border: Border.all(color: Colors.white, width: 2),
-                          ),
-                          child: ClipRect(
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onScaleStart: _onScaleStart,
-                              onScaleUpdate: _onScaleUpdate,
-                              onDoubleTap: () => setState(() {
-                                _zoom = 1;
-                                _offset = Offset.zero;
-                              }),
-                              child: Stack(
-                                alignment: Alignment.center,
-                                children: [
-                                  Transform.translate(
-                                    offset: _offset,
-                                    child: Transform.scale(
-                                      scale: _zoom,
-                                      child: SizedBox(
-                                        width: _baseDisplay.width,
-                                        height: _baseDisplay.height,
-                                        child: Image.memory(
-                                          widget.bytes,
-                                          fit: BoxFit.fill,
-                                          gaplessPlayback: true,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const _CropGrid(),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
+          : LayoutBuilder(builder: (context, constraints) {
+              final avail = Size(
+                math.max(100, constraints.maxWidth - 48),
+                math.max(100, constraints.maxHeight - 48),
+              );
+              final scale = math.min(
+                avail.width / image.width,
+                avail.height / image.height,
+              );
+              final size = Size(image.width * scale, image.height * scale);
+              return Center(
+                child: SizedBox(
+                  width: size.width,
+                  height: size.height,
+                  child: GestureDetector(
+                    key: const ValueKey('crop-area'),
+                    behavior: HitTestBehavior.opaque,
+                    onPanStart: (d) => _handle = _hit(d.localPosition, size),
+                    onPanUpdate: (d) {
+                      final handle = _handle;
+                      if (handle == null) return;
+                      setState(() => _crop = _crop.dragged(
+                            handle,
+                            d.delta.dx / size.width,
+                            d.delta.dy / size.height,
+                          ));
+                    },
+                    onPanEnd: (_) => _handle = null,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Image.memory(widget.bytes,
+                            fit: BoxFit.fill, gaplessPlayback: true),
+                        CustomPaint(painter: _CropPainter(_crop)),
+                      ],
                     ),
-                    const Padding(
-                      padding: EdgeInsets.fromLTRB(16, 12, 16, 22),
-                      child: Text(
-                        'ピンチで拡大・縮小、ドラッグで位置を調整',
-                        style: TextStyle(color: Colors.white70),
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-    );
-  }
-}
-
-class _CropGrid extends StatelessWidget {
-  const _CropGrid();
-
-  @override
-  Widget build(BuildContext context) {
-    return Positioned.fill(
-      child: IgnorePointer(
-        child: CustomPaint(
-          painter: _CropGridPainter(),
+                  ),
+                ),
+              );
+            }),
+      bottomNavigationBar: const SafeArea(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(16, 4, 16, 14),
+          child: Text(
+            '四隅や辺のつまみをドラッグして範囲を決めます',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.white70),
+          ),
         ),
       ),
     );
   }
 }
 
-class _CropGridPainter extends CustomPainter {
+class _CropPainter extends CustomPainter {
+  _CropPainter(this.crop);
+
+  final CropRect crop;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.55)
-      ..strokeWidth = 0.7;
-    canvas.drawLine(
-      Offset(size.width / 3, 0),
-      Offset(size.width / 3, size.height),
-      paint,
+    final r = Rect.fromLTRB(crop.left * size.width, crop.top * size.height,
+        crop.right * size.width, crop.bottom * size.height);
+    // 範囲の外を暗くする。
+    final dim = Paint()..color = Colors.black54;
+    canvas.drawPath(
+      Path()
+        ..addRect(Offset.zero & size)
+        ..addRect(r)
+        ..fillType = PathFillType.evenOdd,
+      dim,
     );
-    canvas.drawLine(
-      Offset(size.width * 2 / 3, 0),
-      Offset(size.width * 2 / 3, size.height),
-      paint,
-    );
-    canvas.drawLine(
-      Offset(0, size.height / 3),
-      Offset(size.width, size.height / 3),
-      paint,
-    );
-    canvas.drawLine(
-      Offset(0, size.height * 2 / 3),
-      Offset(size.width, size.height * 2 / 3),
-      paint,
-    );
+    final line = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    canvas.drawRect(r, line);
+    final grid = Paint()
+      ..color = Colors.white54
+      ..strokeWidth = 1;
+    for (var i = 1; i < 3; i++) {
+      canvas.drawLine(Offset(r.left + r.width * i / 3, r.top),
+          Offset(r.left + r.width * i / 3, r.bottom), grid);
+      canvas.drawLine(Offset(r.left, r.top + r.height * i / 3),
+          Offset(r.right, r.top + r.height * i / 3), grid);
+    }
+    final dot = Paint()..color = Colors.white;
+    for (final p in [
+      r.topLeft,
+      r.topCenter,
+      r.topRight,
+      r.centerRight,
+      r.bottomRight,
+      r.bottomCenter,
+      r.bottomLeft,
+      r.centerLeft,
+    ]) {
+      canvas.drawCircle(p, 7, dot);
+    }
   }
 
   @override
-  bool shouldRepaint(_CropGridPainter oldDelegate) => false;
+  bool shouldRepaint(_CropPainter old) => old.crop != crop;
 }

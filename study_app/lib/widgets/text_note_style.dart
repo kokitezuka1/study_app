@@ -25,7 +25,11 @@ extension TextNoteStyle on TextNote {
         height: 1.25,
         fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
         fontStyle: italic ? FontStyle.italic : FontStyle.normal,
-        decoration: underline ? TextDecoration.underline : TextDecoration.none,
+        fontFamily: fontFamily.isEmpty ? null : fontFamily,
+        decoration: TextDecoration.combine([
+          if (underline) TextDecoration.underline,
+          if (strike) TextDecoration.lineThrough,
+        ]),
         decorationColor: Color(color),
       );
 

@@ -610,6 +610,7 @@ class ImportService {
     NotebookPageTemplate template, {
     double width = 1600,
     double height = 2100,
+    NotebookPaper paper = NotebookPaper.white,
   }) async {
     final w = width.round().clamp(320, 4096).toDouble();
     final h = height.round().clamp(320, 4096).toDouble();
@@ -618,15 +619,15 @@ class ImportService {
 
     canvas.drawRect(
       ui.Rect.fromLTWH(0, 0, w, h),
-      ui.Paint()..color = const ui.Color(0xFFFFFFFF),
+      ui.Paint()..color = ui.Color(paper.background),
     );
 
     final spacing =
         template.spacingMm.clamp(4.0, 20.0).toDouble() * (w / 210.0);
     final linePaint = ui.Paint()
-      ..color = const ui.Color(0xFFD6DFEA)
+      ..color = ui.Color(paper.line)
       ..strokeWidth = 1.5;
-    final dotPaint = ui.Paint()..color = const ui.Color(0xFFB8C5D5);
+    final dotPaint = ui.Paint()..color = ui.Color(paper.dot);
 
     void drawHorizontalLines() {
       for (var y = spacing; y < h; y += spacing) {

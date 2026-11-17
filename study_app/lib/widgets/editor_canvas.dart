@@ -21,11 +21,14 @@ import 'package:share_plus/share_plus.dart';
 import '../data/claude_service.dart';
 import '../data/closed_stroke.dart';
 import '../data/freeboard_layout.dart';
+import '../data/handwriting_recognition_service.dart';
+import 'loading_dialog.dart';
 import '../data/import_service.dart';
 import '../data/marker_suggestion_service.dart';
 import '../data/flashcards.dart';
 import '../data/page_text_layout.dart';
 import '../data/repository.dart';
+import '../data/share_helper.dart';
 import '../data/stroke_shape_recognizer.dart';
 import '../ink/ink_exclusion.dart';
 import '../ink/ink_geometry.dart';
@@ -68,6 +71,36 @@ enum ZoomCommand {
 
   /// ページの幅を画面の幅に合わせる(⌘9)。
   fitWidth,
+}
+
+/// テキストボックスで選べるフォント(表示名, フォント名。空は標準)。iOS・macOSに入っているもの。
+const textFontChoices = <(String, String)>[
+  ('標準', ''),
+  ('ヒラギノ角ゴ', 'Hiragino Sans'),
+  ('ヒラギノ明朝', 'Hiragino Mincho ProN'),
+  ('丸ゴシック', 'Hiragino Maru Gothic ProN'),
+  ('等幅', 'Menlo'),
+];
+
+const _bullet = '・';
+
+/// すべての空でない行が「・」で始まっているか。
+bool hasBullets(String text) {
+  final lines = text.split('\n').where((l) => l.trim().isNotEmpty);
+  return lines.isNotEmpty && lines.every((l) => l.startsWith(_bullet));
+}
+
+/// 行頭の「・」をつける(すでに全部ついていれば外す)。
+String toggleBullets(String text) {
+  final remove = hasBullets(text);
+  return text
+      .split('\n')
+      .map((l) => l.trim().isEmpty
+          ? l
+          : remove
+              ? l.substring(_bullet.length)
+              : '$_bullet$l')
+      .join('\n');
 }
 
 class EditorCanvas extends StatefulWidget {
@@ -3557,6 +3590,29 @@ class _EditorCanvasState extends State<EditorCanvas>
     return true;
   }
 
+  /// 選んだ手書きを文字に読み取って、テキストボックスに置き換える。
+  Future<void> _convertActiveToText() async {
+    final sel = _activeSelection;
+    if (sel == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final note = await withLoadingDialog(
+      context,
+      '文字に変換しています…',
+      () => _ctrl.convertSelectionToText(
+        widget.page,
+        sel,
+        HandwritingRecognitionService().recognizePng,
+      ),
+    );
+    if (!mounted) return;
+    if (note == null) {
+      messenger.showSnackBar(
+          const SnackBar(content: Text('文字に変換できませんでした')));
+      return;
+    }
+    _dropSelection();
+  }
+
   void _reorderActive({required bool toFront}) {
     final sel = _activeSelection;
     if (sel == null) return;
@@ -3577,11 +3633,14 @@ class _EditorCanvasState extends State<EditorCanvas>
           '${dir.path}/selection_${DateTime.now().millisecondsSinceEpoch}.png');
       await file.writeAsBytes(png);
       if (!mounted) return;
-      await SharePlus.instance.share(ShareParams(
+      // iPadの共有シートは出す位置が要る。選択範囲のあるページの枠を基準にする。
+      await shareFilesWithOrigin(
         files: [XFile(file.path, mimeType: 'image/png')],
-      ));
+        context: _canvasKey.currentContext ?? context,
+      );
     } catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text('画像を作れませんでした: $error')));
+      debugPrint('画像として保存: $error');
+      messenger.showSnackBar(const SnackBar(content: Text('画像を作れませんでした')));
     }
   }
 
@@ -4395,7 +4454,31 @@ class _EditorCanvasState extends State<EditorCanvas>
                           .withValues(alpha: 0.92),
                     ),
               foregroundDecoration: t.borderDecoration(scale),
-              child: TextField(
+              child: CallbackShortcuts(
+                bindings: {
+                  for (final mod in [true, false])
+                    SingleActivator(LogicalKeyboardKey.keyB,
+                        meta: mod, control: !mod): () => _ctrl.setTextNoteFormat(
+                        t,
+                        bold: !t.bold,
+                        refit: (n) =>
+                            _fittedTextRect(n, n.rect, _editingText(n))),
+                  for (final mod in [true, false])
+                    SingleActivator(LogicalKeyboardKey.keyI,
+                        meta: mod, control: !mod): () => _ctrl.setTextNoteFormat(
+                        t,
+                        italic: !t.italic,
+                        refit: (n) =>
+                            _fittedTextRect(n, n.rect, _editingText(n))),
+                  for (final mod in [true, false])
+                    SingleActivator(LogicalKeyboardKey.keyU,
+                        meta: mod, control: !mod): () => _ctrl.setTextNoteFormat(
+                        t,
+                        underline: !t.underline,
+                        refit: (n) =>
+                            _fittedTextRect(n, n.rect, _editingText(n))),
+                },
+                child: TextField(
                 controller: _textEditController,
                 focusNode: _textFocusNode,
                 autofocus: true,
@@ -4415,6 +4498,7 @@ class _EditorCanvasState extends State<EditorCanvas>
                   isDense: true,
                   contentPadding: EdgeInsets.zero,
                 ),
+              ),
               ),
             ),
           ),
@@ -4579,8 +4663,8 @@ class _EditorCanvasState extends State<EditorCanvas>
     Widget toggle(String key, IconData icon, bool on, VoidCallback onTap) =>
         IconButton(
           key: ValueKey(key),
-          visualDensity: VisualDensity.compact,
-          iconSize: 20,
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+          iconSize: 22,
           isSelected: on,
           style: IconButton.styleFrom(
             backgroundColor: on ? scheme.primaryContainer : null,
@@ -4603,6 +4687,8 @@ class _EditorCanvasState extends State<EditorCanvas>
       bool? bold,
       bool? italic,
       bool? underline,
+      bool? strike,
+      String? fontFamily,
       int? align,
       int? boxStyle,
       int? boxColor,
@@ -4612,6 +4698,8 @@ class _EditorCanvasState extends State<EditorCanvas>
           bold: bold,
           italic: italic,
           underline: underline,
+          strike: strike,
+          fontFamily: fontFamily,
           align: align,
           boxStyle: boxStyle,
           boxColor: boxColor,
@@ -4658,7 +4746,39 @@ class _EditorCanvasState extends State<EditorCanvas>
                       () => format(italic: !t.italic)),
                   toggle('text-underline', Icons.format_underlined, t.underline,
                       () => format(underline: !t.underline)),
+                  toggle('text-strike', Icons.format_strikethrough, t.strike,
+                      () => format(strike: !t.strike)),
                 ]),
+                label('フォント'),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(children: [
+                    for (final (i, (name, family)) in textFontChoices.indexed)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: GestureDetector(
+                          key: ValueKey('text-font-$i'),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => format(fontFamily: family),
+                          child: Container(
+                            height: 44,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: t.fontFamily == family
+                                  ? scheme.primaryContainer
+                                  : scheme.onSurface.withValues(alpha: 0.06),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(name,
+                                style: TextStyle(
+                                    fontFamily: family.isEmpty ? null : family,
+                                    fontSize: 14)),
+                          ),
+                        ),
+                      ),
+                  ]),
+                ),
                 label('揃え'),
                 Row(children: [
                   toggle('text-align-0', Icons.format_align_left, t.align == 0,
@@ -4667,6 +4787,12 @@ class _EditorCanvasState extends State<EditorCanvas>
                       t.align == 1, () => format(align: 1)),
                   toggle('text-align-2', Icons.format_align_right, t.align == 2,
                       () => format(align: 2)),
+                  const Spacer(),
+                  toggle(
+                      'text-bullets',
+                      Icons.format_list_bulleted,
+                      t.text.isNotEmpty && hasBullets(_editingText(t)),
+                      () => _toggleBullets(t)),
                 ]),
                 label('箱'),
                 Row(children: [
@@ -4712,6 +4838,26 @@ class _EditorCanvasState extends State<EditorCanvas>
         Rect.fromLTRB(r.left, r.top - (_editingTextNote != null ? 100 : 48) / z,
             r.right, r.bottom),
         panel);
+  }
+
+  /// いま編集中の文字(編集していなければ箱の文字)。
+  String _editingText(TextNote t) => _textEditController?.text ?? t.text;
+
+  /// 行頭の「・」をつける/外す(全部の行が「・」で始まっていれば外す)。
+  void _toggleBullets(TextNote t) {
+    final text = _editingText(t);
+    final next = toggleBullets(text);
+    final controller = _textEditController;
+    if (controller != null && _editingTextNote == t) {
+      controller.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: next.length),
+      );
+    } else {
+      _ctrl.updateTextNote(t, text: next);
+      t.rect = _fittedTextRect(t, t.rect, next);
+    }
+    setState(() {});
   }
 
   static const _textBoxColors = [
@@ -4797,15 +4943,21 @@ class _EditorCanvasState extends State<EditorCanvas>
         if (_selColorsOpen)
           for (final color in penColors)
             GestureDetector(
+              behavior: HitTestBehavior.opaque,
               onTap: () => _recolorSelection(color),
-              child: Container(
-                width: 18,
-                height: 18,
-                margin: const EdgeInsets.symmetric(horizontal: 3),
-                decoration: BoxDecoration(
-                  color: Color(color),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white54),
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Center(
+                  child: Container(
+                    width: 18,
+                    height: 18,
+                    decoration: BoxDecoration(
+                      color: Color(color),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white54),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -4821,8 +4973,14 @@ class _EditorCanvasState extends State<EditorCanvas>
         iconSize: 20,
         iconColor: Colors.white,
         icon: const Icon(Icons.more_horiz, color: Colors.white),
+        // オブジェクトメニューと同じ、黒い角丸のメニュー。
+        color: const Color(0xF21C1C1E),
+        elevation: 8,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         onSelected: (v) {
           switch (v) {
+            case 'toText':
+              unawaited(_convertActiveToText());
             case 'front':
               _reorderActive(toFront: true);
             case 'back':
@@ -4834,17 +4992,26 @@ class _EditorCanvasState extends State<EditorCanvas>
           }
         },
         itemBuilder: (_) => [
-          const PopupMenuItem(value: 'front', child: Text('前面へ')),
-          const PopupMenuItem(value: 'back', child: Text('背面へ')),
-          const PopupMenuItem(value: 'save', child: Text('画像として保存')),
-          if (single != null)
-            const PopupMenuItem(value: 'info', child: Text('画像のメニュー')),
+          if (sel.strokes.any((s) => !s.isMarker))
+            _darkMenuItem('toText', 'テキストに変換'),
+          _darkMenuItem('front', '前面へ'),
+          _darkMenuItem('back', '背面へ'),
+          _darkMenuItem('save', '画像として保存'),
+          if (single != null) _darkMenuItem('info', '画像のメニュー'),
         ],
       ),
     ];
   }
 
   static const _menuRed = Color(0xFFFF453A);
+
+  PopupMenuItem<String> _darkMenuItem(String value, String label) =>
+      PopupMenuItem(
+        value: value,
+        height: 44,
+        child: Text(label,
+            style: const TextStyle(color: Colors.white, fontSize: 15)),
+      );
 
   Widget _menuIcon(String tooltip, IconData icon, VoidCallback onTap,
           {Color color = Colors.white}) =>
