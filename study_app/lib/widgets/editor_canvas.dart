@@ -35,7 +35,6 @@ import '../ink/ink_geometry.dart';
 import '../ink/native_ink_bridge.dart';
 import '../models/models.dart';
 import '../state/document_controller.dart';
-import '../state/finger_double_tap.dart';
 import 'erase_bitmap.dart';
 import 'image_note_thumb.dart';
 import 'liquid_glass_backdrop.dart';
@@ -234,6 +233,16 @@ class _EditorCanvasState extends State<EditorCanvas>
   Offset _navigationDelta = Offset.zero;
   bool _navigationHandedOff = false;
   bool? _navigationAlong;
+
+  /// ページ送り・スクロールへ渡し始めてからの速さ(ページの中を動かしていた分は含めない)。
+  VelocityTracker? _handoffVelocity;
+
+  /// ページ送り・スクロールへ渡した距離(画面の長さ)と、拡大中のページの中を先に動かしたか。
+  double _navigationHandedOffDistance = 0;
+  bool _navigationZoomedHandoff = false;
+
+  /// 拡大中のページの端で、はじいてページをめくる/ページを足すために必要な、渡した距離。
+  static const double minHandoffForFlick = 40;
   Offset? _rubberStart;
   Offset? _rubberEnd;
   Sticker? _downSticker;
@@ -423,6 +432,11 @@ class _EditorCanvasState extends State<EditorCanvas>
   /// 見た目の拡大率(1でページが画面に収まる)。無限フリーボードはボードが
   /// 広がっても変わらないよう、ボード全体の倍率ではなくページを基準にする。
   double get _visualZoom {
+    // 縦つなぎ: ページ全体の拡大は外側(PageColumn)が行い、キャンバスはその大きさで
+    // レイアウトされる。キャンバス自身の拡大は1のままなので、PageColumnの倍率を使う
+    // (使わないと、消しゴムの半径などが拡大するほど画面上で大きくなる)。
+    final column = widget.column;
+    if (column != null && column.scale > 0) return column.scale;
     final zoom = _transformationController.value.getMaxScaleOnAxis();
     if (!widget.page.infiniteBoard || _lastFit <= 0) return zoom;
     return zoom * _lastFit / _pageFit;
@@ -492,11 +506,25 @@ class _EditorCanvasState extends State<EditorCanvas>
   late final Listenable _strokesRepaint =
       Listenable.merge([_eraseRepaint, _selDragTick]);
 
-  /// 選んだときの [DocumentController.contentRevision]。元に戻す・やり直しで中身が変わったら枠を作り直す。
+  /// 選んだときの、このページの [DocumentController.pageRevision]。元に戻す・やり直しで中身が変わったら枠を作り直す。
+  /// (ノート全体の版だと、別のページの保存・他の端末の取り込みでも回した枠が戻ってしまう。)
   int _selRevision = 0;
 
   // ---- 文字選択(Pencilで書いている間、指で文字を長押しして選ぶ) ----
   PageTextLayout? _textLayout;
+  /// Pencilで書いている最中・直後(1秒以内。浮かせている間も含む)か。
+  /// このあいだに触れた指は手のひらなので、ページを動かさない。
+  bool get _pencilJustUsed {
+    if (_nativeInkPointers.isNotEmpty ||
+        _nativePending.isNotEmpty ||
+        _activePointerKind == ui.PointerDeviceKind.stylus) {
+      return true;
+    }
+    final at = _ctrl.lastPencilContactAt ?? _lastPencilAt;
+    return at != null &&
+        DateTime.now().difference(at) < const Duration(seconds: 1);
+  }
+
   DateTime? _lastPencilAt; // Pencilが最後に触れた・浮いていた時刻(手のひらの長押しを無視する)
   bool _textLayoutLoading = false;
   String? _textLayoutMessage;
@@ -512,7 +540,7 @@ class _EditorCanvasState extends State<EditorCanvas>
   Timer? _closedExpiryTimer;
   Timer? _circlePressTimer;
   int _circlePressPointer = -1;
-  Offset? _circlePressStart; // localPosition
+  Offset? _circlePressStart; // 画面(global)の位置。拡大・スクロールで動くので画面で測る
   final Set<int> _circlePressFired = {};
 
   /// 書き終えた線が閉じた丸なら覚える(1.5秒)。違えば前のものも忘れる。
@@ -544,7 +572,7 @@ class _EditorCanvasState extends State<EditorCanvas>
   void _armCirclePress(
       PointerDownEvent e, DocumentController ctrl, double scale) {
     final stroke = _lastClosedStroke;
-    if (_fingerDowns.isNotEmpty || _circlePressPointer >= 0) {
+    if (_f.downs.isNotEmpty || _circlePressPointer >= 0) {
       _cancelCirclePress();
       return;
     }
@@ -561,7 +589,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     _closedExpiryTimer?.cancel(); // 押している間に忘れない
     _closedExpiryTimer = null;
     _circlePressPointer = e.pointer;
-    _circlePressStart = e.localPosition;
+    _circlePressStart = e.position;
     _circlePressTimer = Timer(
       const Duration(milliseconds: 400),
       () => _fireCirclePress(ctrl),
@@ -571,8 +599,8 @@ class _EditorCanvasState extends State<EditorCanvas>
   void _trackCirclePress(PointerMoveEvent e) {
     if (e.pointer != _circlePressPointer) return;
     final start = _circlePressStart;
-    final zoom = _transformationController.value.getMaxScaleOnAxis();
-    if (start != null && (e.localPosition - start).distance * zoom > 10) {
+    // 中身が指についてくる(スクロール・拡大中の移動)ときも、画面上の距離で測る。
+    if (start != null && (e.position - start).distance > 10) {
       _cancelCirclePress();
     }
   }
@@ -607,7 +635,7 @@ class _EditorCanvasState extends State<EditorCanvas>
   Offset? _pageMenuGlobal;
   bool _pageMenuHasSystemImage = false;
   int _textPressPointer = -1;
-  Offset? _textPressStart;
+  Offset? _textPressStartGlobal; // 画面の位置(動いたかの判定用)
   Offset? _textPressLast;
   int _textTouchPointer = -1; // 文字を選んでいる指
   OcrSelection? _textPressWord; // 長押しで最初に選んだ語
@@ -615,39 +643,36 @@ class _EditorCanvasState extends State<EditorCanvas>
   Timer? _textMessageTimer;
 
   // ---- 指のタップジェスチャ(2本指で元に戻す、3本指でやり直す) ----
-  final Map<int, Offset> _fingerDowns = {};
-  int _fingerTapCount = 0;
-  Duration? _fingerTapStart;
-  bool _fingerTapMoved = false;
-  Offset _fingerTapCenter = Offset.zero;
-  final FingerDoubleTap _fingerDoubleTap = FingerDoubleTap();
+  // 縦つなぎでは、ページをまたいで触れた指を1つの操作として数えるため、PageColumnと共有する。
+  final FingerTapTracker _ownFingers = FingerTapTracker();
+  FingerTapTracker get _f => widget.column?.fingerTap ?? _ownFingers;
 
   void _fingerGestureDown(PointerDownEvent e) {
     if (e.kind != ui.PointerDeviceKind.touch) return;
-    if (_fingerDowns.isEmpty) {
-      _fingerTapStart = e.timeStamp;
-      _fingerTapMoved = false;
-      _fingerTapCount = 0;
+    if (_f.downs.isEmpty) {
+      _f.tapStart = e.timeStamp;
+      _f.tapMoved = false;
+      _f.tapCount = 0;
     }
-    _fingerDowns[e.pointer] = e.position;
-    _fingerTapCount = math.max(_fingerTapCount, _fingerDowns.length);
-    _fingerTapCenter = _fingerDowns.values.fold(Offset.zero, (a, b) => a + b) /
-        _fingerDowns.length.toDouble();
+    _f.downs[e.pointer] = e.position;
+    _f.tapCount = math.max(_f.tapCount, _f.downs.length);
+    _f.tapCenter = _f.downs.values.fold(Offset.zero, (a, b) => a + b) /
+        _f.downs.length.toDouble();
   }
 
   void _fingerGestureMove(PointerMoveEvent e) {
-    final start = _fingerDowns[e.pointer];
+    final start = _f.downs[e.pointer];
     if (start != null && (e.position - start).distance > 18) {
-      _fingerTapMoved = true;
+      _f.tapMoved = true;
     }
   }
 
   void _fingerGestureEnd(PointerEvent e) {
-    if (_fingerDowns.remove(e.pointer) == null) return;
-    if (e is PointerCancelEvent) _fingerTapMoved = true;
-    if (_fingerDowns.isNotEmpty) return;
-    final start = _fingerTapStart;
-    if (_fingerTapMoved ||
+    if (_f.downs.remove(e.pointer) == null) return;
+    if (e is PointerCancelEvent) _f.tapMoved = true;
+    if (_f.downs.isNotEmpty) return;
+    final start = _f.tapStart;
+    if (_f.tapMoved ||
         start == null ||
         e.timeStamp - start > const Duration(milliseconds: 350)) {
       return;
@@ -664,7 +689,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     if (_editingTextNoteId != null) return;
     // Goodnotes と同じ: 2本指のダブルタップで元に戻す、3本指のダブルタップでやり直す。
     // 1回目のタップは記録するだけ。
-    final fingers = _fingerTapCount;
+    final fingers = _f.tapCount;
     // 指1本のダブルタップは拡大縮小(指でページを動かすだけの状態のとき)。
     if (fingers == 1) {
       if (e is PointerUpEvent && _fingerNavigates(ctrl) && _isDoubleTap(e)) {
@@ -673,7 +698,7 @@ class _EditorCanvasState extends State<EditorCanvas>
       return;
     }
     if (fingers != 2 && fingers != 3) return;
-    if (!_fingerDoubleTap.tap(fingers, e.timeStamp, _fingerTapCenter)) return;
+    if (!_f.doubleTap.tap(fingers, e.timeStamp, _f.tapCenter)) return;
     if (fingers == 2 &&
         ctrl.writingFlag('gesture2Undo', fallback: true) &&
         ctrl.canUndo) {
@@ -1019,8 +1044,13 @@ class _EditorCanvasState extends State<EditorCanvas>
     final box = _canvasKey.currentContext?.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return;
     final size = box.size;
+    // 画像の細かさは、キャンバスの1pxが画面で何pxになるかで決まる
+    // (縦つなぎは、キャンバス自身がすでに拡大した大きさで作られている)。
+    final onScreen = widget.column != null
+        ? _columnPinchFactor
+        : _visualZoom;
     final wanted =
-        MediaQuery.devicePixelRatioOf(context) * math.max(0.5, _visualZoom);
+        MediaQuery.devicePixelRatioOf(context) * math.max(0.5, onScreen);
     final ratio = EraseBitmap.ratioFor(size, wanted);
     // 画面より粗くなってしまう(大きく拡大している)ときは、画像を使わない。
     if (ratio < wanted * 0.9) return;
@@ -1167,6 +1197,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     _ctrl = context.read<DocumentController>();
     _transformationController.addListener(_scheduleNativeInkConfig);
     widget.column?.addListener(_scheduleNativeInkConfig);
+    widget.column?.multiTouch.addListener(_onColumnMultiTouch);
     DocumentController.inkFocus.addListener(_scheduleNativeInkConfig);
     widget.sharedZoom?._inkMembers.add(this);
     if (_followsPageView) {
@@ -1241,6 +1272,8 @@ class _EditorCanvasState extends State<EditorCanvas>
     if (oldWidget.column != widget.column) {
       oldWidget.column?.removeListener(_scheduleNativeInkConfig);
       widget.column?.addListener(_scheduleNativeInkConfig);
+      oldWidget.column?.multiTouch.removeListener(_onColumnMultiTouch);
+      widget.column?.multiTouch.addListener(_onColumnMultiTouch);
     }
     if (oldWidget.sharedZoom != widget.sharedZoom) {
       (oldWidget.sharedZoom?.controller ?? _ownTransform)
@@ -1283,6 +1316,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     _settleAnimation.dispose();
     _transformationController.removeListener(_scheduleNativeInkConfig);
     widget.column?.removeListener(_scheduleNativeInkConfig);
+    widget.column?.multiTouch.removeListener(_onColumnMultiTouch);
     DocumentController.inkFocus.removeListener(_scheduleNativeInkConfig);
     widget.sharedZoom?._inkMembers.remove(this);
     _ownTransform.removeListener(_pushPageView);
@@ -1473,7 +1507,17 @@ class _EditorCanvasState extends State<EditorCanvas>
       );
 
   double _displayScale(double fitScale) =>
-      fitScale * _transformationController.value.getMaxScaleOnAxis();
+      fitScale *
+      _transformationController.value.getMaxScaleOnAxis() *
+      _columnPinchFactor;
+
+  /// 縦つなぎのピンチ中だけ、キャンバスの見た目を拡大している倍率(画面の長さ ÷ キャンバスの長さ)。
+  /// ピンチを離すとキャンバスをその大きさで作り直すので、ふだんは1。
+  double get _columnPinchFactor {
+    final column = widget.column;
+    if (column == null || column.layoutScale <= 0) return 1;
+    return column.scale / column.layoutScale;
+  }
 
   /// 筆圧0...1。筆圧のない指・マウスは中間の0.5として扱う。
   double _pressureOf(PointerEvent e) => _isPencil(e)
@@ -1581,7 +1625,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     final candidate = _tapCandidates.remove(e.pointer);
     if (candidate == null || e is! PointerUpEvent) return false;
     final (start, time) = candidate;
-    if ((e.localPosition - start).distance > 12 ||
+    if ((e.position - start).distance > 12 ||
         e.timeStamp - time > const Duration(milliseconds: 400)) {
       return false;
     }
@@ -2063,6 +2107,29 @@ class _EditorCanvasState extends State<EditorCanvas>
     );
   }
 
+  /// 縦つなぎで2本目の指が(どのページにでも)触れた: このキャンバスの描きかけ・長押し待ち・
+  /// ページを動かす操作をやめる。2本指の操作(ピンチ・2本指タップ)はPageColumnが受け持つ。
+  void _onColumnMultiTouch() {
+    if (!mounted) return;
+    _cancelPagePress();
+    _cancelCirclePress();
+    _cancelTextPress();
+    _navigationPointer = -1;
+    _navigationLast = null;
+    _navigationDelta = Offset.zero;
+    _navigationHandedOff = false;
+    _navigationAlong = null;
+    _scrollVelocity = null;
+    _handoffVelocity = null;
+    final hadEdit = _activePointer >= 0;
+    if (hadEdit) {
+      // 指の動きは以後無視する(離したときの後始末は、そのまま動く)。
+      _activePointer = -1;
+      _activePointerKind = null;
+    }
+    setState(_cancelInProgressPointerEdit);
+  }
+
   void _cancelInProgressPointerEdit() {
     _endErase();
     _active = null;
@@ -2163,6 +2230,9 @@ class _EditorCanvasState extends State<EditorCanvas>
       _navigationDelta = Offset.zero;
       _navigationHandedOff = false;
       _navigationAlong = null;
+      _handoffVelocity = null;
+      _navigationHandedOffDistance = 0;
+      _navigationZoomedHandoff = false;
       _scrollVelocity = VelocityTracker.withKind(event.kind)
         ..addPosition(event.timeStamp, event.position);
     } else {
@@ -2188,12 +2258,16 @@ class _EditorCanvasState extends State<EditorCanvas>
     void handOff(Offset d) {
       if (d.distanceSquared < 1e-6) return;
       _navigationHandedOff = true;
+      _navigationHandedOffDistance += d.distance;
+      (_handoffVelocity ??= VelocityTracker.withKind(event.kind))
+          .addPosition(event.timeStamp, event.position);
       scroll!(d);
     }
 
     final horizontalTurn =
         widget.column == null && widget.pageSwipeAxis == Axis.horizontal;
     if (zoom > 1.01 || widget.page.infiniteBoard) {
+      _navigationZoomedHandoff = true;
       final rest = _panCanvasBy(delta);
       // ページの端まで動かして残った分は、ページ送り(横)・スクロール(縦)へ回す。
       if (scroll != null) {
@@ -2293,15 +2367,23 @@ class _EditorCanvasState extends State<EditorCanvas>
     _navigationPointer = -1;
     _navigationLast = null;
     _navigationDelta = Offset.zero;
-    final tracker = _scrollVelocity;
     _scrollVelocity = null;
+    final handoff = _handoffVelocity;
+    _handoffVelocity = null;
     if (wasNavigationPointer && widget.onPanEnd != null) {
       final handedOff = _navigationHandedOff;
+      final distance = _navigationHandedOffDistance;
+      final zoomedFirst = _navigationZoomedHandoff;
       _navigationHandedOff = false;
+      _navigationHandedOffDistance = 0;
+      _navigationZoomedHandoff = false;
       _navigationAlong = null;
-      widget.onPanEnd!(handedOff
-          ? tracker?.getVelocity().pixelsPerSecond ?? Offset.zero
-          : Offset.zero);
+      // はじきの速さは、ページ送り・スクロールに渡し始めてからの動きだけで測る。
+      // 拡大中にページの中を速く動かして端に着いただけでは、ページをめくらない・足さない
+      // (渡した距離が短いときは、はじきとは見なさず、近いページに合わせるだけ)。
+      final flick = handedOff && (!zoomedFirst || distance >= minHandoffForFlick);
+      widget.onPanEnd!(
+          flick ? handoff?.getVelocity().pixelsPerSecond ?? Offset.zero : Offset.zero);
       return;
     }
     if (!wasNavigationPointer ||
@@ -2338,9 +2420,19 @@ class _EditorCanvasState extends State<EditorCanvas>
     _pointerCount = 0;
   }
 
+  /// 縦つなぎ: 触れたページを「いまのページ」にする(見開きと同じ)。取り消し・ページの全消去・
+  /// 貼り付けなどが、画面の真ん中ではなく触れているページに効くように。
+  /// ネイティブ描画の担当の切り替えは、書いている間は保留される(bridge側)。
+  void _makeCurrentInColumn(DocumentController ctrl) {
+    if (widget.column == null) return;
+    final index = ctrl.doc.pages.indexWhere((p) => p.id == widget.page.id);
+    if (index >= 0 && index != ctrl.pageIndex) ctrl.setPageIndex(index);
+  }
+
   void _onPointerDown(
       PointerDownEvent e, DocumentController ctrl, double scale) {
     if (_overlayPointers.contains(e.pointer)) return;
+    _makeCurrentInColumn(ctrl);
     if (_pageMenuPoint != null) setState(_closePageMenu);
     _armCirclePress(e, ctrl, scale);
     _armPagePress(e, scale);
@@ -2349,8 +2441,18 @@ class _EditorCanvasState extends State<EditorCanvas>
           'PERF pencil down tool=${ctrl.tool.name} native=${_nativeInkHandles(ctrl)}');
     }
     _fingerGestureDown(e);
+    final column = widget.column;
+    if (column != null &&
+        e.kind == ui.PointerDeviceKind.touch &&
+        _f.downs.length >= 2) {
+      // 縦つなぎ: 2本目の指が(別のページに)触れた。全ページの1本指の操作をやめ、
+      // この指も1本指の操作にはしない(2本指の1つの操作としてPageColumnが扱う)。
+      column.multiTouch.value++;
+      _rejectedPalmPointers.add(e.pointer);
+      return;
+    }
     _recordPencilPresence(e, ctrl);
-    _tapCandidates[e.pointer] = (e.localPosition, e.timeStamp);
+    _tapCandidates[e.pointer] = (e.position, e.timeStamp);
     if (_isPencil(e) && _textSelection != null) _clearTextSelection();
 
     if (_isPencil(e) && _nativeInkHandles(ctrl)) {
@@ -2422,11 +2524,19 @@ class _EditorCanvasState extends State<EditorCanvas>
       }
     }
     if (ctrl.shouldRejectPointer(e.kind) ||
-        _fingerNavigatesSticker(e, ctrl, scale)) {
+        _fingerNavigatesSticker(e, ctrl, scale) ||
+        _viewToolTouch(e, ctrl)) {
       _rejectedPalmPointers.add(e.pointer);
+      if (e.kind == ui.PointerDeviceKind.touch && _pencilJustUsed) {
+        // Pencilで書いている最中・直後の指は手のひら。ページを動かさない。
+        return;
+      }
       if (e.kind == ui.PointerDeviceKind.touch) {
         // Pencilで書いている間の指: ふだんはページを動かし、文字の長押しで選択。
         if (_beginTextTouch(e, scale)) return;
+        _startTouchNavigation(e);
+      } else if (_viewToolTouch(e, ctrl)) {
+        // 表示ツールのマウス・Pencilのドラッグも、ページを動かす。
         _startTouchNavigation(e);
       }
       return;
@@ -2438,6 +2548,12 @@ class _EditorCanvasState extends State<EditorCanvas>
 
     _beginPointerEdit(e, ctrl, scale);
   }
+
+  /// 表示ツール(読み取り専用を含む)の指: 書き込みはないので、動かす・ページを送る
+  /// 操作(_startTouchNavigation)に回す。InteractiveViewer/PageColumnは指1本のドラッグを
+  /// 受け取らない(二重に動かないように)。
+  bool _viewToolTouch(PointerDownEvent e, DocumentController ctrl) =>
+      ctrl.tool == EditorTool.view;
 
   /// 暗記付箋のツールで、Pencilを使っているときの指: 付箋に触れたら選ぶ・動かす・開く、
   /// 何もないところはページの移動にする(なぞって付箋を作るのはPencilだけ)。
@@ -2907,7 +3023,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     _trackCirclePress(e);
     _fingerGestureMove(e);
     final tapStart = _tapCandidates[e.pointer];
-    if (tapStart != null && (e.localPosition - tapStart.$1).distance > 12) {
+    if (tapStart != null && (e.position - tapStart.$1).distance > 12) {
       _tapCandidates.remove(e.pointer);
     }
     if (_nativeInkPointers.contains(e.pointer)) {
@@ -3213,7 +3329,7 @@ class _EditorCanvasState extends State<EditorCanvas>
           const Duration(milliseconds: 280);
       final corrected = heldShape
           ? null
-          : ctrl.shapeCorrectionEnabled && held
+          : ctrl.shapeCorrectionEnabled && ctrl.currentPenStyle.holdToShape && held
               ? _shapeRecognizer.correct(
                   active,
                   minimumLength: widget.page.imageWidth * 0.045,
@@ -3238,7 +3354,7 @@ class _EditorCanvasState extends State<EditorCanvas>
         ctrl.transformSelection(widget.page, _sel, from, to);
         _selFrame = to;
         _selectionRect = to.bounds;
-        _selRevision = ctrl.contentRevision;
+        _selRevision = ctrl.pageRevision(widget.page.id);
       }
       setState(() {});
     }
@@ -3467,7 +3583,7 @@ class _EditorCanvasState extends State<EditorCanvas>
   void _resetSelectionFrame() {
     _selectionRect = _sel.bounds();
     _selFrame = _selectionRect == null ? null : FrameGeometry(_selectionRect!);
-    _selRevision = _ctrl.contentRevision;
+    _selRevision = _ctrl.pageRevision(widget.page.id);
   }
 
   /// 枠で使うつまみ(移動・回転・四隅)。テキストも回せる。
@@ -3695,7 +3811,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     if (_selFrame != null &&
         _sel.isNotEmpty &&
         !_draggingSelection &&
-        _selRevision != ctrl.contentRevision) {
+        _selRevision != ctrl.pageRevision(widget.page.id)) {
       // 元に戻す・やり直しで中身が変わったので、消えたものを外し、枠を選んだものの位置に合わせ直す。
       _sel.retainOn(widget.page);
       _resetSelectionFrame();
@@ -3779,7 +3895,6 @@ class _EditorCanvasState extends State<EditorCanvas>
       final scale = _fitScale(vw, vh);
       final fw = _boardBounds.width * scale;
       final fh = _boardBounds.height * scale;
-      final drawing = ctrl.tool != EditorTool.view;
       if (_canvasViewportSize != Size(vw, vh) &&
           _followsPageView &&
           _continuousScroll &&
@@ -3875,7 +3990,8 @@ class _EditorCanvasState extends State<EditorCanvas>
                                     ? const []
                                     : widget.page.strokes,
                                 drawImage: false,
-                                revision: ctrl.pageRevision(widget.page.id),
+                                revision:
+                                    ctrl.pageBaseRevision(widget.page.id),
                                 lassoPoints: _lasso,
                                 selected:
                                     _sel.strokes.isEmpty ? null : _sel.strokes,
@@ -4031,7 +4147,9 @@ class _EditorCanvasState extends State<EditorCanvas>
         child: InteractiveViewer(
           key: _viewportKey,
           transformationController: _transformationController,
-          panEnabled: !drawing,
+          // 指1本の移動・ページ送りはキャンバスの_startTouchNavigationが行う(表示ツールも)。
+          // ここは2本指の拡大縮小だけ受け持つ(二重に動かさない)。
+          panEnabled: false,
           scaleEnabled: true,
           // キャンバス自由移動: ページの外まで動かし、小さく縮小もできる。
           // 無限フリーボードは、ボードが広がっても同じだけ拡大できるようにする。
@@ -5167,7 +5285,7 @@ class _EditorCanvasState extends State<EditorCanvas>
       }
     }
     _textPressPointer = e.pointer;
-    _textPressStart = e.localPosition;
+    _textPressStartGlobal = e.position;
     _textPressLast = e.localPosition;
     _textPressTimer = Timer(
       const Duration(milliseconds: 420),
@@ -5187,7 +5305,9 @@ class _EditorCanvasState extends State<EditorCanvas>
   /// 指1本の押し始めで0.5秒のタイマーを始める。Pencilは対象外(書いている途中の誤動作を防ぐ)。
   void _armPagePress(PointerDownEvent e, double scale) {
     if (e.kind != ui.PointerDeviceKind.touch) return;
-    if (_fingerDowns.isNotEmpty) {
+    // 読み取り専用では、ペースト・写真・文字を入れるメニューを出さない。
+    if (_ctrl.readOnly) return;
+    if (_f.downs.isNotEmpty) {
       // 2本目の指が触れたら取り消す。
       _cancelPagePress();
       return;
@@ -5204,10 +5324,9 @@ class _EditorCanvasState extends State<EditorCanvas>
 
   void _trackPagePress(PointerMoveEvent e) {
     if (e.pointer != _pagePressPointer) return;
-    final start = _pagePressStart;
-    // 拡大中でも、画面上で10pt動いたら長押しではない。
-    final zoom = _transformationController.value.getMaxScaleOnAxis();
-    if (start != null && (e.localPosition - start).distance * zoom > 10) {
+    final start = _pagePressGlobal;
+    // 画面上で10pt動いたら長押しではない(中身が指と一緒に動く間もlocal座標では動いて見えない)。
+    if (start != null && (e.position - start).distance > 10) {
       _cancelPagePress();
     }
   }
@@ -5340,10 +5459,9 @@ class _EditorCanvasState extends State<EditorCanvas>
   void _trackTextPress(PointerMoveEvent e) {
     if (e.pointer != _textPressPointer) return;
     _textPressLast = e.localPosition;
-    final start = _textPressStart;
-    // 指を動かしたらスクロール。拡大中でも画面上で10pt動いたら長押しではない。
-    final zoom = _transformationController.value.getMaxScaleOnAxis();
-    if (start != null && (e.localPosition - start).distance * zoom > 10) {
+    final start = _textPressStartGlobal;
+    // 指を動かしたらスクロール。画面上で10pt動いたら長押しではない。
+    if (start != null && (e.position - start).distance > 10) {
       _cancelTextPress();
     }
   }
@@ -5352,7 +5470,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     _textPressTimer?.cancel();
     _textPressTimer = null;
     _textPressPointer = -1;
-    _textPressStart = null;
+    _textPressStartGlobal = null;
     _textPressLast = null;
   }
 
@@ -5774,9 +5892,14 @@ class _EditorCanvasState extends State<EditorCanvas>
   /// ズーム中もValueListenableBuilder経由で追従する。
   Widget _floatingBarAt(Rect anchor, Widget bar) {
     return Positioned.fill(
-      child: ValueListenableBuilder<Matrix4>(
-        valueListenable: _transformationController,
-        builder: (context, m, _) {
+      // 縦つなぎは、ページ全体のスクロール・拡大でも見えている範囲が変わる。
+      child: ListenableBuilder(
+        listenable: Listenable.merge([
+          _transformationController,
+          if (widget.column != null) widget.column!,
+        ]),
+        builder: (context, _) {
+          final m = _transformationController.value;
           final z = m.getMaxScaleOnAxis();
           final sharedBounds = _sharedVisibleBounds();
           final inverse = Matrix4.inverted(m);
@@ -5815,9 +5938,12 @@ class _EditorCanvasState extends State<EditorCanvas>
     );
   }
 
-  /// 見開きで、このページのうち画面に見えている範囲(ページの座標)。
+  /// 見開き・縦つなぎで、このページのうち画面に見えている範囲(キャンバスの座標)。
+  /// キャンバス自身の変換は使えない(外側が拡大・スクロールしている)ので、
+  /// 外側の見えている範囲(画面の座標)をキャンバスの座標に直して使う。
   Rect? _sharedVisibleBounds() {
-    final outer = widget.sharedZoom?.viewportGlobalRect;
+    final outer =
+        widget.sharedZoom?.viewportGlobalRect ?? widget.column?.viewportGlobalRect;
     final canvas = _canvasKey.currentContext?.findRenderObject();
     if (outer == null || canvas is! RenderBox || !canvas.attached) return null;
     return Rect.fromPoints(

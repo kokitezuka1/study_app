@@ -234,6 +234,44 @@ void main() {
     expect(ctrl.tool, EditorTool.marker, reason: '解除すると読み取り専用にする前のツールへ');
     await tester.pump(const Duration(seconds: 5));
   });
+
+  testWidgets('「描いて止める」がオフなら、止めてから離しても図形にならない(Flutterの経路)', (tester) async {
+    tester.view.physicalSize = const Size(900, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final ctrl = await _pump(tester);
+    final slot = ctrl.activeSlotIndex!;
+    ctrl.updatePenSlot(slot, ctrl.penCase[slot].copyWith(holdToShape: false));
+    expect(ctrl.currentPenStyle.holdToShape, isFalse);
+    final page = ctrl.currentPage;
+    final base = tester.getCenter(find.byType(EditorCanvas)) -
+        const Offset(120, 80);
+    final box = [
+      base,
+      base + const Offset(240, 0),
+      base + const Offset(240, 160),
+      base + const Offset(0, 160),
+      base,
+    ];
+    final g = await tester.createGesture(kind: ui.PointerDeviceKind.mouse);
+    var t = 0;
+    await g.down(box.first, timeStamp: Duration(milliseconds: t));
+    for (var i = 0; i < box.length - 1; i++) {
+      for (var s = 1; s <= 12; s++) {
+        t += 8;
+        await g.moveTo(box[i] + (box[i + 1] - box[i]) * (s / 12),
+            timeStamp: Duration(milliseconds: t));
+      }
+    }
+    await tester.pump(const Duration(milliseconds: 500)); // 止める
+    await g.up(timeStamp: Duration(milliseconds: t + 600));
+    await tester.pump();
+    expect(page.strokes, hasLength(1));
+    expect(page.strokes.single.shape, isNull, reason: 'オフなら手書きの線のまま');
+    await ctrl.flush();
+    await tester.pump(const Duration(seconds: 5));
+  });
+
 }
 
 double _span(List<Offset> pts) {

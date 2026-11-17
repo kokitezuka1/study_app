@@ -202,4 +202,54 @@ void main() {
     expect(ctrl.doc.pages.map((p) => p.id), ['p0', 'p1', 'p2', 'p3']);
     await tester.pump(const Duration(seconds: 5));
   });
+
+  testWidgets('読み取り専用: 追加ボタンを出さず、メニューにはしおりだけ、並べ替えもできない', (tester) async {
+    final ctrl = _ctrl(3);
+    addTearDown(ctrl.dispose);
+    ctrl.setReadOnly(true);
+    await _pump(tester, ctrl);
+    expect(find.text('ページを追加'), findsNothing);
+    expect(find.byType(ReorderableListView), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('sidebar-more-p1')));
+    await tester.pumpAndSettle();
+    expect(find.text('しおりを付ける'), findsOneWidget);
+    expect(find.text('複製'), findsNothing);
+    expect(find.text('削除'), findsNothing);
+    expect(find.text('回転'), findsNothing);
+  });
+
+  testWidgets('手書きの1画ごとには作り直さない(ページの並びが変わったときだけ)', (tester) async {
+    final ctrl = _ctrl(3);
+    addTearDown(ctrl.dispose);
+    await _pump(tester, ctrl);
+    Stroke stroke(String id) => Stroke(
+        id: id,
+        color: 0xFF000000,
+        width: 2,
+        isMarker: false,
+        points: const [Offset(1, 1), Offset(5, 5)]);
+    // 最初の1画は「元に戻せる」状態が変わるので、枠も作り直される。
+    ctrl.addStroke(ctrl.currentPage, stroke('first'));
+    await tester.pump();
+    final before = tester.widget<Column>(find.descendant(
+        of: find.byType(PageSidebar), matching: find.byType(Column).first));
+    ctrl.addStroke(
+        ctrl.currentPage,
+        Stroke(
+            id: 's',
+            color: 0xFF000000,
+            width: 2,
+            isMarker: false,
+            points: const [Offset(1, 1), Offset(5, 5)]));
+    await tester.pump();
+    final after = tester.widget<Column>(find.descendant(
+        of: find.byType(PageSidebar), matching: find.byType(Column).first));
+    expect(identical(before, after), isTrue, reason: '枠は作り直さない');
+    ctrl.setPageIndex(2);
+    await tester.pump();
+    final moved = tester.widget<Column>(find.descendant(
+        of: find.byType(PageSidebar), matching: find.byType(Column).first));
+    expect(identical(before, moved), isFalse);
+    await ctrl.flush();
+  });
 }

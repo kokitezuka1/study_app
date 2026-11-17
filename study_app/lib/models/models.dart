@@ -656,8 +656,9 @@ class StudyPage {
 
   final String id;
   String imageKey;
-  final double imageWidth;
-  final double imageHeight;
+  // 回転の取り消し・やり直しで入れ替えるので、finalにしない。
+  double imageWidth;
+  double imageHeight;
   final List<Stroke> strokes;
   final List<Sticker> stickers;
   final List<TextNote> textNotes;

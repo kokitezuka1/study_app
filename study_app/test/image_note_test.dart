@@ -57,8 +57,8 @@ void main() {
     final page = ctrl.currentPage;
     final png = Uint8List.fromList(
         image.encodePng(image.Image(width: 400, height: 100)));
-    final note = await ctrl.addImageNote(
-        page, const Rect.fromLTWH(100, 100, 400, 400), png);
+    final note = (await ctrl.addImageNote(
+        page, const Rect.fromLTWH(100, 100, 400, 400), png))!;
     expect(note.rect.width / note.rect.height, closeTo(4, 0.01));
     expect(note.rect.center, const Offset(300, 300));
 

@@ -543,6 +543,9 @@ class _DocumentScreenState extends State<DocumentScreen>
     _snap = PageSnapDriver(_pageController)..onPastEnd = _addPageAfterLast;
     _column.onPastEnd = _addPageAfterLast;
     _column.pageCount = _ctrl.doc.pages.length;
+    // 取り消し・サイドバーの操作などで、コントローラ側のページ位置だけが動いたとき、
+    // 見えているページを合わせる。
+    _ctrl.addListener(_onControllerForPageSync);
     // 右側に並べたノートは、ドロップの受け口を左(元の画面)に任せる。
     if (!widget.embedded) {
       _dropChannel.setMethodCallHandler(_onDrop);
@@ -592,6 +595,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     _hidePencilPalette();
     unawaited(_ctrl.flush());
     _ctrl.removeListener(_toc.pagesMayHaveChanged);
+    _ctrl.removeListener(_onControllerForPageSync);
     _toc.dispose();
     _pageController.dispose();
     _column.dispose();
@@ -1228,6 +1232,7 @@ class _DocumentScreenState extends State<DocumentScreen>
 
   Future<void> _insertImages(StudyPage page,
       {required String source, Offset? at}) async {
+    if (_ctrl.readOnly) return; // 読み取り専用では写真・画像を入れない
     final List<Uint8List> images;
     switch (source) {
       case 'camera':
@@ -4028,13 +4033,66 @@ class _DocumentScreenState extends State<DocumentScreen>
     }
   }
 
+  /// プログラムからのページ移動(アニメーション)の最中の数。途中のページを
+  /// 通り過ぎるたびに設定の保存・画面の作り直しをしないよう、終わってから位置を決める。
+  int _pageAnimations = 0;
+  final GlobalKey _pageViewKey = GlobalKey(debugLabel: 'documentPageView');
+  bool _desyncCheckQueued = false;
+
   void _animateToPage(int index,
       {Duration duration = Motion.medium, Curve curve = Motion.enter}) {
+    _pageAnimations++;
+    final Future<void> done = _vertical
+        ? _column.animateToPage(index, duration: duration, curve: curve)
+        : _pageController.animateToPage(index,
+            duration: duration, curve: curve);
+    unawaited(done.whenComplete(() {
+      _pageAnimations = math.max(0, _pageAnimations - 1);
+      if (!mounted || _pageAnimations > 0) return;
+      final shown = _shownPageIndex;
+      if (shown != null && shown != _ctrl.pageIndex) _ctrl.setPageIndex(shown);
+    }));
+  }
+
+  /// PageView/PageColumnが、ページの移動を知らせてきたとき。
+  void _onShownPageChanged(int index) {
+    if (_pageAnimations > 0) return; // アニメーションが終わってから決める
+    _ctrl.setPageIndex(index);
+  }
+
+  /// いま画面の真ん中にあるページ(見開き・未表示はnull)。
+  int? get _shownPageIndex {
+    if (_ctrl.spreadView || !_hasPageClients) return null;
+    return _vertical
+        ? _column.currentIndex
+        : _pageController.page?.round();
+  }
+
+  void _onControllerForPageSync() {
+    if (_desyncCheckQueued) return;
+    _desyncCheckQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _desyncCheckQueued = false;
+      if (mounted) _syncPageViewIfDesynced();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// コントローラのページ位置と、見えているページがずれていたら、見えているほうを合わせる
+  /// (サイドバーでの削除・複製・並べ替え・回転、ページが動く取り消し/やり直しのあと、
+  /// 「ページを消す」「貼り付け」などが見えていないページに効かないように)。
+  void _syncPageViewIfDesynced() {
+    if (_pageAnimations > 0 || _ctrl.spreadView || !_hasPageClients) return;
+    final target = _ctrl.pageIndex;
     if (_vertical) {
-      unawaited(_column.animateToPage(index, duration: duration, curve: curve));
+      // 縦つなぎ: 指で触れたページが今のページになる(真ん中でなくてよい)。見えていれば合っている。
+      _column.pageCount = _ctrl.doc.pages.length;
+      if (pageViewDesynced(target: target, visible: _column.isPageVisible)) {
+        _jumpToPage(target);
+      }
     } else {
-      unawaited(_pageController.animateToPage(index,
-          duration: duration, curve: curve));
+      final shown = _pageController.page?.round();
+      if (pageViewDesynced(target: target, shown: shown)) _jumpToPage(target);
     }
   }
 
@@ -4102,7 +4160,7 @@ class _DocumentScreenState extends State<DocumentScreen>
   /// 最後のページをさらに引っ張った(はじいた)とき: 最後のページと同じ
   /// テンプレートの新しいページを足し、そこへ進む(Goodnotesと同じ。元に戻せる)。
   Future<void> _addPageAfterLast() async {
-    if (_addingPastEnd || _presenting) return;
+    if (_addingPastEnd || _presenting || _ctrl.readOnly) return;
     _addingPastEnd = true;
     try {
       final last = _ctrl.doc.pages.last;
@@ -4552,15 +4610,16 @@ class _DocumentScreenState extends State<DocumentScreen>
                                     builder: (context) {
                                       final vertical = ctrl.pageTurnMode ==
                                           PageTurnMode.vertical;
-                                      final pageView = vertical
+                                      final pageViewCore = vertical
                                           ? PageColumn(
                                               key: const ValueKey('column'),
                                               controller: _column,
                                               pageCount: doc.pages.length,
                                               currentIndex: ctrl.pageIndex,
-                                              panEnabled:
-                                                  ctrl.tool == EditorTool.view,
-                                              onPageChanged: ctrl.setPageIndex,
+                                              // 表示ツールの指のドラッグも、キャンバスが
+                                              // 受け取って動かす(横めくりと同じ経路)。
+                                              panEnabled: false,
+                                              onPageChanged: _onShownPageChanged,
                                               itemBuilder: (context, i) =>
                                                   _canvasFor(
                                                 ctrl,
@@ -4581,7 +4640,7 @@ class _DocumentScreenState extends State<DocumentScreen>
                                               physics:
                                                   const _FlingOnlyPhysics(),
                                               itemCount: doc.pages.length,
-                                              onPageChanged: ctrl.setPageIndex,
+                                              onPageChanged: _onShownPageChanged,
                                               itemBuilder: (context, i) =>
                                                   _canvasFor(
                                                 ctrl,
@@ -4595,6 +4654,12 @@ class _DocumentScreenState extends State<DocumentScreen>
                                                     d, doc.pages.length),
                                               ),
                                             );
+                                      // 画面の幅(スプリットビューで600ptをまたぐ)・タブの有無などで
+                                      // 置く親が変わっても、ページの表示(拡大・選択・入力中の文字)を
+                                      // 作り直さないよう、GlobalKeyで同じ状態のまま付け替える。
+                                      final pageView = KeyedSubtree(
+                                          key: _pageViewKey,
+                                          child: pageViewCore);
                                       final suggestionBar =
                                           _suggestionBar(ctrl);
                                       if (phoneLayout) {
@@ -4894,6 +4959,15 @@ class _DocumentScreenState extends State<DocumentScreen>
   /// いま画面に出ているページ(見開きなら2ページ)。
   List<StudyPage> get _visiblePages {
     final pages = _ctrl.doc.pages;
+    if (_vertical && !_ctrl.spreadView && _column.hasClients) {
+      // 縦つなぎ: 見えているページ全部(いまのページを先頭に)。
+      final current = _ctrl.currentPage;
+      return [
+        current,
+        for (var i = 0; i < pages.length; i++)
+          if (!identical(pages[i], current) && _column.isPageVisible(i)) pages[i]
+      ];
+    }
     if (!_ctrl.spreadView) return [_ctrl.currentPage];
     final start = _ctrl.spreadStart;
     return [
@@ -5236,7 +5310,7 @@ class _DocumentScreenState extends State<DocumentScreen>
           : const EdgeInsets.only(right: PenCaseRail.width + 20),
       child: SharedZoomViewer(
         zoom: _spreadZoom,
-        panEnabled: ctrl.tool == EditorTool.view,
+        panEnabled: false, // 指の移動はキャンバスの_startTouchNavigationが行う
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

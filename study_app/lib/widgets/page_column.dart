@@ -6,6 +6,20 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../state/finger_double_tap.dart';
+
+/// 指のタップ(2本指で元に戻す・3本指でやり直す)の数え方。普通は1つのキャンバスが持つが、
+/// 縦つなぎではページをまたいで触れた指を1つの操作として数えるため、
+/// [PageColumnController.fingerTap] を全キャンバスで共有する。
+class FingerTapTracker {
+  final Map<int, Offset> downs = {};
+  int tapCount = 0;
+  Duration? tapStart;
+  bool tapMoved = false;
+  Offset tapCenter = Offset.zero;
+  final FingerDoubleTap doubleTap = FingerDoubleTap();
+}
+
 /// 縦スクロール表示(ページが上下につながる表示)の、表示位置と拡大率。
 ///
 /// Goodnotesと同じく、拡大縮小は1ページずつではなく、並んだページ全体(1本の紙の帯)
@@ -28,6 +42,14 @@ class PageColumnController extends ChangeNotifier {
 
   /// 見えている範囲(画面の座標)を知るための印。
   final GlobalKey viewportKey = GlobalKey();
+
+  /// ページ(キャンバス)をまたいだ、指のタップの数え方(共有)。
+  final FingerTapTracker fingerTap = FingerTapTracker();
+
+  /// 2本目の指が触れるたびに増える。各ページのキャンバスは、これを聞いて
+  /// 描きかけ・長押し待ち・ページを動かす操作をやめ、ピンチ(PageColumn)に譲る。
+  /// (2本の指が、ページの境目をまたいで別々のキャンバスに触れても1つの操作にする。)
+  final ValueNotifier<int> multiTouch = ValueNotifier<int>(0);
 
   Size viewport = Size.zero;
   int pageCount = 0;
@@ -62,6 +84,13 @@ class PageColumnController extends ChangeNotifier {
   }
 
   bool get zoomed => scale > 1.01;
+
+  /// [index]のページが、画面にいくらかでも見えているか。
+  bool isPageVisible(int index) {
+    if (slotHeight <= 0 || index < 0 || index >= pageCount) return false;
+    final top = index * slotHeight;
+    return top + slotHeight > y + 0.5 && top < y + viewport.height - 0.5;
+  }
 
   /// 見えている範囲(画面の座標)。
   Rect? get viewportGlobalRect {
@@ -167,9 +196,11 @@ class PageColumnController extends ChangeNotifier {
   /// 指を離したら、その速さ(画面上の速度)で少し流して止める。
   void fling(Offset velocity) {
     if (!hasClients) return;
-    // 下端で引っ張って離した・下端でさらに強くはじいた: ページを足す。
-    final pulled =
-        y - maxY >= pullToAddDistance || (y >= maxY - 1 && velocity.dy < -800);
+    // 下端を実際に引っ張って(ゴムが伸びて)離した: ページを足す。強くはじくだけでは足さない
+    // (Goodnotesと同じ。スクロールの勢いで余計なページが増えない)。縦に引っ張ったときだけ。
+    final vertical =
+        velocity.dy.abs() >= velocity.dx.abs() || velocity.distance < 300;
+    final pulled = vertical && y - maxY >= pullToAddDistance;
     _state?._flingY(-velocity.dy);
     if (pulled) onPastEnd?.call();
   }
@@ -206,6 +237,14 @@ class PageColumnController extends ChangeNotifier {
   void endPinch() {
     if (_pinchFocal == null) return;
     _pinchFocal = null;
+    if (scale > 1 && scale < 1.01) {
+      // わずかな拡大(2本指のタップ・スクロールの揺れ)は、幅いっぱいに戻す。
+      final fraction = slotHeight > 0 ? y / slotHeight : 0.0;
+      scale = 1;
+      tx = 0;
+      y = _clampY(fraction * viewport.height, 1);
+      _changed();
+    }
     if (layoutScale != scale) {
       layoutScale = scale;
       notifyListeners();
@@ -267,6 +306,7 @@ class PageColumnController extends ChangeNotifier {
   @override
   void dispose() {
     _state = null;
+    multiTouch.dispose();
     super.dispose();
   }
 }
@@ -314,6 +354,12 @@ class _PageColumnState extends State<PageColumn> with TickerProviderStateMixin {
   VelocityTracker? _velocity;
   bool _pinching = false;
   double _pinchStartDistance = 1;
+
+  /// 拡大縮小に入ったか。指の間の長さが始めから±4%以内の揺れでは倍率を変えない
+  /// (2本指のダブルタップ・2本指のスクロールで、全ページが描き直されたり、
+  /// わずかに拡大した扱いになったりしないように)。
+  bool _pinchScaling = false;
+  static const double pinchSlop = 0.04;
 
   // トラックパッドのピンチ・2本指スクロール。
   bool _padActive = false;
@@ -472,9 +518,11 @@ class _PageColumnState extends State<PageColumn> with TickerProviderStateMixin {
       _panPointer = -1;
       _velocity = null;
       _pinching = true;
+      _pinchScaling = false;
       final (a, b) = _firstTwo();
       _pinchStartDistance = math.max(1.0, (a - b).distance);
       _c.beginPinch((a + b) / 2);
+      _c.multiTouch.value++;
     }
   }
 
@@ -490,7 +538,15 @@ class _PageColumnState extends State<PageColumn> with TickerProviderStateMixin {
     _pointers[e.pointer] = e.localPosition;
     if (_pinching && _pointers.length >= 2) {
       final (a, b) = _firstTwo();
-      _c.updatePinch((a + b) / 2, (a - b).distance / _pinchStartDistance);
+      var factor = (a - b).distance / _pinchStartDistance;
+      if (!_pinchScaling) {
+        if ((factor - 1).abs() < pinchSlop) {
+          factor = 1; // 2本指のスクロール(位置だけ動かす)
+        } else {
+          _pinchScaling = true;
+        }
+      }
+      _c.updatePinch((a + b) / 2, factor);
     } else if (e.pointer == _panPointer && widget.panEnabled) {
       _velocity?.addPosition(e.timeStamp, e.localPosition);
       _c.scrollBy(e.delta);
@@ -498,6 +554,8 @@ class _PageColumnState extends State<PageColumn> with TickerProviderStateMixin {
   }
 
   void _up(PointerEvent e) {
+    // キャンバスが先に片付けるが、指が触れている間にキャンバスが無くなった場合に備える。
+    _c.fingerTap.downs.remove(e.pointer);
     if (_pointers.remove(e.pointer) == null) return;
     if (_pinching) {
       if (_pointers.length < 2) {
