@@ -4920,6 +4920,24 @@ class _DocumentScreenState extends State<DocumentScreen>
       _addImageToCurrentPage();
       return KeyEventResult.handled;
     }
+    // 縦めくり: ↑↓・PageUp/PageDown・Space(Shiftで戻る)でページを送る。
+    if (_vertical) {
+      final key = event.logicalKey;
+      final shift = HardwareKeyboard.instance.isShiftPressed;
+      final forward = key == LogicalKeyboardKey.arrowDown ||
+          key == LogicalKeyboardKey.pageDown ||
+          (key == LogicalKeyboardKey.space && !shift);
+      final backward = key == LogicalKeyboardKey.arrowUp ||
+          key == LogicalKeyboardKey.pageUp ||
+          (key == LogicalKeyboardKey.space && shift);
+      if (forward || backward) {
+        final target = _ctrl.pageIndex + (forward ? 1 : -1);
+        if (target >= 0 && target < _ctrl.doc.pages.length) {
+          _animateToPage(target);
+        }
+        return KeyEventResult.handled;
+      }
+    }
     if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
       if (_ctrl.pageIndex > 0) {
         _animateToPage(
@@ -5121,24 +5139,23 @@ class _DocumentScreenState extends State<DocumentScreen>
               child: right < pages.length
                   ? pane(right)
                   : Center(
-                      child: Pressable(
-                        onTap: _addPages,
-                        child: LiquidGlass(
-                          borderRadius: AppleDesign.radius3xl,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 24, vertical: 18),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(LucideIcons.filePlus300,
-                                  size: 28, color: AppleDesign.tint(context)),
-                              const SizedBox(height: 8),
-                              Text('ページを追加',
-                                  style:
-                                      Theme.of(context).textTheme.titleSmall),
-                              Text('右のページはまだありません',
-                                  style: AppleDesign.caption(context)),
-                            ],
+                      child: Tooltip(
+                        message: 'ページを追加',
+                        child: Pressable(
+                          key: const ValueKey('spread-empty-page'),
+                          onTap: _addPages,
+                          child: Container(
+                            width: 56,
+                            height: 56,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: AppleDesign.label(context)
+                                  .withValues(alpha: 0.05),
+                            ),
+                            child: Icon(LucideIcons.plus300,
+                                size: 24,
+                                color: AppleDesign.secondaryLabel(context)
+                                    .withValues(alpha: 0.6)),
                           ),
                         ),
                       ),
@@ -5151,9 +5168,6 @@ class _DocumentScreenState extends State<DocumentScreen>
   }
 }
 
-/// Apple Pencil Proのスクイーズ位置に表示するコンテキストパレット。
-
-/// 指では直接動かさず(キャンバスが受け取った動きで動かす)、離したときの慣性だけ使う。
 /// 上部ツールバーのボタン1つぶんの見た目と動作。
 class _ToolbarSpec {
   const _ToolbarSpec({
@@ -5171,6 +5185,7 @@ class _ToolbarSpec {
   final void Function(Rect anchor)? onTap;
 }
 
+/// 指では直接動かさず(キャンバスが受け取った動きで動かす)、離したときの慣性だけ使う。
 class _FlingOnlyPhysics extends ClampingScrollPhysics {
   const _FlingOnlyPhysics({super.parent});
 
