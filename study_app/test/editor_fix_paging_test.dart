@@ -259,7 +259,10 @@ void main() {
 
   group('縦つなぎで、2本の指がページの境目をまたいで触れる', () {
     Future<(DocumentController, PageColumnController)> pumpColumn(
-        WidgetTester tester) async {
+        WidgetTester tester,
+        {EditorTool tool = EditorTool.pen,
+        double zoom = 1,
+        bool boundary = true}) async {
       final col = PageColumnController();
       addTearDown(col.dispose);
       final repo = _Repo();
@@ -267,7 +270,7 @@ void main() {
       final controller = DocumentController(repo, doc,
           pencilInput: PencilInputService.inMemory(pencilDetected: false));
       addTearDown(controller.dispose);
-      controller.setTool(EditorTool.pen);
+      controller.setTool(tool);
       await tester.pumpWidget(MultiProvider(
         providers: [
           Provider<StudyRepository>.value(value: repo),
@@ -301,7 +304,11 @@ void main() {
       await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 30)));
       await tester.pump();
-      col.setView(y: col.viewport.height / 2);
+      if (zoom != 1) {
+        col.setView(scale: zoom, y: 0);
+      } else if (boundary) {
+        col.setView(y: col.viewport.height / 2);
+      }
       await tester.pump();
       // 下のページの背景画像も読み込む。
       await tester.runAsync(
@@ -334,6 +341,52 @@ void main() {
       }
       expect(col.scale, greaterThan(1), reason: '広げたのでピンチになる');
       await c.flush();
+    });
+
+    for (final (zoom, gap) in [(1.0, 3.0), (2.0, 3.0), (2.0, 1.0)]) {
+      testWidgets('消しゴムの大きさは、拡大(${zoom}倍)しても画面上で変わらない: 線から$gap離れた点', (tester) async {
+        final (c, col) =
+            await pumpColumn(tester, tool: EditorTool.eraser, zoom: zoom, boundary: false);
+        c.setEraserType(EraserType.stroke);
+        final page = c.doc.pages.first;
+        page.strokes.add(Stroke(
+            id: 'v',
+            color: 0xFF000000,
+            width: 0.4,
+            isMarker: false,
+            points: const [Offset(50, 20), Offset(50, 60)]));
+        await tester.pump();
+        final topLeft = tester.getTopLeft(find.byType(EditorCanvas).first);
+        final fit = col.viewport.width * zoom / 300;
+        final boardTop = (col.viewport.height * zoom - 200 * fit) / 2;
+        // 画像の座標で、線から3だけ離れた点(画面では 3×fit px)。
+        final touch = topLeft + Offset((50 + gap) * fit, boardTop + 40 * fit);
+        final g = await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+        await g.down(touch);
+        await g.moveBy(const Offset(0, 1));
+        await g.up();
+        await tester.pump(const Duration(milliseconds: 100));
+        // 消しゴムの半径は画像の座標で 4.2÷拡大率(画面上では同じ大きさ)。
+        // 3離れた点は、等倍なら届き、2倍なら届かない。1離れた点はどちらでも届く。
+        expect(page.strokes.isEmpty, gap < 4.2 / zoom);
+        await c.flush();
+        await tester.pump(const Duration(milliseconds: 600));
+      });
+    }
+
+    testWidgets('下のページに触れると、そのページが「いまのページ」になる', (tester) async {
+      final (c, col) = await pumpColumn(tester);
+      expect(c.pageIndex, 0);
+      final origin = tester.getTopLeft(find.byType(PageColumn));
+      final g = await tester.createGesture(kind: ui.PointerDeviceKind.touch);
+      await g.down(origin + const Offset(400, 450));
+      await g.up();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(c.pageIndex, 1);
+      // 画面の真ん中のページが変わるわけではない(見えているページは動かさない)。
+      expect(col.isPageVisible(0), isTrue);
+      await c.flush();
+      await tester.pump(const Duration(milliseconds: 600));
     });
 
     testWidgets('別のページに触れた2本指のダブルタップで、元に戻す', (tester) async {

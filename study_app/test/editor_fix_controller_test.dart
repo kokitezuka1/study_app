@@ -186,4 +186,20 @@ void main() {
     expect(ctrl.currentPage.id, 'p3');
     await ctrl.flush();
   });
+
+  test('別のページを編集したあと、いまのページが変わっても、取り消し/やり直しはその編集に効く', () async {
+    final ctrl = DocumentController(_Repo(), _doc());
+    addTearDown(ctrl.dispose);
+    ctrl.setPageIndex(1);
+    final b = ctrl.currentPage;
+    ctrl.addStroke(b, _stroke('b1', const [Offset(1, 1), Offset(9, 9)]));
+    ctrl.setPageIndex(0); // 縦つなぎで、別のページに触れた
+    ctrl.undo();
+    expect(b.strokes, isEmpty);
+    ctrl.redo();
+    expect(b.strokes.map((s) => s.id), ['b1']);
+    ctrl.undo();
+    expect(b.strokes, isEmpty);
+    await ctrl.flush();
+  });
 }

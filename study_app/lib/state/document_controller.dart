@@ -2361,8 +2361,13 @@ class DocumentController extends ChangeNotifier {
   /// 取り消せる操作を記録する。新しい操作をしたら、やり直しの履歴は消える。
   void _pushUndo(VoidCallback revert) {
     _undoStack.add(revert);
+    // どのページの編集か(縦つなぎ・ページ一覧からの操作で、いまのページと違うことがある)。
+    // 取り消し/やり直しの写しは、このページも含めて取る。
+    if (doc.pages.isNotEmpty) _undoPageIds[revert] = {currentPage.id};
     _redoStack.clear();
   }
+
+  final Expando<Set<String>> _undoPageIds = Expando<Set<String>>('undoPages');
 
   /// [body] の中の変更を、「元に戻す」1回でまとめて戻せるようにする(AIの編集など)。
   void runAsOneUndo(void Function() body) {
@@ -2388,6 +2393,10 @@ class DocumentController extends ChangeNotifier {
       }
     }
 
+    final touched = <String>{
+      for (final r in reverts) ...?_undoPageIds[r],
+    };
+
     final redos = [for (final r in reverts) _redoOf[r]];
     if (redos.every((r) => r != null)) {
       _pushStructuralUndo(undoAll, () {
@@ -2398,6 +2407,8 @@ class DocumentController extends ChangeNotifier {
     } else {
       _pushUndo(undoAll);
     }
+    final merged = _undoPageIds[undoAll];
+    if (merged != null) merged.addAll(touched);
   }
 
   /// やり直し用: 取り消す直前の、編集中ページ(見開きなら2ページ)の内容。
@@ -2424,11 +2435,21 @@ class DocumentController extends ChangeNotifier {
     ];
   }
 
-  Map<String, Map<String, dynamic>> _snapshotPages() => {
-        for (final page in _editingPages)
-          page.id: (jsonDecode(jsonEncode(page.toJson())) as Map)
-              .cast<String, dynamic>(),
-      };
+  /// [ids]が空なら、いま編集中のページ。渡したときは、そのページだけ。
+  Map<String, Map<String, dynamic>> _snapshotPages(
+      [Set<String> ids = const {}]) {
+    final pages = ids.isEmpty
+        ? _editingPages
+        : [
+            for (final p in doc.pages)
+              if (ids.contains(p.id)) p
+          ];
+    return {
+      for (final page in pages)
+        page.id: (jsonDecode(jsonEncode(page.toJson())) as Map)
+            .cast<String, dynamic>(),
+    };
+  }
 
   void _restorePages(Map<String, Map<String, dynamic>> snapshot) {
     for (final entry in snapshot.entries) {
@@ -2482,7 +2503,11 @@ class DocumentController extends ChangeNotifier {
       revert();
       _redoStack.add(_RedoEntry.action(redoAction, revert));
     } else {
-      final before = _snapshotPages();
+      final recorded = _undoPageIds[revert];
+      final before = _snapshotPages({
+        ...?recorded,
+        for (final p in _editingPages) p.id,
+      });
       revert();
       _redoStack.add(_RedoEntry.snapshot(before));
     }
@@ -2506,9 +2531,11 @@ class DocumentController extends ChangeNotifier {
       _handwritingEdited(currentPage);
       _bumpContent();
     } else {
-      final after = _snapshotPages();
+      final after = _snapshotPages(entry.snapshot!.keys.toSet());
       _restorePages(entry.snapshot!);
-      _undoStack.add(() => _restorePages(after));
+      void redoUndo() => _restorePages(after);
+      _undoPageIds[redoUndo] = entry.snapshot!.keys.toSet();
+      _undoStack.add(redoUndo);
     }
     _save();
     notifyListeners();

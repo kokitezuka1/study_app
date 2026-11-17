@@ -4726,6 +4726,15 @@ class _DocumentScreenState extends State<DocumentScreen>
   /// いま画面に出ているページ(見開きなら2ページ)。
   List<StudyPage> get _visiblePages {
     final pages = _ctrl.doc.pages;
+    if (_vertical && !_ctrl.spreadView && _column.hasClients) {
+      // 縦つなぎ: 見えているページ全部(いまのページを先頭に)。
+      final current = _ctrl.currentPage;
+      return [
+        current,
+        for (var i = 0; i < pages.length; i++)
+          if (!identical(pages[i], current) && _column.isPageVisible(i)) pages[i]
+      ];
+    }
     if (!_ctrl.spreadView) return [_ctrl.currentPage];
     final start = _ctrl.spreadStart;
     return [

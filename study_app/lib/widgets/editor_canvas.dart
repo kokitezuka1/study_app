@@ -399,6 +399,11 @@ class _EditorCanvasState extends State<EditorCanvas>
   /// 見た目の拡大率(1でページが画面に収まる)。無限フリーボードはボードが
   /// 広がっても変わらないよう、ボード全体の倍率ではなくページを基準にする。
   double get _visualZoom {
+    // 縦つなぎ: ページ全体の拡大は外側(PageColumn)が行い、キャンバスはその大きさで
+    // レイアウトされる。キャンバス自身の拡大は1のままなので、PageColumnの倍率を使う
+    // (使わないと、消しゴムの半径などが拡大するほど画面上で大きくなる)。
+    final column = widget.column;
+    if (column != null && column.scale > 0) return column.scale;
     final zoom = _transformationController.value.getMaxScaleOnAxis();
     if (!widget.page.infiniteBoard || _lastFit <= 0) return zoom;
     return zoom * _lastFit / _pageFit;
@@ -1005,8 +1010,13 @@ class _EditorCanvasState extends State<EditorCanvas>
     final box = _canvasKey.currentContext?.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return;
     final size = box.size;
+    // 画像の細かさは、キャンバスの1pxが画面で何pxになるかで決まる
+    // (縦つなぎは、キャンバス自身がすでに拡大した大きさで作られている)。
+    final onScreen = widget.column != null
+        ? _columnPinchFactor
+        : _visualZoom;
     final wanted =
-        MediaQuery.devicePixelRatioOf(context) * math.max(0.5, _visualZoom);
+        MediaQuery.devicePixelRatioOf(context) * math.max(0.5, onScreen);
     final ratio = EraseBitmap.ratioFor(size, wanted);
     // 画面より粗くなってしまう(大きく拡大している)ときは、画像を使わない。
     if (ratio < wanted * 0.9) return;
@@ -1463,7 +1473,17 @@ class _EditorCanvasState extends State<EditorCanvas>
       );
 
   double _displayScale(double fitScale) =>
-      fitScale * _transformationController.value.getMaxScaleOnAxis();
+      fitScale *
+      _transformationController.value.getMaxScaleOnAxis() *
+      _columnPinchFactor;
+
+  /// 縦つなぎのピンチ中だけ、キャンバスの見た目を拡大している倍率(画面の長さ ÷ キャンバスの長さ)。
+  /// ピンチを離すとキャンバスをその大きさで作り直すので、ふだんは1。
+  double get _columnPinchFactor {
+    final column = widget.column;
+    if (column == null || column.layoutScale <= 0) return 1;
+    return column.scale / column.layoutScale;
+  }
 
   /// 筆圧0...1。筆圧のない指・マウスは中間の0.5として扱う。
   double _pressureOf(PointerEvent e) => _isPencil(e)
@@ -2366,9 +2386,19 @@ class _EditorCanvasState extends State<EditorCanvas>
     _pointerCount = 0;
   }
 
+  /// 縦つなぎ: 触れたページを「いまのページ」にする(見開きと同じ)。取り消し・ページの全消去・
+  /// 貼り付けなどが、画面の真ん中ではなく触れているページに効くように。
+  /// ネイティブ描画の担当の切り替えは、書いている間は保留される(bridge側)。
+  void _makeCurrentInColumn(DocumentController ctrl) {
+    if (widget.column == null) return;
+    final index = ctrl.doc.pages.indexWhere((p) => p.id == widget.page.id);
+    if (index >= 0 && index != ctrl.pageIndex) ctrl.setPageIndex(index);
+  }
+
   void _onPointerDown(
       PointerDownEvent e, DocumentController ctrl, double scale) {
     if (_overlayPointers.contains(e.pointer)) return;
+    _makeCurrentInColumn(ctrl);
     if (_pageMenuPoint != null) setState(_closePageMenu);
     _armCirclePress(e, ctrl, scale);
     _armPagePress(e, scale);
@@ -5693,9 +5723,14 @@ class _EditorCanvasState extends State<EditorCanvas>
   /// ズーム中もValueListenableBuilder経由で追従する。
   Widget _floatingBarAt(Rect anchor, Widget bar) {
     return Positioned.fill(
-      child: ValueListenableBuilder<Matrix4>(
-        valueListenable: _transformationController,
-        builder: (context, m, _) {
+      // 縦つなぎは、ページ全体のスクロール・拡大でも見えている範囲が変わる。
+      child: ListenableBuilder(
+        listenable: Listenable.merge([
+          _transformationController,
+          if (widget.column != null) widget.column!,
+        ]),
+        builder: (context, _) {
+          final m = _transformationController.value;
           final z = m.getMaxScaleOnAxis();
           final sharedBounds = _sharedVisibleBounds();
           final inverse = Matrix4.inverted(m);
@@ -5734,9 +5769,12 @@ class _EditorCanvasState extends State<EditorCanvas>
     );
   }
 
-  /// 見開きで、このページのうち画面に見えている範囲(ページの座標)。
+  /// 見開き・縦つなぎで、このページのうち画面に見えている範囲(キャンバスの座標)。
+  /// キャンバス自身の変換は使えない(外側が拡大・スクロールしている)ので、
+  /// 外側の見えている範囲(画面の座標)をキャンバスの座標に直して使う。
   Rect? _sharedVisibleBounds() {
-    final outer = widget.sharedZoom?.viewportGlobalRect;
+    final outer =
+        widget.sharedZoom?.viewportGlobalRect ?? widget.column?.viewportGlobalRect;
     final canvas = _canvasKey.currentContext?.findRenderObject();
     if (outer == null || canvas is! RenderBox || !canvas.attached) return null;
     return Rect.fromPoints(
