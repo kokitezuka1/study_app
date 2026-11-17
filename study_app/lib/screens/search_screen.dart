@@ -8,7 +8,7 @@ import '../models/models.dart';
 import '../state/library_provider.dart';
 import 'document_screen.dart';
 
-/// 全プリント横断のキーワード検索画面。
+/// 全ノート横断のキーワード検索画面。
 /// 検索自体はローカル(抽出済みテキスト+タイトル/教科)で行い、
 /// 未取り込みページのテキスト抽出だけ自宅サーバーのClaudeを使う。
 class SearchScreen extends StatefulWidget {
@@ -46,6 +46,17 @@ Future<void> saveIndexedText(
   }
   if (changed) await repo.save(latest);
 }
+
+/// 文字を読み取る対象のページか。白紙・罫線などのテンプレートのページやフリーボードは、
+/// 読み取る文字が無いので「未取り込み」に数えない。
+bool needsTextImport(StudyPage page) =>
+    page.extractedText == null &&
+    page.backgroundTemplateStyle == null &&
+    !page.infiniteBoard;
+
+/// 大文字小文字を区別せず [query] を探す(文字数が変わる小文字化をしないので、位置がずれない)。
+RegExp _queryPattern(String query) =>
+    RegExp(RegExp.escape(query), caseSensitive: false, unicode: true);
 
 class _SearchHit {
   _SearchHit({
@@ -86,7 +97,7 @@ class _SearchScreenState extends State<SearchScreen> {
   int _pendingCount(List<StudyDocument> docs) {
     var n = 0;
     for (final d in docs) {
-      n += d.pages.where((p) => p.extractedText == null).length;
+      n += d.pages.where(needsTextImport).length;
     }
     return n;
   }
@@ -171,7 +182,7 @@ class _SearchScreenState extends State<SearchScreen> {
       for (final doc in docs) {
         final extracted = <String, String>{};
         for (final page in doc.pages) {
-          if (page.extractedText != null) continue;
+          if (!needsTextImport(page)) continue;
           final bytes = await repo.ensureImageBytes(page.imageKey);
           if (bytes == null) {
             // 画像が取得できないページはスキップ(次回また試す)。
@@ -197,28 +208,33 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   List<_SearchHit> _search(List<StudyDocument> docs, String rawQuery) {
-    final query = rawQuery.trim().toLowerCase();
+    final query = rawQuery.trim();
     if (query.isEmpty) return const [];
+    final pattern = _queryPattern(query);
     final hits = <_SearchHit>[];
     for (final doc in docs) {
-      if (doc.title.toLowerCase().contains(query) ||
-          doc.subject.toLowerCase().contains(query)) {
+      if (pattern.hasMatch(doc.title) || pattern.hasMatch(doc.subject)) {
         hits.add(
             _SearchHit(doc: doc, pageIndex: 0, snippet: null, titleHit: true));
       }
       for (var i = 0; i < doc.pages.length; i++) {
         final page = doc.pages[i];
-        final text = [page.extractedText, page.handwrittenText]
+        // 画像の文字・手書き・打ち込んだテキストボックスの文字。
+        final text = [
+          page.extractedText,
+          page.handwrittenText,
+          for (final note in page.textNotes) note.text,
+        ]
             .whereType<String>()
             .where((value) => value.isNotEmpty)
             .join('\n');
         if (text.isEmpty) continue;
-        final pos = text.toLowerCase().indexOf(query);
-        if (pos < 0) continue;
+        final match = pattern.firstMatch(text);
+        if (match == null) continue;
         hits.add(_SearchHit(
           doc: doc,
           pageIndex: i,
-          snippet: _makeSnippet(text, pos, query.length),
+          snippet: _makeSnippet(text, match.start, match.end - match.start),
           titleHit: false,
         ));
       }
@@ -257,7 +273,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final hits = _search(docs, _query.text);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('プリントを検索')),
+      appBar: AppBar(title: const Text('ノートを検索')),
       body: Column(
         children: [
           Padding(
@@ -366,7 +382,7 @@ class _SearchScreenState extends State<SearchScreen> {
       child: Padding(
         padding: const EdgeInsets.all(24),
         child: Text(
-          'プリントのタイトル・教科・本文・認識済みの手書きから検索できます。',
+          'ノートのタイトル・教科・本文・テキストボックス・認識済みの手書きから検索できます。',
           textAlign: TextAlign.center,
           style: theme.textTheme.bodyMedium
               ?.copyWith(color: theme.colorScheme.outline),
@@ -398,25 +414,24 @@ class _SearchScreenState extends State<SearchScreen> {
   /// スニペット内の検索語を太字+プライマリ色で強調する。
   Widget _highlightedSnippet(ThemeData theme, String snippet) {
     final query = _query.text.trim();
-    final lower = snippet.toLowerCase();
-    final q = query.toLowerCase();
     final spans = <TextSpan>[];
     var i = 0;
-    while (i < snippet.length) {
-      final pos = lower.indexOf(q, i);
-      if (pos < 0) {
-        spans.add(TextSpan(text: snippet.substring(i)));
-        break;
+    if (query.isEmpty) {
+      spans.add(TextSpan(text: snippet));
+    } else {
+      for (final m in _queryPattern(query).allMatches(snippet)) {
+        if (m.end == m.start) continue;
+        if (m.start > i) spans.add(TextSpan(text: snippet.substring(i, m.start)));
+        spans.add(TextSpan(
+          text: snippet.substring(m.start, m.end),
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            color: theme.colorScheme.primary,
+          ),
+        ));
+        i = m.end;
       }
-      if (pos > i) spans.add(TextSpan(text: snippet.substring(i, pos)));
-      spans.add(TextSpan(
-        text: snippet.substring(pos, pos + query.length),
-        style: TextStyle(
-          fontWeight: FontWeight.bold,
-          color: theme.colorScheme.primary,
-        ),
-      ));
-      i = pos + query.length;
+      if (i < snippet.length) spans.add(TextSpan(text: snippet.substring(i)));
     }
     return Text.rich(
       TextSpan(style: theme.textTheme.bodySmall, children: spans),

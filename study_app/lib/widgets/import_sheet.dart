@@ -37,7 +37,7 @@ Future<NotebookPageTemplate?> showNotebookTemplateSheet(
 
 /// 取り込み元の選択シートを表示して画像を取得する。
 /// キャンセル時は空リストを返す。
-/// [onZipImport]を渡すと「共有されたプリント(zip)を読み込む」を表示し、
+/// [onZipImport]を渡すと「共有されたノート(zip)を読み込む」を表示し、
 /// 選択時はシートを閉じてコールバックを呼ぶ(戻り値は空リスト)。
 Future<List<Uint8List>> pickImages(BuildContext context, ImportService service,
     {VoidCallback? onZipImport,
@@ -116,14 +116,14 @@ Future<List<Uint8List>> pickImages(BuildContext context, ImportService service,
             if (onZipImport != null)
               ListTile(
                 leading: const Icon(Icons.unarchive_outlined),
-                title: const Text('共有されたプリント(zip)を読み込む'),
-                subtitle: const Text('他の端末から送られたプリントを復元します'),
+                title: const Text('共有されたノート(zip)を読み込む'),
+                subtitle: const Text('他の端末から送られたノートを復元します'),
                 onTap: () => Navigator.pop(sheetContext, 6),
               ),
             if (kDebugMode)
               ListTile(
                 leading: const Icon(Icons.science),
-                title: const Text('サンプルプリントで試す'),
+                title: const Text('サンプルノートで試す'),
                 subtitle: const Text('動作確認用(デバッグ時のみ)'),
                 onTap: () => Navigator.pop(sheetContext, 2),
               ),

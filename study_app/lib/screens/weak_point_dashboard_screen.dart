@@ -13,7 +13,7 @@ class _Bucket {
   int get weakTotal => weakStickers + weakAi;
 }
 
-/// 全プリント横断で、教科別・グループ別の苦手数を集計して表示する画面。
+/// 全ノート横断で、教科別・フォルダ別の苦手数を集計して表示する画面。
 class WeakPointDashboardScreen extends StatelessWidget {
   const WeakPointDashboardScreen({super.key});
 
@@ -52,7 +52,7 @@ class WeakPointDashboardScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('弱点ダッシュボード')),
       body: docs.isEmpty
-          ? const Center(child: Text('プリントがまだありません'))
+          ? const Center(child: Text('ノートがまだありません'))
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
@@ -62,7 +62,7 @@ class WeakPointDashboardScreen extends StatelessWidget {
                 const SizedBox(height: 8),
                 _bucketList(context, bySubject),
                 const SizedBox(height: 20),
-                _sectionTitle(context, 'グループ別'),
+                _sectionTitle(context, 'フォルダ別'),
                 const SizedBox(height: 8),
                 _bucketList(context, byGroup),
               ],
