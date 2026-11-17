@@ -178,8 +178,8 @@ class _NoteSettingsPopoverState extends State<NoteSettingsPopover> {
   /// 押した行の位置を取ってから、パネルを閉じて操作する(行の横にポップオーバーを出す用)。
   VoidCallback _closeAtRow(
       BuildContext rowContext, void Function(Rect) action) {
-    final rect = globalRectOf(rowContext);
     return () {
+      final rect = globalRectOf(rowContext);
       Navigator.pop(context);
       WidgetsBinding.instance.addPostFrameCallback((_) => action(rect));
     };

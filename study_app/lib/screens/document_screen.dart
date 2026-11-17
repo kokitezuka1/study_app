@@ -1795,8 +1795,8 @@ class _DocumentScreenState extends State<DocumentScreen>
           final dir = await getTemporaryDirectory();
           final out = <XFile>[];
           for (final (i, png) in pngs.indexed) {
-            final file = File(
-                '${dir.path}/${_safeTitle()}-${request.pages[i] + 1}.png');
+            final file =
+                File('${dir.path}/${_safeTitle()}-${request.pages[i] + 1}.png');
             await file.writeAsBytes(png);
             out.add(XFile(file.path, mimeType: 'image/png'));
           }
@@ -2649,20 +2649,20 @@ class _DocumentScreenState extends State<DocumentScreen>
     final recordingHere =
         recorder.recording && recorder.recordingDocId == doc.id;
     const button = 44.0;
-    final hasAssignment =
-        AssignmentService.instance.forNote(doc.id) != null;
-    final fixed = 12 +
+    final hasAssignment = AssignmentService.instance.forNote(doc.id) != null;
+    final fixed = 28 +
         button * 3 +
         (ctrl.readOnly ? 96 : 0) +
         (hasAssignment ? 110 : 0) +
         (ctrl.currentToc != null ? 250 : 76) +
-        (maxWidth > 640 ? 120 : 0);
+        (maxWidth > 640 ? 120 : 40);
     var room = maxWidth - fixed;
     final shown = <ToolbarItem>[];
     for (final item in ToolbarLayout.load()) {
       if (ctrl.readOnly && _editingToolbarItems.contains(item)) continue;
       if (_toolbarSpec(ctrl, item) == null) continue;
-      final width = button + (item == ToolbarItem.record && recordingHere ? 52 : 0);
+      final width =
+          button + (item == ToolbarItem.record && recordingHere ? 52 : 0);
       if (width > room) break;
       room -= width;
       shown.add(item);
@@ -2744,8 +2744,8 @@ class _DocumentScreenState extends State<DocumentScreen>
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     final chapter = ctrl.currentToc;
-    final number = Text('${ctrl.pageIndex + 1} / ${doc.pages.length}',
-        style: caption);
+    final number =
+        Text('${ctrl.pageIndex + 1} / ${doc.pages.length}', style: caption);
     final title = NoteTitleLabel(
       title: doc.title,
       enabled: !ctrl.readOnly,
@@ -2993,8 +2993,9 @@ class _DocumentScreenState extends State<DocumentScreen>
       ToolbarItem.present => spec(onTap: (_) => _togglePresentation()),
       ToolbarItem.translate => spec(onTap: (_) => _translatePage()),
       ToolbarItem.podcast => spec(
-          badge:
-              PodcastService.instance.jobsFor(doc.id).any((job) => !job.finished),
+          badge: PodcastService.instance
+              .jobsFor(doc.id)
+              .any((job) => !job.finished),
           onTap: (_) => _openPodcast(),
         ),
       ToolbarItem.outline => spec(onTap: _showOutline),
@@ -4006,9 +4007,8 @@ class _DocumentScreenState extends State<DocumentScreen>
           NotebookPageStyle.blank;
       final template = NotebookPageTemplate(
         style: style,
-        spacingMm: last.backgroundTemplateStyle == null
-            ? 8
-            : last.backgroundSpacingMm,
+        spacingMm:
+            last.backgroundTemplateStyle == null ? 8 : last.backgroundSpacingMm,
       );
       final bytes = await _import.notebookPageBytes(
         template,
@@ -4249,7 +4249,8 @@ class _DocumentScreenState extends State<DocumentScreen>
                               if (v == 'displaySettings') {
                                 _openDisplaySettings();
                               }
-                              if (v == 'export') _showExportPopover(_fallbackAnchor());
+                              if (v == 'export')
+                                _showExportPopover(_fallbackAnchor());
                               if (v == 'deletePage') _deletePage();
                             },
                             itemBuilder: (context) => [
@@ -4376,8 +4377,8 @@ class _DocumentScreenState extends State<DocumentScreen>
                               width: 216,
                               child: _pageSidebar(
                                 onOpen: _goToPage,
-                                onClose: () => setState(
-                                    () => _pageSidebarVisible = false),
+                                onClose: () =>
+                                    setState(() => _pageSidebarVisible = false),
                               ),
                             ),
                             VerticalDivider(
@@ -4476,8 +4477,8 @@ class _DocumentScreenState extends State<DocumentScreen>
                                                     _snap.dragBy(d.dx),
                                                 onPanEnd: (v) => _snap.dragEnd(
                                                     v.dx, doc.pages.length),
-                                                onPageSwipe: (d) => _snap
-                                                    .step(d, doc.pages.length),
+                                                onPageSwipe: (d) => _snap.step(
+                                                    d, doc.pages.length),
                                               ),
                                             );
                                       final suggestionBar =
@@ -4587,12 +4588,12 @@ class _DocumentScreenState extends State<DocumentScreen>
                                               child: ctrl.readOnly
                                                   ? const SizedBox.shrink()
                                                   : PenCaseRail(
-                                                ctrl: ctrl,
-                                                onOpenVocabulary:
-                                                    _openVocabulary,
-                                                onPickImage:
-                                                    _onImageToolPressed,
-                                              ),
+                                                      ctrl: ctrl,
+                                                      onOpenVocabulary:
+                                                          _openVocabulary,
+                                                      onPickImage:
+                                                          _onImageToolPressed,
+                                                    ),
                                             ),
                                           ),
                                           Positioned(
@@ -4696,10 +4697,12 @@ class _DocumentScreenState extends State<DocumentScreen>
       useSafeArea: true,
       builder: (sheetContext) => FractionallySizedBox(
         heightFactor: 0.9,
-        child: _pageSidebar(onOpen: (index) {
-          Navigator.pop(sheetContext);
-          _goToPage(index);
-        }, onClose: () => Navigator.pop(sheetContext)),
+        child: _pageSidebar(
+            onOpen: (index) {
+              Navigator.pop(sheetContext);
+              _goToPage(index);
+            },
+            onClose: () => Navigator.pop(sheetContext)),
       ),
     );
   }
@@ -4719,7 +4722,8 @@ class _DocumentScreenState extends State<DocumentScreen>
 
   /// サイドバーの「前に追加・後ろに追加」: そのページと同じ大きさ・用紙の白紙を[at]に入れる。
   Future<void> _insertBlankPageAt(int at) async {
-    final neighbor = _ctrl.doc.pages[(at - 1).clamp(0, _ctrl.doc.pages.length - 1)];
+    final neighbor =
+        _ctrl.doc.pages[(at - 1).clamp(0, _ctrl.doc.pages.length - 1)];
     final style = notebookPageStyleFromName(neighbor.backgroundTemplateStyle) ??
         NotebookPageStyle.blank;
     final template = NotebookPageTemplate(

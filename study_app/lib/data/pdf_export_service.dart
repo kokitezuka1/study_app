@@ -59,7 +59,8 @@ class PdfExportService {
     List<int>? pages,
     bool includeAnnotations = true,
     bool includeBackground = true,
-  }) async => [
+  }) async =>
+      [
         for (final page in _select(doc, pages))
           await _renderPagePng(page, repo,
               includeAnnotations: includeAnnotations,

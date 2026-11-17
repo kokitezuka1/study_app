@@ -163,9 +163,8 @@ class _ExportPopoverState extends State<ExportPopover> {
               decoration: InputDecoration(
                 isDense: true,
                 hintText: '例: 1-3, 5(全${widget.pageCount}ページ)',
-                errorText: valid || _custom.text.isEmpty
-                    ? null
-                    : 'ページの番号を確認してください',
+                errorText:
+                    valid || _custom.text.isEmpty ? null : 'ページの番号を確認してください',
               ),
             ),
           ],

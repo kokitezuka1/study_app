@@ -9,8 +9,13 @@ import 'package:study_app/data/pencil_input_service.dart';
 import 'package:study_app/data/repository.dart';
 import 'package:study_app/models/models.dart';
 import 'package:study_app/screens/document_screen.dart';
+import 'package:study_app/state/library_provider.dart';
 
 class HarnessRepo extends StudyRepository {
+  @override
+  Stream<List<StudyDocument>> watchAll() => Stream.value(const []);
+  @override
+  Stream<List<GroupQuizBatch>> watchGroupQuizzes() => Stream.value(const []);
   @override
   Future<String> saveImage(Uint8List bytes, {bool sync = true}) async => 'k';
   @override
@@ -48,11 +53,13 @@ Future<void> pumpDocumentScreen(
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
+  final repo = HarnessRepo();
   await tester.pumpWidget(MultiProvider(
     providers: [
-      Provider<StudyRepository>.value(value: HarnessRepo()),
-      Provider<PencilInputService>.value(
-          value: PencilInputService.inMemory()),
+      Provider<StudyRepository>.value(value: repo),
+      ChangeNotifierProvider<LibraryProvider>(
+          create: (_) => LibraryProvider(repo)),
+      Provider<PencilInputService>.value(value: PencilInputService.inMemory()),
     ],
     child: MaterialApp(home: DocumentScreen(doc: doc)),
   ));
