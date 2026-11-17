@@ -733,6 +733,43 @@ List<SecretaryAppAction> buildSecretaryActions() {
             ],
           }));
     }),
+    read('sapuri_read', 'スタサプの受講予定表(講座×週の講義と、スタサプで確認済みの状態・自己申告)。URLは含まない', {
+      'week': _spec('string', '週の月曜 YYYY-MM-DD(既定は今週)'),
+    }, (c, a) async {
+      final week = _s(a, 'week');
+      if (week != null) _checkDate(week);
+      final svc = SapuriService.instance;
+      final s = svc.schedule;
+      if (s == null) {
+        return ActionPlan.read(() => ActionOutcome('受講予定表はまだありません', data: {'weeks': []}));
+      }
+      final key = week ?? SapuriSchedule.mondayKey(c.now);
+      final w = s.weeks.where((w) => w.start == key).toList();
+      if (w.isEmpty) throw ActionError('$key の週は受講予定表にありません');
+      return ActionPlan.read(() => ActionOutcome('$key の週の受講予定', data: {
+            'updated': s.updated,
+            'week': w.first.start,
+            'label': w.first.label,
+            'note': w.first.note,
+            'courses': [
+              for (final course in s.courses)
+                if (w.first.cell(course.key).lectures.isNotEmpty)
+                  {
+                    'course': course.key,
+                    'label': course.label,
+                    'lectures': [
+                      for (final n in w.first.cell(course.key).lectures)
+                        {
+                          'n': n,
+                          'name': course.lecture(n)?.name ?? '',
+                          'verifiedStatus': w.first.cell(course.key).statusOf(n).name,
+                          'selfReported': svc.isSelfReported(course.key, n),
+                        },
+                    ],
+                  },
+            ],
+          }));
+    }),
     read('goals_list', '目標の日(試験日など)の一覧', {}, (c, a) async {
       final goals = [
         for (final g in StudyGoals.instance.goals)
@@ -1775,6 +1812,32 @@ List<SecretaryAppAction> buildSecretaryActions() {
 
     // ================= 予定 =================
     ..._agendaActions(note),
+    note('sapuri_self_report', 'スタサプの講義を自己申告で「受講した」にする/外す(表の色=確認済みの状態は変わらない)', {
+      'course': _spec('string', '講座のキー(sapuri_read で調べる)', required: true),
+      'lecture': _spec('integer', '講義の番号', required: true),
+      'done': _spec('boolean', '受講した(true)か外す(false)', required: true),
+    }, (c, a) async {
+      final course = _s(a, 'course')!;
+      final n = _i(a, 'lecture');
+      final done = _b(a, 'done');
+      if (n == null || done == null) throw ActionError('lecture(数)と done(真偽)を指定してください');
+      final svc = SapuriService.instance;
+      final co = svc.schedule?.course(course);
+      if (co == null) throw ActionError('講座が見つかりません: $course');
+      if (co.lecture(n) == null &&
+          !(svc.schedule?.weeks.any((w) => w.cell(course).lectures.contains(n)) ?? false)) {
+        throw ActionError('講義が見つかりません: $course の $n');
+      }
+      return ActionPlan(
+        capture: [
+          {'t': 'sapuriSelfReport', 'course': course, 'lecture': n},
+        ],
+        run: () async {
+          svc.setSelfReported(course, n, done);
+          return ActionOutcome('${co.displayLabel} 第$n講を自己申告で${done ? '「受講した」に' : '外し'}しました');
+        },
+      );
+    }),
 
     // ================= 目標 =================
     note('goal_add', '目標の日(試験日など)を足す', {

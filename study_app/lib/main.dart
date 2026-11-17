@@ -15,6 +15,7 @@ import 'widgets/activity_bar.dart';
 import 'widgets/secretary_dock.dart';
 import 'widgets/liquid_glass_backdrop.dart';
 import 'data/agenda_service.dart';
+import 'data/sapuri_service.dart';
 import 'data/brief_service.dart';
 import 'data/assignment_service.dart';
 import 'data/class_questions.dart';
@@ -70,6 +71,7 @@ Future<void> main() async {
   // 複数ウィンドウ: ほかのウィンドウで変わった値(カード・予定のチェックなど)を
   // 読み直し、どのウィンドウとウィジェットでも同じ内容を出す。
   AgendaService.instance.watchWindows();
+  SapuriService.instance.watchWindows();
   BriefService.instance.watchWindows();
   StudyGoals.instance.watchWindows();
   FolderStore.instance.watchWindows();

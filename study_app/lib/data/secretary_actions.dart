@@ -27,6 +27,7 @@ import 'notebook_template.dart';
 import 'pen_style_store.dart';
 import 'pencil_input_service.dart';
 import 'repository.dart';
+import 'sapuri_service.dart';
 import 'secretary_service.dart';
 import 'study_goals.dart';
 import 'theme_service.dart';

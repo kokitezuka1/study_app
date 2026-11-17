@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import '../models/models.dart';
 import 'fsrs.dart';
 import 'agenda_service.dart';
+import 'sapuri_service.dart';
 import 'brief_service.dart';
 import 'flashcards.dart';
 import 'folder_store.dart';
@@ -151,6 +152,7 @@ class StudyRepository implements HomeSyncLocal {
       FolderStore.instance.attach(homeSync);
       QuizProgress.attach(homeSync);
       AgendaService.instance.attach(homeSync);
+      SapuriService.instance.attach(homeSync);
       BriefService.instance.attach(homeSync);
       StudyGoals.instance.attach(homeSync);
       ClassQuestions.instance.attach(homeSync);

@@ -12,6 +12,7 @@ part of 'secretary_actions.dart';
 /// - `folderTree` フォルダ(と下)の保存 / `deckIndex` 束の目次の1行 / `deckPart` 束の1部分 / `card` カード1枚
 /// - `progress` カードの覚え具合 / `testRange` テスト範囲
 /// - `setting` 設定1つ / `goal` 目標1つ / `agendaItem` 予定の項目の印(付いている・隠している)
+/// - `sapuriSelfReport` スタサプ講義の自己申告の印
 extension SecretarySnapshots on SecretaryActions {
   static const _docFieldNames = [
     'title',
@@ -248,6 +249,12 @@ extension SecretarySnapshots on SecretaryActions {
             'hidden': svc.isHidden(date, id),
           };
         }
+      case 'sapuriSelfReport':
+        return {
+          ...d,
+          'on': SapuriService.instance
+              .isSelfReported('${d['course']}', (d['lecture'] as num).toInt()),
+        };
     }
     throw ActionError('知らない控えの種類: $t');
   }
@@ -479,6 +486,9 @@ extension SecretarySnapshots on SecretaryActions {
           svc.setChecked('${p['date']}', '${p['item']}', p['checked'] == true);
           svc.setHidden('${p['date']}', '${p['item']}', p['hidden'] == true);
         }
+      case 'sapuriSelfReport':
+        SapuriService.instance.setSelfReported('${p['course']}',
+            (p['lecture'] as num).toInt(), p['on'] == true);
       default:
         throw ActionError('知らない控えの種類: $t');
     }
