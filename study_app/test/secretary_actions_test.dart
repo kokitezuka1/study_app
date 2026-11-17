@@ -574,19 +574,12 @@ void main() {
     });
 
     test('setting_set(許可リスト・型の確認・戻す)', () async {
-      Object? st() => [
-            settingDefs()['pageTurnDefault']!.read(),
-            settingDefs()['writing.railLeft']!.read(),
-            settingDefs()['penCase']!.read(),
-            settingDefs()['theme']!.read(),
-          ];
       final d = {'device': 'dev-a'};
       Future<Map<String, dynamic>> set(String k, Object? v) async {
         final res = await run('setting_set', {'key': k, 'value': v}, extra: d);
         return res;
       }
 
-      var before = jsonEncode(st());
       var res = await set('pageTurnDefault', 'vertical');
       expect(res['state'], 'done', reason: '${res['error']}');
       expect((await set('writing.railLeft', true))['state'], 'done');
@@ -597,7 +590,6 @@ void main() {
       final undo = await run('restore_snapshot', res['inverse']['args']);
       expect(undo['state'], 'done');
       expect(settingDefs()['pageTurnDefault']!.read(), isNull);
-      before = '';
       // 型・許可リストの確認。
       expect((await set('pageTurnDefault', 'diagonal'))['state'], 'failed');
       expect((await set('writing.railLeft', 'yes'))['state'], 'failed');
