@@ -4561,8 +4561,12 @@ class _DocumentScreenState extends State<DocumentScreen>
                                               top: MediaQuery.paddingOf(context)
                                                       .top +
                                                   70,
-                                              left: 12,
-                                              right: PenCaseRail.width + 24,
+                                              left: ctrl.railOnLeft
+                                                  ? PenCaseRail.width + 24
+                                                  : 12,
+                                              right: ctrl.railOnLeft
+                                                  ? 12
+                                                  : PenCaseRail.width + 24,
                                               child:
                                                   Center(child: suggestionBar),
                                             ),
@@ -5097,7 +5101,9 @@ class _DocumentScreenState extends State<DocumentScreen>
     }
 
     return Padding(
-      padding: const EdgeInsets.only(right: PenCaseRail.width + 20),
+      padding: ctrl.railOnLeft
+          ? const EdgeInsets.only(left: PenCaseRail.width + 20)
+          : const EdgeInsets.only(right: PenCaseRail.width + 20),
       child: SharedZoomViewer(
         zoom: _spreadZoom,
         panEnabled: ctrl.tool == EditorTool.view,

@@ -17,6 +17,12 @@ import 'liquid_glass.dart';
 ///
 /// 上から「リセット|ペン名|高度な設定」、プレビュー、安定性、先端、感度、
 /// サイズ、濃度、線の種類、色、取り除く。種類に関係のない項目は出さない。
+/// アンカーが画面の左半分なら右へ、右半分なら左へ開く向き(レールの左右どちらでも内側へ開く)。
+AxisDirection popoverSideAwayFromEdge(BuildContext context, Rect anchor) =>
+    anchor.center.dx < MediaQuery.sizeOf(context).width / 2
+        ? AxisDirection.right
+        : AxisDirection.left;
+
 class PenSlotPanel extends StatefulWidget {
   const PenSlotPanel({super.key, required this.ctrl, required this.slotId});
 
@@ -29,12 +35,13 @@ class PenSlotPanel extends StatefulWidget {
     required DocumentController ctrl,
     required String slotId,
     required Rect anchor,
-    AxisDirection side = AxisDirection.left,
+    AxisDirection? side,
   }) =>
       showGlassPopover<void>(
         context: context,
         anchor: anchor,
-        side: side,
+        // 指定がなければ、画面の中央に向かって開く(レールが左なら右へ)。
+        side: side ?? popoverSideAwayFromEdge(context, anchor),
         width: 300,
         builder: (_) => PenSlotPanel(ctrl: ctrl, slotId: slotId),
       );
