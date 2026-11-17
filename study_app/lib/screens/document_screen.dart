@@ -38,6 +38,7 @@ import '../data/pdf_export_service.dart';
 import '../data/pencil_input_service.dart';
 import '../data/raw_export_service.dart';
 import '../data/share_helper.dart';
+import '../data/user_error.dart';
 import '../data/quiz_progress.dart';
 import '../data/repository.dart';
 import '../ink/native_ink_bridge.dart';
@@ -440,10 +441,6 @@ class _DocumentScreenState extends State<DocumentScreen>
             Rect.fromCenter(center: p + shift, width: w, height: w), bytes);
       }
       _ctrl.setTool(EditorTool.image);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('画像を${images.length}枚置きました。「写真・図」で動かしたり回したりできます')));
-      }
       return null;
     }
     return null;
@@ -757,7 +754,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('グラフを追加できませんでした: $error')),
+          SnackBar(content: Text(userError('グラフを追加できませんでした', error))),
         );
       }
     }
@@ -998,7 +995,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('背景を変更できませんでした: $error')),
+          SnackBar(content: Text(userError('背景を変更できませんでした', error))),
         );
       }
     } finally {
@@ -1190,7 +1187,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('写真を入れられませんでした: $error')),
+        SnackBar(content: Text(userError('写真を入れられませんでした', error))),
       );
     }
   }
@@ -1395,7 +1392,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     } catch (error) {
       if (announce && mounted) {
         messenger.showSnackBar(
-          SnackBar(content: Text('単語の位置を認識できませんでした: $error')),
+          SnackBar(content: Text(userError('単語の位置を認識できませんでした', error))),
         );
       }
     } finally {
@@ -1519,7 +1516,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('暗記箇所を提案できませんでした: $error')),
+          SnackBar(content: Text(userError('暗記箇所を提案できませんでした', error))),
         );
       }
     } finally {
@@ -1880,7 +1877,7 @@ class _DocumentScreenState extends State<DocumentScreen>
 
     if (error != null) {
       messenger.showSnackBar(
-        SnackBar(content: Text('AI生成に失敗しました: $error')),
+        SnackBar(content: Text(userError('AI生成に失敗しました', error))),
       );
       return;
     }
@@ -1998,7 +1995,7 @@ class _DocumentScreenState extends State<DocumentScreen>
 
     if (error != null) {
       messenger.showSnackBar(
-        SnackBar(content: Text('AI生成に失敗しました: $error')),
+        SnackBar(content: Text(userError('AI生成に失敗しました', error))),
       );
       return;
     }
@@ -2134,7 +2131,7 @@ class _DocumentScreenState extends State<DocumentScreen>
 
     if (error != null) {
       messenger.showSnackBar(
-        SnackBar(content: Text('AI生成に失敗しました: $error')),
+        SnackBar(content: Text(userError('AI生成に失敗しました', error))),
       );
       return;
     }
@@ -2897,7 +2894,7 @@ class _DocumentScreenState extends State<DocumentScreen>
       ctrl.setPageIndex(start);
       if (_hasPageClients) _jumpToPage(start);
     } catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text('解答を取り込めませんでした: $error')));
+      messenger.showSnackBar(SnackBar(content: Text(userError('解答を取り込めませんでした', error))));
     }
   }
 
@@ -2938,7 +2935,7 @@ class _DocumentScreenState extends State<DocumentScreen>
       messenger.showSnackBar(
           const SnackBar(content: Text('提出しました。採点が終わると「問題」に点数が出ます')));
     } catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text('提出できませんでした: $error')));
+      messenger.showSnackBar(SnackBar(content: Text(userError('提出できませんでした', error))));
     }
   }
 
@@ -3456,7 +3453,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('録音を始められませんでした: $error')),
+          SnackBar(content: Text(userError('録音を始められませんでした', error))),
         );
       }
     }
@@ -3981,7 +3978,7 @@ class _DocumentScreenState extends State<DocumentScreen>
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('ページを追加できませんでした: $error')),
+          SnackBar(content: Text(userError('ページを追加できませんでした', error))),
         );
       }
       return;
@@ -4054,9 +4051,6 @@ class _DocumentScreenState extends State<DocumentScreen>
       return;
     }
     _syncPageView();
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('ページをコピーして、次のページに入れました')),
-    );
   }
 
   Future<void> _rotatePage() async {
