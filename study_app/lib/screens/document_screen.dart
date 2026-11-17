@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../data/recording_insights.dart';
@@ -36,6 +37,7 @@ import '../data/note_ai_editor.dart';
 import '../data/pdf_export_service.dart';
 import '../data/pencil_input_service.dart';
 import '../data/raw_export_service.dart';
+import '../data/share_helper.dart';
 import '../data/quiz_progress.dart';
 import '../data/repository.dart';
 import '../ink/native_ink_bridge.dart';
@@ -61,6 +63,8 @@ import '../widgets/ai_study_sheet.dart';
 import '../widgets/apple_tool_palette.dart';
 import '../widgets/editor_canvas.dart';
 import '../widgets/note_settings_popover.dart';
+import '../widgets/export_popover.dart';
+import '../widgets/note_title_label.dart';
 import '../widgets/note_popovers.dart';
 import '../widgets/toc_panel.dart';
 import '../state/toc_coordinator.dart';
@@ -1735,48 +1739,124 @@ class _DocumentScreenState extends State<DocumentScreen>
     );
   }
 
-  Future<void> _exportPdf() async {
-    final messenger = ScaffoldMessenger.of(context);
-    final repo = context.read<StudyRepository>();
+  /// 書き出しのエラーは短く日本語で伝え、詳細はログにだけ残す。
+  void _exportFailed(String what, Object error) {
+    debugPrint('$what: $error');
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('$whatに失敗しました')));
+  }
+
+  String _safeTitle() =>
+      _ctrl.doc.title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+
+  /// 上部バーの「共有」から開く: 範囲・形式・書き込みの有無を選んで、共有か印刷。
+  /// ボタンの位置が分からないとき(古いメニューなど)の、画面上部中央あたりの基準。
+  Rect _fallbackAnchor() {
+    final size = MediaQuery.sizeOf(context);
+    return Rect.fromLTWH(size.width / 2 - 22, 60, 44, 44);
+  }
+
+  Future<void> _showExportPopover(Rect anchor) async {
     final doc = _ctrl.doc;
     if (doc.pages.isEmpty) return;
-    messenger.showSnackBar(const SnackBar(content: Text('PDFを作成しています...')));
-    try {
-      final bytes = await PdfExportService().buildPdf(doc, repo);
-      final dir = await getTemporaryDirectory();
-      final safeTitle = doc.title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-      final file = File('${dir.path}/$safeTitle.pdf');
-      await file.writeAsBytes(bytes);
-      if (!mounted) return;
-      await SharePlus.instance.share(ShareParams(
-        files: [XFile(file.path, mimeType: 'application/pdf')],
-        subject: doc.title,
-      ));
-    } catch (e) {
-      if (!mounted) return;
-      messenger.showSnackBar(SnackBar(content: Text('PDFの作成に失敗しました: $e')));
+    final request = await ExportPopover.show(
+      context,
+      anchor: anchor,
+      pageCount: doc.pages.length,
+      currentPage: _ctrl.pageIndex,
+      hasWeakPoints: _hasWeakPoints,
+    );
+    if (request == null || !mounted) return;
+    switch (request.action) {
+      case ExportAction.weak:
+        await _exportWeakPoints();
+      case ExportAction.raw:
+        await _exportRawData(anchor);
+      case ExportAction.share:
+      case ExportAction.print:
+        await _exportPages(request, anchor);
     }
   }
 
-  Future<void> _exportRawData() async {
-    final messenger = ScaffoldMessenger.of(context);
+  Future<void> _exportPages(ExportRequest request, Rect anchor) async {
     final repo = context.read<StudyRepository>();
     final doc = _ctrl.doc;
-    messenger.showSnackBar(const SnackBar(content: Text('生データを書き出しています...')));
+    final service = PdfExportService();
     try {
-      final bytes = await RawExportService().buildZip(doc, repo);
+      await _ctrl.flush();
+      if (!mounted) return;
+      if (request.format == ExportFormat.png) {
+        final files = await withLoadingDialog(context, '画像を作成しています…', () async {
+          final pngs = await service.buildPngs(doc, repo,
+              pages: request.pages,
+              includeAnnotations: request.annotations,
+              includeBackground: request.background);
+          final dir = await getTemporaryDirectory();
+          final out = <XFile>[];
+          for (final (i, png) in pngs.indexed) {
+            final file = File(
+                '${dir.path}/${_safeTitle()}-${request.pages[i] + 1}.png');
+            await file.writeAsBytes(png);
+            out.add(XFile(file.path, mimeType: 'image/png'));
+          }
+          return out;
+        });
+        if (!mounted) return;
+        await shareFilesWithOrigin(
+            files: files, subject: doc.title, context: context, origin: anchor);
+        return;
+      }
+      final bytes = await withLoadingDialog(
+        context,
+        'PDFを作成しています…',
+        () => service.buildPdf(doc, repo,
+            pages: request.pages,
+            includeAnnotations: request.annotations,
+            includeBackground: request.background),
+      );
+      if (!mounted) return;
+      if (request.action == ExportAction.print) {
+        await Printing.layoutPdf(
+          name: doc.title,
+          onLayout: (_) async => bytes,
+        );
+        return;
+      }
       final dir = await getTemporaryDirectory();
-      final safeTitle = doc.title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-      final file = File('${dir.path}/$safeTitle.zip');
+      final file = File('${dir.path}/${_safeTitle()}.pdf');
       await file.writeAsBytes(bytes);
       if (!mounted) return;
-      await SharePlus.instance.share(ShareParams(
+      await shareFilesWithOrigin(
+        files: [XFile(file.path, mimeType: 'application/pdf')],
+        subject: doc.title,
+        context: context,
+        origin: anchor,
+      );
+    } catch (e) {
+      _exportFailed(
+          request.action == ExportAction.print ? '印刷' : 'ノートの書き出し', e);
+    }
+  }
+
+  Future<void> _exportRawData(Rect anchor) async {
+    final repo = context.read<StudyRepository>();
+    final doc = _ctrl.doc;
+    try {
+      final bytes = await withLoadingDialog(
+          context, '書き出しています…', () => RawExportService().buildZip(doc, repo));
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/${_safeTitle()}.zip');
+      await file.writeAsBytes(bytes);
+      if (!mounted) return;
+      await shareFilesWithOrigin(
         files: [XFile(file.path, mimeType: 'application/zip')],
         subject: doc.title,
-      ));
+        context: context,
+        origin: anchor,
+      );
     } catch (e) {
-      if (!mounted) return;
-      messenger.showSnackBar(SnackBar(content: Text('生データの書き出しに失敗しました: $e')));
+      _exportFailed('生データの書き出し', e);
     }
   }
 
@@ -2531,62 +2611,6 @@ class _DocumentScreenState extends State<DocumentScreen>
     }
   }
 
-  Future<void> _openExportOptions() async {
-    final action = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    '書き出し・共有',
-                    style: Theme.of(sheetContext).textTheme.titleLarge,
-                  ),
-                ),
-              ),
-              ListTile(
-                leading: const Icon(Icons.psychology_outlined),
-                title: const Text('苦手を書き出す'),
-                subtitle: const Text('Claudeに渡せる学習データ'),
-                enabled: _hasWeakPoints,
-                onTap: _hasWeakPoints
-                    ? () => Navigator.pop(sheetContext, 'exportWeak')
-                    : null,
-              ),
-              ListTile(
-                leading: const Icon(Icons.picture_as_pdf_outlined),
-                title: const Text('PDFで書き出す・送る'),
-                onTap: () => Navigator.pop(sheetContext, 'exportPdf'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.archive_outlined),
-                title: const Text('他の端末にノートを送る'),
-                subtitle: const Text('書き込みも含むzip形式'),
-                onTap: () => Navigator.pop(sheetContext, 'exportRaw'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (!mounted || action == null) return;
-    switch (action) {
-      case 'exportWeak':
-        await _exportWeakPoints();
-      case 'exportPdf':
-        await _exportPdf();
-      case 'exportRaw':
-        await _exportRawData();
-    }
-  }
-
   // ---- 上部のフローティングツールバー(自由ノートの配置、Liquid Glassの見た目) ----
 
   Widget _topToolbar(DocumentController ctrl) => AnimatedBuilder(
@@ -2611,66 +2635,104 @@ class _DocumentScreenState extends State<DocumentScreen>
   };
 
   Widget _topToolbarContent(DocumentController ctrl) {
+    return LayoutBuilder(
+      builder: (context, constraints) =>
+          _topToolbarBody(ctrl, constraints.maxWidth),
+    );
+  }
+
+  /// バーに並べる分と、入りきらずに「その他」へ回す分を、幅から決める。
+  /// 戻る・読み取り専用・その他・ページ番号は常にバーに残す。
+  Widget _topToolbarBody(DocumentController ctrl, double maxWidth) {
     final doc = ctrl.doc;
     final recorder = NoteRecorder.instance;
     final recordingHere =
         recorder.recording && recorder.recordingDocId == doc.id;
+    const button = 44.0;
+    final hasAssignment =
+        AssignmentService.instance.forNote(doc.id) != null;
+    final fixed = 12 +
+        button * 3 +
+        (ctrl.readOnly ? 96 : 0) +
+        (hasAssignment ? 110 : 0) +
+        (ctrl.currentToc != null ? 250 : 76) +
+        (maxWidth > 640 ? 120 : 0);
+    var room = maxWidth - fixed;
+    final shown = <ToolbarItem>[];
+    for (final item in ToolbarLayout.load()) {
+      if (ctrl.readOnly && _editingToolbarItems.contains(item)) continue;
+      if (_toolbarSpec(ctrl, item) == null) continue;
+      final width = button + (item == ToolbarItem.record && recordingHere ? 52 : 0);
+      if (width > room) break;
+      room -= width;
+      shown.add(item);
+    }
+    final overflow = [
+      for (final item in ToolbarItem.values)
+        if (!shown.contains(item) &&
+            (!ctrl.readOnly || !_editingToolbarItems.contains(item)))
+          if (_toolbarSpec(ctrl, item) case final spec?)
+            ToolbarOverflowEntry(
+              icon: spec.icon,
+              label: spec.label,
+              selected: spec.selected,
+              onTap: spec.onTap,
+            ),
+    ];
     return LiquidGlass(
       borderRadius: 30,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              GlassToolbarButton(
-                icon: LucideIcons.chevronLeft300,
-                tooltip: widget.embedded ? '閉じる' : '戻る',
-                onTap: (_) => widget.embedded
-                    ? widget.onClose!()
-                    : Navigator.maybePop(context),
-              ),
-              // 読み取り専用(Goodnotes): 鍵のボタンで切り替える。オンの間はバーの色が変わり、
-              // 書き込みに関わるボタンは隠れる。
-              GlassToolbarButton(
-                key: const ValueKey('read-only-toggle'),
-                icon: ctrl.readOnly
-                    ? LucideIcons.lock300
-                    : LucideIcons.pencilOff300,
-                tooltip: ctrl.readOnly ? '読み取り専用をやめる' : '読み取り専用にする',
-                selected: ctrl.readOnly,
-                onTap: (_) => ctrl.toggleReadOnly(),
-              ),
-              if (ctrl.readOnly)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Text(
-                    '読み取り専用',
-                    key: const ValueKey('read-only-label'),
-                    style: AppleDesign.caption(context).copyWith(
-                      color: AppleDesign.tint(context),
-                      fontWeight: FontWeight.w700,
-                    ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GlassToolbarButton(
+              key: const ValueKey('toolbar-back'),
+              icon: LucideIcons.chevronLeft300,
+              tooltip: widget.embedded ? '閉じる' : '戻る',
+              onTap: (_) => widget.embedded
+                  ? widget.onClose!()
+                  : Navigator.maybePop(context),
+            ),
+            // 読み取り専用(Goodnotes): 鉛筆のボタンで切り替える。オンの間はバーの色が変わり、
+            // 書き込みに関わるボタンは隠れる。
+            GlassToolbarButton(
+              key: const ValueKey('read-only-toggle'),
+              icon: ctrl.readOnly
+                  ? LucideIcons.pencilOff300
+                  : LucideIcons.pencil300,
+              tooltip: ctrl.readOnly ? '読み取り専用をやめる' : '読み取り専用にする',
+              selected: ctrl.readOnly,
+              onTap: (_) => ctrl.toggleReadOnly(),
+            ),
+            if (ctrl.readOnly)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Text(
+                  '読み取り専用',
+                  key: const ValueKey('read-only-label'),
+                  style: AppleDesign.caption(context).copyWith(
+                    color: AppleDesign.tint(context),
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-              for (final item in ToolbarLayout.load())
-                if (!ctrl.readOnly || !_editingToolbarItems.contains(item))
-                  ..._toolbarButton(ctrl, item, recordingHere),
-              if (_assignmentButton(ctrl) case final button?) button,
-              GlassToolbarButton(
-                icon: LucideIcons.circlePlus300,
-                tooltip: '設定',
-                onTap: (anchor) => NoteSettingsPopover.show(
-                  context,
-                  anchor: anchor,
-                  ctrl: ctrl,
-                  actions: _settingsActions(ctrl),
-                ),
               ),
-              _pageLabel(ctrl, doc),
-            ],
-          ),
+            for (final item in shown)
+              ..._toolbarButton(ctrl, item, recordingHere),
+            if (_assignmentButton(ctrl) case final assignment?) assignment,
+            GlassToolbarButton(
+              key: const ValueKey('toolbar-more'),
+              icon: LucideIcons.ellipsis300,
+              tooltip: 'その他',
+              onTap: (anchor) => NoteSettingsPopover.show(
+                context,
+                anchor: anchor,
+                ctrl: ctrl,
+                actions: _settingsActions(ctrl, overflow: overflow),
+              ),
+            ),
+            Flexible(child: _pageLabel(ctrl, doc)),
+          ],
         ),
       ),
     );
@@ -2684,13 +2746,25 @@ class _DocumentScreenState extends State<DocumentScreen>
     final chapter = ctrl.currentToc;
     final number = Text('${ctrl.pageIndex + 1} / ${doc.pages.length}',
         style: caption);
+    final title = NoteTitleLabel(
+      title: doc.title,
+      enabled: !ctrl.readOnly,
+      onRename: (value) => ctrl.setDocumentInfo(title: value, undoable: true),
+    );
     if (chapter == null) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10),
-        child: number,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(child: title),
+            const SizedBox(width: 10),
+            number,
+          ],
+        ),
       );
     }
-    return Builder(
+    final chapterLabel = Builder(
       builder: (labelContext) => Tooltip(
         message: '目次を開く',
         child: GestureDetector(
@@ -2722,6 +2796,15 @@ class _DocumentScreenState extends State<DocumentScreen>
           ),
         ),
       ),
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+            child: Padding(
+                padding: const EdgeInsets.only(left: 10), child: title)),
+        chapterLabel,
+      ],
     );
   }
 
@@ -2858,109 +2941,72 @@ class _DocumentScreenState extends State<DocumentScreen>
     }
   }
 
-  /// 「ツールバーのカスタマイズ」で選んだボタン。
-  List<Widget> _toolbarButton(
-    DocumentController ctrl,
-    ToolbarItem item,
-    bool recordingHere,
-  ) {
+  /// ツールバーのボタン1つぶんの中身(バーに並べるときも、「その他」に回すときも同じもの)。
+  /// 出さないとき(暗記マーカーが無いなど)はnull。
+  _ToolbarSpec? _toolbarSpec(DocumentController ctrl, ToolbarItem item) {
     final doc = ctrl.doc;
     final page = ctrl.currentPage;
     final recorder = NoteRecorder.instance;
-    GlassToolbarButton button({
+    _ToolbarSpec spec({
       void Function(Rect anchor)? onTap,
       IconData? icon,
       String? tooltip,
       bool selected = false,
       bool badge = false,
     }) =>
-        GlassToolbarButton(
+        _ToolbarSpec(
           icon: icon ?? item.icon,
-          tooltip: tooltip ?? item.label,
+          label: tooltip ?? item.label,
           selected: selected,
           badge: badge,
           onTap: onTap,
         );
     return switch (item) {
-      ToolbarItem.overview => [
-          button(onTap: doc.pages.length > 1 ? (_) => _openOverview() : null),
-        ],
-      ToolbarItem.undo => [
-          button(onTap: ctrl.canUndo ? (_) => ctrl.undo() : null),
-        ],
-      ToolbarItem.redo => [
-          button(onTap: ctrl.canRedo ? (_) => ctrl.redo() : null),
-        ],
-      ToolbarItem.addPage => [button(onTap: _showAddPagePopover)],
-      ToolbarItem.layers => [
-          button(
-            onTap: (anchor) =>
-                LayersPopover.show(context, anchor: anchor, ctrl: ctrl),
+      ToolbarItem.overview =>
+        spec(onTap: doc.pages.length > 1 ? (_) => _openOverview() : null),
+      ToolbarItem.undo => spec(onTap: ctrl.canUndo ? (_) => ctrl.undo() : null),
+      ToolbarItem.redo => spec(onTap: ctrl.canRedo ? (_) => ctrl.redo() : null),
+      ToolbarItem.addPage => spec(onTap: _showAddPagePopover),
+      ToolbarItem.layers => spec(
+          onTap: (anchor) =>
+              LayersPopover.show(context, anchor: anchor, ctrl: ctrl),
+        ),
+      ToolbarItem.search =>
+        spec(selected: _searchVisible, onTap: (_) => _toggleSearch()),
+      ToolbarItem.record => spec(
+          icon: recorder.recording ? LucideIcons.square300 : null,
+          tooltip: recorder.recording ? '録音を止める' : null,
+          selected: recorder.recording,
+          badge: recorder.recording,
+          onTap: (_) => _toggleRecording(),
+        ),
+      ToolbarItem.recordings => spec(
+          onTap: (anchor) => RecordingsPopover.show(
+            context,
+            anchor: anchor,
+            docId: doc.id,
+            onOpenPage: _goToPage,
+            noteTitle: doc.title,
+            onAddToNote: _addTextPages,
           ),
-        ],
-      ToolbarItem.search => [
-          button(selected: _searchVisible, onTap: (_) => _toggleSearch()),
-        ],
-      ToolbarItem.record => [
-          button(
-            icon: recorder.recording ? LucideIcons.square300 : null,
-            tooltip: recorder.recording ? '録音を止める' : null,
-            selected: recorder.recording,
-            badge: recorder.recording,
-            onTap: (_) => _toggleRecording(),
-          ),
-          if (recordingHere)
-            Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: ValueListenableBuilder<int>(
-                valueListenable: recorder.secondTick,
-                builder: (context, _, __) => Text(
-                  NoteRecorder.format(recorder.elapsed),
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFFFF3B30),
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ToolbarItem.recordings => [
-          button(
-            onTap: (anchor) => RecordingsPopover.show(
-              context,
-              anchor: anchor,
-              docId: doc.id,
-              onOpenPage: _goToPage,
-              noteTitle: doc.title,
-              onAddToNote: _addTextPages,
-            ),
-          ),
-        ],
-      ToolbarItem.present => [button(onTap: (_) => _togglePresentation())],
-      ToolbarItem.translate => [button(onTap: (_) => _translatePage())],
-      ToolbarItem.podcast => [
-          button(
-            badge: PodcastService.instance
-                .jobsFor(doc.id)
-                .any((job) => !job.finished),
-            onTap: (_) => _openPodcast(),
-          ),
-        ],
-      ToolbarItem.outline => [button(onTap: _showOutline)],
-      ToolbarItem.duplicate => [
-          button(
-            selected: _duplicateIndex != null,
-            onTap: (_) => _toggleDuplicateReading(),
-          ),
-        ],
-      ToolbarItem.study => [
-          button(onTap: doc.stickerCount > 0 ? (_) => _startQuiz() : null),
-        ],
-      ToolbarItem.stickers => [
-          if (page.stickers.isNotEmpty)
-            button(
+        ),
+      ToolbarItem.present => spec(onTap: (_) => _togglePresentation()),
+      ToolbarItem.translate => spec(onTap: (_) => _translatePage()),
+      ToolbarItem.podcast => spec(
+          badge:
+              PodcastService.instance.jobsFor(doc.id).any((job) => !job.finished),
+          onTap: (_) => _openPodcast(),
+        ),
+      ToolbarItem.outline => spec(onTap: _showOutline),
+      ToolbarItem.duplicate => spec(
+          selected: _duplicateIndex != null,
+          onTap: (_) => _toggleDuplicateReading(),
+        ),
+      ToolbarItem.study =>
+        spec(onTap: doc.stickerCount > 0 ? (_) => _startQuiz() : null),
+      ToolbarItem.stickers => page.stickers.isEmpty
+          ? null
+          : spec(
               icon: ctrl.stickersHidden(page)
                   ? LucideIcons.eyeOff300
                   : LucideIcons.eye300,
@@ -2970,11 +3016,55 @@ class _DocumentScreenState extends State<DocumentScreen>
               onTap: (_) =>
                   ctrl.setStickersHidden(page, !ctrl.stickersHidden(page)),
             ),
-        ],
-      ToolbarItem.ai => [
-          button(selected: _sidebarVisible, onTap: (_) => _toggleAiPanel()),
-        ],
+      ToolbarItem.ai =>
+        spec(selected: _sidebarVisible, onTap: (_) => _toggleAiPanel()),
+      ToolbarItem.share => spec(onTap: _showExportPopover),
+      ToolbarItem.bookmark => spec(
+          icon: ctrl.isBookmarked(page)
+              ? LucideIcons.bookmarkCheck300
+              : LucideIcons.bookmark300,
+          tooltip: ctrl.isBookmarked(page) ? 'しおりを外す' : 'このページにしおりを付ける',
+          selected: ctrl.isBookmarked(page),
+          onTap: (_) => ctrl.toggleBookmark(page),
+        ),
     };
+  }
+
+  /// 「ツールバーのカスタマイズ」で選んだボタン。
+  List<Widget> _toolbarButton(
+    DocumentController ctrl,
+    ToolbarItem item,
+    bool recordingHere,
+  ) {
+    final spec = _toolbarSpec(ctrl, item);
+    if (spec == null) return const [];
+    final recorder = NoteRecorder.instance;
+    return [
+      GlassToolbarButton(
+        key: ValueKey('toolbar-${item.name}'),
+        icon: spec.icon,
+        tooltip: spec.label,
+        selected: spec.selected,
+        badge: spec.badge,
+        onTap: spec.onTap,
+      ),
+      if (item == ToolbarItem.record && recordingHere)
+        Padding(
+          padding: const EdgeInsets.only(right: 4),
+          child: ValueListenableBuilder<int>(
+            valueListenable: recorder.secondTick,
+            builder: (context, _, __) => Text(
+              NoteRecorder.format(recorder.elapsed),
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFFFF3B30),
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ),
+    ];
   }
 
   // ---- プレゼンテーション・複製して読む・翻訳・アウトライン ----
@@ -3758,28 +3848,20 @@ class _DocumentScreenState extends State<DocumentScreen>
     Navigator.of(context).maybePop();
   }
 
-  NoteSettingsActions _settingsActions(DocumentController ctrl) =>
+  NoteSettingsActions _settingsActions(DocumentController ctrl,
+          {List<ToolbarOverflowEntry> overflow = const []}) =>
       NoteSettingsActions(
-        export: _openExportOptions,
+        toolbarOverflow: overflow,
+        export: _showExportPopover,
         changeTemplate: _changeBackgroundTemplate,
-        addPage: () {
-          final box = context.findRenderObject() as RenderBox?;
-          final origin = box?.localToGlobal(Offset.zero) ?? Offset.zero;
-          _showAddPagePopover(
-              Rect.fromLTWH(origin.dx + 300, origin.dy + 40, 44, 44));
-        },
+        addPage: _showAddPagePopover,
         copyPage: _copyPage,
         rotatePage: _rotatePage,
         freeboard: _showFreeboardSettings,
         deletePage: _deletePage,
-        pageTurn: () {
-          final box = context.findRenderObject() as RenderBox?;
-          final origin = box?.localToGlobal(Offset.zero) ?? Offset.zero;
-          PageTurnSettings.show(
-            context,
-            ctrl: ctrl,
-            anchor: Rect.fromLTWH(origin.dx + 300, origin.dy + 40, 44, 44),
-          ).then((_) => _syncPageView());
+        pageTurn: (anchor) {
+          PageTurnSettings.show(context, ctrl: ctrl, anchor: anchor)
+              .then((_) => _syncPageView());
         },
         basicInfo: _showBasicInfo,
         aiAssistantVisible: _sidebarVisible,
@@ -4167,7 +4249,7 @@ class _DocumentScreenState extends State<DocumentScreen>
                               if (v == 'displaySettings') {
                                 _openDisplaySettings();
                               }
-                              if (v == 'export') _openExportOptions();
+                              if (v == 'export') _showExportPopover(_fallbackAnchor());
                               if (v == 'deletePage') _deletePage();
                             },
                             itemBuilder: (context) => [
@@ -5046,6 +5128,23 @@ class _DocumentScreenState extends State<DocumentScreen>
 /// Apple Pencil Proのスクイーズ位置に表示するコンテキストパレット。
 
 /// 指では直接動かさず(キャンバスが受け取った動きで動かす)、離したときの慣性だけ使う。
+/// 上部ツールバーのボタン1つぶんの見た目と動作。
+class _ToolbarSpec {
+  const _ToolbarSpec({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.badge,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final bool badge;
+  final void Function(Rect anchor)? onTap;
+}
+
 class _FlingOnlyPhysics extends ClampingScrollPhysics {
   const _FlingOnlyPhysics({super.parent});
 

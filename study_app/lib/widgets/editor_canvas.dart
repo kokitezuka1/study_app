@@ -26,6 +26,7 @@ import '../data/marker_suggestion_service.dart';
 import '../data/flashcards.dart';
 import '../data/page_text_layout.dart';
 import '../data/repository.dart';
+import '../data/share_helper.dart';
 import '../data/stroke_shape_recognizer.dart';
 import '../ink/ink_geometry.dart';
 import '../ink/native_ink_bridge.dart';
@@ -3494,11 +3495,14 @@ class _EditorCanvasState extends State<EditorCanvas>
           '${dir.path}/selection_${DateTime.now().millisecondsSinceEpoch}.png');
       await file.writeAsBytes(png);
       if (!mounted) return;
-      await SharePlus.instance.share(ShareParams(
+      // iPadの共有シートは出す位置が要る。選択範囲のあるページの枠を基準にする。
+      await shareFilesWithOrigin(
         files: [XFile(file.path, mimeType: 'image/png')],
-      ));
+        context: _canvasKey.currentContext ?? context,
+      );
     } catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text('画像を作れませんでした: $error')));
+      debugPrint('画像として保存: $error');
+      messenger.showSnackBar(const SnackBar(content: Text('画像を作れませんでした')));
     }
   }
 
