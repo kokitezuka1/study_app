@@ -1269,10 +1269,11 @@ class _LibraryScreenState extends State<LibraryScreen>
           progressKey: QuizProgress.keyForToday(DateTime.now()),
           onAnswer: (t, grade) =>
               repo.recordStickerAnswer(t.doc, t.page, t.sticker, grade),
+          // 最後まで答えたときだけ「今日の復習」を済みにする(途中で閉じたら、続きからできる)。
+          onFinished: reviewDone.markReviewDone,
         ),
       ),
     );
-    if (mounted) reviewDone.markReviewDone();
   }
 
   Future<void> _generateGroupQuiz(

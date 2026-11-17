@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -55,6 +57,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(MaterialApp(
       navigatorKey: navKey,
+      navigatorObservers: [SecretaryDockRouteObserver()],
       builder: (context, child) => Stack(
         fit: StackFit.expand,
         children: [
@@ -99,6 +102,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(button, findsOneWidget);
     expect(tester.getRect(button).right, closeTo(900 - 16, 0.5));
+  });
+
+  testWidgets('シート・ダイアログが開いている間は隠れ、閉じたら戻る(右下の「保存」を覆わない)',
+      (tester) async {
+    await pumpApp(tester);
+    expect(button, findsOneWidget);
+    final context = tester.element(find.byType(_Home));
+    unawaited(showModalBottomSheet<void>(
+        context: context, builder: (_) => const SizedBox(height: 200)));
+    await tester.pumpAndSettle();
+    expect(button, findsNothing);
+    Navigator.of(context).pop();
+    await tester.pumpAndSettle();
+    expect(button, findsOneWidget);
+
+    unawaited(showDialog<void>(
+        context: context, builder: (_) => const AlertDialog(title: Text('x'))));
+    await tester.pumpAndSettle();
+    expect(button, findsNothing);
+    Navigator.of(context).pop();
+    await tester.pumpAndSettle();
+    expect(button, findsOneWidget);
   });
 
   testWidgets('秘書の画面そのものでは出ない', (tester) async {

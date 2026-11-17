@@ -95,6 +95,41 @@ class SecretaryDock extends ChangeNotifier {
   }
 }
 
+/// シート・ダイアログ・ポップアップが一番上にある間は、右下の秘書ボタンを隠す
+/// (シートの右下の「保存」などを覆ってしまうため)。[MaterialApp.navigatorObservers] に付ける。
+class SecretaryDockRouteObserver extends NavigatorObserver {
+  SecretaryDockRouteObserver({SecretaryDock? dock})
+      : _dock = dock ?? SecretaryDock.instance;
+
+  final SecretaryDock _dock;
+
+  void _add(Route<dynamic> route) {
+    if (route is PopupRoute) _dock.suppress(route);
+  }
+
+  void _remove(Route<dynamic> route) {
+    if (route is PopupRoute) _dock.unsuppress(route);
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _add(route);
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _remove(route);
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) =>
+      _remove(route);
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    if (oldRoute != null) _remove(oldRoute);
+    if (newRoute != null) _add(newRoute);
+  }
+}
+
 /// アプリの根元に重ねる、秘書ボタンの層。画面を移ってもこのボタンは同じもの。
 ///
 /// 自前の [Overlay] を持つので、ナビゲーターの上でもツールチップが使える。

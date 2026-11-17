@@ -34,7 +34,11 @@ class QuizScreen extends StatefulWidget {
     required this.targets,
     required this.onAnswer,
     this.progressKey,
+    this.onFinished,
   });
+
+  /// 全部に答え終わって結果の画面になったとき(途中で閉じたときは呼ばれない)。
+  final VoidCallback? onFinished;
 
   final List<QuizTarget> targets;
 
@@ -60,6 +64,9 @@ class _QuizScreenState extends State<QuizScreen> {
     super.initState();
     _round = List.of(widget.targets);
     _restore();
+    if (_finished) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => widget.onFinished?.call());
+    }
   }
 
   @override
@@ -144,6 +151,7 @@ class _QuizScreenState extends State<QuizScreen> {
       final next = _nextUnanswered(_index + 1);
       if (next == null) {
         _finished = true;
+        widget.onFinished?.call();
       } else {
         _index = next;
         _revealed = false;
@@ -189,7 +197,7 @@ class _QuizScreenState extends State<QuizScreen> {
         title: const Text('暗記モード'),
         leading: IconButton(
           icon: const Icon(Icons.close),
-          onPressed: () => Navigator.pop(context),
+          onPressed: () => Navigator.pop(context, _finished),
         ),
       ),
       body: _finished ? _resultView() : _quizView(),
@@ -362,7 +370,7 @@ class _QuizScreenState extends State<QuizScreen> {
             ),
             const SizedBox(height: 10),
             TextButton(
-              onPressed: () => Navigator.pop(context),
+              onPressed: () => Navigator.pop(context, _finished),
               child: const Text('終了する'),
             ),
           ],
