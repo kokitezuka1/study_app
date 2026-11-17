@@ -4249,8 +4249,9 @@ class _DocumentScreenState extends State<DocumentScreen>
                               if (v == 'displaySettings') {
                                 _openDisplaySettings();
                               }
-                              if (v == 'export')
+                              if (v == 'export') {
                                 _showExportPopover(_fallbackAnchor());
+                              }
                               if (v == 'deletePage') _deletePage();
                             },
                             itemBuilder: (context) => [
