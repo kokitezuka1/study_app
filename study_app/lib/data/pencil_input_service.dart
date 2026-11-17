@@ -3,6 +3,7 @@ import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'app_boxes.dart';
 
@@ -45,7 +46,7 @@ class PencilInteractionEvent {
 ///
 /// Pencilを一度検出した端末では次回起動時から指入力を描画に使わないため、
 /// Pencilより先に手のひらが画面へ触れても線が入らない。
-class PencilInputService {
+class PencilInputService with WidgetsBindingObserver {
   PencilInputService();
 
   PencilInputService.inMemory({
@@ -79,23 +80,39 @@ class PencilInputService {
         _settings?.get(_enabledKey, defaultValue: true) != false;
 
     // iPadOSの「Apple Pencilのみで描画」がONなら、初回の接触前から
-    // 手のひら除外を有効にする。
-    if (!_pencilDetected &&
-        !kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.iOS) {
-      try {
-        final preferred =
-            await _channel.invokeMethod<bool>('prefersPencilOnlyDrawing');
-        if (preferred == true) {
-          _pencilDetected = true;
-          await _settings?.put(_detectedKey, true);
-        }
-      } on MissingPluginException {
-        // iOS以外やテスト環境ではネイティブ連携なしで動作する。
-      } on PlatformException catch (error) {
-        debugPrint('Could not read Apple Pencil preference: $error');
-      }
+    // 手のひら除外を有効にする。設定アプリで変えられるので、アプリに戻るたびに読み直す。
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      WidgetsBinding.instance.addObserver(this);
+      await refreshSystemPreference();
     }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) refreshSystemPreference();
+  }
+
+  /// iPadOSの「Apple Pencilのみで描画」を読み直す。ONなら手のひら除外を有効にする
+  /// (アプリ内で手のひら除外を自分で切り替えていれば、そちらを優先する)。
+  /// 状態が変わった場合だけtrueを返す。
+  Future<bool> refreshSystemPreference() async {
+    if (_pencilDetected || (_settings?.containsKey(_enabledKey) ?? false)) {
+      return false;
+    }
+    try {
+      final preferred =
+          await _channel.invokeMethod<bool>('prefersPencilOnlyDrawing');
+      if (preferred == true && !_pencilDetected) {
+        _pencilDetected = true;
+        await _settings?.put(_detectedKey, true);
+        return true;
+      }
+    } on MissingPluginException {
+      // iOS以外やテスト環境ではネイティブ連携なしで動作する。
+    } on PlatformException catch (error) {
+      debugPrint('Could not read Apple Pencil preference: $error');
+    }
+    return false;
   }
 
   Future<void> _handleMethodCall(MethodCall call) async {

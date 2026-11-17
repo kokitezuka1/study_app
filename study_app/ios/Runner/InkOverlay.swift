@@ -166,6 +166,14 @@ final class InkOverlayController: NSObject, UIGestureRecognizerDelegate {
     CATransaction.setDisableActions(true)
     render(active, viewport: viewport)
     CATransaction.commit()
+    playShapeHaptic(at: active.lastStill)
+  }
+
+  /// 図形に直ったことを、Apple Pencil Proの触覚で知らせる(iOS 17.5以降)。
+  private func playShapeHaptic(at location: CGPoint?) {
+    guard #available(iOS 17.5, *), let host = hostView, let location else { return }
+    let generator = UICanvasFeedbackGenerator(view: host)
+    generator.pathCompleted(at: location)
   }
 
   // MARK: - 入力

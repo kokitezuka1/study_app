@@ -81,4 +81,21 @@ void main() {
       isFalse,
     );
   });
+
+  test('iPadOSの「Apple Pencilのみで描画」は、アプリに戻るたびに読み直して反映する', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    var preferred = false;
+    const channel = MethodChannel('study_app/pencil_input');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async => preferred);
+    addTearDown(() => TestDefaultBinaryMessengerBinding
+        .instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null));
+    final service = PencilInputService.inMemory();
+    expect(await service.refreshSystemPreference(), isFalse);
+    expect(service.palmRejectionActive, isFalse);
+    preferred = true; // 設定アプリでONにして戻ってきた
+    expect(await service.refreshSystemPreference(), isTrue);
+    expect(service.palmRejectionActive, isTrue);
+  });
 }
