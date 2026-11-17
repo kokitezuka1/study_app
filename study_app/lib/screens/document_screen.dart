@@ -3014,19 +3014,20 @@ class _DocumentScreenState extends State<DocumentScreen>
   Future<void> _submitAssignment(
       DocumentController ctrl, Assignment assignment) async {
     final again = assignment.status == 'submitted';
-    final ok = await showDialog<bool>(
+    final ok = await showCupertinoDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => CupertinoAlertDialog(
         title: Text(again ? '提出し直す' : '提出する'),
         content: Text(again
             ? '今のページで提出し直します。前の提出の代わりに、こちらが採点されます。'
             : '${ctrl.doc.pages.length}ページを家のサーバーに送り、採点してもらいます。'),
         actions: [
-          TextButton(
+          CupertinoDialogAction(
             onPressed: () => Navigator.pop(dialogContext, false),
             child: const Text('キャンセル'),
           ),
-          FilledButton(
+          CupertinoDialogAction(
+            isDefaultAction: true,
             onPressed: () => Navigator.pop(dialogContext, true),
             child: Text(again ? '提出し直す' : '提出'),
           ),
@@ -4227,44 +4228,43 @@ class _DocumentScreenState extends State<DocumentScreen>
     final subject = TextEditingController(text: doc.subject);
     String date(DateTime d) =>
         '${d.year}/${d.month}/${d.day} ${d.hour}:${d.minute.toString().padLeft(2, '0')}';
-    final saved = await showDialog<bool>(
+    final saved = await showCupertinoDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => CupertinoAlertDialog(
         title: const Text('基本情報'),
-        content: SizedBox(
-          width: 360,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                controller: title,
-                decoration: const InputDecoration(labelText: 'ノート名'),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: subject,
-                decoration: const InputDecoration(labelText: '教科'),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                [
-                  'ページ数: ${doc.pages.length}',
-                  '暗記マーカー・付箋: ${doc.stickerCount}',
-                  '作成: ${date(doc.createdAt)}',
-                  '更新: ${date(doc.updatedAt)}',
-                ].join('\n'),
-                style: AppleDesign.caption(dialogContext),
-              ),
-            ],
-          ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SizedBox(height: 12),
+            CupertinoTextField(
+              controller: title,
+              placeholder: 'ノート名',
+            ),
+            const SizedBox(height: 8),
+            CupertinoTextField(
+              controller: subject,
+              placeholder: '教科',
+            ),
+            const SizedBox(height: 12),
+            Text(
+              [
+                'ページ数: ${doc.pages.length}',
+                '暗記マーカー・付箋: ${doc.stickerCount}',
+                '作成: ${date(doc.createdAt)}',
+                '更新: ${date(doc.updatedAt)}',
+              ].join('\n'),
+              style: AppleDesign.caption(dialogContext),
+            ),
+          ],
         ),
         actions: [
-          TextButton(
+          CupertinoDialogAction(
             onPressed: () => Navigator.pop(dialogContext, false),
             child: const Text('キャンセル'),
           ),
-          FilledButton(
+          CupertinoDialogAction(
+            isDefaultAction: true,
             onPressed: () => Navigator.pop(dialogContext, true),
             child: const Text('保存'),
           ),
