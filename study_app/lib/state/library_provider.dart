@@ -175,6 +175,18 @@ class LibraryProvider extends ChangeNotifier {
     return doc;
   }
 
+  /// 同じ題名のノートが無い名前にする(「ノート 11/17」「ノート 11/17 (2)」…)。ゴミ箱の中も数える。
+  String uniqueTitle(String base) {
+    final used = {
+      for (final d in [...documents, ...trash]) d.title,
+    };
+    if (!used.contains(base)) return base;
+    for (var n = 2;; n++) {
+      final candidate = '$base ($n)';
+      if (!used.contains(candidate)) return candidate;
+    }
+  }
+
   /// 他の端末の書き込みを消さないよう、最新を読み直して [edit] を当てて保存する。
   /// 画面に出ている [doc] にも同じ変更を先に当てる(すぐ見た目に出す)。
   /// [touch] が false なら更新日時は動かさない(中身を変えない操作用)。

@@ -36,6 +36,7 @@ import '../widgets/ai_study_sheet.dart';
 import '../widgets/brief_card.dart';
 import '../widgets/morning_audio_sheet.dart';
 import '../widgets/import_sheet.dart';
+import '../widgets/new_note_sheet.dart';
 import '../widgets/notification_settings_sheet.dart';
 import '../widgets/page_content_thumbnail.dart';
 import '../widgets/theme_settings_sheet.dart';
@@ -693,7 +694,109 @@ class _LibraryScreenState extends State<LibraryScreen>
 
   String _quickNoteTitle(String prefix) {
     final now = DateTime.now();
-    return '$prefix ${now.month}/${now.day}';
+    // 同じ題名が重ならないよう「(2)」を付ける。
+    return context
+        .read<LibraryProvider>()
+        .uniqueTitle('$prefix ${now.month}/${now.day}');
+  }
+
+  /// 今開いているフォルダ(ホームやフォルダ以外なら '')。
+  String get _currentFolder =>
+      _page == _LibraryPage.folder && _folder.isNotEmpty ? _folder : '';
+
+  /// 「+」ボタンの下に出す、メニュー(Apple のポップオーバーと同じ)。
+  Future<void> _showNewMenu(Offset at) async {
+    await showItemContextMenu(
+      context,
+      globalPosition: at,
+      items: [
+        ContextMenuItem(
+          label: 'ノート',
+          icon: CupertinoIcons.doc_text,
+          onTap: _createNoteWithForm,
+        ),
+        ContextMenuItem(
+          label: 'クイックノート',
+          icon: CupertinoIcons.bolt,
+          onTap: _createQuickNote,
+        ),
+        ContextMenuItem(
+          label: 'フォルダ',
+          icon: CupertinoIcons.folder_badge_plus,
+          onTap: () => _createFolder(_currentFolder),
+        ),
+        ContextMenuItem(
+          label: 'フリーボード',
+          icon: CupertinoIcons.square_grid_3x2,
+          onTap: _createFreeboard,
+        ),
+        if (_import.scannerAvailable)
+          ContextMenuItem(
+            label: 'スキャン',
+            icon: CupertinoIcons.doc_text_viewfinder,
+            onTap: _scanToNote,
+          ),
+        ContextMenuItem(
+          label: '読み込む(PDF・画像)',
+          icon: CupertinoIcons.arrow_down_doc,
+          dividerBefore: true,
+          onTap: _addDocument,
+        ),
+      ],
+    );
+  }
+
+  /// 題名・紙・大きさ・フォルダを1枚のフォームで決めて作り、すぐ開く。
+  Future<void> _createNoteWithForm() async {
+    final lib = context.read<LibraryProvider>();
+    final now = DateTime.now();
+    final folders = FolderStore.instance.allFolders(lib.documents).toList()
+      ..sort();
+    final spec = await showNewNoteForm(
+      context,
+      initialTitle: lib.uniqueTitle('ノート ${now.month}/${now.day}'),
+      folders: folders,
+      initialFolder: _currentFolder,
+    );
+    if (spec == null || !mounted) return;
+    final (w, h) = spec.paper.pixels(landscape: spec.landscape);
+    final page = await _import.notebookPageBytes(spec.template,
+        width: w, height: h);
+    final doc = await lib.createDocument(
+      title: spec.title,
+      subject: '',
+      group: spec.folder,
+      images: [page],
+    );
+    if (doc != null && mounted) await _openDocument(doc);
+  }
+
+  /// 既定の白紙で、今のフォルダへすぐ作って開く。
+  Future<void> _createQuickNote() async {
+    final lib = context.read<LibraryProvider>();
+    final images = await _import.blankPage();
+    if (!mounted) return;
+    final doc = await lib.createDocument(
+      title: _quickNoteTitle('ノート'),
+      subject: '',
+      group: _currentFolder,
+      images: images,
+    );
+    if (doc != null && mounted) await _openDocument(doc);
+  }
+
+  Future<void> _scanToNote() async {
+    final lib = context.read<LibraryProvider>();
+    final images = await _import.fromScanner();
+    if (images.isEmpty || !mounted) return;
+    final created = await _createWithProgress(
+      lib,
+      title: _quickNoteTitle('スキャン'),
+      subject: '',
+      group: _currentFolder,
+      images: images,
+    );
+    if (created != null && mounted) await _openDocument(created);
   }
 
   void _showMessage(String message) {
@@ -835,7 +938,9 @@ class _LibraryScreenState extends State<LibraryScreen>
   Future<void> _createFreeboard() async {
     final now = DateTime.now();
     final meta = await _askMeta(
-      initialTitle: 'フリーボード ${now.month}/${now.day}',
+      initialTitle: context
+          .read<LibraryProvider>()
+          .uniqueTitle('フリーボード ${now.month}/${now.day}'),
       initialGroup:
           _page == _LibraryPage.folder && _folder.isNotEmpty ? _folder : null,
     );
@@ -1395,7 +1500,7 @@ class _LibraryScreenState extends State<LibraryScreen>
     }
 
     void newNote() {
-      if (_page != _LibraryPage.trash) _addDocument();
+      if (_page != _LibraryPage.trash) _createNoteWithForm();
     }
 
     void search() => _searchFocus.requestFocus();
@@ -1593,9 +1698,12 @@ class _LibraryScreenState extends State<LibraryScreen>
                 if (_page != _LibraryPage.trash &&
                     (!compact || lib.documents.isNotEmpty)) ...[
                   const SizedBox(width: 8),
-                  _NewNoteButton(
-                      key: const ValueKey('compose-button'),
-                      onPressed: _addDocument),
+                  Builder(
+                    builder: (buttonContext) => _NewNoteButton(
+                        key: const ValueKey('compose-button'),
+                        onPressed: () =>
+                            _showNewMenu(_centerOf(buttonContext))),
+                  ),
                 ],
                 const SizedBox(width: 14),
               ],
@@ -2949,7 +3057,7 @@ class _LibraryScreenState extends State<LibraryScreen>
             ),
             const SizedBox(height: 20),
             FilledButton.icon(
-              onPressed: _addDocument,
+              onPressed: _createNoteWithForm,
               icon: const Icon(CupertinoIcons.add),
               label: const Text('新しいノート'),
             ),
