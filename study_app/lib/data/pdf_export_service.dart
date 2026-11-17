@@ -38,6 +38,36 @@ Future<void> shareDocumentPdf(
   }
 }
 
+/// 複数のノートをPDFにして、まとめて共有シートに渡す(複数選択の「書き出し」用)。
+Future<void> shareDocumentsPdf(
+  List<StudyDocument> docs,
+  StudyRepository repo, {
+  void Function(int done)? onProgress,
+  void Function(Object error)? onError,
+}) async {
+  try {
+    final dir = await getTemporaryDirectory();
+    final files = <XFile>[];
+    final used = <String>{};
+    for (final doc in docs) {
+      if (doc.pages.isEmpty) continue;
+      final bytes = await PdfExportService().buildPdf(doc, repo);
+      var name = doc.title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+      for (var n = 2; !used.add(name); n++) {
+        name = '${doc.title.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')} $n';
+      }
+      final file = File('${dir.path}/$name.pdf');
+      await file.writeAsBytes(bytes);
+      files.add(XFile(file.path, mimeType: 'application/pdf'));
+      onProgress?.call(files.length);
+    }
+    if (files.isEmpty) return;
+    await SharePlus.instance.share(ShareParams(files: files));
+  } catch (e) {
+    onError?.call(e);
+  }
+}
+
 /// 各ページを画像+手書き+付箋+テキスト/画像メモ込みでラスタライズし、
 /// 1ページ1画像のPDFとして書き出す(印刷・共有用)。
 class PdfExportService {

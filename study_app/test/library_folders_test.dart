@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -41,6 +42,17 @@ class _Repository extends StudyRepository {
 
   @override
   Future<void> save(StudyDocument doc) async {}
+
+  @override
+  Future<StudyDocument?> editDocument(
+    String id,
+    FutureOr<void> Function(StudyDocument doc) edit, {
+    bool touch = true,
+  }) async {
+    final doc = documents.firstWhere((d) => d.id == id);
+    await edit(doc);
+    return doc;
+  }
 }
 
 StudyDocument _doc(String id, String title, String group) => StudyDocument(
@@ -256,13 +268,13 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('select-a')));
     await tester.tap(find.byKey(const ValueKey('select-c')));
     await tester.pump();
-    expect(find.text('2冊を選択中'), findsOneWidget);
+    expect(find.text('2件を選択中'), findsOneWidget);
     await tester.tap(find.text('フォルダに移動'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ListTile, '英語'));
     await tester.pumpAndSettle();
     expect(docs.map((d) => '${d.id}:${d.group}'), ['b:', 'a:英語', 'c:英語']);
-    expect(find.text('2冊を選択中'), findsNothing, reason: '移したら選択を終える');
+    expect(find.text('2件を選択中'), findsNothing, reason: '移したら選択を終える');
 
     // 選択して、まとめてゴミ箱へ。
     await tester.tap(find.byTooltip('選択'));

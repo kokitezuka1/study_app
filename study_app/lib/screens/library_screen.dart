@@ -201,6 +201,9 @@ class _LibraryScreenState extends State<LibraryScreen>
   /// 複数選択の最中か、選んでいるノートのID。
   bool _selecting = false;
   final Set<String> _selected = {};
+
+  /// 選んだフォルダ(道筋)。ノートと一緒に選べる。
+  final Set<String> _selectedFolders = {};
   final FocusNode _searchFocus = FocusNode(debugLabel: 'ライブラリの検索');
 
   /// ノートの並び順(端末に覚えておく)。
@@ -239,9 +242,14 @@ class _LibraryScreenState extends State<LibraryScreen>
         if (!_selected.remove(doc.id)) _selected.add(doc.id);
       });
 
+  void _toggleSelectFolder(String path) => setState(() {
+        if (!_selectedFolders.remove(path)) _selectedFolders.add(path);
+      });
+
   void _endSelecting() => setState(() {
         _selecting = false;
         _selected.clear();
+        _selectedFolders.clear();
       });
 
   @override
@@ -1463,7 +1471,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                   ),
         title: Text(
           _selecting
-              ? (_selected.isEmpty ? '選択' : '${_selected.length}冊を選択')
+              ? (_selected.isEmpty && _selectedFolders.isEmpty ? '選択' : '${_selected.length + _selectedFolders.length}件を選択')
               : title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -1507,6 +1515,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                       onPressed: () => setState(() {
                         _selecting = true;
                         _selected.clear();
+                        _selectedFolders.clear();
                       }),
                     ),
                     if (!showSidebar)
@@ -1650,6 +1659,7 @@ class _LibraryScreenState extends State<LibraryScreen>
       _folder = folder;
       _selecting = false;
       _selected.clear();
+      _selectedFolders.clear();
       // 開いたフォルダの親は、サイドメニューでも開いておく。
       var p = FolderStore.parentOf(folder);
       while (p.isNotEmpty) {
@@ -2052,74 +2062,188 @@ class _LibraryScreenState extends State<LibraryScreen>
           if (_selected.contains(d.id)) d,
       ];
 
-  /// 選択中に画面の下に出す操作。
+  /// 選択中に画面の下に出す操作。狭い画面では横にスクロールでき、はみ出さない。
   Widget _selectionBar(BuildContext context, LibraryProvider lib) {
-    final count = _selected.length;
+    final count = _selected.length + _selectedFolders.length;
     final enabled = count > 0;
+    final hasDocs = _selected.isNotEmpty;
     final inTrash = _page == _LibraryPage.trash;
-    final red = Colors.red.shade700;
+    final red = AppleDesign.red;
+    ({IconData icon, String label, VoidCallback onPressed, Color? color, Key? key})
+        action(IconData icon, String label, VoidCallback onPressed,
+                {Color? color, Key? key}) =>
+            (
+              icon: icon,
+              label: label,
+              onPressed: onPressed,
+              color: color,
+              key: key
+            );
+    
+
+    final actions = inTrash
+        ? [
+            action(CupertinoIcons.arrow_uturn_left, '元に戻す',
+                () => _restoreSelected(lib)),
+            action(Icons.delete_forever_outlined, '完全に削除',
+                () => _deleteSelected(lib),
+                color: red),
+          ]
+        : [
+            action(CupertinoIcons.folder, 'フォルダに移動',
+                () => _moveSelected(lib)),
+            action(CupertinoIcons.star, 'お気に入り',
+                () => _favoriteSelected(lib),
+                key: const ValueKey('select-favorite')),
+            if (hasDocs)
+              action(CupertinoIcons.doc_on_doc, '複製',
+                  () => _duplicateSelected(lib),
+                  key: const ValueKey('select-duplicate')),
+            if (hasDocs)
+              action(CupertinoIcons.share, '書き出し',
+                  () => _exportSelected(lib),
+                  key: const ValueKey('select-export')),
+            if (hasDocs)
+              action(Icons.delete_outline, 'ゴミ箱に入れる',
+                  () => _trashSelected(lib),
+                  color: red),
+          ];
     return Material(
       elevation: 8,
       color: Theme.of(context).colorScheme.surfaceContainer,
       child: SafeArea(
         top: false,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: Row(
-            children: [
-              Text('$count冊を選択中',
-                  style: Theme.of(context).textTheme.titleSmall),
-              const Spacer(),
-              if (inTrash) ...[
-                TextButton.icon(
-                  onPressed: enabled ? () => _restoreSelected(lib) : null,
-                  icon: const Icon(CupertinoIcons.arrow_uturn_left),
-                  label: const Text('元に戻す'),
-                ),
-                TextButton.icon(
-                  onPressed: enabled ? () => _deleteSelected(lib) : null,
-                  style: TextButton.styleFrom(foregroundColor: red),
-                  icon: const Icon(Icons.delete_forever_outlined),
-                  label: const Text('完全に削除'),
-                ),
-              ] else ...[
-                TextButton.icon(
-                  onPressed: enabled ? () => _moveSelected(lib) : null,
-                  icon: const Icon(CupertinoIcons.folder),
-                  label: const Text('フォルダに移動'),
-                ),
-                TextButton.icon(
-                  onPressed: enabled ? () => _trashSelected(lib) : null,
-                  style: TextButton.styleFrom(foregroundColor: red),
-                  icon: const Icon(Icons.delete_outline),
-                  label: const Text('ゴミ箱に入れる'),
+        child: LayoutBuilder(builder: (context, c) {
+          // 幅が足りなければ文字を隠してアイコンだけにする(Apple のツールバーと同じ)。
+          final narrow = c.maxWidth < 120.0 + actions.length * 128;
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Row(
+              children: [
+                if (!narrow)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, right: 8),
+                    child: Text('$count件を選択中',
+                        style: Theme.of(context).textTheme.titleSmall),
+                  ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    reverse: true,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        for (final a in actions)
+                          narrow
+                              ? Tooltip(
+                                  message: a.label,
+                                  child: IconButton(
+                                    key: a.key,
+                                    onPressed: enabled ? a.onPressed : null,
+                                    color: a.color,
+                                    constraints: const BoxConstraints(
+                                        minWidth: 44, minHeight: 44),
+                                    icon: Icon(a.icon),
+                                  ),
+                                )
+                              : TextButton.icon(
+                                  key: a.key,
+                                  onPressed: enabled ? a.onPressed : null,
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: a.color,
+                                    minimumSize: const Size(44, 44),
+                                  ),
+                                  icon: Icon(a.icon),
+                                  label: Text(a.label),
+                                ),
+                      ],
+                    ),
+                  ),
                 ),
               ],
-            ],
-          ),
-        ),
+            ),
+          );
+        }),
       ),
     );
   }
 
+  /// 選んだノート・フォルダのお気に入りを、まとめて付ける(全部付いていれば外す)。
+  Future<void> _favoriteSelected(LibraryProvider lib) async {
+    final docs = _selectedDocs(lib);
+    final allOn = docs.every((d) => d.favorite) &&
+        _selectedFolders.every(FolderStore.instance.isFavorite);
+    for (final d in docs) {
+      await lib.setFavorite(d, !allOn);
+    }
+    for (final f in _selectedFolders) {
+      FolderStore.instance.setFavorite(f, !allOn);
+    }
+    final n = docs.length + _selectedFolders.length;
+    if (!mounted) return;
+    _endSelecting();
+    _message(allOn ? '$n件をお気に入りから外しました' : '$n件をお気に入りに追加しました');
+  }
+
+  Future<void> _duplicateSelected(LibraryProvider lib) async {
+    final docs = _selectedDocs(lib);
+    final copies = await ActivityCenter.instance.run('複製しています', (task) async {
+      final out = <StudyDocument>[];
+      for (final d in docs) {
+        final c = await lib.duplicate(d);
+        if (c != null) out.add(c);
+        task.update(progress: out.length / docs.length);
+      }
+      return out;
+    });
+    if (!mounted) return;
+    _endSelecting();
+    _message('${copies.length}冊を複製しました');
+  }
+
+  Future<void> _exportSelected(LibraryProvider lib) async {
+    final docs = _selectedDocs(lib);
+    final repo = context.read<StudyRepository>();
+    _endSelecting();
+    await ActivityCenter.instance.run('PDFを書き出しています', (task) {
+      return shareDocumentsPdf(docs, repo,
+          onProgress: (done) => task.update(progress: done / docs.length),
+          onError: (e) => _message('書き出しに失敗しました: $e'));
+    });
+  }
+
   Future<void> _moveSelected(LibraryProvider lib) async {
     final docs = _selectedDocs(lib);
+    final folders = _selectedFolders.toList();
     final target = await _pickFolder(
-        title: '${docs.length}冊の移動先',
-        current: docs.length == 1 ? docs.single.group : '\u0000');
+        title: '${docs.length + folders.length}件の移動先',
+        current: docs.length == 1 && folders.isEmpty
+            ? docs.single.group
+            : '\u0000');
     if (target == null) return;
     final before = {for (final d in docs) d: d.group};
     for (final doc in docs) {
       await lib.moveToFolder(doc, target);
     }
+    final undos = <Future<void> Function()>[];
+    for (final f in folders) {
+      if (!_canMoveFolderInto(f, target)) continue;
+      final moved = await lib.moveFolder(
+          f, FolderStore.join(target, FolderStore.nameOf(f)));
+      undos.add(moved.undo);
+    }
     if (!mounted) return;
     _endSelecting();
+    final n = docs.length + undos.length;
     showUndoSnackBar(
       context,
       target.isEmpty
-          ? '${docs.length}冊をフォルダの外に出しました'
-          : '${docs.length}冊を「${FolderStore.nameOf(target)}」に移しました',
+          ? '$n件をフォルダの外に出しました'
+          : '$n件を「${FolderStore.nameOf(target)}」に移しました',
       () async {
+        for (final u in undos.reversed) {
+          await u();
+        }
         for (final e in before.entries) {
           await lib.moveToFolder(e.key, e.value);
         }
@@ -3168,7 +3292,9 @@ class _LibraryScreenState extends State<LibraryScreen>
               radius: 12,
               color: hovering ? AppleDesign.tintSoft(context) : null,
               child: Pressable(
-                onTap: () => _select(_LibraryPage.folder, folder: path),
+                onTap: _selecting
+                    ? () => _toggleSelectFolder(path)
+                    : () => _select(_LibraryPage.folder, folder: path),
                 pressScale: 0.97,
                 hoverScale: 1.0,
                 child: Padding(
@@ -3207,8 +3333,13 @@ class _LibraryScreenState extends State<LibraryScreen>
                           ],
                         ),
                       ),
-                      Icon(CupertinoIcons.chevron_right,
-                          size: 14, color: AppleDesign.tertiaryLabel(context)),
+                      if (_selecting)
+                        CheckCircle(
+                            checked: _selectedFolders.contains(path), size: 24)
+                      else
+                        Icon(CupertinoIcons.chevron_right,
+                            size: 14,
+                            color: AppleDesign.tertiaryLabel(context)),
                     ],
                   ),
                 ),
@@ -3218,6 +3349,7 @@ class _LibraryScreenState extends State<LibraryScreen>
         );
       },
     );
+    if (_selecting) return docTarget;
     // フォルダもドラッグして、別のフォルダの中へ入れられる。動かさずに離すとメニュー。
     // 右クリックは、押した瞬間にメニュー。
     return SecondaryClickRegion(
