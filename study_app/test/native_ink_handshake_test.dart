@@ -1,6 +1,4 @@
-import 'dart:typed_data';
 import 'dart:ui' as ui;
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -9,19 +7,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
 import 'package:provider/provider.dart';
 import 'package:flutter/services.dart';
-import 'package:study_app/data/marker_suggestion_service.dart';
 import 'package:study_app/ink/native_ink_bridge.dart';
 import 'package:study_app/ink/pen_style.dart';
-import 'package:study_app/data/page_text_layout.dart';
 import 'package:study_app/data/pencil_input_service.dart';
 import 'package:study_app/data/repository.dart';
 import 'package:study_app/models/models.dart';
 import 'package:study_app/state/document_controller.dart';
-import 'package:study_app/state/note_clipboard.dart';
 import 'package:study_app/widgets/editor_canvas.dart';
-import 'package:study_app/widgets/image_note_thumb.dart';
-import 'package:study_app/widgets/page_painter.dart';
-import 'package:study_app/widgets/selection_frame.dart';
 
 class _CanvasRepository extends StudyRepository {
   _CanvasRepository()
