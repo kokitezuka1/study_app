@@ -1999,11 +1999,17 @@ class DocumentController extends ChangeNotifier {
     return note;
   }
 
-  Future<void> replaceImageNoteImage(ImageNote note, Uint8List bytes) async {
+  Future<void> replaceImageNoteImage(ImageNote note, Uint8List bytes,
+      {Rect? rect}) async {
     final oldKey = note.imageKey;
+    final oldRect = note.rect;
     final newKey = await _repo.saveImage(bytes, sync: doc.syncEnabled);
     note.imageKey = newKey;
-    _pushUndo(() => note.imageKey = oldKey);
+    if (rect != null) note.rect = rect;
+    _pushUndo(() {
+      note.imageKey = oldKey;
+      note.rect = oldRect;
+    });
     _save();
     notifyListeners();
   }

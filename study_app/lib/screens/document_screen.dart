@@ -2431,18 +2431,19 @@ class _DocumentScreenState extends State<DocumentScreen>
       }
       return;
     }
-    final cropped = await Navigator.push<Uint8List>(
-      context,
-      MaterialPageRoute(
-        fullscreenDialog: true,
-        builder: (_) => ImageCropScreen(
-          bytes: bytes,
-          aspectRatio: note.rect.width / note.rect.height,
-        ),
-      ),
-    );
+    final cropped = await ImageCropScreen.show(context, bytes);
     if (cropped == null || !mounted) return;
-    await _ctrl.replaceImageNoteImage(note, cropped);
+    // 自由な四角で切ったので、画像メモの枠も切り取り後の縦横比に合わせる(幅はそのまま)。
+    final decoded = await decodeUiImage(cropped);
+    final aspect = decoded.width / decoded.height;
+    decoded.dispose();
+    final center = note.rect.center;
+    final width = note.rect.width;
+    await _ctrl.replaceImageNoteImage(
+      note,
+      cropped,
+      rect: Rect.fromCenter(center: center, width: width, height: width / aspect),
+    );
   }
 
   Future<void> _startQuiz() async {
