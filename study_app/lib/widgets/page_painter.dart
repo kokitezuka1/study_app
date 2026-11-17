@@ -30,10 +30,15 @@ class PagePainter extends CustomPainter {
     this.seamlessBoard = false,
     this.night = false,
     super.repaint,
-  }) : assert(
+  })  : _strokeCount = strokes.length,
+        assert(
           image != null || (!drawImage && imageSize != null),
           '画像を描画しない場合は論理画像サイズが必要です',
         );
+
+  /// 作ったときの線の本数。画面は同じ線のリストをそのまま足していくので、
+  /// [strokes] どうしの比較では「1本足した」が分からない。本数を控えて比べる。
+  final int _strokeCount;
 
   /// 背景に描画するデコード済み画像。[drawImage]がfalseなら省略できる。
   final ui.Image? image;
@@ -659,7 +664,7 @@ class PagePainter extends CustomPainter {
     }
     if (revision != oldDelegate.revision ||
         strokes != oldDelegate.strokes ||
-        strokes.length != oldDelegate.strokes.length ||
+        _strokeCount != oldDelegate._strokeCount ||
         activeStroke != null ||
         oldDelegate.activeStroke != null ||
         lassoPoints != null ||

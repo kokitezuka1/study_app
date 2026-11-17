@@ -62,4 +62,38 @@ void main() {
         reason: '普通に書き足すだけなら、毎回重ねるだけで済む');
     await ctrl.flush();
   });
+
+  test('同じ線のリストに1本足したら、ペンを離したあとの絵を描き直す(書いた線が消えない)', () async {
+    final now = DateTime(2026, 11, 18);
+    final ctrl = DocumentController(
+        _Repo(),
+        StudyDocument(
+          id: 'd2',
+          title: 't',
+          subject: '',
+          createdAt: now,
+          updatedAt: now,
+          pages: [
+            StudyPage(
+                id: 'p', imageKey: 'k', imageWidth: 300, imageHeight: 200)
+          ],
+        ));
+    addTearDown(ctrl.dispose);
+    final page = ctrl.currentPage;
+    PagePainter build() => PagePainter(
+          imageSize: const Size(300, 200),
+          strokes: page.strokes,
+          drawImage: false,
+          revision: ctrl.pageBaseRevision(page.id),
+        );
+    ctrl.addStroke(page, _stroke('a', 20));
+    final before = build();
+    ctrl.addStroke(page, _stroke('b', 60));
+    final after = build();
+    expect(after.revision, before.revision, reason: '足しただけでは基準の版は進まない');
+    expect(after.shouldRepaint(before), isTrue,
+        reason: '本数が増えたら描き直さないと、書いた線が画面に出ない');
+    expect(build().shouldRepaint(after), isFalse, reason: '何も変わらなければ描き直さない');
+    await ctrl.flush();
+  });
 }
