@@ -479,7 +479,7 @@ class _EditorCanvasState extends State<EditorCanvas>
   Timer? _closedExpiryTimer;
   Timer? _circlePressTimer;
   int _circlePressPointer = -1;
-  Offset? _circlePressStart; // localPosition
+  Offset? _circlePressStart; // 画面(global)の位置。拡大・スクロールで動くので画面で測る
   final Set<int> _circlePressFired = {};
 
   /// 書き終えた線が閉じた丸なら覚える(1.5秒)。違えば前のものも忘れる。
@@ -528,7 +528,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     _closedExpiryTimer?.cancel(); // 押している間に忘れない
     _closedExpiryTimer = null;
     _circlePressPointer = e.pointer;
-    _circlePressStart = e.localPosition;
+    _circlePressStart = e.position;
     _circlePressTimer = Timer(
       const Duration(milliseconds: 400),
       () => _fireCirclePress(ctrl),
@@ -538,8 +538,8 @@ class _EditorCanvasState extends State<EditorCanvas>
   void _trackCirclePress(PointerMoveEvent e) {
     if (e.pointer != _circlePressPointer) return;
     final start = _circlePressStart;
-    final zoom = _transformationController.value.getMaxScaleOnAxis();
-    if (start != null && (e.localPosition - start).distance * zoom > 10) {
+    // 中身が指についてくる(スクロール・拡大中の移動)ときも、画面上の距離で測る。
+    if (start != null && (e.position - start).distance > 10) {
       _cancelCirclePress();
     }
   }
@@ -574,7 +574,7 @@ class _EditorCanvasState extends State<EditorCanvas>
   Offset? _pageMenuGlobal;
   bool _pageMenuHasSystemImage = false;
   int _textPressPointer = -1;
-  Offset? _textPressStart;
+  Offset? _textPressStartGlobal; // 画面の位置(動いたかの判定用)
   Offset? _textPressLast;
   int _textTouchPointer = -1; // 文字を選んでいる指
   OcrSelection? _textPressWord; // 長押しで最初に選んだ語
@@ -1548,7 +1548,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     final candidate = _tapCandidates.remove(e.pointer);
     if (candidate == null || e is! PointerUpEvent) return false;
     final (start, time) = candidate;
-    if ((e.localPosition - start).distance > 12 ||
+    if ((e.position - start).distance > 12 ||
         e.timeStamp - time > const Duration(milliseconds: 400)) {
       return false;
     }
@@ -2317,7 +2317,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     }
     _fingerGestureDown(e);
     _recordPencilPresence(e, ctrl);
-    _tapCandidates[e.pointer] = (e.localPosition, e.timeStamp);
+    _tapCandidates[e.pointer] = (e.position, e.timeStamp);
     if (_isPencil(e) && _textSelection != null) _clearTextSelection();
 
     if (_isPencil(e) && _nativeInkHandles(ctrl)) {
@@ -2389,11 +2389,15 @@ class _EditorCanvasState extends State<EditorCanvas>
       }
     }
     if (ctrl.shouldRejectPointer(e.kind) ||
-        _fingerNavigatesSticker(e, ctrl, scale)) {
+        _fingerNavigatesSticker(e, ctrl, scale) ||
+        _viewToolTouch(e, ctrl)) {
       _rejectedPalmPointers.add(e.pointer);
       if (e.kind == ui.PointerDeviceKind.touch) {
         // Pencilで書いている間の指: ふだんはページを動かし、文字の長押しで選択。
         if (_beginTextTouch(e, scale)) return;
+        _startTouchNavigation(e);
+      } else if (_viewToolTouch(e, ctrl)) {
+        // 表示ツールのマウス・Pencilのドラッグも、ページを動かす。
         _startTouchNavigation(e);
       }
       return;
@@ -2405,6 +2409,12 @@ class _EditorCanvasState extends State<EditorCanvas>
 
     _beginPointerEdit(e, ctrl, scale);
   }
+
+  /// 表示ツール(読み取り専用を含む)の指: 書き込みはないので、動かす・ページを送る
+  /// 操作(_startTouchNavigation)に回す。InteractiveViewer/PageColumnは指1本のドラッグを
+  /// 受け取らない(二重に動かないように)。
+  bool _viewToolTouch(PointerDownEvent e, DocumentController ctrl) =>
+      ctrl.tool == EditorTool.view;
 
   /// 暗記付箋のツールで、Pencilを使っているときの指: 付箋に触れたら選ぶ・動かす・開く、
   /// 何もないところはページの移動にする(なぞって付箋を作るのはPencilだけ)。
@@ -2874,7 +2884,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     _trackCirclePress(e);
     _fingerGestureMove(e);
     final tapStart = _tapCandidates[e.pointer];
-    if (tapStart != null && (e.localPosition - tapStart.$1).distance > 12) {
+    if (tapStart != null && (e.position - tapStart.$1).distance > 12) {
       _tapCandidates.remove(e.pointer);
     }
     if (_nativeInkPointers.contains(e.pointer)) {
@@ -3720,7 +3730,6 @@ class _EditorCanvasState extends State<EditorCanvas>
       final scale = _fitScale(vw, vh);
       final fw = _boardBounds.width * scale;
       final fh = _boardBounds.height * scale;
-      final drawing = ctrl.tool != EditorTool.view;
       if (_canvasViewportSize != Size(vw, vh) &&
           _followsPageView &&
           _continuousScroll &&
@@ -3972,7 +3981,9 @@ class _EditorCanvasState extends State<EditorCanvas>
         child: InteractiveViewer(
           key: _viewportKey,
           transformationController: _transformationController,
-          panEnabled: !drawing,
+          // 指1本の移動・ページ送りはキャンバスの_startTouchNavigationが行う(表示ツールも)。
+          // ここは2本指の拡大縮小だけ受け持つ(二重に動かさない)。
+          panEnabled: false,
           scaleEnabled: true,
           // キャンバス自由移動: ページの外まで動かし、小さく縮小もできる。
           // 無限フリーボードは、ボードが広がっても同じだけ拡大できるようにする。
@@ -5000,7 +5011,7 @@ class _EditorCanvasState extends State<EditorCanvas>
       }
     }
     _textPressPointer = e.pointer;
-    _textPressStart = e.localPosition;
+    _textPressStartGlobal = e.position;
     _textPressLast = e.localPosition;
     _textPressTimer = Timer(
       const Duration(milliseconds: 420),
@@ -5037,10 +5048,9 @@ class _EditorCanvasState extends State<EditorCanvas>
 
   void _trackPagePress(PointerMoveEvent e) {
     if (e.pointer != _pagePressPointer) return;
-    final start = _pagePressStart;
-    // 拡大中でも、画面上で10pt動いたら長押しではない。
-    final zoom = _transformationController.value.getMaxScaleOnAxis();
-    if (start != null && (e.localPosition - start).distance * zoom > 10) {
+    final start = _pagePressGlobal;
+    // 画面上で10pt動いたら長押しではない(中身が指と一緒に動く間もlocal座標では動いて見えない)。
+    if (start != null && (e.position - start).distance > 10) {
       _cancelPagePress();
     }
   }
@@ -5173,10 +5183,9 @@ class _EditorCanvasState extends State<EditorCanvas>
   void _trackTextPress(PointerMoveEvent e) {
     if (e.pointer != _textPressPointer) return;
     _textPressLast = e.localPosition;
-    final start = _textPressStart;
-    // 指を動かしたらスクロール。拡大中でも画面上で10pt動いたら長押しではない。
-    final zoom = _transformationController.value.getMaxScaleOnAxis();
-    if (start != null && (e.localPosition - start).distance * zoom > 10) {
+    final start = _textPressStartGlobal;
+    // 指を動かしたらスクロール。画面上で10pt動いたら長押しではない。
+    if (start != null && (e.position - start).distance > 10) {
       _cancelTextPress();
     }
   }
@@ -5185,7 +5194,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     _textPressTimer?.cancel();
     _textPressTimer = null;
     _textPressPointer = -1;
-    _textPressStart = null;
+    _textPressStartGlobal = null;
     _textPressLast = null;
   }
 

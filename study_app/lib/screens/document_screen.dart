@@ -4361,8 +4361,9 @@ class _DocumentScreenState extends State<DocumentScreen>
                                               controller: _column,
                                               pageCount: doc.pages.length,
                                               currentIndex: ctrl.pageIndex,
-                                              panEnabled:
-                                                  ctrl.tool == EditorTool.view,
+                                              // 表示ツールの指のドラッグも、キャンバスが
+                                              // 受け取って動かす(横めくりと同じ経路)。
+                                              panEnabled: false,
                                               onPageChanged: ctrl.setPageIndex,
                                               itemBuilder: (context, i) =>
                                                   _canvasFor(
@@ -4992,7 +4993,7 @@ class _DocumentScreenState extends State<DocumentScreen>
       padding: const EdgeInsets.only(right: PenCaseRail.width + 20),
       child: SharedZoomViewer(
         zoom: _spreadZoom,
-        panEnabled: ctrl.tool == EditorTool.view,
+        panEnabled: false, // 指の移動はキャンバスの_startTouchNavigationが行う
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
