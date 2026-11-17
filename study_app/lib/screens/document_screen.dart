@@ -415,16 +415,26 @@ class _DocumentScreenState extends State<DocumentScreen>
 
   /// ほかのアプリからページへドラッグした画像を、落とした位置に置く。
   Future<Object?> _onDrop(MethodCall call) async {
-    if (call.method != 'dropImages' || !mounted) return null;
-    final args = call.arguments as Map;
-    final at =
-        Offset((args['x'] as num).toDouble(), (args['y'] as num).toDouble());
-    final images = [
-      for (final i in args['images'] as List? ?? const [])
-        if (i is Uint8List) i,
-    ];
+    if (!mounted) return null;
+    // 読み取り専用のノートには置かない(iOS側でもドロップを断っているが、念のため)。
+    if (_ctrl.readOnly) return null;
+    switch (call.method) {
+      case 'dropImages':
+        return _onDropImages(call.arguments as Map);
+      case 'dropPdfs':
+        return _onDropPdfs(call.arguments as Map);
+      case 'dropText':
+        return _onDropText(call.arguments as Map);
+    }
+    return null;
+  }
+
+  Offset _dropPoint(Map args) =>
+      Offset((args['x'] as num).toDouble(), (args['y'] as num).toDouble());
+
+  /// 落とした位置にあるページ(見開きなら隣も候補)と、そのページ上の座標。
+  (StudyPage, Offset)? _pageAtDrop(Offset at) {
     final doc = _ctrl.doc;
-    // 見開きなら隣のページも候補。落とした位置にあるページへ置く。
     final candidates = [
       _ctrl.pageIndex,
       if (_ctrl.pageIndex + 1 < doc.pages.length) _ctrl.pageIndex + 1,
@@ -433,17 +443,78 @@ class _DocumentScreenState extends State<DocumentScreen>
     for (final index in candidates) {
       final page = doc.pages[index];
       final p = EditorCanvas.imagePointAt(page.id, at);
-      if (p == null) continue;
-      final w = page.imageWidth * 0.4;
-      for (final (n, bytes) in images.indexed) {
-        final shift = Offset(n * w * 0.08, n * w * 0.08);
-        await _ctrl.addImageNote(page,
-            Rect.fromCenter(center: p + shift, width: w, height: w), bytes);
-      }
-      _ctrl.setTool(EditorTool.image);
-      return null;
+      if (p != null) return (page, p);
     }
     return null;
+  }
+
+  Future<Object?> _onDropImages(Map args) async {
+    final images = [
+      for (final i in args['images'] as List? ?? const [])
+        if (i is Uint8List) i,
+    ];
+    final hit = _pageAtDrop(_dropPoint(args));
+    if (hit == null) return null;
+    final (page, p) = hit;
+    final w = page.imageWidth * 0.4;
+    for (final (n, bytes) in images.indexed) {
+      final shift = Offset(n * w * 0.08, n * w * 0.08);
+      await _ctrl.addImageNote(
+          page, Rect.fromCenter(center: p + shift, width: w, height: w), bytes);
+    }
+    _ctrl.setTool(EditorTool.image);
+    return null;
+  }
+
+  /// PDFを落としたら、いまのページのあとにページとして入れる。
+  Future<Object?> _onDropPdfs(Map args) async {
+    if (_pageAtDrop(_dropPoint(args)) == null) return null;
+    for (final pdf in args['pdfs'] as List? ?? const []) {
+      if (pdf is! Uint8List) continue;
+      try {
+        final images = await withLoadingDialog(
+            context, 'PDFを取り込んでいます…', () => _import.fromPdfBytes(pdf));
+        if (images.isEmpty || !mounted) continue;
+        await _ctrl.addPages(images, afterCurrent: true);
+        _syncPageView();
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(userError('PDFを取り込めませんでした', error))));
+        }
+      }
+    }
+    return null;
+  }
+
+  /// 文字を落としたら、その位置にテキストボックスとして置く。
+  Future<Object?> _onDropText(Map args) async {
+    final text = (args['text'] as String? ?? '').trim();
+    if (text.isEmpty) return null;
+    final hit = _pageAtDrop(_dropPoint(args));
+    if (hit == null) return null;
+    final (page, p) = hit;
+    final width = page.imageWidth * 0.5;
+    final fontSize = _ctrl.textFontSize(page);
+    final lines = text.split('\n').length;
+    final note = _ctrl.addTextNote(
+      page,
+      Rect.fromLTWH(p.dx, p.dy, width, fontSize * 1.4 * lines + fontSize * 0.3),
+    );
+    _ctrl.updateTextNote(note, text: text);
+    return null;
+  }
+
+  bool? _dropEnabledSent;
+
+  /// iOS側へ「いまドロップを受けられるか」を伝える(読み取り専用なら断らせる)。
+  void _reportDropState() {
+    if (widget.embedded) return;
+    final enabled = !_ctrl.readOnly;
+    if (_dropEnabledSent == enabled) return;
+    _dropEnabledSent = enabled;
+    unawaited(_dropChannel.invokeMethod<void>(
+        'setDropState', {'enabled': enabled}).catchError((Object _) {}));
   }
 
   @override
@@ -473,7 +544,11 @@ class _DocumentScreenState extends State<DocumentScreen>
     _column.onPastEnd = _addPageAfterLast;
     _column.pageCount = _ctrl.doc.pages.length;
     // 右側に並べたノートは、ドロップの受け口を左(元の画面)に任せる。
-    if (!widget.embedded) _dropChannel.setMethodCallHandler(_onDrop);
+    if (!widget.embedded) {
+      _dropChannel.setMethodCallHandler(_onDrop);
+      _ctrl.addListener(_reportDropState);
+      _reportDropState();
+    }
     DocumentController.inkFocus.value = _ctrl;
     _pencilInteractionSub = context
         .read<PencilInputService>()
@@ -504,7 +579,12 @@ class _DocumentScreenState extends State<DocumentScreen>
     _unlockInput.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _pencilInteractionSub.cancel();
-    if (!widget.embedded) _dropChannel.setMethodCallHandler(null);
+    if (!widget.embedded) {
+      _ctrl.removeListener(_reportDropState);
+      _dropChannel.setMethodCallHandler(null);
+      unawaited(_dropChannel.invokeMethod<void>(
+          'setDropState', {'enabled': false}).catchError((Object _) {}));
+    }
     if (identical(DocumentController.inkFocus.value, _ctrl)) {
       DocumentController.inkFocus.value = null;
     }
