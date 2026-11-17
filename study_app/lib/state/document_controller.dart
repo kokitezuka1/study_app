@@ -745,7 +745,12 @@ class DocumentController extends ChangeNotifier {
     }
   }
 
+  /// どのページでも、Pencilが最後に触れた・浮いていた時刻(縦つなぎで、手のひらが
+  /// 別のページに触れても無視するため)。
+  DateTime? lastPencilContactAt;
+
   void recordPencilInput() {
+    lastPencilContactAt = DateTime.now();
     if (_pencilInput.recordPencilInput()) notifyListeners();
   }
 
