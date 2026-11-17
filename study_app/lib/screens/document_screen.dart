@@ -75,6 +75,7 @@ import '../widgets/secretary_flight.dart';
 import '../widgets/podcast_sheet.dart';
 import '../widgets/pencil_arc_palette.dart';
 import '../widgets/pen_slot_panel.dart';
+import '../widgets/pen_preset_strip.dart';
 import '../widgets/recordings_popover.dart';
 import '../widgets/translation_sheet.dart';
 import '../widgets/toolbar_customize.dart';
@@ -4597,6 +4598,26 @@ class _DocumentScreenState extends State<DocumentScreen>
                                                     ),
                                             ),
                                           ),
+                                          // 選んでいるペンの色・太さのプリセット(レールのすぐ内側)。
+                                          if (!ctrl.readOnly)
+                                            Positioned(
+                                              right: ctrl.railOnLeft
+                                                  ? null
+                                                  : PenCaseRail.width + 20,
+                                              left: ctrl.railOnLeft
+                                                  ? PenCaseRail.width + 20
+                                                  : null,
+                                              top: MediaQuery.paddingOf(context)
+                                                      .top +
+                                                  72,
+                                              bottom: 12,
+                                              child: Center(
+                                                child: PenPresetStrip(
+                                                  ctrl: ctrl,
+                                                  railOnLeft: ctrl.railOnLeft,
+                                                ),
+                                              ),
+                                            ),
                                           Positioned(
                                             bottom: 20,
                                             right: ctrl.railOnLeft
