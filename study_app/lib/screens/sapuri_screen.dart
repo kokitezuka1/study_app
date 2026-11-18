@@ -201,7 +201,7 @@ class _SapuriScreenState extends State<SapuriScreen> {
                 const SizedBox(height: 6),
                 Text(
                   '色はスタサプで確認できた状態です(自己申告では変わりません)。'
-                  '${s.updated.isEmpty ? '' : ' 更新 ${s.updated}'}',
+                  '${s.updated.isEmpty ? '' : ' 更新 ${_updatedLabel(s.updated)}'}',
                   style: theme.textTheme.labelSmall
                       ?.copyWith(color: AppleDesign.tertiaryLabel(context)),
                 ),
@@ -446,4 +446,15 @@ class _SapuriScreenState extends State<SapuriScreen> {
       ),
     );
   }
+}
+
+/// サーバーの更新時刻(UTC など)を日本時間の「11/18 6:31」にする。読めなければそのまま。
+String _updatedLabel(String raw) {
+  // 「+0000」のようにコロンの無い時差は DateTime.tryParse が読めないので直す。
+  final fixed = raw.replaceFirstMapped(
+      RegExp(r'([+-]\d{2})(\d{2})$'), (m) => '${m[1]}:${m[2]}');
+  final t = DateTime.tryParse(fixed);
+  if (t == null) return raw;
+  final jst = t.toUtc().add(const Duration(hours: 9));
+  return '${jst.month}/${jst.day} ${jst.hour}:${jst.minute.toString().padLeft(2, '0')}';
 }

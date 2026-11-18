@@ -168,6 +168,8 @@ class StudyRepository implements HomeSyncLocal {
     QuizProgress.attach(homeSync);
     // 学習マネージャーの予定と目標。
     AgendaService.instance.attach(homeSync);
+    // スタディサプリの受講予定表(サーバーが作る)と自己申告。
+    SapuriService.instance.attach(homeSync);
     BriefService.instance.attach(homeSync);
     StudyGoals.instance.attach(homeSync);
     // 授業でわからなかったこと(予定づくりで振り返りのタスクになる)。

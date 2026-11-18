@@ -309,6 +309,41 @@ class SapuriService extends ChangeNotifier {
     });
   }
 
+  /// サーバーの表を受け取る(新しいものだけ。null は消えたとき)。
+  @visibleForTesting
+  Future<void> receiveSchedule(Map<String, dynamic>? value) async {
+    if (value == null) {
+      await _box?.delete(scheduleKey);
+    } else {
+      final mineRaw = _box?.get(scheduleKey);
+      var mine = '';
+      if (mineRaw is String) {
+        try {
+          mine = (jsonDecode(mineRaw) as Map)['updated'] as String? ?? '';
+        } catch (_) {}
+      }
+      final theirs = value['updated'] as String? ?? '';
+      if (theirs.compareTo(mine) < 0) return;
+      await _box?.put(scheduleKey, jsonEncode(value));
+    }
+    _scheduleLoaded = false;
+    notifyListeners();
+  }
+
+  Future<void> _fetchSchedule(HomeSyncEngine engine) async {
+    final api = engine.api;
+    if (api == null) return;
+    try {
+      final rows = await api.list('kv',
+          filter: 'key = "$scheduleKey" && deleted = false', limit: 1);
+      if (rows.isEmpty) return;
+      final data = rows.first['data'];
+      if (data is Map) await receiveSchedule(data.cast<String, dynamic>());
+    } catch (error) {
+      debugPrint('Sapuri schedule fetch failed: $error');
+    }
+  }
+
   /// 読み込み済みの内容を捨てて、箱から読み直す(テスト・別ウィンドウ用)。
   void reload() {
     _scheduleLoaded = false;
@@ -336,23 +371,11 @@ class SapuriService extends ChangeNotifier {
     _engine = engine;
     engine.onKv(scheduleKey, (id, value, record) async {
       if (id.isNotEmpty) return;
-      if (value == null) {
-        await _box?.delete(scheduleKey);
-      } else {
-        final mineRaw = _box?.get(scheduleKey);
-        var mine = '';
-        if (mineRaw is String) {
-          try {
-            mine = (jsonDecode(mineRaw) as Map)['updated'] as String? ?? '';
-          } catch (_) {}
-        }
-        final theirs = value['updated'] as String? ?? '';
-        if (theirs.compareTo(mine) < 0) return;
-        await _box?.put(scheduleKey, jsonEncode(value));
-      }
-      _scheduleLoaded = false;
-      notifyListeners();
+      await receiveSchedule(value);
     });
+    // 受け口が付く前の版(0.5.80〜0.5.82)では、届いた表を受け取れずに受信の位置だけ進んでいた。
+    // 手元に表が無ければ、サーバーから直接読み直す。
+    if (schedule == null) unawaited(_fetchSchedule(engine));
     engine.onKv(selfReportKey, (id, value, record) async {
       if (id.isNotEmpty) return;
       final remoteChecked = _stringMap(value?['checked']);
