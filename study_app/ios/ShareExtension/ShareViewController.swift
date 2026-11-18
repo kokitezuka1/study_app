@@ -343,14 +343,21 @@ final class ShareViewController: UIViewController {
       completeExtensionRequest()
       return
     }
-    guard let extensionContext else {
-      completeExtensionRequest()
-      return
-    }
-    extensionContext.open(url) { [weak self] _ in
-      DispatchQueue.main.async {
-        self?.completeExtensionRequest()
+    // 共有シートの拡張では extensionContext.open が働かない(ウィジェット用)。
+    // 応答の連鎖をたどって UIApplication を見つけ、アプリを開く。
+    // 開けなくても受け箱に残るので、次にアプリを開いたときに取り込まれる。
+    openHostApp(url)
+    completeExtensionRequest()
+  }
+
+  private func openHostApp(_ url: URL) {
+    var responder: UIResponder? = self
+    while let current = responder {
+      if let application = current as? UIApplication {
+        application.open(url, options: [:], completionHandler: nil)
+        return
       }
+      responder = current.next
     }
   }
 
@@ -373,7 +380,18 @@ final class ShareViewController: UIViewController {
 
   private func flattenedProviders() -> [NSItemProvider] {
     let items = extensionContext?.inputItems as? [NSExtensionItem] ?? []
-    return items.flatMap { $0.attachments ?? [] }
+    let all = items.flatMap { $0.attachments ?? [] }
+    // Safari などは PDF・画像と一緒にページの URL も渡してくる。ファイルがあるときは、
+    // URL・文字を別のページにしない(Goodnotes と同じく、ファイルだけを取り込む)。
+    let hasFile = all.contains { provider in
+      guard let kind = resolveType(for: provider)?.kind else { return false }
+      return [.pdf, .image, .file, .fileURL].contains(kind)
+    }
+    guard hasFile else { return all }
+    return all.filter { provider in
+      guard let kind = resolveType(for: provider)?.kind else { return false }
+      return kind != .url && kind != .text
+    }
   }
 
   private func selectedDestination() -> (id: String?, title: String?) {

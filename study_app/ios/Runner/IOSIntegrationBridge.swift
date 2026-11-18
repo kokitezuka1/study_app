@@ -1,6 +1,7 @@
 import Flutter
 import Foundation
 import UIKit
+import UniformTypeIdentifiers
 import WidgetKit
 
 /// App Group に保存されたデータと Flutter をつなぐ単一の入口。
@@ -45,6 +46,7 @@ final class IOSIntegrationBridge {
 
   @discardableResult
   func handle(url: URL) -> Bool {
+    if url.isFileURL { return importFile(url) }
     guard url.scheme?.lowercased() == PrintNoteIntegration.urlScheme else {
       return false
     }
@@ -75,6 +77,39 @@ final class IOSIntegrationBridge {
       let action = PrintNoteQuickAction(rawValue: actionName)
     else { return false }
     return activate(action)
+  }
+
+  /// ほかのアプリの共有シートで「プリントノート」を選んだとき(PDF・画像を開く)。
+  /// 共有シートの拡張と同じ受け箱(App Group)に置き、Flutter に知らせる。
+  /// Flutter はこれを新しいノートにして開く。起動直後で Flutter がまだ聞いていなくても、
+  /// 受け箱に残るので、一覧の画面ができたときに取り込まれる。
+  private func importFile(_ url: URL) -> Bool {
+    let type = UTType(filenameExtension: url.pathExtension.lowercased())
+    let kind: PrintNoteSharedItemType
+    if let type, type.conforms(to: .pdf) {
+      kind = .pdf
+    } else if let type, type.conforms(to: .image) {
+      kind = .image
+    } else {
+      return false
+    }
+    do {
+      _ = try store().stageFile(
+        at: url,
+        batchId: UUID().uuidString,
+        inputIndex: 0,
+        type: kind,
+        name: url.lastPathComponent,
+        mimeType: type?.preferredMIMEType
+      )
+    } catch {
+      NSLog("PrintNote: opened file could not be staged: \(error.localizedDescription)")
+      return false
+    }
+    // iOS が Documents/Inbox に置いた写しは、受け箱に移したので消す。
+    if url.path.contains("/Inbox/") { try? FileManager.default.removeItem(at: url) }
+    channel?.invokeMethod("sharedItemsAvailable", arguments: nil)
+    return true
   }
 
   private func activate(_ action: PrintNoteQuickAction) -> Bool {

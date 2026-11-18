@@ -22,6 +22,9 @@ class SceneDelegate: FlutterSceneDelegate {
     }
     super.scene(scene, willConnectTo: session, options: connectionOptions)
 
+    // 共有シートやウィジェットから新しいウィンドウで開かれたときは、そのウィンドウへ知らせる
+    // (前に使っていた別のウィンドウ=裏に回したホストで取り込んで開かないように)。
+    activateIntegration()
     for context in connectionOptions.urlContexts {
       _ = iosIntegrationBridge.handle(url: context.url)
     }

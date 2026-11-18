@@ -602,6 +602,8 @@ class _LibraryScreenState extends State<LibraryScreen>
       batches.putIfAbsent(key, () => []).add(item);
     }
 
+    // Goodnotes と同じく、共有から新しいノートを1冊だけ作ったときはそのノートを開く。
+    final created = <StudyDocument>[];
     for (final batch in batches.values) {
       if (!mounted) return;
       final destinationId = batch.first.destinationDocumentId;
@@ -642,7 +644,15 @@ class _LibraryScreenState extends State<LibraryScreen>
       }
       if (!mounted) return;
       _showSharedImportResult(result);
+      final document = result.document;
+      if (document != null &&
+          result.createdNewDocument &&
+          result.addedPageCount > 0) {
+        created.add(document);
+      }
     }
+    // 開いたノートを閉じるまで待つと、次の共有・ショートカットの処理が止まるので待たない。
+    if (created.length == 1 && mounted) unawaited(_openDocument(created.single));
   }
 
   void _showSharedImportResult(SharedContentImportResult result) {
