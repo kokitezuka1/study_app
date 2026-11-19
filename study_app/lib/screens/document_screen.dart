@@ -6,7 +6,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, compute, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
@@ -97,6 +98,18 @@ import 'study_guide_screen.dart';
 import 'vocabulary_screen.dart';
 
 class DocumentScreen extends StatefulWidget {
+  /// 見るだけの状態で開く端末か(iPhone)。テストで差し替える。
+  @visibleForTesting
+  static bool Function() opensReadOnly = _isPhone;
+
+  static bool _isPhone() {
+    if (defaultTargetPlatform != TargetPlatform.iOS) return false;
+    final view = WidgetsBinding.instance.platformDispatcher.implicitView;
+    if (view == null) return false;
+    final display = view.display;
+    return display.size.shortestSide / display.devicePixelRatio < 600;
+  }
+
   const DocumentScreen({
     super.key,
     required this.doc,
@@ -517,6 +530,10 @@ class _DocumentScreenState extends State<DocumentScreen>
         'setDropState', {'enabled': enabled}).catchError((Object _) {}));
   }
 
+  /// iPhone(画面の短い辺が600pt未満の iOS)か。iPad の狭いウインドウは含めない。
+  bool _opensReadOnly() => DocumentScreen.opensReadOnly();
+
+
   @override
   void initState() {
     super.initState();
@@ -526,6 +543,9 @@ class _DocumentScreenState extends State<DocumentScreen>
       widget.doc,
       pencilInput: context.read<PencilInputService>(),
     );
+    // iPhone は Goodnotes と同じく、見るだけの状態で開く(指のスワイプでページをめくる)。
+    // 書くときは上のバーの鉛筆のボタンで書く状態にする。
+    if (_opensReadOnly()) _ctrl.setReadOnly(true);
     // 目次づくり: 開いている間、見ていないときにページの文字を1ページずつ集める。
     _toc = TocCoordinator(_ctrl, context.read<StudyRepository>());
     _ctrl.addListener(_toc.pagesMayHaveChanged);

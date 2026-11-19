@@ -95,6 +95,9 @@ class StudyRepository implements HomeSyncLocal {
   @visibleForTesting
   void attachDocumentsBoxForTest(Box<dynamic> box) => _documents = box;
 
+  @visibleForTesting
+  void attachImagesForTest(ImageFiles images) => _images = images;
+
   /// Hive は呼び出し側(main)で initFlutter 済みである前提。
   Future<void> init() async {
     final docs = await getApplicationDocumentsDirectory();
@@ -162,6 +165,14 @@ class StudyRepository implements HomeSyncLocal {
       return;
     }
     await RecordingSync.instance.attach(homeSync);
+    // パソコン(Mac など)では、すべてのノートの画像を前もって手元に保存しておく
+    // (開くたびにサーバーから読み込まない)。受信のたびに足りない分だけ取ってくる。
+    if (_keepsAllImagesLocal) {
+      homeSync.afterPull(() async {
+        await prefetchAllImages();
+      });
+      unawaited(prefetchAllImages());
+    }
     // 空のフォルダやフォルダの色も同期する。
     FolderStore.instance.attach(homeSync);
     // 暗記モードの途中の進み具合(続きから)。
@@ -696,6 +707,51 @@ class StudyRepository implements HomeSyncLocal {
       }
     }
     return null;
+  }
+
+  /// すべての画像を手元に置いておく端末か(パソコン。スマホ・iPad は開いたときに取ってくる)。
+  static bool get _keepsAllImagesLocal =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.linux);
+
+  bool _prefetching = false;
+
+  /// ゴミ箱にないノートの画像のうち、手元に無いものをサーバーから取ってきて保存する。
+  /// 新しく更新されたノートから順に、1枚ずつ(画面や同期を止めない)。
+  @visibleForTesting
+  Future<int> prefetchAllImages(
+      {Future<Uint8List?> Function(String key)? download}) async {
+    download ??= homeSync.downloadImage;
+    if (_prefetching) return 0;
+    _prefetching = true;
+    var fetched = 0;
+    try {
+      final docs = <(String, Map<String, dynamic>)>[];
+      for (final id in localDocumentIds()) {
+        final json = localDocumentJson(id);
+        if (json == null || json['trashed'] is String) continue;
+        docs.add(('${json['updated'] ?? ''}', json));
+      }
+      docs.sort((a, b) => b.$1.compareTo(a.$1));
+      final seen = <String>{};
+      for (final (_, json) in docs) {
+        for (final key in imageKeysOfJson(json)) {
+          if (!seen.add(key)) continue;
+          if (await _images.fileFor(key).exists()) continue;
+          final bytes = await download(key);
+          if (bytes == null) continue;
+          await _images.write(key, bytes);
+          fetched++;
+        }
+      }
+    } catch (error) {
+      debugPrint('Image prefetch failed: $error');
+    } finally {
+      _prefetching = false;
+    }
+    return fetched;
   }
 
   /// デコード済み画像のLRUキャッシュ。ページ切り替えを速くする。
