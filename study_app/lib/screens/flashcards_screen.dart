@@ -1003,6 +1003,10 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
   int _index = 0;
   bool _revealed = false;
 
+  /// 実際にやった時間。答えと答えの間が60秒を超えたぶん(放置・中断)は数えない。
+  int _activeMs = 0;
+  int _lastAt = DateTime.now().millisecondsSinceEpoch;
+
   /// 評価の履歴(⌘Z・取り消しボタンで1つずつ戻す)。評価の直前の状態を丸ごと持つ。
   final List<_Rating> _history = [];
 
@@ -1213,6 +1217,9 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
 
   void _grade(ReviewGrade grade, {bool force = false}) {
     if (!_onCard || (!_revealed && !force)) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    _activeMs += (nowMs - _lastAt).clamp(0, 60000);
+    _lastAt = nowMs;
     final (deck, card) = _queue[_index];
     _history.add(_Rating(
       deck: deck,
@@ -1879,6 +1886,13 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
     );
   }
 
+  String _minutesText() {
+    final sec = (_activeMs / 1000).round();
+    if (sec < 60) return '1分未満';
+    final m = (sec / 60).round();
+    return m >= 60 ? '${m ~/ 60}時間${m % 60}分' : '$m分';
+  }
+
   Widget _summary(ThemeData theme) {
     final total = _counts.values.fold(0, (a, b) => a + b);
     final missed = [
@@ -1928,7 +1942,10 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
                 Text('出し直し ${total - widget.cards.length}回を含む',
                     style: theme.textTheme.bodySmall),
               ],
-              const SizedBox(height: 28),
+              const SizedBox(height: 8),
+              Text('やった時間 ${_minutesText()}  (Studyplusに入れる分)',
+                  style: theme.textTheme.titleSmall),
+              const SizedBox(height: 20),
               if (missed.isNotEmpty) ...[
                 SizedBox(
                   width: double.infinity,
