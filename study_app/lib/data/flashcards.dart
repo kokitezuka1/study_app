@@ -366,13 +366,23 @@ class CardRange {
     );
   }
 
+  /// 部分の番号の見せ方。ふつうは0から数えた番号(1つ足して出す)。日付で分けた束
+  /// (例 古文の毎日の確認 `20261124`)は日付として出す。
+  static String _partLabel(int part) {
+    if (part >= 19000101 && part <= 29991231) {
+      return '${part ~/ 100 % 100}/${part % 100}';
+    }
+    return '${part + 1}';
+  }
+
   String describe(DeckInfo? info) {
     final name = info?.title ?? deck;
     return switch (by) {
       'no' => '$name No.$from–$to',
       'page' => '$name p.$from–$to',
-      'part' =>
-        from == to ? '$name ${from + 1}' : '$name ${from + 1}–${to + 1}',
+      'part' => from == to
+          ? '$name ${_partLabel(from)}'
+          : '$name ${_partLabel(from)}–${_partLabel(to)}',
       'due' => '$name 今日の復習',
       'weak' => '$name 苦手',
       'new' => '$name 新しいカード',
