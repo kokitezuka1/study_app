@@ -1216,6 +1216,7 @@ class StudyDocument {
     this.pageTurn,
     this.trashedAt,
     this.favorite = false,
+    this.rightToLeft = false,
     List<StudyPage>? pages,
     List<ReviewRecord>? reviews,
     List<AiQuizBatch>? aiQuizBatches,
@@ -1255,6 +1256,9 @@ class StudyDocument {
 
   /// お気に入り(ライブラリの「お気に入り」に出す)。ノートの情報と一緒に同期する。
   bool favorite;
+
+  /// 右とじ(右から左へめくる)。国語の教科書など縦書きの本。見開きでは若いページが右に来る。
+  bool rightToLeft;
   final DateTime createdAt;
   DateTime updatedAt;
   final List<StudyPage> pages;
@@ -1298,6 +1302,7 @@ class StudyDocument {
         if (pageTurn != null) 'pageTurn': pageTurn!.name,
         if (trashedAt != null) 'trashed': trashedAt!.toIso8601String(),
         if (favorite) 'favorite': true,
+        if (rightToLeft) 'rtl': true,
         'created': createdAt.toIso8601String(),
         'updated': updatedAt.toIso8601String(),
         'pages': [for (final p in pages) p.toJson()],
@@ -1324,6 +1329,7 @@ class StudyDocument {
             ? DateTime.tryParse(j['trashed'] as String)
             : null,
         favorite: j['favorite'] == true,
+        rightToLeft: j['rtl'] == true,
         createdAt: DateTime.parse(j['created'] as String),
         updatedAt: DateTime.parse(j['updated'] as String),
         pages: [

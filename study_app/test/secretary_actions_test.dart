@@ -373,6 +373,14 @@ void main() {
       await roundTrip('note_favorite', {'note': 'n1', 'favorite': false}, () => noteState('n1'));
     });
 
+    test('note_set_binding: 右とじ・左とじにする(戻せる)', () async {
+      await seedNote('n1');
+      await roundTrip('note_set_binding', {'note': 'n1', 'rightToLeft': true}, () => noteState('n1'));
+      expect(repo.documentById('n1')!.rightToLeft, isTrue);
+      await roundTrip('note_set_binding', {'note': 'n1', 'rightToLeft': false}, () => noteState('n1'));
+      expect(repo.documentById('n1')!.rightToLeft, isFalse);
+    });
+
     test('最後の1ページは消せない', () async {
       await seedNote('n1', pages: 1);
       final r = await run('page_delete', {'note': 'n1', 'page': 1});
@@ -676,6 +684,7 @@ void main() {
         'page_delete': [{'note': 'n1', 'page': 99}, {'note': 'none', 'page': 1}],
         'page_duplicate': [{'note': 'n1', 'page': 99}, {'note': 'none', 'page': 1}],
         'note_favorite': [{'note': 'none', 'favorite': true}, {'note': 'n1'}, {'note': 'n1', 'favorite': 'yes'}],
+        'note_set_binding': [{'note': 'none', 'rightToLeft': true}, {'note': 'n1'}, {'note': 'n1', 'rightToLeft': 'yes'}],
         'folder_favorite': [{'path': 'none', 'favorite': true}, {'path': '', 'favorite': true}, {'path': 'none'}],
         'page_move': [{'note': 'n1', 'page': 1, 'to': 99}],
         'page_set_template': [{'note': 'n1', 'page': 1}, {'note': 'n1', 'page': 9, 'paper': 'grid'}],

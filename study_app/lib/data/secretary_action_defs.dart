@@ -953,6 +953,17 @@ List<SecretaryAppAction> buildSecretaryActions() {
               ? '「${doc.title}」をお気に入りに入れました'
               : '「${doc.title}」をお気に入りから外しました');
     }),
+    note('note_set_binding',
+        'ノートのとじ方を変える(右とじ=国語の教科書のように右から左へめくる)', {
+      'note': _spec('string', _noteArg, required: true),
+      'rightToLeft': _spec('boolean', 'trueで右とじ・falseで左とじ', required: true),
+    }, (c, a) async {
+      final doc = await docOf(c, a);
+      final rtl = _b(a, 'rightToLeft');
+      if (rtl == null) throw ActionError('rightToLeft は true / false にしてください');
+      return docFieldPlan(c, doc, ['rtl'], (d) => d.rightToLeft = rtl,
+          rtl ? '「${doc.title}」を右とじにしました' : '「${doc.title}」を左とじにしました');
+    }),
     note('note_trash', 'ノートをゴミ箱へ入れる(30日は戻せる。完全な削除はしない)', {
       'note': _spec('string', _noteArg, required: true),
     }, (c, a) async {

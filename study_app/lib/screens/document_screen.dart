@@ -4654,6 +4654,8 @@ class _DocumentScreenState extends State<DocumentScreen>
                                           : PageView.builder(
                                               key: const ValueKey('pages'),
                                               controller: _pageController,
+                                              // 右とじ: 次のページは左から来る。指の向きも逆にする。
+                                              reverse: ctrl.rightToLeft,
                                               // ページ合わせは指を離したときに自前で行う
                                               // (指についてくる・続けてはじける)。
                                               pageSnapping: false,
@@ -4666,12 +4668,18 @@ class _DocumentScreenState extends State<DocumentScreen>
                                                 ctrl,
                                                 doc.pages[i],
                                                 swipeAxis: Axis.horizontal,
-                                                onPanBy: (d) =>
-                                                    _snap.dragBy(d.dx),
+                                                onPanBy: (d) => _snap.dragBy(
+                                                    ctrl.rightToLeft
+                                                        ? -d.dx
+                                                        : d.dx),
                                                 onPanEnd: (v) => _snap.dragEnd(
-                                                    v.dx, doc.pages.length),
+                                                    ctrl.rightToLeft
+                                                        ? -v.dx
+                                                        : v.dx,
+                                                    doc.pages.length),
                                                 onPageSwipe: (d) => _snap.step(
-                                                    d, doc.pages.length),
+                                                    ctrl.rightToLeft ? -d : d,
+                                                    doc.pages.length),
                                               ),
                                             );
                                       // 画面の幅(スプリットビューで600ptをまたぐ)・タブの有無などで
@@ -5150,7 +5158,14 @@ class _DocumentScreenState extends State<DocumentScreen>
         return KeyEventResult.handled;
       }
     }
-    if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+    // 右とじでは ← が次のページ、→ が前のページ。
+    final leftKey = _ctrl.rightToLeft
+        ? LogicalKeyboardKey.arrowRight
+        : LogicalKeyboardKey.arrowLeft;
+    final rightKey = _ctrl.rightToLeft
+        ? LogicalKeyboardKey.arrowLeft
+        : LogicalKeyboardKey.arrowRight;
+    if (event.logicalKey == leftKey) {
       if (_ctrl.pageIndex > 0) {
         _animateToPage(
           _ctrl.pageIndex - 1,
@@ -5160,7 +5175,7 @@ class _DocumentScreenState extends State<DocumentScreen>
       }
       return KeyEventResult.handled;
     }
-    if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+    if (event.logicalKey == rightKey) {
       if (_ctrl.pageIndex < _ctrl.doc.pages.length - 1) {
         _animateToPage(
           _ctrl.pageIndex + 1,
@@ -5319,7 +5334,8 @@ class _DocumentScreenState extends State<DocumentScreen>
             ),
           ),
           child: _canvasFor(ctrl, pages[index],
-              onPageSwipe: flip, sharedZoom: _spreadZoom),
+              onPageSwipe: (d) => flip(ctrl.rightToLeft ? -d : d),
+              sharedZoom: _spreadZoom),
         ),
       );
     }
@@ -5332,6 +5348,9 @@ class _DocumentScreenState extends State<DocumentScreen>
         zoom: _spreadZoom,
         panEnabled: false, // 指の移動はキャンバスの_startTouchNavigationが行う
         child: Row(
+          // 右とじ: 若いページを右に置く。
+          textDirection:
+              ctrl.rightToLeft ? TextDirection.rtl : TextDirection.ltr,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(child: pane(left)),

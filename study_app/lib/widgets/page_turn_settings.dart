@@ -53,6 +53,22 @@ class PageTurnSettings extends StatelessWidget {
               selected: ctrl.pageTurnMode,
               onChanged: ctrl.setNotePageTurn,
             ),
+            if (ctrl.pageTurnMode != PageTurnMode.vertical) ...[
+              const SizedBox(height: 16),
+              Text('とじ方(現在のノート)', style: AppleDesign.caption(context)),
+              const SizedBox(height: 8),
+              GlassSegmented<bool>(
+                key: const ValueKey('binding-segment'),
+                segments: const [(false, '左とじ'), (true, '右とじ')],
+                selected: ctrl.rightToLeft,
+                onChanged: ctrl.setRightToLeft,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '右とじは、国語の教科書など縦書きの本のように、右から左へめくります。',
+                style: AppleDesign.caption(context).copyWith(fontSize: 12),
+              ),
+            ],
             const SizedBox(height: 22),
             Text('デフォルト', style: AppleDesign.caption(context)),
             const SizedBox(height: 8),

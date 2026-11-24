@@ -21,6 +21,7 @@ extension SecretarySnapshots on SecretaryActions {
     'trashed',
     'pageTurn',
     'favorite',
+    'rtl',
   ];
 
   Map<String, dynamic> _jsonCopy(Object? v) =>
@@ -320,6 +321,7 @@ extension SecretarySnapshots on SecretaryActions {
               d.pageTurn = PageTurnMode.fromName(v['pageTurn']);
             }
             if (v.containsKey('favorite')) d.favorite = v['favorite'] == true;
+            if (v.containsKey('rtl')) d.rightToLeft = v['rtl'] == true;
           });
         }
       case 'page':

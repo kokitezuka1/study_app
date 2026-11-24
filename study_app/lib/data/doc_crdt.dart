@@ -79,7 +79,14 @@ class DocCrdt {
   static String _idKey(Map e) => '${e['id']}';
 
   /// 無くなる(null のとき書き出されない)ことのある欄。消えたことも版にする。
-  static const _removableMeta = {'pageTurn', 'trashed', 'outline', 'tocMeta', 'favorite'};
+  static const _removableMeta = {
+    'pageTurn',
+    'trashed',
+    'outline',
+    'tocMeta',
+    'favorite',
+    'rtl',
+  };
 
   /// 墓石を捨ててよい古さ。
   static const goneKeep = Duration(days: 60);

@@ -511,6 +511,16 @@ class DocumentController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 右とじ(右から左へめくる)か。国語の教科書など。
+  bool get rightToLeft => doc.rightToLeft;
+
+  void setRightToLeft(bool value) {
+    if (doc.rightToLeft == value) return;
+    doc.rightToLeft = value;
+    _save();
+    notifyListeners();
+  }
+
   void setDefaultPageTurn(PageTurnMode mode) {
     defaultPageTurn = mode;
     PenStyleStore.saveDefaultPageTurn(mode.name);
@@ -3069,6 +3079,7 @@ class DocumentController extends ChangeNotifier {
     doc.title = saved.title;
     doc.subject = saved.subject;
     doc.pageTurn = saved.pageTurn;
+    doc.rightToLeft = saved.rightToLeft;
     void replace<T>(List<T> target, List<T> source) => target
       ..clear()
       ..addAll(source);
@@ -3171,6 +3182,10 @@ class DocumentController extends ChangeNotifier {
     }
     if (differs('pageTurn')) {
       doc.pageTurn = PageTurnMode.fromName(fresh['pageTurn']);
+      structural = true;
+    }
+    if (differs('rtl')) {
+      doc.rightToLeft = fresh['rtl'] == true;
       structural = true;
     }
     if (differs('trashed')) {
