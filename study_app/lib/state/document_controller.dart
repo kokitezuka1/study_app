@@ -3307,6 +3307,7 @@ class DocumentController extends ChangeNotifier {
           page.boardRight != next.boardRight ||
           page.boardBottom != next.boardBottom ||
           page.extractedText != next.extractedText ||
+          page.textLayoutKey != next.textLayoutKey ||
           page.handwrittenText != next.handwrittenText ||
           !DocCrdt.deepEq(page.headings, next.headings) ||
           !DocCrdt.deepEq(page.readMark?.toJson(), next.readMark?.toJson()) ||
@@ -3323,6 +3324,7 @@ class DocumentController extends ChangeNotifier {
         page.boardRight = next.boardRight;
         page.boardBottom = next.boardBottom;
         page.extractedText = next.extractedText;
+        page.textLayoutKey = next.textLayoutKey;
         page.handwrittenText = next.handwrittenText;
         page.headings = next.headings;
         page.readMark = next.readMark;

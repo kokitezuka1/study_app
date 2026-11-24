@@ -1139,6 +1139,10 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
 
   // ---- 画像 ----
 
+  /// このファイルはサーバーに置いてある(送った・取ってきた)ことが分かっているか。
+  /// 手元のファイルを消してよいかの判断に使う(送っていないものは消さない)。
+  bool isBlobOnServer(String key) => _state?.get('blob:$key') == true;
+
   Future<Uint8List?> downloadImage(String key) async {
     final api = _api;
     if (api == null) return null;
@@ -1152,15 +1156,18 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// Firebaseから移してきた画像などを、自宅サーバーにも置く。
-  Future<void> uploadImage(String key, Uint8List bytes) async {
+  /// Firebaseから移してきた画像などを、自宅サーバーにも置く。置けた(すでにあった)ら true。
+  Future<bool> uploadImage(String key, Uint8List bytes) async {
     final api = _api;
-    if (api == null || _state?.get('blob:$key') == true) return;
+    if (api == null) return false;
+    if (_state?.get('blob:$key') == true) return true;
     try {
       await api.uploadBlob(key, bytes);
       await _state?.put('blob:$key', true);
+      return true;
     } catch (error) {
       debugPrint('Home sync image upload failed: $error');
+      return false;
     }
   }
 
