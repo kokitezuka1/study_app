@@ -634,6 +634,7 @@ class StudyPage {
     List<ImageNote>? imageNotes,
     List<QuestionMarker>? questionMarkers,
     this.extractedText,
+    this.textLayoutKey,
     this.handwrittenText,
     this.headings,
     this.readMark,
@@ -683,6 +684,10 @@ class StudyPage {
   /// null=未取り込み。
   String? extractedText;
 
+  /// 自動の文字起こしで保存した「文字の配置」(blob)のキー(`txl-<imageKey>`)。
+  /// 今の [imageKey] から作ったキーと違えば、画像が変わったので使わない。null=まだ。
+  String? textLayoutKey;
+
   /// 手書きレイヤーだけを文字認識した検索用テキスト。
   String? handwrittenText;
 
@@ -714,6 +719,7 @@ class StudyPage {
             _r2(boardBottom),
           ],
         if (extractedText != null) 'txt': extractedText,
+        if (textLayoutKey != null) 'tlk': textLayoutKey,
         if (handwrittenText != null) 'handwrittenText': handwrittenText,
         if (headings != null) 'hd': headings,
         if (readMark != null && !readMark!.isEmpty) 'rd': readMark!.toJson(),
@@ -742,6 +748,7 @@ class StudyPage {
         boardRight: _boardSide(j['board'], 2),
         boardBottom: _boardSide(j['board'], 3),
         extractedText: j['txt'] as String?,
+        textLayoutKey: j['tlk'] as String?,
         handwrittenText: j['handwrittenText'] as String?,
         headings: j['hd'] is List
             ? [for (final h in j['hd'] as List) '$h']

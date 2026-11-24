@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:study_app/data/agenda_service.dart';
 import 'package:study_app/data/flashcards.dart';
+import 'package:study_app/data/image_files.dart';
 import 'package:study_app/data/import_service.dart';
 import 'package:study_app/data/folder_store.dart';
 import 'package:study_app/data/repository.dart';
@@ -287,6 +288,28 @@ void main() {
       expect(r['data']['devices'].single['device'], 'dev-x');
       r = await run('agenda_read', {'date': '2026-12-01'});
       expect(r['state'], 'done');
+    });
+
+    test('prefetch_status: 設定・手元の量・残りの画像・文字起こしの済み/残りを返す(端末の指定が要る)', () async {
+      final images = ImageFiles(Directory('${dir.path}/images'));
+      await images.init();
+      repo.attachImagesForTest(images);
+      await seedNote('n1');
+      var r = await run('prefetch_status', {});
+      expect(r['state'], 'failed');
+      r = await run('prefetch_status', {}, extra: {'device': 'dev-a'});
+      expect(r['state'], 'done');
+      final data = r['data'] as Map;
+      for (final k in [
+        'mode',
+        'localBytes',
+        'localSize',
+        'imagesRemaining',
+        'ocrPagesDone',
+        'ocrPagesRemaining',
+      ]) {
+        expect(data.containsKey(k), isTrue, reason: k);
+      }
     });
   });
 
@@ -733,6 +756,7 @@ void main() {
         'vocab_list': [{'note': 'none'}],
         'settings_read': [{'keys': ['nope']}],
         'devices_list': [],
+        'prefetch_status': [],
         'pdf_import': [{}, {'blob': 'x'}, {'title': 'a'}, {'blob': ' ', 'title': 'a'}, {'blob': 'x', 'title': ' '}, {'blob': 'missing.pdf', 'title': 'a', 'folder': '新しい/下'}],
         'pdf_append': [{'note': 'none', 'blob': 'x'}, {'note': 'n1'}, {'note': 'n1', 'blob': 'missing.pdf'}, {'note': 'n1', 'blob': 'x', 'at': 0}],
       };

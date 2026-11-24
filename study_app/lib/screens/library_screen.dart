@@ -42,6 +42,8 @@ import '../widgets/page_content_thumbnail.dart';
 import '../widgets/theme_settings_sheet.dart';
 import '../widgets/secretary_dock.dart';
 import '../widgets/home_server_sheet.dart';
+import '../widgets/prefetch_settings_sheet.dart';
+import '../data/note_prefetch.dart';
 import '../data/secretary_actions.dart';
 import '../data/secretary_service.dart';
 import 'agenda_screen.dart';
@@ -1265,6 +1267,13 @@ class _LibraryScreenState extends State<LibraryScreen>
                 trailing: const Icon(CupertinoIcons.chevron_forward, size: 18),
                 onTap: () => Navigator.pop(sheetContext, 'homeServer'),
               ),
+              ListTile(
+                leading: const Icon(CupertinoIcons.arrow_down_circle),
+                title: const Text('ノートを前もって保存'),
+                subtitle: Text(PrefetchSettings.load().label),
+                trailing: const Icon(CupertinoIcons.chevron_forward, size: 18),
+                onTap: () => Navigator.pop(sheetContext, 'prefetch'),
+              ),
             ],
           ),
         ),
@@ -1280,6 +1289,8 @@ class _LibraryScreenState extends State<LibraryScreen>
         await _openThemeSettings();
       case 'homeServer':
         await HomeServerSheet.show(context);
+      case 'prefetch':
+        await PrefetchSettingsSheet.show(context);
     }
   }
 

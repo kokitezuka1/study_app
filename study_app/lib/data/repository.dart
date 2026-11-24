@@ -29,6 +29,8 @@ import 'secretary_actions.dart';
 import 'secretary_service.dart';
 import 'app_windows.dart';
 import 'image_files.dart';
+import 'auto_ocr.dart';
+import 'note_prefetch.dart';
 
 Future<ui.Image> decodeUiImage(Uint8List bytes) async {
   final codec = await ui.instantiateImageCodec(bytes);
@@ -165,14 +167,12 @@ class StudyRepository implements HomeSyncLocal {
       return;
     }
     await RecordingSync.instance.attach(homeSync);
-    // パソコン(Mac など)では、すべてのノートの画像を前もって手元に保存しておく
-    // (開くたびにサーバーから読み込まない)。受信のたびに足りない分だけ取ってくる。
-    if (_keepsAllImagesLocal) {
-      homeSync.afterPull(() async {
-        await prefetchAllImages();
-      });
-      unawaited(prefetchAllImages());
-    }
+    // ノートの画像と文字の配置を前もって手元に保存しておく(開くたびにサーバーから読み込まない)。
+    // 受信のたび・起動時・Wi-Fi に戻ったときに、足りない分だけ取ってくる。条件は設定(端末ごと)。
+    homeSync.afterPull(kickPrefetch);
+    prefetchEnvironment.changes.listen((_) => unawaited(kickPrefetch()),
+        onError: (Object _) {});
+    unawaited(kickPrefetch());
     // 空のフォルダやフォルダの色も同期する。
     FolderStore.instance.attach(homeSync);
     // 暗記モードの途中の進み具合(続きから)。
@@ -268,6 +268,18 @@ class StudyRepository implements HomeSyncLocal {
           }
         }
       }
+    }
+    keys.remove('');
+    return keys;
+  }
+
+  /// 自動の文字起こしで保存した「文字の配置」の blob のキー(ページの `tlk`)。
+  Set<String> textLayoutKeysOfJson(Map<String, dynamic> json) {
+    final keys = <String>{};
+    final pages = json['pages'];
+    if (pages is! List) return keys;
+    for (final page in pages) {
+      if (page is Map && page['tlk'] is String) keys.add(page['tlk'] as String);
     }
     keys.remove('');
     return keys;
@@ -472,7 +484,11 @@ class StudyRepository implements HomeSyncLocal {
 
   Future<void> deleteDocument(StudyDocument doc) async {
     await _enqueueDocumentWrite(() => _documents.delete(doc.id));
-    final keys = _imageKeysOf(doc).toList();
+    final keys = [
+      ..._imageKeysOf(doc),
+      for (final p in doc.pages)
+        if (p.textLayoutKey != null) p.textLayoutKey!,
+    ];
     if (doc.syncEnabled) {
       unawaited(homeSync.removeRemote(doc.id, keys));
     }
@@ -490,7 +506,11 @@ class StudyRepository implements HomeSyncLocal {
     for (final id in localDocumentIds()) {
       if (id == exceptId) continue;
       final json = localDocumentJson(id);
-      if (json != null) keys.addAll(imageKeysOfJson(json));
+      if (json != null) {
+        keys
+          ..addAll(imageKeysOfJson(json))
+          ..addAll(textLayoutKeysOfJson(json));
+      }
     }
     return keys;
   }
@@ -709,49 +729,195 @@ class StudyRepository implements HomeSyncLocal {
     return null;
   }
 
-  /// すべての画像を手元に置いておく端末か(パソコン。スマホ・iPad は開いたときに取ってくる)。
-  static bool get _keepsAllImagesLocal =>
-      !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.macOS ||
-          defaultTargetPlatform == TargetPlatform.windows ||
-          defaultTargetPlatform == TargetPlatform.linux);
+  /// 手元(無ければサーバー)から blob(文字の配置など)を読む。1回だけ試す。
+  /// ページの画像と違い、無ければ null(待って試し直さない)。
+  Future<Uint8List?> ensureBlobBytes(String key) async {
+    final cached = await _images.readAsync(key);
+    if (cached != null) return cached;
+    if (!AppWindows.isHost) {
+      final fromHost = await AppBoxes.askHost('images.get', {'key': key});
+      return fromHost is Uint8List ? fromHost : null;
+    }
+    final fromHome = await homeSync.downloadImage(key);
+    if (fromHome != null) await _images.write(key, fromHome);
+    return fromHome;
+  }
+
+  /// blob(文字の配置など)を手元に保存する。
+  Future<void> saveBlobLocal(String key, Uint8List bytes) =>
+      _images.write(key, bytes);
+
+  // ---- 前もって保存 ----
+
+  /// 通信・電源の状態(テストで差し替える)。
+  PrefetchEnvironment prefetchEnvironment = DevicePrefetchEnvironment();
 
   bool _prefetching = false;
 
-  /// ゴミ箱にないノートの画像のうち、手元に無いものをサーバーから取ってきて保存する。
-  /// 新しく更新されたノートから順に、1枚ずつ(画面や同期を止めない)。
+  /// 「手元の画像を消す」を押したあと、再起動か設定の変更まで前もって保存を止める。
+  bool _prefetchPaused = false;
+
+  /// 取れなかったキーと、そのとき(しばらく取りに行かない)。
+  final Map<String, DateTime> _prefetchMisses = {};
+  static const _prefetchRetryAfter = Duration(minutes: 10);
+
+  late final AutoOcr autoOcr = AutoOcr(
+    this,
+    // macOS はいつでも。iOS は前もって保存してよいときだけ。
+    allowed: () async =>
+        defaultTargetPlatform == TargetPlatform.macOS || await prefetchAllowed(),
+  );
+
+  /// いまの設定と通信・電源の状態で、前もって保存してよいか。
+  Future<bool> prefetchAllowed({PrefetchMode? mode}) async {
+    if (_prefetchPaused) return false;
+    return prefetchAllowedBy(
+        mode ?? PrefetchSettings.load(), prefetchEnvironment);
+  }
+
+  /// 設定を変える(止めていた分も、また始められる)。
+  void setPrefetchMode(PrefetchMode mode) {
+    PrefetchSettings.save(mode);
+    _prefetchPaused = false;
+    unawaited(kickPrefetch());
+  }
+
+  /// 前もって保存と、自動の文字起こしを始める(ホストのウィンドウだけ)。
+  /// すでに動いていれば何もしない。続けて動かすので、終わるまで待たなくてよい。
+  Future<void> kickPrefetch() async {
+    if (!AppWindows.isHost) return;
+    await Future.wait([prefetchAllImages(), autoOcr.run()]);
+  }
+
+  /// ゴミ箱にないノートの画像(と文字の配置)のうち、手元に無いものをサーバーから取ってきて保存する。
+  /// 新しく更新されたノートから順に。iPhone・iPad では2枚まで並べて、パソコンは1枚ずつ。
+  /// 始める前と1枚ごとに設定の条件(Wi-Fi・充電)を確かめ、外れたら止める。
   @visibleForTesting
   Future<int> prefetchAllImages(
-      {Future<Uint8List?> Function(String key)? download}) async {
+      {Future<Uint8List?> Function(String key)? download,
+      PrefetchMode? mode,
+      int? parallel}) async {
     download ??= homeSync.downloadImage;
     if (_prefetching) return 0;
     _prefetching = true;
     var fetched = 0;
     try {
-      final docs = <(String, Map<String, dynamic>)>[];
-      for (final id in localDocumentIds()) {
-        final json = localDocumentJson(id);
-        if (json == null || json['trashed'] is String) continue;
-        docs.add(('${json['updated'] ?? ''}', json));
-      }
-      docs.sort((a, b) => b.$1.compareTo(a.$1));
-      final seen = <String>{};
-      for (final (_, json) in docs) {
-        for (final key in imageKeysOfJson(json)) {
-          if (!seen.add(key)) continue;
-          if (await _images.fileFor(key).exists()) continue;
-          final bytes = await download(key);
-          if (bytes == null) continue;
+      if (!await prefetchAllowed(mode: mode)) return 0;
+      final queue = await _missingBlobKeys();
+      final workers = parallel ?? (PrefetchSettings.isDesktop ? 1 : 2);
+      var stopped = false;
+      Future<void> work() async {
+        while (!stopped && queue.isNotEmpty) {
+          final key = queue.removeAt(0);
+          if (!await prefetchAllowed(mode: mode)) {
+            stopped = true;
+            return;
+          }
+          final bytes = await download!(key);
+          if (bytes == null) {
+            _prefetchMisses[key] = DateTime.now();
+            continue;
+          }
           await _images.write(key, bytes);
+          _prefetchMisses.remove(key);
           fetched++;
         }
       }
+
+      await Future.wait([for (var i = 0; i < workers; i++) work()]);
     } catch (error) {
       debugPrint('Image prefetch failed: $error');
     } finally {
       _prefetching = false;
     }
     return fetched;
+  }
+
+  /// 手元に無い画像と文字の配置のキー。新しく更新されたノートから順。
+  Future<List<String>> _missingBlobKeys() async {
+    final docs = <(String, Map<String, dynamic>)>[];
+    for (final id in localDocumentIds()) {
+      final json = localDocumentJson(id);
+      if (json == null || json['trashed'] is String || json['sync'] == false) {
+        continue;
+      }
+      docs.add(('${json['updated'] ?? ''}', json));
+    }
+    docs.sort((a, b) => b.$1.compareTo(a.$1));
+    final now = DateTime.now();
+    final seen = <String>{};
+    final keys = <String>[];
+    for (final (_, json) in docs) {
+      for (final key in [
+        ...textLayoutKeysOfJson(json),
+        ...imageKeysOfJson(json),
+      ]) {
+        if (!seen.add(key)) continue;
+        final missAt = _prefetchMisses[key];
+        if (missAt != null && now.difference(missAt) < _prefetchRetryAfter) {
+          continue;
+        }
+        if (await _images.fileFor(key).exists()) continue;
+        keys.add(key);
+      }
+    }
+    return keys;
+  }
+
+  /// 手元に保存したファイルの大きさ(バイト)。
+  Future<int> localBlobBytes() => _images.totalBytes();
+
+  /// 手元に無い画像・文字の配置の数(これから取ってくる分)。
+  Future<int> prefetchRemaining() async => (await _missingBlobKeys()).length;
+
+  /// 手元の画像(と文字の配置)を消す。サーバーにあると分かっているものだけで、
+  /// まだ送っていないものは消さない。消した数を返す。
+  /// そのあと再起動か設定の変更まで、前もって保存を止める(すぐ取り直さないため)。
+  Future<int> clearLocalBlobs({bool Function(String key)? onServer}) async {
+    final isOnServer = onServer ?? homeSync.isBlobOnServer;
+    _prefetchPaused = true;
+    final keys = <String>{};
+    for (final id in localDocumentIds()) {
+      final json = localDocumentJson(id);
+      if (json == null) continue;
+      keys
+        ..addAll(imageKeysOfJson(json))
+        ..addAll(textLayoutKeysOfJson(json));
+    }
+    var removed = 0;
+    for (final key in keys) {
+      if (!isOnServer(key)) continue;
+      if (!await _images.fileFor(key).exists()) continue;
+      await deleteImage(key);
+      removed++;
+    }
+    return removed;
+  }
+
+  /// 前もって保存と自動の文字起こしのいまの様子(設定画面・秘書用)。
+  Future<Map<String, dynamic>> prefetchStatus() async {
+    final mode = PrefetchSettings.load();
+    final onWifi = await prefetchEnvironment.onWifi();
+    final charging = await prefetchEnvironment.isCharging();
+    final remaining = await prefetchRemaining();
+    final bytes = await localBlobBytes();
+    final ocr = autoOcr;
+    return {
+      'mode': mode.id,
+      'modeLabel': mode.label,
+      'paused': _prefetchPaused,
+      'onWifi': onWifi,
+      'charging': charging,
+      'allowedNow': await prefetchAllowed(),
+      'running': _prefetching,
+      'localBytes': bytes,
+      'localSize': formatBytes(bytes),
+      'imagesRemaining': remaining,
+      'ocrAvailable': ocr.available(),
+      'ocrRunning': ocr.running,
+      'ocrPagesDone': ocr.donePages(),
+      'ocrPagesRemaining': ocr.remainingPages(),
+    };
   }
 
   /// デコード済み画像のLRUキャッシュ。ページ切り替えを速くする。

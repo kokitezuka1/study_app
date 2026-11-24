@@ -826,6 +826,14 @@ List<SecretaryAppAction> buildSecretaryActions() {
             },
           }));
     }, needsDevice: true),
+    read('prefetch_status', '「ノートを前もって保存」の様子(この端末の設定・手元に保存した量・残りの画像の数・文字起こしの済み/残りのページ数)', {}, (c, a) async {
+      final status = await c.repo.prefetchStatus();
+      return ActionPlan.read(() => ActionOutcome(
+          '前もって保存: ${status['modeLabel']}・手元 ${status['localSize']}・'
+          '残りの画像 ${status['imagesRemaining']} 枚・'
+          '文字起こし 済み ${status['ocrPagesDone']} / 残り ${status['ocrPagesRemaining']} ページ',
+          data: status));
+    }, needsDevice: true),
     read('devices_list', '端末の一覧(前面にあるか・最後に動いた時刻。画面を開く命令の宛先選びに使う)', {}, (c, a) async {
       final rows = await c.backend.listKv(SecretaryActions.presencePrefix);
       final devices = [

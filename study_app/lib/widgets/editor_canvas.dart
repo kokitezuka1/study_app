@@ -5217,6 +5217,43 @@ class _EditorCanvasState extends State<EditorCanvas>
       _textLayout = cached;
       return;
     }
+    // 自動の文字起こしで保存された配置があれば、それを使う(Vision を呼ばない)。
+    if (PageTextLayoutService.hasStoredLayout(widget.page)) {
+      _textLayoutLoading = true;
+      WidgetsBinding.instance.scheduleFrame();
+      final page = widget.page;
+      final repo = context.read<StudyRepository>();
+      unawaited(() async {
+        PageTextLayout? stored;
+        try {
+          stored = await service.storedLayoutFor(page, repo.ensureBlobBytes);
+        } catch (error) {
+          debugPrint('Stored text layout failed: $error');
+        }
+        _textLayoutLoading = false;
+        if (!mounted || page.id != widget.page.id) return;
+        if (stored == null) {
+          // 読み込めなければ、これまでどおり端末で読み取る。
+          setState(_recognizeTextLayoutHere);
+          return;
+        }
+        setState(() {
+          _textLayout = stored;
+          _textAnchor = null;
+          _textExtent = null;
+          if (stored!.isEmpty) {
+            _textLayoutMessage = 'このページでは文字が見つかりませんでした';
+          }
+        });
+      }());
+      return;
+    }
+    _recognizeTextLayoutHere();
+  }
+
+  /// 端末の文字認識(iOS)で、ページ画像と手書きから文字の配置を読み取る。
+  void _recognizeTextLayoutHere() {
+    final service = PageTextLayoutService.instance;
     final image = _image;
     if (image == null) return;
     if (!PageTextLayoutService.isAvailablePlatform) {

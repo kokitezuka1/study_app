@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -61,6 +62,54 @@ class PageTextLayout {
   final List<OcrLine> lines;
 
   bool get isEmpty => lines.isEmpty;
+
+  /// 文字の配置を、サーバーにも置ける形(JSON)にする。座標はページの大きさで割った 0〜1。
+  /// [PageTextLayout.fromBlob] で元に戻る。
+  Uint8List toBlob(double width, double height) {
+    double n(double v, double size) =>
+        (v / (size <= 0 ? 1 : size) * 10000).round() / 10000;
+    List<double> box(Rect r) => [
+          n(r.left, width),
+          n(r.top, height),
+          n(r.width, width),
+          n(r.height, height),
+        ];
+    return Uint8List.fromList(utf8.encode(jsonEncode({
+      'v': 1,
+      'lines': [
+        for (final l in lines)
+          {
+            't': l.text,
+            'b': box(l.bounds),
+            'c': [for (final c in l.chars) ...box(c)],
+          },
+      ],
+    })));
+  }
+
+  /// [toBlob] で作ったものを読む。読めなければ null。
+  static PageTextLayout? fromBlob(Uint8List bytes, double width, double height) {
+    try {
+      final json = jsonDecode(utf8.decode(bytes));
+      if (json is! Map || json['v'] != 1 || json['lines'] is! List) return null;
+      Rect rect(List<num> v, int i) => Rect.fromLTWH(
+          v[i] * width, v[i + 1] * height, v[i + 2] * width, v[i + 3] * height);
+      final result = <OcrLine>[];
+      for (final item in json['lines'] as List) {
+        if (item is! Map) continue;
+        final text = item['t'];
+        final b = (item['b'] as List?)?.cast<num>();
+        final c = (item['c'] as List?)?.cast<num>() ?? const <num>[];
+        if (text is! String || b == null || b.length < 4) continue;
+        final chars = [for (var i = 0; i + 3 < c.length; i += 4) rect(c, i)];
+        if (chars.length != text.characters.length) continue;
+        result.add(OcrLine(text: text, bounds: rect(b, 0), chars: chars));
+      }
+      return PageTextLayout(result);
+    } catch (_) {
+      return null;
+    }
+  }
 
   String get fullText => lines.map((l) => l.text).join('\n');
 
@@ -315,6 +364,54 @@ class PageTextLayoutService {
       !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 
   final Map<String, (int, PageTextLayout)> _cache = {};
+
+  /// 自動の文字起こしで保存された配置(ページの `tlk` から読んだもの)。印刷の文字だけ。
+  /// ページID → (tlk のキー, 配置)。
+  final Map<String, (String, PageTextLayout)> _stored = {};
+  final Map<String, Future<PageTextLayout?>> _storedInflight = {};
+
+  /// 保存された文字の配置の blob のキー(画像のキーから決まる)。
+  static String layoutKeyFor(String imageKey) => 'txl-$imageKey';
+
+  /// このページの画像に合う、保存済みの文字の配置があるか。
+  static bool hasStoredLayout(StudyPage page) =>
+      page.textLayoutKey != null &&
+      page.textLayoutKey == layoutKeyFor(page.imageKey);
+
+  /// 保存された文字の配置を使えるようにする(Vision を呼ばない)。
+  /// [loadBlob] は手元(無ければサーバー)から blob を読む。使えなければ null。
+  Future<PageTextLayout?> storedLayoutFor(
+    StudyPage page,
+    Future<Uint8List?> Function(String key) loadBlob,
+  ) {
+    if (!hasStoredLayout(page)) return Future.value(null);
+    final key = page.textLayoutKey!;
+    final hit = _stored[page.id];
+    if (hit != null && hit.$1 == key) return Future.value(hit.$2);
+    final width = page.imageWidth;
+    final height = page.imageHeight;
+    final id = '${page.id}|$key';
+    return _storedInflight[id] ??= () async {
+      try {
+        final bytes = await loadBlob(key);
+        if (bytes == null) return null;
+        final layout = PageTextLayout.fromBlob(bytes, width, height);
+        if (layout != null) _stored[page.id] = (key, layout);
+        return layout;
+      } catch (error) {
+        debugPrint('Stored text layout failed: $error');
+        return null;
+      } finally {
+        unawaited(Future.microtask(() => _storedInflight.remove(id)));
+      }
+    }();
+  }
+
+  @visibleForTesting
+  void debugClear() {
+    _stored.clear();
+    _cache.clear();
+  }
   final Map<String, (int, Future<PageTextLayout?>)> _inflight = {};
 
   /// 手書きを書き足したり消したりすると変わる値。
@@ -352,7 +449,11 @@ class PageTextLayoutService {
 
   PageTextLayout? cached(StudyPage page) {
     final entry = _cache[page.id];
-    return entry != null && entry.$1 == signatureOf(page) ? entry.$2 : null;
+    if (entry != null && entry.$1 == signatureOf(page)) return entry.$2;
+    final stored = _stored[page.id];
+    return stored != null && hasStoredLayout(page) && stored.$1 == page.textLayoutKey
+        ? stored.$2
+        : null;
   }
 
   Future<PageTextLayout?> layoutFor(StudyPage page, ui.Image image) {
@@ -381,17 +482,16 @@ class PageTextLayoutService {
     if (raw == null) return null;
     return PageTextLayout([
       for (final item in raw)
-        if (item is Map) _lineFrom(item, page),
+        if (item is Map) lineFrom(item, page.imageWidth, page.imageHeight),
     ].whereType<OcrLine>().toList());
   }
 
-  static OcrLine? _lineFrom(Map<Object?, Object?> map, StudyPage page) {
+  /// Vision の結果1行(0〜1の座標)を、画像のピクセル座標の行にする。
+  static OcrLine? lineFrom(Map<Object?, Object?> map, double w, double h) {
     final text = map['text'] as String?;
     final box = (map['box'] as List?)?.cast<num>();
     final flat = (map['chars'] as List?)?.cast<num>() ?? const <num>[];
     if (text == null || box == null || box.length < 4) return null;
-    final w = page.imageWidth;
-    final h = page.imageHeight;
     Rect rect(int i, List<num> v) =>
         Rect.fromLTWH(v[i] * w, v[i + 1] * h, v[i + 2] * w, v[i + 3] * h);
     final bounds = rect(0, box);

@@ -63,6 +63,26 @@ class ImageFiles {
     }
   }
 
+  /// 手元に保存したファイルの大きさの合計(バイト)。
+  Future<int> totalBytes() async {
+    var total = 0;
+    try {
+      if (!await dir.exists()) return 0;
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is File && !entity.path.endsWith('.tmp')) {
+          try {
+            total += await entity.length();
+          } on FileSystemException {
+            // 消えたファイルは数えない。
+          }
+        }
+      }
+    } on FileSystemException {
+      return total;
+    }
+    return total;
+  }
+
   /// 古い box にまだ残っている画像(無ければ null)。
   Future<Uint8List?> legacyBytes(String key) async {
     // 移し始めていれば、古いboxを開き終えるまで待つ(数秒)。

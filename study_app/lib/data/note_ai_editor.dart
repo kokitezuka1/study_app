@@ -258,6 +258,9 @@ class NoteAiContext {
     for (final i in order) {
       final page = doc.pages[i];
       var layout = service.cached(page);
+      if (layout == null && PageTextLayoutService.hasStoredLayout(page)) {
+        layout = await service.storedLayoutFor(page, repo.ensureBlobBytes);
+      }
       if (layout == null &&
           (i - current).abs() <= nearPages &&
           PageTextLayoutService.isAvailablePlatform) {
