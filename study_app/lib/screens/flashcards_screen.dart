@@ -1218,9 +1218,11 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
   void _grade(ReviewGrade grade, {bool force = false}) {
     if (!_onCard || (!_revealed && !force)) return;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
-    _activeMs += (nowMs - _lastAt).clamp(0, 60000);
+    final spent = (nowMs - _lastAt).clamp(0, 60000);
+    _activeMs += spent;
     _lastAt = nowMs;
     final (deck, card) = _queue[_index];
+    _store.addStudyTime(deck, spent);
     _history.add(_Rating(
       deck: deck,
       cardId: card.id,

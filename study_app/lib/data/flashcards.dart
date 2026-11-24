@@ -1171,9 +1171,54 @@ class FlashcardStore extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed && _dirty.isNotEmpty) {
+    if (state != AppLifecycleState.resumed &&
+        (_dirty.isNotEmpty || _timeDirty.isNotEmpty)) {
       unawaited(flush());
     }
+  }
+
+  // ---- カードをやった時間(Studyplus に手で入れる分。22:00 に秘書が送る) ----
+
+  /// 時間を記録し直した日(yyyyMMdd)。flush で送る。
+  final Set<String> _timeDirty = {};
+
+  static String dayKey(DateTime t) =>
+      '${t.year.toString().padLeft(4, '0')}'
+      '${t.month.toString().padLeft(2, '0')}'
+      '${t.day.toString().padLeft(2, '0')}';
+
+  /// その日に、この端末で束ごとにやった時間(ミリ秒)。
+  Map<String, int> studyTimeOn(DateTime day) {
+    final raw = _box?.get('cardTime:${dayKey(day)}');
+    if (raw is! String) return {};
+    final decks = (jsonDecode(raw) as Map)['decks'] as Map? ?? const {};
+    return {for (final e in decks.entries) '${e.key}': (e.value as num).toInt()};
+  }
+
+  /// カードを1枚答えるのにかかった時間を足す(その日・その束に)。
+  void addStudyTime(String deck, int ms, {DateTime? at}) {
+    if (ms <= 0) return;
+    final day = at ?? DateTime.now();
+    final key = dayKey(day);
+    final decks = studyTimeOn(day);
+    decks[deck] = (decks[deck] ?? 0) + ms;
+    unawaited(_box?.put('cardTime:$key', jsonEncode({'decks': decks})));
+    _timeDirty.add(key);
+    _pushTimer ??= Timer(_pushDelay, flush);
+  }
+
+  Map<String, dynamic> _studyTimeJson(String key) {
+    final y = int.parse(key.substring(0, 4));
+    final m = int.parse(key.substring(4, 6));
+    final d = int.parse(key.substring(6, 8));
+    final decks = studyTimeOn(DateTime(y, m, d));
+    return {
+      'date': key,
+      'decks': decks,
+      'titles': {for (final id in decks.keys) id: _decks[id]?.title ?? id},
+      'totalMs': decks.values.fold(0, (a, b) => a + b),
+      'updated': DateTime.now().toIso8601String(),
+    };
   }
 
   /// カードを始める前に、ほかの端末で答えた分を受け取る(つながらなければ待たない)。
@@ -1282,6 +1327,11 @@ class FlashcardStore extends ChangeNotifier with WidgetsBindingObserver {
         'updated': DateTime.now().toIso8601String(),
       });
     }
+    for (final day in _timeDirty.toList()) {
+      _timeDirty.remove(day);
+      // 端末ごとに1件(その日の合計で上書き)。サーバーで端末をまたいで足す。
+      await engine.putKv('cardTime:$day:${engine.device}', _studyTimeJson(day));
+    }
   }
 
   /// テスト用: 束を直接入れる。
@@ -1303,6 +1353,7 @@ class FlashcardStore extends ChangeNotifier with WidgetsBindingObserver {
     _progress.clear();
     _testRanges.clear();
     _dirty.clear();
+    _timeDirty.clear();
     _pushTimer?.cancel();
     _pushTimer = null;
     await _external?.cancel();
