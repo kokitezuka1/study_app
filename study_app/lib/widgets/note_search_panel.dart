@@ -82,14 +82,20 @@ class _NoteSearchPanelState extends State<NoteSearchPanel> {
 
   /// まだ文字を読み取っていないページを、端末内で順に読み取る(iPad・iPhone)。
   Future<void> _indexPages() async {
-    if (!PageTextLayoutService.isAvailablePlatform) return;
     final service = PageTextLayoutService.instance;
-    final pending = [
-      for (final page in ctrl.doc.pages)
-        if (service.cached(page) == null) page,
-    ];
-    if (pending.isEmpty) return;
     final repo = context.read<StudyRepository>();
+    // 自動の文字起こしで保存された配置があれば、それを使う(端末で読み直さない)。
+    final pending = <StudyPage>[];
+    for (final page in ctrl.doc.pages) {
+      if (service.cached(page) != null) continue;
+      if (PageTextLayoutService.hasStoredLayout(page) &&
+          await service.storedLayoutFor(page, repo.ensureBlobBytes) != null) {
+        continue;
+      }
+      pending.add(page);
+    }
+    if (_disposed || !PageTextLayoutService.isAvailablePlatform) return;
+    if (pending.isEmpty) return;
     setState(() => _indexTotal = pending.length);
     for (final page in pending) {
       if (_disposed) return;
