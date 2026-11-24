@@ -29,7 +29,7 @@
 
 ## 命令の一覧(アプリ側 `lib/data/secretary_actions.dart` に登録表として作る)
 読むだけ(控えなし): `notes_list`(フォルダ・教科・更新日・ページ数)、`note_read`(題・各ページの文字=テキストボックス・手書きの読み取り・抽出文字・付箋)、
-`folders_list`、`decks_list`、`deck_read`(カードと進み具合の要約)、`agenda_read`(日付)、`goals_list`、`vocab_list`、`settings_read`、`devices_list`(presence)。
+`folders_list`、`decks_list`、`deck_read`(カードと進み具合の要約)、`agenda_read`(日付)、`goals_list`、`vocab_list`、`settings_read`、`devices_list`(presence)、`prefetch_status`(その端末の「ノートを前もって保存」の設定・手元の量・残りの画像・文字起こしの済み/残り。`device` 指定)。
 
 書く(すべて控え → 実行 → 戻す命令を返す):
 - ノート: `note_create`(題・フォルダ・教科・用紙)、`note_rename`、`note_move`(フォルダ)、`note_set_subject`、`note_duplicate`、`note_trash`、`note_restore`(ゴミ箱から)。
