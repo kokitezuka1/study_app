@@ -17,7 +17,27 @@ import Vision
     if let shortcutItem = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem {
       iosIntegrationBridge.handle(shortcutItem: shortcutItem)
     }
+    // ノートの画像を裏で取る(前の起動で頼んだ分の続き)。
+    BackgroundBlobDownloader.shared.start()
     return didLaunch
+  }
+
+  /// 裏でのダウンロードが終わって iOS に起こされたとき。
+  override func application(
+    _ application: UIApplication,
+    handleEventsForBackgroundURLSession identifier: String,
+    completionHandler: @escaping () -> Void
+  ) {
+    guard identifier == BackgroundBlobDownloader.sessionIdentifier else {
+      super.application(
+        application,
+        handleEventsForBackgroundURLSession: identifier,
+        completionHandler: completionHandler
+      )
+      return
+    }
+    BackgroundBlobDownloader.shared.backgroundCompletion = completionHandler
+    BackgroundBlobDownloader.shared.start()
   }
 
   /// iPadではウィンドウごとにFlutterの中身(エンジン)が作られ、そのたびに呼ばれる。
@@ -26,6 +46,7 @@ import Vision
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
 
     let messenger = engineBridge.applicationRegistrar.messenger()
+    BackgroundBlobDownloader.shared.register(messenger: messenger)
     // このエンジンのウィンドウの画面(WindowHub が入れる)。複数ウィンドウのとき、
     // 「調べる」などは押したウィンドウに出す(キーウィンドウとは限らない)。
     let ink = InkChannelBridge(messenger: messenger)

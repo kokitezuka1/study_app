@@ -124,7 +124,7 @@ class HomeSyncApi {
       final r = await _call(
           'GET',
           '/api/collections/$collection/records?page=$page&perPage=500'
-          '&sort=id&skipTotal=1&fields=id');
+              '&sort=id&skipTotal=1&fields=id');
       if (!r.ok) throw _error('一覧の取得', r);
       final items = (r.json['items'] as List? ?? const []).whereType<Map>();
       var n = 0;
@@ -208,6 +208,38 @@ class HomeSyncApi {
     if (!r.ok) throw _error('ファイルの取得', r);
     return r.bytes;
   }
+
+  /// ファイルの取り出し口(`/api/files/blobs/<id>/<file>`)を、まとめて調べる(1回に80個まで)。
+  /// サーバーに無いキーは結果に入らない。
+  Future<Map<String, String>> blobFilePaths(List<String> blobKeys) async {
+    final result = <String, String>{};
+    for (var start = 0; start < blobKeys.length; start += 80) {
+      final chunk = blobKeys.sublist(start, min(start + 80, blobKeys.length));
+      final byId = {for (final k in chunk) recordId('b:$k'): k};
+      final filter = '(${byId.keys.map((id) => "id='$id'").join('||')})';
+      final r = await _call(
+          'GET',
+          '/api/collections/blobs/records?perPage=${byId.length}'
+              '&skipTotal=1&fields=id,file'
+              '&filter=${Uri.encodeQueryComponent(filter)}');
+      if (!r.ok) throw _error('ファイルの一覧', r);
+      final items = r.json['items'];
+      if (items is! List) continue;
+      for (final item in items) {
+        if (item is! Map) continue;
+        final id = item['id'];
+        final file = item['file'];
+        final key = byId[id];
+        if (key == null || file is! String || file.isEmpty) continue;
+        result[key] = '/api/files/blobs/$id/$file';
+      }
+    }
+    return result;
+  }
+
+  /// サーバーのアドレスと、合言葉のヘッダー(裏でのダウンロードに渡す)。
+  String get baseUrl => client.preferredBase;
+  Map<String, String> get headers => _headers;
 
   Future<void> deleteBlob(String blobKey) =>
       delete('blobs', recordId('b:$blobKey'));

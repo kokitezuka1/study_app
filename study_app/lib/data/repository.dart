@@ -31,6 +31,7 @@ import 'app_windows.dart';
 import 'image_files.dart';
 import 'auto_ocr.dart';
 import 'note_prefetch.dart';
+import 'background_blob_downloads.dart';
 
 Future<ui.Image> decodeUiImage(Uint8List bytes) async {
   final codec = await ui.instantiateImageCodec(bytes);
@@ -170,8 +171,8 @@ class StudyRepository implements HomeSyncLocal {
     // ノートの画像と文字の配置を前もって手元に保存しておく(開くたびにサーバーから読み込まない)。
     // 受信のたび・起動時・Wi-Fi に戻ったときに、足りない分だけ取ってくる。条件は設定(端末ごと)。
     homeSync.afterPull(kickPrefetch);
-    prefetchEnvironment.changes.listen((_) => unawaited(kickPrefetch()),
-        onError: (Object _) {});
+    prefetchEnvironment.changes
+        .listen((_) => unawaited(kickPrefetch()), onError: (Object _) {});
     unawaited(kickPrefetch());
     // 空のフォルダやフォルダの色も同期する。
     FolderStore.instance.attach(homeSync);
@@ -187,9 +188,9 @@ class StudyRepository implements HomeSyncLocal {
     ClassQuestions.instance.attach(homeSync);
     // 秘書がアプリを操作する命令の口(`secretary:appcmd:`)。`secretary:` の受け口より先に付ける。
     await FlashcardStore.instance.load();
-    secretaryActions = SecretaryActions(
-        repo: this, backend: HomeSecretaryBackend(this))
-      ..attach(homeSync);
+    secretaryActions =
+        SecretaryActions(repo: this, backend: HomeSecretaryBackend(this))
+          ..attach(homeSync);
     // 秘書との会話・声かけ・承認待ち。
     SecretaryService.instance.attach(homeSync);
     // 教材から作ったフラッシュカードと、その覚え具合。
@@ -389,7 +390,7 @@ class StudyRepository implements HomeSyncLocal {
     StudyDocument doc, {
     required Map<String, dynamic>? Function() basis,
     required void Function(
-        Map<String, dynamic> written, Map<String, dynamic> own, bool merged)
+            Map<String, dynamic> written, Map<String, dynamic> own, bool merged)
         onWritten,
   }) =>
       _saveHooks[doc] = (basis: basis, onWritten: onWritten);
@@ -399,7 +400,8 @@ class StudyRepository implements HomeSyncLocal {
   final Expando<
       ({
         Map<String, dynamic>? Function() basis,
-        void Function(Map<String, dynamic>, Map<String, dynamic>, bool) onWritten,
+        void Function(
+            Map<String, dynamic>, Map<String, dynamic>, bool) onWritten,
       })> _saveHooks = Expando();
 
   /// [own](この書き手の今の内容)に版を付け、Hive の最新と混ぜて書く。書いた内容を返す。
@@ -410,8 +412,8 @@ class StudyRepository implements HomeSyncLocal {
       _writeStamped(StudyDocument doc, Map<String, dynamic> own,
           {({
             Map<String, dynamic>? Function() basis,
-            void Function(Map<String, dynamic>, Map<String, dynamic>, bool)
-                onWritten,
+            void Function(
+                Map<String, dynamic>, Map<String, dynamic>, bool) onWritten,
           })? hook}) async {
     final latest = localDocumentJson(doc.id);
     final basis = hook?.basis() ?? latest;
@@ -752,6 +754,9 @@ class StudyRepository implements HomeSyncLocal {
   /// 通信・電源の状態(テストで差し替える)。
   PrefetchEnvironment prefetchEnvironment = DevicePrefetchEnvironment();
 
+  /// iOS のバックグラウンドのダウンロード(アプリを閉じても Wi-Fi のときに取り続ける)。
+  BackgroundBlobDownloads backgroundDownloads = NativeBackgroundBlobDownloads();
+
   bool _prefetching = false;
 
   /// 「手元の画像を消す」を押したあと、再起動か設定の変更まで前もって保存を止める。
@@ -765,7 +770,8 @@ class StudyRepository implements HomeSyncLocal {
     this,
     // macOS はいつでも。iOS は前もって保存してよいときだけ。
     allowed: () async =>
-        defaultTargetPlatform == TargetPlatform.macOS || await prefetchAllowed(),
+        defaultTargetPlatform == TargetPlatform.macOS ||
+        await prefetchAllowed(),
   );
 
   /// いまの設定と通信・電源の状態で、前もって保存してよいか。
@@ -779,6 +785,7 @@ class StudyRepository implements HomeSyncLocal {
   void setPrefetchMode(PrefetchMode mode) {
     PrefetchSettings.save(mode);
     _prefetchPaused = false;
+    if (mode == PrefetchMode.off) unawaited(_cancelBackgroundDownloads());
     unawaited(kickPrefetch());
   }
 
@@ -797,12 +804,31 @@ class StudyRepository implements HomeSyncLocal {
       {Future<Uint8List?> Function(String key)? download,
       PrefetchMode? mode,
       int? parallel}) async {
+    final useBackground = download == null && backgroundDownloads.available;
     download ??= homeSync.downloadImage;
     if (_prefetching) return 0;
     _prefetching = true;
     var fetched = 0;
     try {
-      if (!await prefetchAllowed(mode: mode)) return 0;
+      if (!await prefetchAllowed(mode: mode)) {
+        // 「Wi-Fi で充電中」で充電をやめた・「しない」にしたときは、裏で頼んだ分もやめる。
+        final current = mode ?? PrefetchSettings.load();
+        if (useBackground &&
+            (_prefetchPaused ||
+                current == PrefetchMode.off ||
+                current == PrefetchMode.wifiCharging)) {
+          await _cancelBackgroundDownloads();
+        }
+        return 0;
+      }
+      if (useBackground) {
+        try {
+          return await _handToBackground();
+        } catch (error) {
+          // 古いアプリの本体などで使えないときは、これまでどおり開いている間に取る。
+          debugPrint('Background prefetch failed, fetching in app: $error');
+        }
+      }
       final queue = await _missingBlobKeys();
       final workers = parallel ?? (PrefetchSettings.isDesktop ? 1 : 2);
       var stopped = false;
@@ -831,6 +857,50 @@ class StudyRepository implements HomeSyncLocal {
       _prefetching = false;
     }
     return fetched;
+  }
+
+  /// 手元に無い画像を、iOS のバックグラウンドのダウンロードに頼む(新しいノートから順)。
+  /// すでに頼んでいるもの・サーバーに無いものは頼まない。頼んだ数を返す。
+  Future<int> _handToBackground() async {
+    final api = homeSync.api;
+    if (api == null) return 0;
+    final queued = await backgroundDownloads.queuedKeys();
+    final missing = [
+      for (final key in await _missingBlobKeys())
+        if (!queued.contains(key)) key
+    ];
+    final base = api.baseUrl;
+    final anchors = api.client.rootCertificatePems;
+    var added = 0;
+    // 80個ずつ調べて、そのたびに頼む(開いている時間が短くても、調べた分は裏で取れる)。
+    for (var start = 0; start < missing.length; start += 80) {
+      if (start > 0 && !await prefetchAllowed()) break;
+      final chunk =
+          missing.sublist(start, (start + 80).clamp(0, missing.length));
+      final paths = await api.blobFilePaths(chunk);
+      final now = DateTime.now();
+      for (final key in chunk) {
+        if (!paths.containsKey(key)) _prefetchMisses[key] = now;
+      }
+      added += await backgroundDownloads.enqueue([
+        for (final key in chunk)
+          if (paths[key] case final path?)
+            BackgroundBlobItem(
+                key: key,
+                url: '$base$path',
+                name: _images.fileFor(key).path.split('/').last),
+      ], headers: api.headers, anchors: anchors);
+    }
+    return added;
+  }
+
+  Future<void> _cancelBackgroundDownloads() async {
+    if (!backgroundDownloads.available) return;
+    try {
+      await backgroundDownloads.cancelAll();
+    } catch (error) {
+      debugPrint('Background prefetch cancel failed: $error');
+    }
   }
 
   /// 手元に無い画像と文字の配置のキー。新しく更新されたノートから順。
@@ -876,6 +946,7 @@ class StudyRepository implements HomeSyncLocal {
   Future<int> clearLocalBlobs({bool Function(String key)? onServer}) async {
     final isOnServer = onServer ?? homeSync.isBlobOnServer;
     _prefetchPaused = true;
+    await _cancelBackgroundDownloads();
     final keys = <String>{};
     for (final id in localDocumentIds()) {
       final json = localDocumentJson(id);
@@ -902,6 +973,12 @@ class StudyRepository implements HomeSyncLocal {
     final remaining = await prefetchRemaining();
     final bytes = await localBlobBytes();
     final ocr = autoOcr;
+    Map<String, dynamic>? background;
+    if (backgroundDownloads.available) {
+      try {
+        background = await backgroundDownloads.status();
+      } catch (_) {}
+    }
     return {
       'mode': mode.id,
       'modeLabel': mode.label,
@@ -913,6 +990,7 @@ class StudyRepository implements HomeSyncLocal {
       'localBytes': bytes,
       'localSize': formatBytes(bytes),
       'imagesRemaining': remaining,
+      if (background != null) 'background': background,
       'ocrAvailable': ocr.available(),
       'ocrRunning': ocr.running,
       'ocrPagesDone': ocr.donePages(),

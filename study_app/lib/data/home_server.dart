@@ -127,6 +127,16 @@ class HomeServerClient {
     return bases.toSet().toList();
   }
 
+  /// いま使うサーバーのアドレス(最後につながったものを先に)。裏でのダウンロード用。
+  String get preferredBase => _bases().first;
+
+  /// サーバーの証明書を確かめるルート証明書(PEM)。裏でのダウンロード用。
+  List<String> get rootCertificatePems => ({
+        homeServerRootCertificate.trim(),
+        config.rootCertificatePem.trim(),
+      }..remove(''))
+          .toList();
+
   Future<Map<String, dynamic>> getJson(
     String path, {
     Duration timeout = const Duration(seconds: 15),

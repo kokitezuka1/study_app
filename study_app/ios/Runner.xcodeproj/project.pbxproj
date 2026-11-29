@@ -30,6 +30,7 @@
 		A1C0FFEE0000000000000012 /* InkOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000002 /* InkOverlay.swift */; };
 		A1C0FFEE0000000000000013 /* InkChannelBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000003 /* InkChannelBridge.swift */; };
 		A1C0FFEE0000000000000014 /* TextLayoutRecognizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000004 /* TextLayoutRecognizer.swift */; };
+		A1C0FFEE0000000000000015 /* BackgroundBlobDownloader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000005 /* BackgroundBlobDownloader.swift */; };
 		A1C0FFEE0000000000000032 /* SpeechTranscriptionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000031 /* SpeechTranscriptionBridge.swift */; };
 		A1C0FFEE0000000000000042 /* PdfPageRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000041 /* PdfPageRenderer.swift */; };
 		A5A4E721CD9151F812123F7D /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 62CEAFBE8156E7B94164ABB0 /* Pods_Runner.framework */; };
@@ -127,6 +128,7 @@
 		A1C0FFEE0000000000000002 /* InkOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkOverlay.swift; sourceTree = "<group>"; };
 		A1C0FFEE0000000000000003 /* InkChannelBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkChannelBridge.swift; sourceTree = "<group>"; };
 		A1C0FFEE0000000000000004 /* TextLayoutRecognizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextLayoutRecognizer.swift; sourceTree = "<group>"; };
+		A1C0FFEE0000000000000005 /* BackgroundBlobDownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundBlobDownloader.swift; sourceTree = "<group>"; };
 		A1C0FFEE0000000000000031 /* SpeechTranscriptionBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechTranscriptionBridge.swift; sourceTree = "<group>"; };
 		A1C0FFEE0000000000000041 /* PdfPageRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PdfPageRenderer.swift; sourceTree = "<group>"; };
 		B530644DAD876420E3AE6AB5 /* ShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -275,6 +277,7 @@
 				A1C0FFEE0000000000000002 /* InkOverlay.swift */,
 				A1C0FFEE0000000000000003 /* InkChannelBridge.swift */,
 				A1C0FFEE0000000000000004 /* TextLayoutRecognizer.swift */,
+				A1C0FFEE0000000000000005 /* BackgroundBlobDownloader.swift */,
 				A1C0FFEE0000000000000031 /* SpeechTranscriptionBridge.swift */,
 				A1C0FFEE0000000000000041 /* PdfPageRenderer.swift */,
 				EF6F0941F825BC141BD3DCA4 /* PrintNoteAppIntents.swift */,
@@ -609,6 +612,7 @@
 				A1C0FFEE0000000000000012 /* InkOverlay.swift in Sources */,
 				A1C0FFEE0000000000000013 /* InkChannelBridge.swift in Sources */,
 				A1C0FFEE0000000000000014 /* TextLayoutRecognizer.swift in Sources */,
+				A1C0FFEE0000000000000015 /* BackgroundBlobDownloader.swift in Sources */,
 				A1C0FFEE0000000000000032 /* SpeechTranscriptionBridge.swift in Sources */,
 				A1C0FFEE0000000000000042 /* PdfPageRenderer.swift in Sources */,
 				F8EBB1F253C6A0F25BE2FEEB /* PrintNoteAppIntents.swift in Sources */,
