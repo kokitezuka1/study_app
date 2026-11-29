@@ -69,6 +69,10 @@ python3 ~/printnote-ai/english_drill.py add --json 問題.json   # 上の形の�
 
 ### 1.3 毎日の分の作り方(`english_drill.py make`)
 
+> **2026-11-29 本人の決定**: 問題は東進風システムと秘書のチャットが**すべて** `englishDrill:add:` に書く。
+> 問題集(bank)で補うのは `ENGLISH_DRILL_BANK=1` のときだけ(既定は補わない。届かなかった型はその日は出さない)。
+> 水土の英作文(`printnote-writing.timer`)と毎朝の英文和訳(`printnote-translation.timer`)は止めた。
+
 - 毎朝 **3:57 JST**(予定づくり 4:00 の前)。その日の `english-YYYYMMDD` が既にあれば何もしない。
 - まだ解いていない(new / in_progress)英語の演習が **3つ以上** たまっていたら作らない(たまりすぎ防止)。
 - 3つの型それぞれ1題。選ぶ順:
