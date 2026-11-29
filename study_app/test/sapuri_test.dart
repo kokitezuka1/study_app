@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -114,15 +115,25 @@ void main() {
     test('欠けた項目と知らない状態でも読める', () {
       final s = SapuriSchedule.parse({
         'courses': {
-          'a': {'lectures': [
-            {'n': 1, 'status': 'xyz'},
-            {'name': 'nNなし'},
-          ]},
+          'a': {
+            'lectures': [
+              {'n': 1, 'status': 'xyz'},
+              {'name': 'nNなし'},
+            ]
+          },
           'b': 5,
         },
         'weeks': [
           {'start': 'bad'},
-          {'start': '2026-11-16', 'cells': {'a': {'lectures': [1, 2], 'status': ['done']}}},
+          {
+            'start': '2026-11-16',
+            'cells': {
+              'a': {
+                'lectures': [1, 2],
+                'status': ['done']
+              }
+            }
+          },
           7,
         ],
       })!;
@@ -185,8 +196,10 @@ void main() {
       await pump(tester);
       expect(find.text('1/2講'), findsOneWidget);
       expect(find.text('今週'), findsOneWidget);
-      final track = tester.getSize(find.byKey(const ValueKey('sapuri-bar-track')));
-      final fill = tester.getSize(find.byKey(const ValueKey('sapuri-bar-fill-eng')));
+      final track =
+          tester.getSize(find.byKey(const ValueKey('sapuri-bar-track')));
+      final fill =
+          tester.getSize(find.byKey(const ValueKey('sapuri-bar-fill-eng')));
       expect(fill.width, closeTo(track.width * 0.5, 0.01));
       // 過去の週は完了、未来の週は予定の番号だけ。
       expect(find.text('完了 1/1'), findsOneWidget);
@@ -197,7 +210,8 @@ void main() {
 
     testWidgets('マスと講座名をタップすると URL を外部で開く', (tester) async {
       await pump(tester);
-      await tester.tap(find.byKey(const ValueKey('sapuri-cell-eng-2026-11-16')));
+      await tester
+          .tap(find.byKey(const ValueKey('sapuri-cell-eng-2026-11-16')));
       await tester.pump();
       expect(launched.single.toString(), secretUrl);
       launched.clear();
@@ -213,7 +227,8 @@ void main() {
 
     testWidgets('長押しで「講座を開く」と講義の状態が出る', (tester) async {
       await pump(tester);
-      await tester.longPress(find.byKey(const ValueKey('sapuri-cell-eng-2026-11-16')));
+      await tester
+          .longPress(find.byKey(const ValueKey('sapuri-cell-eng-2026-11-16')));
       await tester.pumpAndSettle();
       expect(find.text('講座を開く'), findsOneWidget);
       expect(find.textContaining('完了  第1講'), findsOneWidget);
@@ -223,14 +238,54 @@ void main() {
       expect(launched.length, 1);
     });
 
+    testWidgets('右クリックのメニューで講を押すと、自分で完了にできる・取り消せる', (tester) async {
+      await pump(tester);
+      final cell = find.byKey(const ValueKey('sapuri-cell-eng-2026-11-16'));
+      // メニューを本物の非同期の中で開く(押したあとの Hive への保存が、閉じるときに止まらないように)。
+      Future<void> openMenu() async {
+        await tester.runAsync(() => tester.tap(cell,
+            kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton));
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> pick(String text) async {
+        await tester.tap(find.textContaining(text));
+        await tester.pumpAndSettle();
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 80)));
+        await tester.pumpAndSettle();
+      }
+
+      await openMenu();
+      expect(find.textContaining('未  第2講'), findsOneWidget);
+      await pick('未  第2講');
+      expect(SapuriService.instance.isSelfReported('eng', 2), isTrue);
+      expect(find.text('1/2講・自分で+1'), findsOneWidget);
+
+      await openMenu();
+      expect(find.textContaining('完了(自分で)  第2講'), findsOneWidget);
+      // スタサプで確認済みの講は押しても変わらない。
+      await pick('完了  第1講');
+      expect(SapuriService.instance.isSelfReported('eng', 1), isFalse);
+      // 押すとメニューは閉じるので、もう一度開く。
+      await openMenu();
+      await pick('完了(自分で)  第2講');
+      expect(SapuriService.instance.isSelfReported('eng', 2), isFalse);
+      expect(find.text('1/2講'), findsOneWidget);
+    });
+
     testWidgets('自己申告しても、表の進み具合は変わらない', (tester) async {
       await pump(tester);
       await selfReport(tester, 'eng', 2, true);
       await tester.pumpAndSettle();
       expect(SapuriService.instance.isSelfReported('eng', 2), isTrue);
-      expect(find.text('1/2講'), findsOneWidget);
-      final track = tester.getSize(find.byKey(const ValueKey('sapuri-bar-track')));
-      final fill = tester.getSize(find.byKey(const ValueKey('sapuri-bar-fill-eng')));
+      // 数と色はそのまま。自分で完了にした分は別に出す。
+      expect(find.text('1/2講・自分で+1'), findsOneWidget);
+      expect(find.byKey(const ValueKey('sapuri-bar-self-eng')), findsOneWidget);
+      final track =
+          tester.getSize(find.byKey(const ValueKey('sapuri-bar-track')));
+      final fill =
+          tester.getSize(find.byKey(const ValueKey('sapuri-bar-fill-eng')));
       expect(fill.width, closeTo(track.width * 0.5, 0.01));
       final s = SapuriService.instance.schedule!;
       expect(s.weeks[1].cell('eng').done, 1);
@@ -238,7 +293,8 @@ void main() {
     });
 
     testWidgets('データが無ければ案内を出す', (tester) async {
-      await tester.runAsync(() => Hive.box('settings').delete(SapuriService.scheduleKey));
+      await tester.runAsync(
+          () => Hive.box('settings').delete(SapuriService.scheduleKey));
       SapuriService.instance.reload();
       await pump(tester);
       expect(find.text('受講予定表はまだありません'), findsOneWidget);
