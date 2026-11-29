@@ -23,13 +23,21 @@ class SapuriAgendaSection extends StatelessWidget {
         final week = s?.weekOfDate(date);
         if (s == null || week == null) return const SizedBox.shrink();
         // 過ぎた週は出さない。
-        if (week.end.compareTo(SapuriSchedule.mondayKey(now ?? DateTime.now())) < 0) {
+        if (week.end
+                .compareTo(SapuriSchedule.mondayKey(now ?? DateTime.now())) <
+            0) {
           return const SizedBox.shrink();
         }
         final all = svc.pendingFor(date);
         if (all.isEmpty) return const SizedBox.shrink();
-        final remaining = [for (final p in all) if (!p.verified) p];
-        final verified = [for (final p in all) if (p.verified) p];
+        final remaining = [
+          for (final p in all)
+            if (!p.verified) p
+        ];
+        final verified = [
+          for (final p in all)
+            if (p.verified) p
+        ];
         final theme = Theme.of(context);
         Widget row(SapuriPending p) => _Row(p: p);
         return Column(
@@ -105,10 +113,10 @@ class _Row extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('${p.course.displayLabel} 第${p.n}講',
+                Text('${p.course.displayLabel} ${p.course.lectureTitle(p.n)}',
                     style: theme.textTheme.titleSmall
                         ?.copyWith(fontWeight: FontWeight.w600)),
-                if (p.name.isNotEmpty)
+                if (!p.course.selfOnly && p.name.isNotEmpty)
                   Text(p.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -125,8 +133,8 @@ class _Row extends StatelessWidget {
               borderRadius: BorderRadius.circular(8),
             ),
             child: Text(badge,
-                style: theme.textTheme.labelSmall?.copyWith(
-                    color: badgeColor, fontWeight: FontWeight.w700)),
+                style: theme.textTheme.labelSmall
+                    ?.copyWith(color: badgeColor, fontWeight: FontWeight.w700)),
           ),
       ]),
     );

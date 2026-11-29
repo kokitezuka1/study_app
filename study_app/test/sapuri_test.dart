@@ -32,6 +32,16 @@ Map<String, dynamic> sample() => {
             {'n': 3, 'name': '第三講', 'status': 'weird'},
           ],
         },
+        'book': {
+          'label': '漢字',
+          'title': '漢字',
+          'url': '',
+          'missing': false,
+          'self_only': true,
+          'lectures': [
+            {'n': 1, 'name': '11/16週: p1〜14', 'status': 'todo'},
+          ],
+        },
         'math': {
           'label': '数学',
           'title': '数学',
@@ -61,6 +71,14 @@ Map<String, dynamic> sample() => {
           'label': '11/16',
           'note': '今週はテスト前',
           'cells': {
+            'book': {
+              'lectures': [1],
+              'status': ['todo'],
+              'done': 0,
+              'part': 0,
+              'total': 1,
+              'ratio': 0.0,
+            },
             'eng': {
               'lectures': [1, 2],
               'status': ['done', 'todo'],
@@ -197,7 +215,7 @@ void main() {
       expect(find.text('1/2講'), findsOneWidget);
       expect(find.text('今週'), findsOneWidget);
       final track =
-          tester.getSize(find.byKey(const ValueKey('sapuri-bar-track')));
+          tester.getSize(find.byKey(const ValueKey('sapuri-bar-track')).first);
       final fill =
           tester.getSize(find.byKey(const ValueKey('sapuri-bar-fill-eng')));
       expect(fill.width, closeTo(track.width * 0.5, 0.01));
@@ -283,13 +301,35 @@ void main() {
       expect(find.text('1/2講・自分で+1'), findsOneWidget);
       expect(find.byKey(const ValueKey('sapuri-bar-self-eng')), findsOneWidget);
       final track =
-          tester.getSize(find.byKey(const ValueKey('sapuri-bar-track')));
+          tester.getSize(find.byKey(const ValueKey('sapuri-bar-track')).first);
       final fill =
           tester.getSize(find.byKey(const ValueKey('sapuri-bar-fill-eng')));
       expect(fill.width, closeTo(track.width * 0.5, 0.01));
       final s = SapuriService.instance.schedule!;
       expect(s.weeks[1].cell('eng').done, 1);
       expect(s.course('eng')!.lecture(2)!.status, SapuriStatus.todo);
+    });
+
+    testWidgets('スタサプ以外の教材は「第1講」ではなく範囲(ページ)で出し、自分で完了にすると完了になる', (tester) async {
+      await pump(tester);
+      expect(find.text('p1〜14'), findsOneWidget);
+      expect(find.text('未'), findsWidgets);
+      final cell = find.byKey(const ValueKey('sapuri-cell-book-2026-11-16'));
+      await tester.runAsync(() => tester.tap(cell,
+          kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('未  p1〜14'), findsOneWidget);
+      // メニューの項目(「状態  呼び名」)に「第1講」は出ない。
+      expect(find.textContaining('  第1講'), findsNothing);
+      await tester.tap(find.textContaining('未  p1〜14'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 80)));
+      await tester.pumpAndSettle();
+      expect(SapuriService.instance.isSelfReported('book', 1), isTrue);
+      // 確かめる手段が無い教材なので、自分で完了にしたら完了として出す。
+      expect(find.text('完了'), findsOneWidget);
+      expect(find.byKey(const ValueKey('sapuri-bar-self-book')), findsNothing);
     });
 
     testWidgets('データが無ければ案内を出す', (tester) async {

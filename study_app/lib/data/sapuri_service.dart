@@ -27,9 +27,15 @@ enum SapuriStatus {
 @immutable
 class SapuriLecture {
   const SapuriLecture(
-      {required this.n, this.name = '', this.status = SapuriStatus.unknown});
+      {required this.n,
+      this.name = '',
+      this.range = '',
+      this.status = SapuriStatus.unknown});
   final int n;
   final String name;
+
+  /// スタサプ以外の教材で、その回にやる範囲(「p9〜24」「1〜150語」など)。無ければ空。
+  final String range;
   final SapuriStatus status;
 }
 
@@ -41,6 +47,7 @@ class SapuriCourse {
     this.title = '',
     this.url = '',
     this.missing = false,
+    this.selfOnly = false,
     this.lectures = const [],
   });
   final String key;
@@ -50,9 +57,24 @@ class SapuriCourse {
   /// 非公開。ブラウザで開くとき以外には使わない(ログ・AI・他の保存先に出さない)。
   final String url;
   final bool missing;
+
+  /// スタサプ以外の教材(本・単語帳など)。番号の「講」ではなく、範囲(ページ・番号)で出す。
+  final bool selfOnly;
   final List<SapuriLecture> lectures;
 
-  String get displayLabel => label.isNotEmpty ? label : (title.isNotEmpty ? title : key);
+  /// その回の呼び名。スタサプは「第3講」、ほかの教材はやる範囲(「p9〜24(動詞〜)」)。
+  String lectureTitle(int n) {
+    if (!selfOnly) return '第$n講';
+    final l = lecture(n);
+    final range = l?.range ?? '';
+    return range.isNotEmpty ? range : '第$n回';
+  }
+
+  /// 呼び名に足す説明(スタサプの講義名)。範囲で出す教材は空。
+  String lectureDetail(int n) => selfOnly ? '' : (lecture(n)?.name ?? '');
+
+  String get displayLabel =>
+      label.isNotEmpty ? label : (title.isNotEmpty ? title : key);
 
   bool get canOpen => url.isNotEmpty;
 
@@ -172,9 +194,14 @@ class SapuriSchedule {
         if (c['lectures'] is List) {
           for (final l in c['lectures'] as List) {
             if (l is! Map || l['n'] is! num) continue;
+            final name = str(l['name']);
             lectures.add(SapuriLecture(
               n: (l['n'] as num).toInt(),
-              name: str(l['name']),
+              name: name,
+              // 範囲が別に無ければ、名前の「11/30週: 」を除いた残りを範囲とみなす。
+              range: str(l['range']).isNotEmpty
+                  ? str(l['range'])
+                  : name.replaceFirst(RegExp(r'^\d{1,2}/\d{1,2}週[:：]\s*'), ''),
               status: SapuriStatus.parse(l['status']),
             ));
           }
@@ -185,6 +212,7 @@ class SapuriSchedule {
           title: str(c['title']),
           url: str(c['url']),
           missing: c['missing'] == true,
+          selfOnly: c['self_only'] == true,
           lectures: lectures,
         ));
       }
@@ -209,7 +237,8 @@ class SapuriSchedule {
               if (c['status'] is List)
                 for (final s in c['status'] as List) SapuriStatus.parse(s),
             ];
-            final total = c['total'] is num ? integer(c['total']) : lectures.length;
+            final total =
+                c['total'] is num ? integer(c['total']) : lectures.length;
             final done = c['done'] is num
                 ? integer(c['done'])
                 : status.where((s) => s == SapuriStatus.done).length;
@@ -230,7 +259,10 @@ class SapuriSchedule {
           }
         }
         weeks.add(SapuriWeek(
-            start: start, label: str(w['label']), note: str(w['note']), cells: cells));
+            start: start,
+            label: str(w['label']),
+            note: str(w['note']),
+            cells: cells));
       }
     }
     return SapuriSchedule(
@@ -402,10 +434,10 @@ class SapuriService extends ChangeNotifier {
           for (final e in raw.entries) '${e.key}': '${e.value}',
       };
 
-  Map<String, String> get checked => _checked ??=
-      _stringMap((_box?.get('$selfReportKey:checked')));
-  Map<String, String> get unchecked => _unchecked ??=
-      _stringMap((_box?.get('$selfReportKey:unchecked')));
+  Map<String, String> get checked =>
+      _checked ??= _stringMap((_box?.get('$selfReportKey:checked')));
+  Map<String, String> get unchecked =>
+      _unchecked ??= _stringMap((_box?.get('$selfReportKey:unchecked')));
 
   void _persist() {
     unawaited(_box?.put('$selfReportKey:checked', checked));

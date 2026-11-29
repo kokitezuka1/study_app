@@ -57,6 +57,11 @@ String sapuriLectureText(List<int> lectures) {
   return '第${parts.join('・')}講';
 }
 
+/// マスの中の文字。スタサプは「第3〜5講」、ほかの教材はやる範囲(「p9〜24」)。
+String sapuriCellText(SapuriCourse course, SapuriCell cell) => course.selfOnly
+    ? [for (final n in cell.lectures) course.lectureTitle(n)].join('・')
+    : sapuriLectureText(cell.lectures);
+
 enum SapuriPhase { past, current, future }
 
 /// 1マスで、自分で完了にした講(スタサプではまだ完了になっていないもの)の数。
@@ -137,8 +142,8 @@ class _SapuriScreenState extends State<SapuriScreen> {
     ContextMenuItem lectureItem(int i) {
       final n = cell.lectures[i];
       final status = cell.statusOf(n);
-      final name = course.lecture(n)?.name ?? '';
-      final title = '第$n講 $name'.trim();
+      final title =
+          '${course.lectureTitle(n)} ${course.lectureDetail(n)}'.trim();
       if (status == SapuriStatus.done) {
         // スタサプで完了を確認できた講は、そのまま(取り消せない)。
         return ContextMenuItem(
@@ -376,11 +381,25 @@ class _SapuriScreenState extends State<SapuriScreen> {
                 style: TextStyle(color: AppleDesign.tertiaryLabel(context)))),
       );
     }
+    // スタサプ以外の教材は確かめる手段が無いので、自分で完了にしたものをそのまま完了として出す。
     final self = sapuriSelfDone(cell, c.key);
-    final selfText = self > 0 ? '・自分で+$self' : '';
-    final overall = cell.overall;
+    final selfOnly = c.selfOnly;
+    final selfText = !selfOnly && self > 0 ? '・自分で+$self' : '';
+    final doneCount =
+        selfOnly ? (cell.done + self).clamp(0, cell.total) : cell.done;
+    final ratio =
+        selfOnly && cell.total > 0 ? doneCount / cell.total : cell.ratio;
+    final overall = !selfOnly || cell.total == 0
+        ? cell.overall
+        : doneCount >= cell.total
+            ? SapuriStatus.done
+            : (doneCount > 0 ? SapuriStatus.part : SapuriStatus.todo);
+    final countText = selfOnly
+        ? sapuriShort(overall)
+        : '${cell.done}/${cell.total}講$selfText';
+    final textLines = selfOnly ? 2 : 1;
     final color = sapuriColor(context, overall);
-    final text = sapuriLectureText(cell.lectures);
+    final text = sapuriCellText(c, cell);
     Widget inner;
     Color? bg;
     BoxBorder? border;
@@ -393,7 +412,7 @@ class _SapuriScreenState extends State<SapuriScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(text,
-                maxLines: 1,
+                maxLines: textLines,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.labelMedium
                     ?.copyWith(fontWeight: FontWeight.w700)),
@@ -406,7 +425,7 @@ class _SapuriScreenState extends State<SapuriScreen> {
                     height: 6,
                     color: AppleDesign.hairlineStrong(context)),
                 // 自分で完了にした分は、確認済みの分の先に薄く出す。
-                if (self > 0 && cell.total > 0)
+                if (!selfOnly && self > 0 && cell.total > 0)
                   FractionallySizedBox(
                     widthFactor:
                         (cell.ratio + self / cell.total).clamp(0.0, 1.0),
@@ -416,7 +435,7 @@ class _SapuriScreenState extends State<SapuriScreen> {
                         color: done.withValues(alpha: 0.35)),
                   ),
                 FractionallySizedBox(
-                  widthFactor: cell.ratio.clamp(0.0, 1.0),
+                  widthFactor: ratio.clamp(0.0, 1.0),
                   child: Container(
                       key: ValueKey('sapuri-bar-fill-${c.key}'),
                       height: 6,
@@ -425,7 +444,7 @@ class _SapuriScreenState extends State<SapuriScreen> {
               ]),
             ),
             const SizedBox(height: 4),
-            Text('${cell.done}/${cell.total}講$selfText',
+            Text(countText,
                 style: theme.textTheme.labelSmall?.copyWith(
                     color: AppleDesign.secondaryLabel(context),
                     fontWeight: FontWeight.w600)),
@@ -439,7 +458,7 @@ class _SapuriScreenState extends State<SapuriScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(text,
-                maxLines: 1,
+                maxLines: textLines,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.labelMedium
                     ?.copyWith(fontWeight: FontWeight.w700)),
@@ -449,7 +468,9 @@ class _SapuriScreenState extends State<SapuriScreen> {
               const SizedBox(width: 4),
               Flexible(
                 child: Text(
-                    '${sapuriShort(overall)} ${cell.done}/${cell.total}$selfText',
+                    selfOnly
+                        ? sapuriShort(overall)
+                        : '${sapuriShort(overall)} ${cell.done}/${cell.total}$selfText',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelSmall
@@ -469,7 +490,7 @@ class _SapuriScreenState extends State<SapuriScreen> {
         );
     }
     final phaseText = switch (phase) {
-      SapuriPhase.current => '今週 ${cell.done}/${cell.total}講$selfText',
+      SapuriPhase.current => '今週 $countText',
       SapuriPhase.past => '${sapuriShort(overall)}$selfText',
       SapuriPhase.future => '予定',
     };
