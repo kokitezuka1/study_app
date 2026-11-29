@@ -639,6 +639,43 @@ void main() {
       await roundTrip('sapuri_self_report', {'course': 'eng', 'lecture': 2, 'done': false}, st);
     });
 
+    test('english_add は kv englishDrill:add:{id} に仕様どおり書き、戻すと消える', () async {
+      Object? st() => {
+            for (final e in backend.kv.entries)
+              if (e.key.startsWith('englishDrill:add:')) e.key: e.value
+          };
+      final res = await roundTrip(
+          'english_add',
+          {
+            'type': 'ja2en',
+            'prompt': '私は毎日英語を勉強する。',
+            'points': ['時制'],
+            'model': 'I study English every day.',
+            'note': '2023 阪大 第4問',
+            'now': true,
+          },
+          st);
+      final id = res['data']['id'];
+      final row = backend.kv['englishDrill:add:$id']!;
+      expect(row['type'], 'ja2en');
+      expect(row['points'], ['時制']);
+      expect(row['source'], 'secretary');
+      expect(row['now'], true);
+      final again = await run('english_add', {'type': 'free', 'prompt': 'Write.', 'words': 80});
+      final key = 'englishDrill:add:${again['data']['id']}';
+      final data = backend.kv[key]!;
+      expect(data['type'], 'free');
+      expect(data['prompt'], 'Write.');
+      expect(data['words'], 80);
+      expect(data['source'], 'secretary');
+      expect(data['now'], false);
+      expect(data['at'], now.millisecondsSinceEpoch);
+      expect(data.containsKey('model'), isFalse);
+      final bad = await run('english_add', {'type': 'essay', 'prompt': 'x'});
+      expect(bad['state'], 'failed');
+      expect((await run('english_add', {'type': 'free', 'prompt': '  '}))['state'], 'failed');
+    });
+
     test('goal_add / goal_edit / goal_delete', () async {
       Object? st() => ([for (final g in StudyGoals.instance.goals) g.toMap()]..sort((a, b) => '${a['id']}'.compareTo('${b['id']}')));
       final add = await roundTrip('goal_add', {'title': '共通テスト', 'date': '2027-01-16'}, st);
@@ -739,6 +776,7 @@ void main() {
         'sapuri_self_report': [{'course': 'none', 'lecture': 1, 'done': true}, {'course': 'eng', 'lecture': 99, 'done': true}, {'course': 'eng', 'done': true}],
         'sapuri_read': [{'week': 'bad'}],
         'goal_add': [{'title': 'a', 'date': 'bad'}, {'title': '', 'date': '2027-01-01'}],
+        'english_add': [{'type': 'essay', 'prompt': 'x'}, {'type': 'free', 'prompt': ' '}, {'type': 'free'}],
         'goal_edit': [{'id': 'none'}],
         'goal_delete': [{'id': 'none'}],
         'vocab_add': [{'note': 'n1', 'word': ' '}, {'note': 'none', 'word': 'a'}],

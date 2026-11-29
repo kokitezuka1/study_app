@@ -357,6 +357,11 @@ class _ResultSheet extends StatelessWidget {
                     ),
                 ],
               ),
+            if (a.kind == 'english')
+              for (final item in items) ...[
+                const SizedBox(height: 12),
+                EnglishItemResult(item: item),
+              ],
             const SizedBox(height: 16),
             if (hasNote)
               OutlinedButton.icon(
@@ -376,6 +381,130 @@ class _ResultSheet extends StatelessWidget {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 英語の演習(kind=english)の採点結果の1題: 評価・点、直した答え、模範解答、講評、
+/// 誤りの種類、ミスの一覧、カードに入れたつづり。
+class EnglishItemResult extends StatelessWidget {
+  const EnglishItemResult({super.key, required this.item});
+
+  final Map<String, dynamic> item;
+
+  static List<Map<String, dynamic>> _maps(Object? v) => [
+        for (final m in v is List ? v : const [])
+          if (m is Map) m.cast<String, dynamic>(),
+      ];
+
+  static String _text(Object? v) => v is String ? v.trim() : '';
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final secondary = AppleDesign.secondaryLabel(context);
+    final grade = _text(item['grade']);
+    final points =
+        item['points'] is num ? (item['points'] as num).toInt() : null;
+    final corrected = _text(item['corrected']);
+    final model = _text(item['model']);
+    final review = _text(item['review']);
+    final errors = [
+      for (final e
+          in item['errors'] is List ? item['errors'] as List : const [])
+        if (e is String && e.isNotEmpty) e,
+    ];
+    final mistakes = _maps(item['mistakes']);
+    final spelling = _maps(item['spelling']);
+
+    Widget section(String title, Widget body) => Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                      color: secondary, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 2),
+              body,
+            ],
+          ),
+        );
+
+    return AppSurface(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text('${item['no'] ?? ''}',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                        color: AppleDesign.tint(context),
+                        fontWeight: FontWeight.w700)),
+              ),
+              if (grade.isNotEmpty || points != null)
+                Text(
+                    [
+                      if (grade.isNotEmpty) grade,
+                      if (points != null) '$points点',
+                    ].join('  '),
+                    style: theme.textTheme.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700)),
+            ],
+          ),
+          if (errors.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [for (final e in errors) TagPill(e)],
+            ),
+          ],
+          if (corrected.isNotEmpty)
+            section(
+                '直した答え',
+                SelectableText(corrected,
+                    style: theme.textTheme.bodyMedium?.copyWith(height: 1.5))),
+          if (model.isNotEmpty)
+            section(
+                '模範解答',
+                SelectableText(model,
+                    style: theme.textTheme.bodyMedium?.copyWith(height: 1.5))),
+          if (review.isNotEmpty)
+            section(
+                '講評',
+                SelectableText(review,
+                    style: theme.textTheme.bodyMedium?.copyWith(height: 1.5))),
+          if (mistakes.isNotEmpty)
+            section(
+              'ミス',
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final m in mistakes)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                          '× ${m['wrong'] ?? ''} → ○ ${m['right'] ?? ''}'
+                          '${_text(m['note']).isEmpty ? '' : '(${_text(m['note'])})'}',
+                          style: theme.textTheme.bodyMedium),
+                    ),
+                ],
+              ),
+            ),
+          if (spelling.isNotEmpty)
+            section(
+              'つづり(カードに入れました)',
+              Text(
+                  [
+                    for (final w in spelling) '${w['right'] ?? ''}',
+                  ].where((w) => w.isNotEmpty).join('、'),
+                  style: theme.textTheme.bodyMedium),
+            ),
+        ],
       ),
     );
   }

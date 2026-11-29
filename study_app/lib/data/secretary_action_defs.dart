@@ -1928,6 +1928,51 @@ List<SecretaryAppAction> buildSecretaryActions() {
       );
     }),
 
+    // ================= 英語の演習 =================
+    note('english_add', '英語の演習に問題を1題足す(家のサーバーが取り込む。now=true なら次の見回りですぐ出す)', {
+      'type': _spec('string', '問題の型(free=自由英作文 / ja2en=和文英訳 / en2ja=英文和訳)',
+          required: true, values: ['free', 'ja2en', 'en2ja']),
+      'prompt': _spec('string', '問題文(free は英語の指示文、ja2en は日本語の文、en2ja は英文)',
+          required: true),
+      'words': _spec('integer', 'free の目標の語数'),
+      'points': _spec('array', '採点のポイント(文字列の配列。アプリには出さない)'),
+      'model': _spec('string', '模範解答(採点後まで出さない)'),
+      'note': _spec('string', '出典(例: 2023 阪大外国語 第4問)'),
+      'now': _spec('boolean', 'true なら、この1題だけの問題をすぐ出す'),
+    }, (c, a) async {
+      final prompt = _s(a, 'prompt')!.trim();
+      if (prompt.isEmpty) throw ActionError('問題文が空です');
+      final id = c.newId();
+      final key = 'englishDrill:add:$id';
+      final points = [
+        for (final p in a['points'] is List ? a['points'] as List : const [])
+          if (p is String && p.trim().isNotEmpty) p.trim(),
+      ];
+      final words = _i(a, 'words');
+      final model = _s(a, 'model')?.trim() ?? '';
+      final src = _s(a, 'note')?.trim() ?? '';
+      final data = <String, dynamic>{
+        'type': _s(a, 'type'),
+        'prompt': prompt,
+        if (words != null && words > 0) 'words': words,
+        if (points.isNotEmpty) 'points': points,
+        if (model.isNotEmpty) 'model': model,
+        'source': 'secretary',
+        if (src.isNotEmpty) 'note': src,
+        'now': _b(a, 'now') == true,
+        'at': c.now.millisecondsSinceEpoch,
+      };
+      return ActionPlan(
+        capture: [
+          {'t': 'kv', 'key': key},
+        ],
+        run: () async {
+          await c.backend.writeKv(key, data);
+          return ActionOutcome('英語の演習に問題を足しました', data: {'id': id});
+        },
+      );
+    }),
+
     // ================= 単語リスト(ノートの単語帳) =================
     note('vocab_add', 'ノートの単語帳に単語を足す', {
       'note': _spec('string', _noteArg, required: true),

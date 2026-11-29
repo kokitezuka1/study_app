@@ -136,6 +136,7 @@ class Assignment {
         'daily' => '今日の問題',
         'review' => '復習',
         'translation' => '英文和訳',
+        'english' => '英語の演習',
         'diagnostic' => '実力診断',
         'goal_practice' => '目標の練習',
         _ => '問題',
@@ -158,24 +159,47 @@ class Assignment {
               (no: '${i['no'] ?? ''}', en: i['en'] as String),
       ];
 
+  /// 英語の演習(kind=english)の題。型は free(自由英作文)/ ja2en(和文英訳)/ en2ja(英文和訳)。
+  /// 採点のポイント・模範解答は、採点後まで画面に出さないので、ここでは読まない。
+  List<({String no, String type, String prompt, int? words, String note})>
+      get englishItems => [
+            if (kind == 'english')
+              for (final i in content['items'] is List
+                  ? content['items'] as List
+                  : const [])
+                if (i is Map && i['prompt'] is String)
+                  (
+                    no: '${i['no'] ?? ''}',
+                    type: '${i['type'] ?? ''}',
+                    prompt: i['prompt'] as String,
+                    words:
+                        i['words'] is num ? (i['words'] as num).toInt() : null,
+                    note: '${i['note'] ?? ''}',
+                  ),
+          ];
+
   /// キーボードで答える題(番号と問題文)。英文和訳は英文、文章の問題は「## 」の見出しごと
   /// (見出しが無ければ全体で1題)。キーボードに向かない問題([keyboardSuited] でない)は空。
   List<({String no, String prompt})> get typedItems {
     final t = translationItems;
     if (t.isNotEmpty) return [for (final i in t) (no: i.no, prompt: i.en)];
+    final e = englishItems;
+    if (e.isNotEmpty) return [for (final i in e) (no: i.no, prompt: i.prompt)];
     if (!keyboardSuited) return const [];
     return splitProblems(problemsText, answers: answersText).items;
   }
 
   /// 文章の問題で、最初の見出しより前の説明(題名・やり方など)。
   String get typedIntro =>
-      translationItems.isNotEmpty ? '' : splitProblems(problemsText).intro;
+      translationItems.isNotEmpty || englishItems.isNotEmpty
+          ? ''
+          : splitProblems(problemsText).intro;
 
   /// キーボードで答えるほうが便利な問題か。英語・国語・社会・情報などの文章の問題。
   /// 数学・理科(式や図を書く)、本のPDFの問題、自己採点の問題、数学・理科を含む
   /// 復習ノートは手書きにする。
   bool get keyboardSuited {
-    if (translationItems.isNotEmpty) return true;
+    if (translationItems.isNotEmpty || englishItems.isNotEmpty) return true;
     if (problemKey.isNotEmpty || problemsText.isEmpty || selfGrade) {
       return false;
     }
@@ -499,7 +523,8 @@ class AssignmentService extends ChangeNotifier {
     DateTime? now,
   }) async {
     final at = now ?? DateTime.now();
-    final aid = '${AgendaService.dateKey(at)}_chat_${at.millisecondsSinceEpoch}';
+    final aid =
+        '${AgendaService.dateKey(at)}_chat_${at.millisecondsSinceEpoch}';
     final recordId = HomeSyncApi.recordId('a:$aid');
     final md = chatMarkdown(title, problems);
     final record = <String, Object?>{

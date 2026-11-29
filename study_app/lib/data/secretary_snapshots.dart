@@ -13,6 +13,7 @@ part of 'secretary_actions.dart';
 /// - `progress` カードの覚え具合 / `testRange` テスト範囲
 /// - `setting` 設定1つ / `goal` 目標1つ / `agendaItem` 予定の項目の印(付いている・隠している)
 /// - `sapuriSelfReport` スタサプ講義の自己申告の印
+/// - `kv` 家のサーバーとやりとりする小さなデータ1件(無かったものは、戻すと消す)
 extension SecretarySnapshots on SecretaryActions {
   static const _docFieldNames = [
     'title',
@@ -276,6 +277,15 @@ extension SecretarySnapshots on SecretaryActions {
             ...d,
             'checked': svc.isChecked(date, id),
             'hidden': svc.isHidden(date, id),
+          };
+        }
+      case 'kv':
+        {
+          final v = await backend.readKv('${d['key']}');
+          return {
+            ...d,
+            'exists': v != null,
+            if (v != null) 'json': _jsonCopy(v),
           };
         }
       case 'sapuriSelfReport':
@@ -567,6 +577,9 @@ extension SecretarySnapshots on SecretaryActions {
             store.remove(id);
           }
         }
+      case 'kv':
+        await backend.writeKv('${p['key']}',
+            exists ? (p['json'] as Map).cast<String, dynamic>() : null);
       case 'agendaItem':
         {
           final svc = AgendaService.instance;

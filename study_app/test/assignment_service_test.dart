@@ -63,6 +63,43 @@ void main() {
       });
       expect(a.typedItems.single.prompt, 'I like it.');
     });
+
+    test('英語の演習は型・語数・出どころを読み、模範解答は読まない', () {
+      final a = make('english', '英語', '', content: {
+        'items': [
+          {
+            'no': '(1) 英作文',
+            'type': 'free',
+            'prompt': 'Write about school.',
+            'words': 80,
+            'model': 'secret model',
+            'points': ['p'],
+            'note': '2023 阪大外国語 第4問',
+          },
+          {'no': '(2) 和文英訳', 'type': 'ja2en', 'prompt': '私は本を読む。'},
+          {'no': '(3) 英文和訳', 'type': 'en2ja', 'prompt': 'I like it.'},
+        ],
+      });
+      expect(a.kindLabel, '英語の演習');
+      expect(a.englishItems.length, 3);
+      expect(a.englishItems[0].type, 'free');
+      expect(a.englishItems[0].words, 80);
+      expect(a.englishItems[0].note, '2023 阪大外国語 第4問');
+      expect(a.englishItems[1].words, isNull);
+      expect(a.keyboardSuited, isTrue);
+      expect([for (final i in a.typedItems) i.no],
+          ['(1) 英作文', '(2) 和文英訳', '(3) 英文和訳']);
+      expect(a.typedItems[1].prompt, '私は本を読む。');
+      expect(a.typedIntro, isEmpty);
+      // 他の kind の items は英語の演習として読まない。
+      expect(
+          make('translation', '英語', '', content: {
+            'items': [
+              {'no': '(1)', 'en': 'x', 'prompt': 'y'}
+            ],
+          }).englishItems,
+          isEmpty);
+    });
   });
 
   test('PocketBaseの行を問題として読む(契約 SERVER.md 3.1)', () {

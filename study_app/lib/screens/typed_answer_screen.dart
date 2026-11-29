@@ -48,6 +48,7 @@ class TypedAnswerScreen extends StatefulWidget {
 class _TypedAnswerScreenState extends State<TypedAnswerScreen> {
   late final _items = widget.assignment.typedItems;
   late final _translation = widget.assignment.translationItems.isNotEmpty;
+  late final _english = widget.assignment.englishItems;
   late final Map<String, TextEditingController> _fields = {
     for (final i in _items) i.no: TextEditingController(),
   };
@@ -83,6 +84,21 @@ class _TypedAnswerScreenState extends State<TypedAnswerScreen> {
       for (final e in _fields.entries) e.key: e.value.text,
     }));
   }
+
+  /// 英語の演習の型の名前とやり方(free=英作文 / ja2en=和文英訳 / en2ja=英文和訳)。
+  static (String, String) _englishKind(String type, int? words) =>
+      switch (type) {
+        'free' => ('英作文', words == null ? '英語で書いてください' : '英語で約$words語で書いてください'),
+        'ja2en' => ('和文英訳', '英語に訳してください'),
+        'en2ja' => ('英文和訳', '日本語に訳してください'),
+        _ => ('', ''),
+      };
+
+  /// 英単語の数(空白で区切った語。語数の表示用)。
+  static int wordCount(String text) => RegExp(
+          r'[A-Za-z0-9\u00C0-\u024F]+(?:[\x27\u2019\-][A-Za-z0-9\u00C0-\u024F]+)*')
+      .allMatches(text)
+      .length;
 
   int get _filled =>
       _fields.values.where((c) => c.text.trim().isNotEmpty).length;
@@ -163,45 +179,100 @@ class _TypedAnswerScreenState extends State<TypedAnswerScreen> {
                   const SizedBox(height: 6),
                 ],
                 Text(
-                    _translation
-                        ? '英文を読んで、日本語に訳してください。書きかけは自動で残ります。'
-                        : '答えを入力してください(英作文・空所は英文で)。書きかけは自動で残ります。',
+                    _english.isNotEmpty
+                        ? '上の問題を読んで、下に答えを書いてください。書きかけは自動で残ります。'
+                        : _translation
+                            ? '英文を読んで、日本語に訳してください。書きかけは自動で残ります。'
+                            : '答えを入力してください(英作文・空所は英文で)。書きかけは自動で残ります。',
                     style: theme.textTheme.bodySmall
                         ?.copyWith(color: AppleDesign.secondaryLabel(context))),
                 for (final (n, item) in _items.indexed) ...[
                   const SizedBox(height: 16),
-                  AppSurface(
-                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(item.no.isEmpty ? '(${n + 1})' : item.no,
-                            style: theme.textTheme.labelLarge?.copyWith(
-                                color: AppleDesign.tint(context),
-                                fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 6),
-                        if (item.prompt.isNotEmpty)
-                          SelectableText(item.prompt,
-                              style: (_translation
-                                      ? theme.textTheme.titleMedium
-                                      : theme.textTheme.bodyLarge)
-                                  ?.copyWith(height: 1.6)),
-                        const SizedBox(height: 12),
-                        TextField(
-                          key: ValueKey('typed-${item.no}'),
-                          controller: _fields[item.no],
-                          minLines: 3,
-                          maxLines: null,
-                          keyboardType: TextInputType.multiline,
-                          textInputAction: TextInputAction.newline,
-                          decoration: InputDecoration(
-                            hintText: _translation ? '訳を入力' : '答えを入力',
-                            border: OutlineInputBorder(),
+                  Builder(builder: (context) {
+                    final en = n < _english.length ? _english[n] : null;
+                    final (kindName, how) =
+                        en == null ? ('', '') : _englishKind(en.type, en.words);
+                    final writesEnglish =
+                        en != null && (en.type == 'free' || en.type == 'ja2en');
+                    final label = kindName.isEmpty
+                        ? (item.no.isEmpty ? '(${n + 1})' : item.no)
+                        : (item.no.contains(kindName)
+                            ? item.no
+                            : '${item.no.isEmpty ? '(${n + 1})' : item.no} $kindName');
+                    return AppSurface(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(label,
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                  color: AppleDesign.tint(context),
+                                  fontWeight: FontWeight.w700)),
+                          if (how.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(how,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                    color:
+                                        AppleDesign.secondaryLabel(context))),
+                          ],
+                          const SizedBox(height: 6),
+                          if (item.prompt.isNotEmpty)
+                            SelectableText(item.prompt,
+                                style: (_translation || en?.type == 'en2ja'
+                                        ? theme.textTheme.titleMedium
+                                        : theme.textTheme.bodyLarge)
+                                    ?.copyWith(height: 1.6)),
+                          if (en != null && en.note.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(en.note,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                    color: AppleDesign.tertiaryLabel(context))),
+                          ],
+                          const SizedBox(height: 12),
+                          TextField(
+                            key: ValueKey('typed-${item.no}'),
+                            controller: _fields[item.no],
+                            minLines: 3,
+                            maxLines: null,
+                            keyboardType: TextInputType.multiline,
+                            textInputAction: TextInputAction.newline,
+                            // 試験の練習なので、つづりの指摘・自動修正は出さない。
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            spellCheckConfiguration:
+                                const SpellCheckConfiguration.disabled(),
+                            smartDashesType: SmartDashesType.disabled,
+                            smartQuotesType: SmartQuotesType.disabled,
+                            decoration: InputDecoration(
+                              hintText: en != null
+                                  ? (en.type == 'en2ja' ? '訳を入力' : '英文を入力')
+                                  : (_translation ? '訳を入力' : '答えを入力'),
+                              border: const OutlineInputBorder(),
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ),
+                          if (writesEnglish)
+                            ValueListenableBuilder<TextEditingValue>(
+                              valueListenable: _fields[item.no]!,
+                              builder: (context, v, _) => Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: Text(
+                                      en.type == 'free' && en.words != null
+                                          ? '${wordCount(v.text)} / ${en.words}語'
+                                          : '${wordCount(v.text)}語',
+                                      key: ValueKey('typed-count-${item.no}'),
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                              color: AppleDesign.secondaryLabel(
+                                                  context))),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  }),
                 ],
               ],
             ),
