@@ -1066,7 +1066,39 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
     final saved = _settings?.get(_writeKey);
     // はじめは、Apple Pencil を使っている端末なら手書きで答える。
     _write = saved is bool ? saved : (_pencil?.pencilDetected ?? false);
+    _usesPencil = _pencil?.pencilDetected ?? false;
+    _pencilSub = _pencil?.interactions.listen(_onPencil);
     _resumed = _restore();
+  }
+
+  /// Apple Pencil を使っている端末か(ペン本体での操作の案内を出す)。
+  bool _usesPencil = false;
+  StreamSubscription<PencilInteractionEvent>? _pencilSub;
+
+  /// Apple Pencil 本体での操作。握る=答えを見る → 見たあとにもう一度握る=間違い(もう一度)。
+  /// ダブルタップ=正解(答えを見る前でも、右スワイプと同じく正解にする)。
+  @visibleForTesting
+  void handlePencil(PencilInteractionEvent event) => _onPencil(event);
+
+  void _onPencil(PencilInteractionEvent event) {
+    if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
+    // 設定アプリで「何もしない」「ショートカット」にしてあるときは従う。
+    if (event.preferredAction == 'ignore' ||
+        event.preferredAction == 'runSystemShortcut') {
+      return;
+    }
+    if (!_onCard) return;
+    _usesPencil = true;
+    switch (event.gesture) {
+      case PencilGesture.squeeze:
+        if (_revealed) {
+          _grade(ReviewGrade.again);
+        } else {
+          _reveal();
+        }
+      case PencilGesture.doubleTap:
+        _swipeGrade(ReviewGrade.good);
+    }
   }
 
   /// 途中で閉じたときの続き(同じ題名の束を開き直したら、そこから始める)。
@@ -1145,6 +1177,7 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
 
   @override
   void dispose() {
+    _pencilSub?.cancel();
     _saveResume();
     _share();
     _focus.dispose();
@@ -1551,16 +1584,23 @@ class _FlashcardSessionScreenState extends State<FlashcardSessionScreen> {
                                                             .tertiaryLabel(
                                                                 context)),
                                                     const SizedBox(width: 6),
-                                                    Text(
-                                                        _write
-                                                            ? '下に答えを書いてから、タップして答えを見る'
-                                                            : '思い出したら、タップして答えを見る',
-                                                        style: theme
-                                                            .textTheme.bodySmall
-                                                            ?.copyWith(
-                                                                color: AppleDesign
-                                                                    .tertiaryLabel(
-                                                                        context))),
+                                                    Flexible(
+                                                      child: Text(
+                                                          (_write
+                                                                  ? '下に答えを書いてから、タップして答えを見る'
+                                                                  : '思い出したら、タップして答えを見る') +
+                                                              (_usesPencil
+                                                                  ? '\nペンを握る=答え → もう一度握る=間違い・ダブルタップ=正解'
+                                                                  : ''),
+                                                          textAlign:
+                                                              TextAlign.center,
+                                                          style: theme.textTheme
+                                                              .bodySmall
+                                                              ?.copyWith(
+                                                                  color: AppleDesign
+                                                                      .tertiaryLabel(
+                                                                          context))),
+                                                    ),
                                                   ],
                                                 ),
                                               ),
@@ -2306,7 +2346,8 @@ class _TestRangeDialogState extends State<_TestRangeDialog> {
     final today = DateTime(now.year, now.month, now.day);
     final current = _date;
     // 過去の日付が入っていても、日付ピッカーの範囲の外(assert)にならないよう今日に寄せる。
-    final initial = current == null || current.isBefore(today) ? today : current;
+    final initial =
+        current == null || current.isBefore(today) ? today : current;
     final picked = await showDatePicker(
       context: context,
       initialDate: initial,
@@ -2385,8 +2426,8 @@ class _TestRangeDialogState extends State<_TestRangeDialog> {
                     key: const ValueKey('test-range-from'),
                     controller: _from,
                     keyboardType: TextInputType.number,
-                    decoration: InputDecoration(
-                        hintText: 'から', errorText: _rangeError),
+                    decoration:
+                        InputDecoration(hintText: 'から', errorText: _rangeError),
                   ),
                 ),
                 const Padding(

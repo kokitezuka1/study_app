@@ -7,6 +7,8 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:study_app/data/agenda_service.dart';
 import 'package:study_app/data/flashcards.dart';
 import 'package:study_app/data/fsrs.dart';
+import 'package:study_app/data/pencil_input_service.dart';
+import 'package:provider/provider.dart';
 import 'package:study_app/screens/flashcards_screen.dart';
 
 Map<String, dynamic> _card(String no, int page,
@@ -543,6 +545,59 @@ void main() {
         find.byKey(const ValueKey('card-vintage:563-0')), const Offset(-400, 0), 2000);
     await tester.pumpAndSettle();
     expect(store.stateOf('vintage', 'vintage:563').lapses, 1);
+    await tester.pump(const Duration(seconds: 61));
+  });
+
+  testWidgets('Apple Pencil: 握る=答え→もう一度握る=間違い、ダブルタップ=正解', (tester) async {
+    await tester.runAsync(() => _putVintage(store));
+    final cards = [
+      for (final c in store.select(
+          const CardRange(deck: 'vintage', by: 'page', from: 250, to: 250)))
+        ('vintage', c),
+    ];
+    final pencil = PencilInputService.inMemory(pencilDetected: true);
+    await tester.pumpWidget(Provider<PencilInputService>.value(
+        value: pencil,
+        child: MaterialApp(
+            home: FlashcardSessionScreen(title: 'ペン', cards: cards))));
+    await tester.pump();
+    expect(find.textContaining('ペンを握る'), findsOneWidget);
+    const squeeze = PencilInteractionEvent(
+        gesture: PencilGesture.squeeze, preferredAction: 'showContextualPalette');
+    const doubleTap = PencilInteractionEvent(
+        gesture: PencilGesture.doubleTap, preferredAction: 'switchPrevious');
+
+    // 握ると答えが出る(まだ評価しない)。
+    pencil.debugEmit(squeeze);
+    await tester.pumpAndSettle();
+    expect(find.text('A 563'), findsOneWidget);
+    expect(store.stateOf('vintage', 'vintage:563').reps, 0);
+
+    // もう一度握ると「もう一度」(間違い)。
+    pencil.debugEmit(squeeze);
+    await tester.pumpAndSettle();
+    expect(store.stateOf('vintage', 'vintage:563').lapses, 1);
+    expect(find.text('Q 564'), findsOneWidget);
+
+    // 答えを見てからダブルタップで正解。
+    pencil.debugEmit(squeeze);
+    await tester.pumpAndSettle();
+    pencil.debugEmit(doubleTap);
+    await tester.pumpAndSettle();
+    expect(store.stateOf('vintage', 'vintage:564').reps, 1);
+    expect(store.stateOf('vintage', 'vintage:564').lapses, 0);
+
+    // 答えを見る前のダブルタップも正解(右スワイプと同じ)。
+    expect(find.text('Q p250-1'), findsOneWidget);
+    pencil.debugEmit(doubleTap);
+    await tester.pumpAndSettle();
+    expect(store.stateOf('vintage', 'vintage:p250-1').reps, 1);
+
+    // 設定で「何もしない」にしてあるときは何もしない。
+    pencil.debugEmit(const PencilInteractionEvent(
+        gesture: PencilGesture.squeeze, preferredAction: 'ignore'));
+    await tester.pumpAndSettle();
+    expect(find.text('A 565'), findsNothing);
     await tester.pump(const Duration(seconds: 61));
   });
 }

@@ -115,6 +115,10 @@ class PencilInputService with WidgetsBindingObserver {
     return false;
   }
 
+  /// テスト用: ペン本体の操作が届いたことにする。
+  @visibleForTesting
+  void debugEmit(PencilInteractionEvent event) => _interactions.add(event);
+
   Future<void> _handleMethodCall(MethodCall call) async {
     final event = PencilInteractionEvent.fromMethodCall(call);
     if (event == null) return;
