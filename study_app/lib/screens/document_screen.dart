@@ -554,8 +554,8 @@ class _DocumentScreenState extends State<DocumentScreen>
     // 単語の位置の補い・履歴の自動保存)は、画面が落ち着いてから順に始める
     // (どれも大きなノートでは数百ミリ秒〜数秒、画面を止めうる。ノートを開くたびに重なっていた)。
     final repo = context.read<StudyRepository>();
-    _afterOpen(const Duration(milliseconds: 1200), repo.homeSync.noteOpened);
-    _afterOpen(const Duration(milliseconds: 2500), _toc.startCollecting);
+    _afterOpenQuiet(const Duration(milliseconds: 1200), repo.homeSync.noteOpened);
+    _afterOpenQuiet(const Duration(milliseconds: 2500), _toc.startCollecting);
     final maxIndex = widget.doc.pages.isEmpty ? 0 : widget.doc.pages.length - 1;
     final initial =
         (widget.initialPageIndex ?? DocumentController.lastPageOf(widget.doc))
@@ -579,7 +579,7 @@ class _DocumentScreenState extends State<DocumentScreen>
         .read<PencilInputService>()
         .interactions
         .listen(_handlePencilInteraction);
-    _afterOpen(const Duration(seconds: 6),
+    _afterOpenQuiet(const Duration(seconds: 6),
         () => unawaited(_backfillVocabularyLocations()));
     NoteTabs.open(widget.doc.id);
     _podcastSub = PodcastService.instance.completed.listen((job) {
@@ -604,10 +604,22 @@ class _DocumentScreenState extends State<DocumentScreen>
     _afterOpenTimers.add(timer);
   }
 
+  /// [_afterOpen]と同じだが、書いている・消している最中(離した直後を含む)は、手が止まるまで待つ。
+  /// 開いた直後に消しゴムやペンを使い始める頃にちょうど裏の仕事が入って、カクつくのを防ぐ。
+  void _afterOpenQuiet(Duration delay, void Function() task) {
+    _afterOpen(delay, () {
+      if (_ctrl.isActivelyEditing) {
+        _afterOpenQuiet(const Duration(seconds: 1), task);
+      } else {
+        task();
+      }
+    });
+  }
+
   /// 書いている最中・保存中は待って(最大10回=約100秒)、手が止まったときに自動保存する。
   Future<void> _autoSaveVersion([int attempt = 0]) async {
     if (!mounted) return;
-    if (_ctrl.isInteracting && attempt < 10) {
+    if (_ctrl.isActivelyEditing && attempt < 10) {
       _afterOpen(const Duration(seconds: 10), () => _autoSaveVersion(attempt + 1));
       return;
     }
@@ -1486,7 +1498,12 @@ class _DocumentScreenState extends State<DocumentScreen>
     // 既存データには位置情報がないため、iPad/iPhone上で一度だけローカルOCRする。
     // 保存後は同期され、他端末でも同じマーカー位置を使える。
     if (!WordLocator.isAvailablePlatform) return;
-    for (final entry in _ctrl.doc.vocabulary) {
+    for (final entry in _ctrl.doc.vocabulary.toList()) {
+      if (!mounted) return;
+      // 1語ずつ、手が止まっているときにだけ(OCRは重いので、書いている最中に入れない)。
+      while (mounted && _ctrl.isActivelyEditing) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+      }
       if (!mounted) return;
       if (entry.pageId != null && entry.sourceRect == null) {
         await _locateVocabularyEntry(entry);

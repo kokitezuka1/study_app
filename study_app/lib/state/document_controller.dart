@@ -3198,9 +3198,24 @@ class DocumentController extends ChangeNotifier {
   bool get isInteracting =>
       _pointers.isNotEmpty || _savePending || _saveRunning > 0;
 
+  DateTime? _lastContactAt;
+
+  /// 手を離した直後の間(消しゴムやペンは、線と線のあいだに一瞬手が離れる)。
+  static const quietAfterContact = Duration(milliseconds: 2500);
+
+  /// 書いている・消している最中か。触れている間・保存中に加えて、離した直後の少しの間も含める。
+  /// 裏の重い仕事(文字集め・OCR・履歴の自動保存など)は、この間は始めない・進めない
+  /// (線と線のあいだの一瞬の隙間に入ると、次の線がカクつく)。
+  bool get isActivelyEditing {
+    if (isInteracting) return true;
+    final last = _lastContactAt;
+    return last != null && DateTime.now().difference(last) < quietAfterContact;
+  }
+
   /// 画面(キャンバス)から、指・ペンが触れている/離れたことを知らせる。
   /// 触れている間は、他の端末の変更の反映を後回しにし、離れたらすぐ反映する。
   void pointerContact(int pointer, {required bool down}) {
+    _lastContactAt = DateTime.now();
     if (down) {
       _pointers[pointer] = DateTime.now();
     } else if (_pointers.remove(pointer) != null && _pointers.isEmpty) {
