@@ -549,11 +549,12 @@ class _DocumentScreenState extends State<DocumentScreen>
     // 目次づくり: 開いている間、見ていないときにページの文字を1ページずつ集める。
     _toc = TocCoordinator(_ctrl, context.read<StudyRepository>());
     _ctrl.addListener(_toc.pagesMayHaveChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _toc.startCollecting();
-    });
-    // 開いたらすぐ他の端末の最新を取り込む(定期の受信を待たない)。
-    context.read<StudyRepository>().homeSync.noteOpened();
+    // 開いた直後は、最初のページを描くことを優先する。裏の仕事(文字集め・他の端末の最新の取り込み・
+    // 単語の位置の補い・履歴の自動保存)は、画面が落ち着いてから順に始める
+    // (どれも大きなノートでは数百ミリ秒〜数秒、画面を止めうる。ノートを開くたびに重なっていた)。
+    final repo = context.read<StudyRepository>();
+    _afterOpen(const Duration(milliseconds: 1200), repo.homeSync.noteOpened);
+    _afterOpen(const Duration(milliseconds: 2500), _toc.startCollecting);
     final maxIndex = widget.doc.pages.isEmpty ? 0 : widget.doc.pages.length - 1;
     final initial =
         (widget.initialPageIndex ?? DocumentController.lastPageOf(widget.doc))
@@ -577,9 +578,8 @@ class _DocumentScreenState extends State<DocumentScreen>
         .read<PencilInputService>()
         .interactions
         .listen(_handlePencilInteraction);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_backfillVocabularyLocations());
-    });
+    _afterOpen(const Duration(seconds: 6),
+        () => unawaited(_backfillVocabularyLocations()));
     NoteTabs.open(widget.doc.id);
     _podcastSub = PodcastService.instance.completed.listen((job) {
       if (!mounted || job.docId != widget.doc.id) return;
@@ -587,17 +587,42 @@ class _DocumentScreenState extends State<DocumentScreen>
         content: Text('Podcast「${job.title}」ができました。録音の一覧から再生できます'),
       ));
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      try {
-        await VersionHistory.autoSaveIfStale(widget.doc);
-      } catch (error) {
-        debugPrint('Auto version failed: $error');
-      }
+    // 履歴の自動保存は、ノート全体を文字にして書くので、書いていない間にだけする。
+    _afterOpen(const Duration(seconds: 20), _autoSaveVersion);
+  }
+
+  final List<Timer> _afterOpenTimers = [];
+
+  /// 開いてから[delay]たって、まだ開いていれば[task]をする。
+  void _afterOpen(Duration delay, void Function() task) {
+    late final Timer timer;
+    timer = Timer(delay, () {
+      _afterOpenTimers.remove(timer);
+      if (mounted) task();
     });
+    _afterOpenTimers.add(timer);
+  }
+
+  /// 書いている最中・保存中は待って(最大10回=約100秒)、手が止まったときに自動保存する。
+  Future<void> _autoSaveVersion([int attempt = 0]) async {
+    if (!mounted) return;
+    if (_ctrl.isInteracting && attempt < 10) {
+      _afterOpen(const Duration(seconds: 10), () => _autoSaveVersion(attempt + 1));
+      return;
+    }
+    try {
+      await VersionHistory.autoSaveIfStale(_ctrl.doc);
+    } catch (error) {
+      debugPrint('Auto version failed: $error');
+    }
   }
 
   @override
   void dispose() {
+    for (final timer in _afterOpenTimers) {
+      timer.cancel();
+    }
+    _afterOpenTimers.clear();
     _podcastSub?.cancel();
     _unlockInput.dispose();
     WidgetsBinding.instance.removeObserver(this);

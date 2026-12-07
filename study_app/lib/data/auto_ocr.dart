@@ -60,7 +60,7 @@ class AutoOcr {
     this.allowed,
     Future<bool> Function(String key, Uint8List bytes)? upload,
     this.gap = const Duration(milliseconds: 80),
-    this.flushEvery = 6,
+    this.flushEvery = 10,
   })  : recognize = recognize ?? recognizeLayoutOnDevice,
         upload = upload ?? repo.homeSync.uploadImage;
 

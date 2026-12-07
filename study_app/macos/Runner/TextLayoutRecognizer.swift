@@ -18,8 +18,7 @@ enum TextLayoutRecognizer {
   static func recognize(call: FlutterMethodCall, result: @escaping FlutterResult) {
     guard
       let arguments = call.arguments as? [String: Any],
-      let typedData = arguments["image"] as? FlutterStandardTypedData,
-      let cgImage = Self.decodeImage(from: typedData.data)
+      let typedData = arguments["image"] as? FlutterStandardTypedData
     else {
       result(FlutterError(
         code: "invalid_image",
@@ -29,7 +28,18 @@ enum TextLayoutRecognizer {
       return
     }
 
+    // 画像のデコードは大きなページでは重いので、メインスレッド(画面)ではなく裏で行う。
     DispatchQueue.global(qos: .userInitiated).async {
+      guard let cgImage = Self.decodeImage(from: typedData.data) else {
+        DispatchQueue.main.async {
+          result(FlutterError(
+            code: "invalid_image",
+            message: "ページ画像を読み込めませんでした。",
+            details: nil
+          ))
+        }
+        return
+      }
       let request = VNRecognizeTextRequest()
       request.recognitionLevel = .accurate
       request.usesLanguageCorrection = true

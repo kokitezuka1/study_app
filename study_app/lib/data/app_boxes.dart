@@ -15,7 +15,10 @@ class AppBoxes {
   AppBoxes._();
 
   /// 画像のように大きなboxは、写しを丸ごと持たず、使うときに取りに行く。
-  static const _lazyBoxes = {'images'};
+  ///
+  /// `note_versions` は履歴バージョン(ノート全体のJSONを最大20個ぶん持つので数百MBになりうる)。
+  /// 普通のboxだと最初に開くとき全部をメモリに読んで画面が固まるため、キーだけ持つ LazyBox で開く。
+  static const _lazyBoxes = {'images', 'note_versions'};
 
   static final Map<String, MirrorBox> _mirrors = {};
   static final Map<String, Future<MirrorBox>> _mirrorOpening = {};
@@ -70,6 +73,22 @@ class AppBoxes {
     return box;
   }
 
+  /// 中身を持たずに(キーだけ持って)開く。値は[readValue]で1つずつ読む。
+  /// ホスト以外のウィンドウでは、[_lazyBoxes]にあるboxの写しを返す(値は使うときに取りに行く)。
+  static Future<BoxBase<dynamic>> openLazy(String name) async {
+    if (_mirror) return open(name);
+    final box = await Hive.openLazyBox<dynamic>(name);
+    _watchForWindows(box);
+    return box;
+  }
+
+  /// [openLazy]で開いたboxから、値を1つ読む(普通のboxでも使える)。
+  static Future<dynamic> readValue(BoxBase<dynamic> box, dynamic key) async {
+    if (box is MirrorBox) return box.ensure(key);
+    if (box is LazyBox<dynamic>) return box.get(key);
+    return (box as Box<dynamic>).get(key);
+  }
+
   static bool isOpen(String name) =>
       _mirror ? _mirrors.containsKey(name) : Hive.isBoxOpen(name);
 
@@ -81,7 +100,7 @@ class AppBoxes {
 
   // ---- ホスト ----
 
-  static void _watchForWindows(Box<dynamic> box) {
+  static void _watchForWindows(BoxBase<dynamic> box) {
     if (!AppWindows.supported || !_watched.add(box.name)) return;
     final lazy = _lazyBoxes.contains(box.name);
     box.watch().listen((event) {
@@ -106,17 +125,18 @@ class AppBoxes {
       if (handler == null) throw StateError('unknown window op: $op');
       return handler(request);
     }
-    final box = await open(name);
+    final lazy = _lazyBoxes.contains(name);
+    final BoxBase<dynamic> box =
+        lazy && name != 'images' ? await openLazy(name) : await open(name);
     final key = request['key'];
     switch (op) {
       case 'open':
-        final lazy = _lazyBoxes.contains(name);
         return {
           'keys': box.keys.toList(),
-          if (!lazy) 'values': box.toMap(),
+          if (!lazy) 'values': (box as Box<dynamic>).toMap(),
         };
       case 'get':
-        return {'value': box.get(key)};
+        return {'value': await readValue(box, key)};
       case 'put':
         _remember(name, key, from);
         await box.put(key, request['value']);

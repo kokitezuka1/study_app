@@ -60,7 +60,8 @@ class TocCoordinator extends ChangeNotifier {
 
   /// ページが増えていたら、集め直す(画面から呼ぶ)。
   void pagesMayHaveChanged() {
-    if (_disposed || collector.running) return;
+    // まだ始めていない(開いた直後で、画面が落ち着くのを待っている)間は、始めない。
+    if (_disposed || collector.running || _pagesWhenStarted < 0) return;
     if (ctrl.doc.pages.length != _pagesWhenStarted) {
       startCollecting();
       return;

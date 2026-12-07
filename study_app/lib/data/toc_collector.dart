@@ -128,7 +128,7 @@ class TocCollector extends ChangeNotifier {
     this.handwritingEditedAt,
     this.handwritingIdle = const Duration(minutes: 2),
     this.gap = const Duration(milliseconds: 300),
-    this.flushEvery = 4,
+    this.flushEvery = 8,
     this.useDevice = true,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
