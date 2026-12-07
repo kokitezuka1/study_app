@@ -40,6 +40,7 @@ import 'firebase_options.dart';
 import 'screens/library_screen.dart';
 import 'state/library_provider.dart';
 import 'data/perf_log.dart';
+import 'data/power_saver.dart';
 
 Future<void> main() async {
   final binding = WidgetsFlutterBinding.ensureInitialized();
@@ -106,6 +107,8 @@ Future<void> main() async {
   // 前回の起動で作っていたPodcastの続きを待つ(ホストのウィンドウだけ)。
   if (AppWindows.isHost) PodcastService.instance.resume();
   FolderStore.instance.load();
+  // 低電力モード(電源なし)のときは、裏の重い処理と通信を控える。
+  PowerSaver.instance.start();
   // リキッドガラスの屈折シェーダーを先に読んでおく。
   unawaited(LiquidGlassShader.load());
   // 学習マネージャーの予定が変わったら、時間帯の通知を予約し直す。

@@ -14,6 +14,7 @@ import 'package:provider/provider.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../data/power_saver.dart';
 import '../data/recording_insights.dart';
 import '../data/assignment_service.dart';
 import '../data/app_windows.dart';
@@ -793,10 +794,25 @@ class _DocumentScreenState extends State<DocumentScreen>
   void _scheduleFunctionGraphSuggestion(StudyPage page) {
     if (!HandwritingRecognitionService.isAvailablePlatform) return;
     _functionGraphTimer?.cancel();
-    _functionGraphTimer = Timer(const Duration(milliseconds: 1200), () {
+    // ページ全体を画像にして文字認識するので重い。手が止まって3秒たってから、
+    // 前に調べてから20秒あけて、1回だけ調べる。低電力モード(電源なし)では15秒止まってから。
+    final sinceLast = _lastFunctionGraphCheck == null
+        ? null
+        : DateTime.now().difference(_lastFunctionGraphCheck!);
+    var delay = PowerSaver.instance.saving
+        ? const Duration(seconds: 15)
+        : const Duration(seconds: 3);
+    if (sinceLast != null && sinceLast < const Duration(seconds: 20)) {
+      final wait = const Duration(seconds: 20) - sinceLast;
+      if (wait > delay) delay = wait;
+    }
+    _functionGraphTimer = Timer(delay, () {
+      _lastFunctionGraphCheck = DateTime.now();
       unawaited(_detectFunctionAndSuggestGraph(page));
     });
   }
+
+  DateTime? _lastFunctionGraphCheck;
 
   Future<void> _detectFunctionAndSuggestGraph(StudyPage page) async {
     if (!mounted ||

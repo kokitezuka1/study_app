@@ -31,6 +31,7 @@ import 'app_windows.dart';
 import 'image_files.dart';
 import 'auto_ocr.dart';
 import 'note_prefetch.dart';
+import 'power_saver.dart';
 import 'background_blob_downloads.dart';
 
 Future<ui.Image> decodeUiImage(Uint8List bytes) async {
@@ -173,6 +174,10 @@ class StudyRepository implements HomeSyncLocal {
     homeSync.afterPull(kickPrefetch);
     prefetchEnvironment.changes
         .listen((_) => unawaited(kickPrefetch()), onError: (Object _) {});
+    // 低電力モードで止めていた分は、電源につながった・低電力モードが切れたときに続ける。
+    PowerSaver.instance.changes.listen((saving) {
+      if (!saving) unawaited(kickPrefetch());
+    });
     unawaited(kickPrefetch());
     // 空のフォルダやフォルダの色も同期する。
     FolderStore.instance.attach(homeSync);
@@ -777,6 +782,9 @@ class StudyRepository implements HomeSyncLocal {
   /// いまの設定と通信・電源の状態で、前もって保存してよいか。
   Future<bool> prefetchAllowed({PrefetchMode? mode}) async {
     if (_prefetchPaused) return false;
+    // 低電力モードで電源につながっていないときは、裏の取り込み・文字起こしを控える
+    // (つながった・低電力モードが切れたら [PowerSaver.changes] で続ける)。
+    if (await PowerSaver.instance.shouldDefer()) return false;
     return prefetchAllowedBy(
         mode ?? PrefetchSettings.load(), prefetchEnvironment);
   }
@@ -985,6 +993,7 @@ class StudyRepository implements HomeSyncLocal {
       'paused': _prefetchPaused,
       'onWifi': onWifi,
       'charging': charging,
+      'powerSaving': PowerSaver.instance.saving,
       'allowedNow': await prefetchAllowed(),
       'running': _prefetching,
       'localBytes': bytes,

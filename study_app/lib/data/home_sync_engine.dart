@@ -12,6 +12,7 @@ import 'app_boxes.dart';
 import 'app_windows.dart';
 import 'doc_crdt.dart';
 import 'hlc.dart';
+import 'power_saver.dart';
 
 /// 同期エンジンが端末内のデータを読み書きするための窓口(StudyRepositoryが実装)。
 abstract class HomeSyncLocal {
@@ -58,10 +59,20 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
   static const _busyWindow = Duration(minutes: 1);
   DateTime _lastSyncActivity = DateTime.fromMillisecondsSinceEpoch(0);
 
-  Duration get _nextPullDelay =>
-      DateTime.now().difference(_lastSyncActivity) < _busyWindow
-          ? _pullIntervalBusy
-          : _pullIntervalIdle;
+  /// 低電力モードで電源につながっていないときの間隔(通信の回数を減らす)。
+  /// 電源につながる・低電力モードが切れたら、次の予約から元の間隔に戻る。
+  static const _pullIntervalBusySaving = Duration(seconds: 15);
+  static const _pullIntervalIdleSaving = Duration(seconds: 120);
+
+  bool get _isBusy =>
+      DateTime.now().difference(_lastSyncActivity) < _busyWindow;
+
+  Duration get _nextPullDelay {
+    if (PowerSaver.instance.saving) {
+      return _isBusy ? _pullIntervalBusySaving : _pullIntervalIdleSaving;
+    }
+    return _isBusy ? _pullIntervalBusy : _pullIntervalIdle;
+  }
 
   void _armPullTimer() {
     _pullTimer?.cancel();
@@ -73,7 +84,7 @@ class HomeSyncEngine extends ChangeNotifier with WidgetsBindingObserver {
 
   /// 何かが変わったので、しばらくは短い間隔で受信する。
   void _markSyncActivity() {
-    final wasIdle = _nextPullDelay == _pullIntervalIdle;
+    final wasIdle = !_isBusy;
     _lastSyncActivity = DateTime.now();
     if (wasIdle && _pullTimer != null) _armPullTimer();
   }

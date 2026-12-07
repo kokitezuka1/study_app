@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../models/models.dart';
 import 'handwriting_recognition_service.dart';
 import 'page_text_layout.dart';
+import 'power_saver.dart';
 import 'repository.dart';
 import 'toc_rules.dart';
 
@@ -130,6 +131,7 @@ class TocCollector extends ChangeNotifier {
     this.gap = const Duration(milliseconds: 300),
     this.flushEvery = 8,
     this.useDevice = true,
+    this.powerDeferred,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
@@ -162,6 +164,10 @@ class TocCollector extends ChangeNotifier {
 
   /// false にすると、Vision・手書き認識の代わりに差し替えたものだけを使う(テスト用)。
   final bool useDevice;
+
+  /// 電池を節約するべきとき(低電力モードで電源なし)に true を返す。省略なら端末の状態。
+  /// true の間は文字集めを始めず、途中なら次のページの前で止める(電源につながったら続ける)。
+  final Future<bool> Function()? powerDeferred;
 
   bool _running = false;
   bool _stopped = false;
@@ -279,7 +285,11 @@ class TocCollector extends ChangeNotifier {
 
   /// 集める。すでに動いていれば何もしない。終わると(止められても)戻る。
   /// 集めるものが無ければ、何も通知せずに戻る(開くたびに「読んでいます」を出さない)。
-  Future<void> run() async {
+  Future<void> run({bool force = false}) async {
+    if (_running) return;
+    if (!force && await (powerDeferred ?? PowerSaver.instance.shouldDefer)()) {
+      return;
+    }
     if (_running) return;
     _stopped = false;
     _done.clear();
@@ -295,6 +305,9 @@ class TocCollector extends ChangeNotifier {
       while (!_stopped) {
         final page = _next();
         if (page == null) break;
+        if (!force && await (powerDeferred ?? PowerSaver.instance.shouldDefer)()) {
+          break;
+        }
         // ペンが触れている間・保存中は待つ(書き味を落とさない)。
         while (!_stopped && (isBusy?.call() ?? false)) {
           await Future<void>.delayed(const Duration(milliseconds: 300));

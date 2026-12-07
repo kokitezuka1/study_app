@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../data/claude_service.dart';
+import '../data/power_saver.dart';
 import '../data/repository.dart';
 import '../data/toc_collector.dart';
 import '../data/toc_service.dart';
@@ -27,7 +28,15 @@ class TocCoordinator extends ChangeNotifier {
           handwritingEditedAt: ctrl.handwritingEditedAt,
         );
     this.collector.addListener(_onCollector);
+    // 低電力モードで止めていた文字集めは、電源につながった・低電力モードが切れたときに続ける。
+    _powerSub = PowerSaver.instance.changes.listen((saving) {
+      if (!saving && !_disposed && _pagesWhenStarted >= 0 && !this.collector.running) {
+        if (this.collector.pending > 0) startCollecting();
+      }
+    });
   }
+
+  StreamSubscription<bool>? _powerSub;
 
   final DocumentController ctrl;
   final StudyRepository repo;
@@ -52,10 +61,10 @@ class TocCoordinator extends ChangeNotifier {
   static const checkEvery = Duration(seconds: 3);
 
   /// 文字集めを始める(ノートを開いたとき・ページが増えたとき)。
-  void startCollecting() {
+  void startCollecting({bool force = false}) {
     if (_disposed) return;
     _pagesWhenStarted = ctrl.doc.pages.length;
-    unawaited(collector.run());
+    unawaited(collector.run(force: force));
   }
 
   /// ページが増えていたら、集め直す(画面から呼ぶ)。
@@ -114,7 +123,7 @@ class TocCoordinator extends ChangeNotifier {
       // 「作り直す」は、読めなかったページもあらためて試す。
       if (regenerate) {
         await collector.resetFailures();
-        if (collector.pending > 0) startCollecting();
+        if (collector.pending > 0) startCollecting(force: true);
       }
       // 画面で直したばかりの内容(章の名前など)を先に保存して、混ぜるときに見えるようにする。
       await ctrl.flush();
@@ -135,6 +144,7 @@ class TocCoordinator extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    unawaited(_powerSub?.cancel());
     _idleTimer?.cancel();
     collector.removeListener(_onCollector);
     collector.stop();
