@@ -429,4 +429,17 @@ void main() {
     await controller.flush();
     controller.dispose();
   });
+
+  test('触れている間と、離した直後は「書いている最中」とみなす(裏の重い仕事を入れない)', () async {
+    final repository = _RecordingRepository();
+    final controller = DocumentController(repository, _document());
+    expect(controller.isActivelyEditing, isFalse);
+    controller.pointerContact(1, down: true);
+    expect(controller.isActivelyEditing, isTrue);
+    controller.pointerContact(1, down: false);
+    expect(controller.isInteracting, isFalse);
+    // 消しゴムの線と線のあいだの一瞬は、まだ手が止まったことにしない。
+    expect(controller.isActivelyEditing, isTrue);
+    controller.dispose();
+  });
 }

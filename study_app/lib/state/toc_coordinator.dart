@@ -23,7 +23,7 @@ class TocCoordinator extends ChangeNotifier {
           repo: repo,
           docId: ctrl.doc.id,
           pages: () => ctrl.doc.pages,
-          isBusy: () => ctrl.isInteracting,
+          isBusy: () => ctrl.isActivelyEditing,
           handwritingEditedAt: ctrl.handwritingEditedAt,
         );
     this.collector.addListener(_onCollector);
