@@ -57,11 +57,6 @@ class PenCaseRail extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Flexible(child: _penList(context)),
-              _RailIcon(
-                icon: LucideIcons.circlePlus300,
-                tooltip: 'ペンを追加',
-                onTap: () => _showAddMenu(context),
-              ),
               const SizedBox(height: 8),
             ],
           ),
@@ -98,50 +93,16 @@ class PenCaseRail extends StatelessWidget {
       );
 
   Widget _penList(BuildContext context) => _PenList(ctrl: ctrl);
-
-  Future<void> _showAddMenu(BuildContext context) async {
-    final anchor = globalRectOf(context);
-    final selected = ctrl.activeSlot;
-    final result = await showGlassPopover<Object>(
-      context: context,
-      anchor: Rect.fromLTWH(anchor.left, anchor.bottom - 40, anchor.width, 40),
-      side: popoverSideAwayFromEdge(context, anchor),
-      width: 280,
-      builder: (context) => _PenTypeMenu(selected: selected),
-    );
-    if (result is PenType) {
-      ctrl.addPenSlot(result);
-    } else if (result == _PenTypeMenu.duplicate && selected != null) {
-      duplicatePenSlot(ctrl, selected);
-    }
-  }
 }
 
-/// ペンを複製して末尾に足す(追加メニューの「選択中のペン」と、長押しメニューの「複製」)。
-void duplicatePenSlot(DocumentController ctrl, PenSlot slot) {
-  ctrl.addPenSlot(slot.type);
-  final index = ctrl.penCase.length - 1;
-  ctrl.updatePenSlot(
-    index,
-    PenSlot.fromJson({...slot.toJson(), 'id': ctrl.penCase[index].id}),
-  );
-}
-
-/// ペンケースの縦のペン一覧。ドラッグで並べ替え、長押し(動かさずに離す)・右クリックでメニュー。
-class _PenList extends StatefulWidget {
+/// バーに並べるペンケースの枠(ペン1・ペン2・消しゴム・投げ縄)。
+/// 3本目以降のペンと蛍光ペンは、ペンケースに残したままバーには出さない
+/// (ペンは2本に固定。追加・並べ替え・削除はしない)。
+/// 長押し・右クリックで設定を開く。
+class _PenList extends StatelessWidget {
   const _PenList({required this.ctrl});
 
   final DocumentController ctrl;
-
-  @override
-  State<_PenList> createState() => _PenListState();
-}
-
-class _PenListState extends State<_PenList> {
-  Offset _down = Offset.zero;
-  bool _moved = false;
-
-  DocumentController get ctrl => widget.ctrl;
 
   void _openSettings(BuildContext itemContext, PenSlot slot) {
     final index = ctrl.penCase.indexWhere((s) => s.id == slot.id);
@@ -155,101 +116,42 @@ class _PenListState extends State<_PenList> {
     );
   }
 
-  void _showMenu(BuildContext itemContext, PenSlot slot, Offset at) {
-    showItemContextMenu(
-      itemContext,
-      globalPosition: at,
-      items: [
-        ContextMenuItem(
-          label: '設定を開く',
-          icon: LucideIcons.slidersHorizontal300,
-          onTap: () => _openSettings(itemContext, slot),
-        ),
-        ContextMenuItem(
-          label: '複製',
-          icon: LucideIcons.copy300,
-          onTap: () => duplicatePenSlot(ctrl, slot),
-        ),
-        if (ctrl.penCase.length > 1)
-          ContextMenuItem(
-            label: '削除',
-            icon: LucideIcons.trash2300,
-            destructive: true,
-            dividerBefore: true,
-            onTap: () {
-              final index = ctrl.penCase.indexWhere((s) => s.id == slot.id);
-              if (index < 0) return;
-              ctrl.removePenSlot(index);
-              showUndoSnackBar(itemContext, '${slot.type.label}を削除しました', () {
-                // 同じ ID・同じ設定で、元の位置へ戻す。
-                ctrl.addPenSlot(slot.type);
-                final last = ctrl.penCase.length - 1;
-                ctrl.updatePenSlot(last, slot);
-                ctrl.movePenSlot(last, index);
-              });
-            },
-          ),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final active = ctrl.activeSlotIndex;
-    return ReorderableListView.builder(
-      shrinkWrap: true,
+    return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      buildDefaultDragHandles: false,
-      itemCount: ctrl.penCase.length,
-      onReorderStart: (_) => _moved = false,
-      onReorderItem: (from, to) {
-        _moved = true;
-        ctrl.movePenSlot(from, to);
-      },
-      onReorderEnd: (index) {
-        // 長押しして動かさずに離したときはメニュー(iOS 16 以降と同じ)。
-        Future.microtask(() {
-          if (!context.mounted) return;
-          if (_moved) return;
-          if (index < 0 || index >= ctrl.penCase.length) return;
-          final slot = ctrl.penCase[index];
-          _showMenu(context, slot, _down);
-        });
-      },
-      proxyDecorator: (child, _, __) =>
-          Material(type: MaterialType.transparency, child: child),
-      itemBuilder: (context, index) {
-        final slot = ctrl.penCase[index];
-        return ReorderableDelayedDragStartListener(
-          key: ValueKey(slot.id),
-          index: index,
-          child: Builder(
-            builder: (itemContext) => Listener(
-              onPointerDown: (e) => _down = e.position,
-              child: SecondaryClickRegion(
-                onMenu: (at) => _showMenu(itemContext, slot, at),
-                child: _PenSlotTile(
-                  mirrored: ctrl.railOnLeft,
-                  slot: slot,
-                  selected: active == index,
-                  onTap: () {
-                    if (active == index) {
-                      PenSlotPanel.show(
-                        itemContext,
-                        ctrl: ctrl,
-                        slotId: slot.id,
-                        anchor: globalRectOf(itemContext),
-                      );
-                    } else {
-                      ctrl.selectPenSlot(index);
-                    }
-                  },
-                ),
-              ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final index in ctrl.barSlotIndices)
+            Builder(
+              builder: (itemContext) {
+                final slot = ctrl.penCase[index];
+                return SecondaryClickRegion(
+                  key: ValueKey(slot.id),
+                  onMenu: (_) => _openSettings(itemContext, slot),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onLongPress: () => _openSettings(itemContext, slot),
+                    child: _PenSlotTile(
+                      mirrored: ctrl.railOnLeft,
+                      slot: slot,
+                      selected: active == index,
+                      onTap: () {
+                        if (active == index) {
+                          _openSettings(itemContext, slot);
+                        } else {
+                          ctrl.selectPenSlot(index);
+                        }
+                      },
+                    ),
+                  ),
+                );
+              },
             ),
-          ),
-        );
-      },
+        ],
+      ),
     );
   }
 }
@@ -267,74 +169,6 @@ IconData penTypeIcon(PenType type) => switch (type) {
       PenType.lasso => LucideIcons.lasso300,
       PenType.laser => LucideIcons.zap300,
     };
-
-/// 「タイプ」の一覧と「その他: 選択中のペン」(複製)の追加メニュー。
-class _PenTypeMenu extends StatelessWidget {
-  const _PenTypeMenu({required this.selected});
-
-  final PenSlot? selected;
-  static const duplicate = 'duplicate';
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final caption = theme.textTheme.labelMedium?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
-    );
-    Widget item(IconData icon, String label, Object value) => Pressable(
-          onTap: () => Navigator.pop(context, value),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-            child: Row(
-              children: [
-                Icon(icon, size: 22, color: AppleDesign.label(context)),
-                const SizedBox(width: 14),
-                Text(label, style: theme.textTheme.bodyLarge),
-              ],
-            ),
-          ),
-        );
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 0, 18, 4),
-            child: Text('タイプ', style: caption),
-          ),
-          for (final type in PenType.selectable)
-            item(penTypeIcon(type), type.label, type),
-          const Divider(height: 20, indent: 18, endIndent: 18),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 0, 18, 4),
-            child: Text('その他', style: caption),
-          ),
-          if (selected != null)
-            Pressable(
-              onTap: () => Navigator.pop(context, duplicate),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-                child: Text('選択中のペン', style: theme.textTheme.bodyLarge),
-              ),
-            )
-          else
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-              child: Text(
-                '選択中のペン',
-                style: theme.textTheme.bodyLarge?.copyWith(
-                  color: theme.disabledColor,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
 
 class _RailIcon extends StatelessWidget {
   const _RailIcon({

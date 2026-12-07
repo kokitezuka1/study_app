@@ -229,7 +229,7 @@ void main() {
     tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
     final controller = _controller();
     addTearDown(controller.dispose);
-    expect(controller.tool, isNot(EditorTool.marker));
+    expect(controller.activeSlotIndex, 0);
 
     await tester.pumpWidget(MaterialApp(
       theme: AppTheme.light(),
@@ -249,10 +249,10 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    await tester.longPress(find.byTooltip('マーカー'));
+    await tester.longPress(find.byTooltip('ペン2'));
     await tester.pumpAndSettle();
-    expect(controller.tool, EditorTool.marker);
-    expect(find.text('ツール設定'), findsOneWidget);
+    expect(controller.activeSlotIndex, 1);
+    expect(find.text('リセット'), findsOneWidget);
   });
 
   testWidgets('自分で作った色の長押しは、すぐ消さずに「編集/削除」のメニューを出す', (tester) async {
@@ -303,13 +303,12 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets('ペンケースのペンを右クリックすると、設定・複製・削除のメニュー', (tester) async {
+  testWidgets('ペンケースのペンを右クリックすると、そのペンの設定が開く', (tester) async {
     addTearDown(tester.view.reset);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1180, 900);
     final controller = _controller();
     addTearDown(controller.dispose);
-    final before = controller.penCase.length;
 
     await tester.pumpWidget(MaterialApp(
       theme: AppTheme.light(),
@@ -322,9 +321,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    final penTile = find.descendant(
-        of: find.byType(ReorderableListView),
-        matching: find.byType(CustomPaint)).first;
+    final penTile = find.byType(CustomPaint).last;
     final mouse = await tester.startGesture(
       tester.getCenter(penTile),
       kind: PointerDeviceKind.mouse,
@@ -332,10 +329,7 @@ void main() {
     );
     await mouse.up();
     await tester.pumpAndSettle();
-    expect(find.text('設定を開く'), findsOneWidget);
-    await tester.tap(find.text('複製'));
-    await tester.pumpAndSettle();
-    expect(controller.penCase.length, before + 1);
+    expect(find.text('リセット'), findsOneWidget);
   });
 
   testWidgets('showItemContextMenu: 項目を選ぶと閉じてから実行する', (tester) async {

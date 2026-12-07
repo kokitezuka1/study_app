@@ -9,6 +9,8 @@ import '../state/document_controller.dart';
 import 'eraser_settings.dart';
 import 'lasso_settings.dart';
 import 'liquid_glass.dart' show globalRectOf;
+import '../ink/pen_case.dart';
+import 'pen_slot_panel.dart';
 import 'pen_style_settings.dart';
 import 'apple_design.dart';
 import 'context_menu.dart';
@@ -175,8 +177,6 @@ class AppleToolPalette extends StatelessWidget {
     double availableWidth,
   ) {
     final selectedInMore = const {
-      EditorTool.pencil,
-      EditorTool.fountainPen,
       EditorTool.lasso,
       EditorTool.shape,
       EditorTool.ruler,
@@ -207,29 +207,10 @@ class AppleToolPalette extends StatelessWidget {
                       icon: Icons.pan_tool_alt_outlined,
                       tooltip: '表示・ズーム',
                     ),
-                    _phoneToolButton(
-                      context,
-                      theme,
-                      tool: EditorTool.pen,
-                      icon: Icons.edit_rounded,
-                      tooltip: 'ペン',
-                      accent: Color(ctrl.penColor),
-                    ),
-                    _phoneToolButton(
-                      context,
-                      theme,
-                      tool: EditorTool.marker,
-                      icon: Icons.border_color_outlined,
-                      tooltip: 'マーカー',
-                      accent: Color(ctrl.markerColor),
-                    ),
-                    _phoneToolButton(
-                      context,
-                      theme,
-                      tool: EditorTool.eraser,
-                      icon: Icons.cleaning_services_outlined,
-                      tooltip: '消しゴム',
-                    ),
+                    // ペン1・ペン2・消しゴム(ペンケースの枠)。投げ縄・暗記マーカーは「その他」から。
+                    for (final (n, index) in ctrl.barSlotIndices.indexed)
+                      if (ctrl.penCase[index].type != PenType.lasso)
+                        _phoneSlotButton(context, theme, index, n),
                     IconButton(
                       tooltip: 'その他のツールと操作',
                       isSelected: selectedInMore,
@@ -258,6 +239,94 @@ class AppleToolPalette extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  /// ペン1・ペン2・消しゴム(ペンケースの枠)のボタン。
+  /// 選んでいるものをもう一度押す(長押しも)と、設定を開く。
+  Widget _phoneSlotButton(
+    BuildContext context,
+    ThemeData theme,
+    int slotIndex,
+    int position,
+  ) {
+    final slot = ctrl.penCase[slotIndex];
+    final selected = ctrl.activeSlotIndex == slotIndex;
+    final isPen = DocumentController.isBarPenType(slot.type);
+    final penNumber = ctrl.barSlotIndices
+        .take(position + 1)
+        .where((i) => DocumentController.isBarPenType(ctrl.penCase[i].type))
+        .length;
+    final (icon, tooltip) = switch (slot.type) {
+      PenType.eraser => (Icons.cleaning_services_outlined, '消しゴム'),
+      _ => (Icons.edit_rounded, 'ペン$penNumber'),
+    };
+    final iconColor = selected
+        ? theme.colorScheme.onPrimaryContainer
+        : theme.colorScheme.onSurfaceVariant;
+    Widget toolIcon() => isPen
+        ? _InkToolIcon(
+            key: ValueKey('ink-slot-${slot.id}'),
+            icon: icon,
+            inkColor: Color(slot.color),
+            iconColor: iconColor,
+          )
+        : Icon(icon, color: iconColor);
+    return Builder(
+      builder: (buttonContext) {
+        void openSettings() {
+          if (slot.type == PenType.eraser) {
+            _showPhoneToolSettings(buttonContext);
+          } else {
+            PenSlotPanel.show(
+              buttonContext,
+              ctrl: ctrl,
+              slotId: slot.id,
+              anchor: globalRectOf(buttonContext),
+              side: AxisDirection.up,
+            );
+          }
+        }
+
+        void select() {
+          if (defaultTargetPlatform == TargetPlatform.iOS) {
+            HapticFeedback.selectionClick();
+          }
+          ctrl.selectPenSlot(slotIndex);
+        }
+
+        return AnimatedScale(
+          scale: selected ? 1.08 : 1,
+          duration: Motion.medium,
+          curve: Motion.settle,
+          child: SecondaryClickRegion(
+            onMenu: (_) {
+              select();
+              openSettings();
+            },
+            child: IconButton(
+              tooltip: selected ? '$tooltipの設定' : tooltip,
+              isSelected: selected,
+              selectedIcon: toolIcon(),
+              icon: toolIcon(),
+              style: IconButton.styleFrom(
+                fixedSize: const Size(44, 44),
+                padding: EdgeInsets.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                backgroundColor: selected
+                    ? theme.colorScheme.primaryContainer
+                    : Colors.transparent,
+                foregroundColor: iconColor,
+              ),
+              onPressed: selected ? openSettings : select,
+              onLongPress: () {
+                select();
+                openSettings();
+              },
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -388,18 +457,6 @@ class AppleToolPalette extends StatelessWidget {
                 const SizedBox(height: 20),
                 Text('描画・選択', style: theme.textTheme.titleMedium),
                 const SizedBox(height: 6),
-                _phoneToolTile(
-                  sheetContext,
-                  tool: EditorTool.pencil,
-                  icon: Icons.edit_outlined,
-                  label: '鉛筆',
-                ),
-                _phoneToolTile(
-                  sheetContext,
-                  tool: EditorTool.fountainPen,
-                  icon: Icons.draw_outlined,
-                  label: '万年筆',
-                ),
                 _phoneToolTile(
                   sheetContext,
                   tool: EditorTool.lasso,
@@ -729,32 +786,7 @@ class AppleToolPalette extends StatelessWidget {
         accent: Color(ctrl.penColor),
       ),
     ];
-    if (expanded) {
-      items.addAll([
-        _toolButton(
-          theme,
-          tool: EditorTool.pencil,
-          icon: Icons.edit_outlined,
-          tooltip: '鉛筆',
-          accent: Color(ctrl.penColor),
-        ),
-        _toolButton(
-          theme,
-          tool: EditorTool.fountainPen,
-          icon: Icons.draw_outlined,
-          tooltip: '万年筆',
-          accent: Color(ctrl.penColor),
-        ),
-      ]);
-    }
     items.addAll([
-      _toolButton(
-        theme,
-        tool: EditorTool.marker,
-        icon: Icons.border_color_outlined,
-        tooltip: 'マーカー',
-        accent: Color(ctrl.markerColor),
-      ),
       _toolButton(
         theme,
         tool: EditorTool.eraser,
@@ -880,8 +912,6 @@ class AppleToolPalette extends StatelessWidget {
 
   Widget _moreDrawingTools(ThemeData theme) {
     final selected = const {
-      EditorTool.pencil,
-      EditorTool.fountainPen,
       EditorTool.shape,
       EditorTool.ruler,
     }.contains(ctrl.tool);
@@ -895,14 +925,6 @@ class AppleToolPalette extends StatelessWidget {
       ),
       onSelected: ctrl.setTool,
       itemBuilder: (context) => const [
-        PopupMenuItem(
-          value: EditorTool.pencil,
-          child: _PaletteMenuRow(icon: Icons.edit_outlined, label: '鉛筆'),
-        ),
-        PopupMenuItem(
-          value: EditorTool.fountainPen,
-          child: _PaletteMenuRow(icon: Icons.draw_outlined, label: '万年筆'),
-        ),
         PopupMenuItem(
           value: EditorTool.shape,
           child: _PaletteMenuRow(icon: Icons.category_outlined, label: '図形'),

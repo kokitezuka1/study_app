@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:study_app/data/repository.dart';
+import 'package:study_app/ink/pen_case.dart';
 import 'package:study_app/models/models.dart';
 import 'package:study_app/state/document_controller.dart';
 import 'package:study_app/state/editor_shortcuts.dart';
@@ -47,19 +48,16 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('Goodnotesと同じ1文字キー: V=なげなわ L=レーザー S=図形 2=鉛筆 R=定規 ほか', (tester) async {
+  testWidgets('1文字キー: P=ペン1 2=ペン2 E=消しゴム V=なげなわ S=図形 T=テキスト R=定規 M=暗記マーカー Q=質問',
+      (tester) async {
     await pump(tester);
     final keys = {
       LogicalKeyboardKey.keyE: EditorTool.eraser,
       LogicalKeyboardKey.keyV: EditorTool.lasso,
-      LogicalKeyboardKey.keyL: EditorTool.laser,
       LogicalKeyboardKey.keyT: EditorTool.text,
-      LogicalKeyboardKey.keyH: EditorTool.marker,
       LogicalKeyboardKey.keyS: EditorTool.shape,
-      LogicalKeyboardKey.digit2: EditorTool.pencil,
       LogicalKeyboardKey.keyR: EditorTool.ruler,
       LogicalKeyboardKey.keyP: EditorTool.pen,
-      // このアプリ独自のツールは、Goodnotesが使わないキー
       LogicalKeyboardKey.keyM: EditorTool.sticker,
       LogicalKeyboardKey.keyQ: EditorTool.question,
     };
@@ -67,6 +65,27 @@ void main() {
       await tester.sendKeyEvent(entry.key);
       expect(ctrl.tool, entry.value, reason: entry.key.keyLabel);
     }
+  });
+
+  testWidgets('P と 2 はペン1・ペン2の枠を選び、E・V は消しゴム・投げ縄の枠を選ぶ', (tester) async {
+    await pump(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
+    expect(ctrl.tool, EditorTool.pen);
+    expect(ctrl.activeSlotIndex, ctrl.penSlotIndex(1));
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+    expect(ctrl.activeSlotIndex, ctrl.penSlotIndex(0));
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+    expect(ctrl.activeSlot!.type, PenType.eraser);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+    expect(ctrl.activeSlot!.type, PenType.lasso);
+  });
+
+  testWidgets('外したペンの仲間のキー(H=蛍光ペン・L=レーザー)は何もしない', (tester) async {
+    await pump(tester);
+    ctrl.setTool(EditorTool.shape);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+    expect(ctrl.tool, EditorTool.shape);
   });
 
   testWidgets('⌘ や Shift つきの文字ではツールは変わらない', (tester) async {

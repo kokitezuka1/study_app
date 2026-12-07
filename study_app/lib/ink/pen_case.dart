@@ -43,6 +43,9 @@ enum PenType {
           if (type != flow) type
       ];
 
+  /// ペンの枠の種類として選べるもの(蛍光ペン・消しゴム等は、バーから外したので出さない)。
+  static List<PenType> get selectableForPen => [art, pen, ball, line, pencil];
+
   bool get hasSize => this != lasso;
 
   PenKind get inkKind => switch (this) {

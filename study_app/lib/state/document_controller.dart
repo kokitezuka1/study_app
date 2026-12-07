@@ -394,7 +394,88 @@ class DocumentController extends ChangeNotifier {
 
   // ---- ペンケース(自由ノート方式。ペンを並べて1本ずつ設定を持つ) ----
 
-  final List<PenSlot> penCase = PenStyleStore.loadPenCase();
+  final List<PenSlot> penCase = ensureBarSlots(PenStyleStore.loadPenCase());
+
+  /// ペンの仲間のうち、バーに出さない(外した)ツール:
+  /// 鉛筆・万年筆のツール単体、蛍光ペン、レーザー。ペン以外の道具は今のまま。
+  static const removedTools = {
+    EditorTool.pencil,
+    EditorTool.fountainPen,
+    EditorTool.marker,
+    EditorTool.laser,
+  };
+
+  /// [t]が外したペンの仲間なら、ペン(ペン1)に戻す。
+  static EditorTool sanitizeTool(EditorTool t) =>
+      removedTools.contains(t) ? EditorTool.pen : t;
+
+  /// ペン(ペンの種類のうち、蛍光ペン・消しゴム・投げ縄・レーザー以外)か。
+  static bool isBarPenType(PenType type) =>
+      type.isInk && type != PenType.highlighter;
+
+  /// 保存されたペンケースに、ペン2本・消しゴム・投げ縄が足りなければ補う。
+  /// 並びは変えず、足りない分を末尾に足すだけ(保存済みの設定は壊さない)。
+  static List<PenSlot> ensureBarSlots(List<PenSlot> slots) {
+    final result = List.of(slots);
+    final pens = result.where((s) => isBarPenType(s.type)).length;
+    for (var i = pens; i < 2; i++) {
+      result.add(PenSlot.defaults(PenType.ball,
+          id: 'bar-pen-${i + 1}', color: i == 0 ? null : 0xFFD93025));
+    }
+    if (!result.any((s) => s.type == PenType.eraser)) {
+      result.add(PenSlot.defaults(PenType.eraser, id: 'bar-eraser'));
+    }
+    if (!result.any((s) => s.type == PenType.lasso)) {
+      result.add(PenSlot.defaults(PenType.lasso, id: 'bar-lasso'));
+    }
+    return result;
+  }
+
+  /// バーに並べるペンケースの番号。ペン1・ペン2(今の並びの先頭2本)・消しゴム・投げ縄。
+  List<int> get barSlotIndices {
+    final pens = <int>[];
+    var eraser = -1, lasso = -1;
+    for (var i = 0; i < penCase.length; i++) {
+      final type = penCase[i].type;
+      if (isBarPenType(type)) {
+        if (pens.length < 2) pens.add(i);
+      } else if (type == PenType.eraser && eraser < 0) {
+        eraser = i;
+      } else if (type == PenType.lasso && lasso < 0) {
+        lasso = i;
+      }
+    }
+    return [
+      ...pens,
+      if (eraser >= 0) eraser,
+      if (lasso >= 0) lasso,
+    ];
+  }
+
+  /// ペン1・ペン2の番号(バーの並びの先頭から)。なければ null。
+  int? penSlotIndex(int number) {
+    final pens = [
+      for (final i in barSlotIndices)
+        if (isBarPenType(penCase[i].type)) i
+    ];
+    return number >= 0 && number < pens.length ? pens[number] : null;
+  }
+
+  /// ツールごとに最後に選んだペンケースの1本(Pencilの切り替えで戻すため)。
+  final Map<EditorTool, String> _lastSlotByTool = {};
+
+  /// Pencilなどでツールだけ切り替わったとき、そのツールの直前のペンを選び直す。
+  void _restoreSlotForTool() {
+    if (activeSlot != null) return;
+    final id = _lastSlotByTool[tool];
+    var index = id == null ? -1 : penCase.indexWhere((s) => s.id == id);
+    if (index < 0) {
+      index = barSlotIndices.firstWhere(
+          (i) => toolForPenType(penCase[i].type) == tool,
+          orElse: () => -1);
+    }
+    if (index >= 0) _activeSlotIndex = index;
+  }
 
   /// 起動時は、今のツール(ペン)に合うペンケースの最初の1本を選んでおく。
   late int? _activeSlotIndex = () {
@@ -426,6 +507,7 @@ class DocumentController extends ChangeNotifier {
     if (readOnly || index < 0 || index >= penCase.length) return;
     _activeSlotIndex = index;
     final next = toolForPenType(penCase[index].type);
+    _lastSlotByTool[next] = penCase[index].id;
     if (tool != next) _previousTool = tool;
     tool = next;
     notifyListeners();
@@ -693,9 +775,10 @@ class DocumentController extends ChangeNotifier {
   /// Pencilのダブルタップ設定「前のツールに切り替え」に対応する。
   void switchToPreviousTool() {
     if (readOnly) return;
-    final next = _previousTool;
+    final next = sanitizeTool(_previousTool);
     _previousTool = tool;
     tool = next;
+    _restoreSlotForTool();
     notifyListeners();
   }
 
@@ -703,8 +786,11 @@ class DocumentController extends ChangeNotifier {
   void toggleEraserTool() {
     if (tool == EditorTool.eraser) {
       switchToPreviousTool();
-    } else {
-      setTool(EditorTool.eraser);
+    } else if (!readOnly) {
+      _previousTool = tool;
+      tool = EditorTool.eraser;
+      _restoreSlotForTool();
+      notifyListeners();
     }
   }
 

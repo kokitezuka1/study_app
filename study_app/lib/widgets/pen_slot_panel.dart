@@ -142,21 +142,6 @@ class _PenSlotPanelState extends State<PenSlotPanel> {
                 _colorSection(context, slot),
               ],
               const SizedBox(height: 8),
-              Center(
-                child: TextButton.icon(
-                  onPressed: ctrl.penCase.length > 1
-                      ? () {
-                          Navigator.of(context).pop();
-                          ctrl.removePenSlot(index);
-                        }
-                      : null,
-                  icon: const Icon(LucideIcons.trash2300, size: 18),
-                  label: const Text('取り除く'),
-                  style: TextButton.styleFrom(
-                    foregroundColor: const Color(0xFFFF453A),
-                  ),
-                ),
-              ),
             ],
           ),
         );
@@ -219,13 +204,14 @@ class _PenSlotPanelState extends State<PenSlotPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (DocumentController.isBarPenType(slot.type)) ...[
           Text('ペンの種類', style: theme.textTheme.labelMedium),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final type in PenType.selectable)
+              for (final type in PenType.selectableForPen)
                 ChoiceChip(
                   label: Text(type.label),
                   selected: slot.type == type,
@@ -240,6 +226,7 @@ class _PenSlotPanelState extends State<PenSlotPanel> {
                 ),
             ],
           ),
+          ],
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             dense: true,

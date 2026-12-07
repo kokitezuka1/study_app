@@ -3242,7 +3242,8 @@ class _DocumentScreenState extends State<DocumentScreen>
           _ctrl.setTool(EditorTool.laser);
         }
       } else {
-        _ctrl.setTool(_toolBeforePresenting ?? EditorTool.pen);
+        _ctrl.setTool(DocumentController.sanitizeTool(
+            _toolBeforePresenting ?? EditorTool.pen));
       }
     });
   }

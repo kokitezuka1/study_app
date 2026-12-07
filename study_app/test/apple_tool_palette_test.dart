@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:study_app/data/app_theme.dart';
 import 'package:study_app/data/pencil_input_service.dart';
 import 'package:study_app/data/repository.dart';
@@ -80,7 +81,7 @@ Future<void> _pumpPalette(
 }
 
 void main() {
-  testWidgets('ダーク背景でもペンと万年筆の本体とインク色を判別できる', (tester) async {
+  testWidgets('ダーク背景でもペンの本体とインク色を判別できる', (tester) async {
     addTearDown(tester.view.reset);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1024, 768);
@@ -93,7 +94,7 @@ void main() {
 
     await _pumpPalette(tester, controller, theme: theme);
 
-    for (final tool in const [EditorTool.pen, EditorTool.fountainPen]) {
+    for (final tool in const [EditorTool.pen]) {
       final toolIcon = find.byKey(ValueKey('ink-tool-${tool.name}'));
       expect(toolIcon, findsOneWidget);
       final icon = tester.widget<Icon>(
@@ -153,8 +154,8 @@ void main() {
     expect(tester.getSize(find.byType(AppleToolPalette)).height, lessThan(110));
     for (final tooltip in [
       '表示・ズーム',
-      'ペンの色と太さ',
-      'マーカー',
+      'ペン1の設定',
+      'ペン2',
       '消しゴム',
       'その他のツールと操作',
       '前のページ',
@@ -178,21 +179,19 @@ void main() {
     addTearDown(controller.dispose);
 
     await _pumpPalette(tester, controller);
-    await tester.tap(find.byTooltip('ペンの色と太さ'));
+    await tester.tap(find.byTooltip('ペン1の設定'));
     await tester.pumpAndSettle();
 
-    expect(find.text('ツール設定'), findsOneWidget);
-    expect(find.text('色'), findsOneWidget);
-    expect(find.text('太さ'), findsOneWidget);
-    // 太さに加え、ボールペンのペン設定(安定化・不透明度)が並ぶ。
-    expect(find.text('ペン設定'), findsOneWidget);
-    expect(find.text('安定化(手ぶれ補正)'), findsOneWidget);
-    expect(find.byType(Slider), findsNWidgets(3));
-    expect(find.byTooltip('色を選択'), findsNWidgets(penColors.length));
+    // ペンケースと同じ、ペンごとの設定(色・太さ・書き味)が開く。
+    expect(find.text('リセット'), findsOneWidget);
+    expect(find.text('高度な設定'), findsOneWidget);
+    expect(find.text('安定性'), findsOneWidget);
+    expect(find.text('取り除く'), findsNothing);
 
-    await tester.tap(find.byTooltip('色を選択').at(1));
+    final before = controller.activeSlot!.size;
+    await tester.tap(find.byIcon(LucideIcons.plus300).first);
     await tester.pump();
-    expect(controller.penColor, penColors[1]);
+    expect(controller.activeSlot!.size, closeTo(before + 0.1, 1e-9));
     expect(tester.takeException(), isNull);
   });
 
@@ -298,7 +297,7 @@ void main() {
       textScaler: const TextScaler.linear(1.3),
     );
 
-    expect(find.byTooltip('ペンの色と太さ'), findsOneWidget);
+    expect(find.byTooltip('ペン1の設定'), findsOneWidget);
     expect(find.byTooltip('その他のツールと操作'), findsOneWidget);
     expect(find.byTooltip('前のページ'), findsOneWidget);
     expect(find.byTooltip('次のページ'), findsOneWidget);

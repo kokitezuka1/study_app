@@ -35,7 +35,7 @@ class VocabularyScreen extends StatelessWidget {
       body: ContentWidth(
           child: entries.isEmpty
               ? const Center(
-                  child: Text('Live Textで文字を選択し、\n「単語帳に追加」を押してください。',
+                  child: Text('単語帳はまだ空です。\n右上の「＋」から手入力で追加してください。',
                       textAlign: TextAlign.center),
                 )
               : ListView.separated(

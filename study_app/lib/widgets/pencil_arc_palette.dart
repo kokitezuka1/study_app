@@ -100,7 +100,7 @@ class _PencilArcPaletteState extends State<PencilArcPalette> {
   }
 
   double get _maxScroll => math.max(
-      0, (ctrl.penCase.length - 1) * _step - (_scrollFrom - _scrollTo));
+      0, (ctrl.barSlotIndices.length - 1) * _step - (_scrollFrom - _scrollTo));
 
   /// 色を変えられるペンを選んでいるときだけ、色の列を出す。
   PenSlot? get _colorSlot {
@@ -121,7 +121,8 @@ class _PencilArcPaletteState extends State<PencilArcPalette> {
   void initState() {
     super.initState();
     // 選んでいるペンが見える位置から始める。
-    final active = ctrl.activeSlotIndex ?? 0;
+    final active =
+        math.max(0, ctrl.barSlotIndices.indexOf(ctrl.activeSlotIndex ?? -1));
     final visible = (_scrollFrom - _scrollTo) / _step;
     _scroll = ((active - visible / 2) * _step).clamp(0.0, _maxScroll);
   }
@@ -180,7 +181,7 @@ class _PencilArcPaletteState extends State<PencilArcPalette> {
                     child: Stack(
                       clipBehavior: Clip.none,
                       children: [
-                        for (var i = 0; i < ctrl.penCase.length; i++)
+                        for (var i = 0; i < ctrl.barSlotIndices.length; i++)
                           ..._penAt(i),
                       ],
                     ),
@@ -413,8 +414,9 @@ class _PencilArcPaletteState extends State<PencilArcPalette> {
   List<Widget> _penAt(int index) {
     final deg = _scrollFrom - index * _step + _scroll;
     if (deg > _scrollFrom + 3 || deg < _scrollTo - 3) return const [];
-    final slot = ctrl.penCase[index];
-    final selected = ctrl.activeSlotIndex == index;
+    final slotIndex = ctrl.barSlotIndices[index];
+    final slot = ctrl.penCase[slotIndex];
+    final selected = ctrl.activeSlotIndex == slotIndex;
     // 帯の端に近づくほど薄くする。
     final edge = math.min(deg - (_scrollTo - 3), (_scrollFrom + 3) - deg);
     final opacity = (edge / 3).clamp(0.0, 1.0);
@@ -452,7 +454,7 @@ class _PencilArcPaletteState extends State<PencilArcPalette> {
                   widget.onPenSettings(slot.id, _paletteRect());
                 } else {
                   HapticFeedback.selectionClick();
-                  ctrl.selectPenSlot(index);
+                  ctrl.selectPenSlot(slotIndex);
                   // 上がるのを見せてから閉じる(その間にもう一度押すと設定)。
                   _scheduleClose();
                 }

@@ -150,7 +150,6 @@ void main() {
     await tester.tap(find.bySemanticsLabel(RegExp('^ペン')).first);
     await tester.pump();
     expect(ctrl.activeSlot!.type, PenType.pen);
-    expect(find.text('取り除く'), findsNothing);
 
     await tester.tap(find.bySemanticsLabel(RegExp('^ペン')).first);
     await tester.pumpAndSettle();
@@ -163,7 +162,6 @@ void main() {
       'サイズ',
       '濃度',
       '色',
-      '取り除く'
     ]) {
       expect(find.text(label), findsOneWidget, reason: label);
     }
@@ -174,35 +172,6 @@ void main() {
     await tester.pump();
     expect(ctrl.activeSlot!.size, closeTo(before + 0.1, 1e-9));
     expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('ペン追加メニューに全タイプと「選択中のペン」が並ぶ', (tester) async {
-    final ctrl = _controller();
-    addTearDown(ctrl.dispose);
-    tester.view.physicalSize = const Size(1180, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: Align(
-          alignment: Alignment.centerRight,
-          child: PenCaseRail(ctrl: ctrl),
-        ),
-      ),
-    ));
-    final before = ctrl.penCase.length;
-    await tester.tap(find.byTooltip('ペンを追加'));
-    await tester.pumpAndSettle();
-    for (final type in PenType.selectable) {
-      expect(find.text(type.label), findsOneWidget, reason: type.label);
-    }
-    expect(find.text('フローペン'), findsNothing);
-    expect(find.text('選択中のペン'), findsOneWidget);
-
-    await tester.tap(find.text('アートペン'));
-    await tester.pumpAndSettle();
-    expect(ctrl.penCase, hasLength(before + 1));
-    expect(ctrl.activeSlot!.type, PenType.art);
   });
 
   testWidgets('レールで選択中の投げ縄をもう一度タップすると、形と選ぶものの設定が開く', (tester) async {

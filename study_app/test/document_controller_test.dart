@@ -90,12 +90,20 @@ void main() {
     controller.toggleEraserTool();
     expect(controller.tool, EditorTool.pen);
 
-    controller.setTool(EditorTool.marker);
+    controller.setTool(EditorTool.shape);
     controller.setTool(EditorTool.lasso);
     controller.switchToPreviousTool();
-    expect(controller.tool, EditorTool.marker);
+    expect(controller.tool, EditorTool.shape);
     controller.switchToPreviousTool();
     expect(controller.tool, EditorTool.lasso);
+
+    // 外したペンの仲間(蛍光ペン・鉛筆・万年筆・レーザー)には、Pencilでも切り替わらない。
+    for (final removed in DocumentController.removedTools) {
+      controller.setTool(removed);
+      controller.setTool(EditorTool.lasso);
+      controller.switchToPreviousTool();
+      expect(controller.tool, EditorTool.pen, reason: removed.name);
+    }
 
     controller.dispose();
   });
