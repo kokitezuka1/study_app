@@ -52,9 +52,11 @@ import '../state/editor_shortcuts.dart';
 import '../state/library_provider.dart';
 import '../data/kobun_grammar.dart';
 import '../data/kobun_table_image.dart';
+import '../data/ref_book.dart';
 import '../widgets/go_to_page_dialog.dart';
 import '../widgets/class_question_sheet.dart';
 import '../widgets/kobun_grammar_sheet.dart';
+import '../widgets/ref_book_sheet.dart';
 import '../widgets/page_column.dart';
 import '../widgets/page_snap.dart';
 import '../widgets/page_turn_settings.dart';
@@ -1233,6 +1235,41 @@ class _DocumentScreenState extends State<DocumentScreen>
     );
   }
 
+  /// 古典のノートか(ノートの名前・入っているフォルダとその親の名前で見分ける)。
+  bool get _isClassical =>
+      isClassicalNote(title: _ctrl.doc.title, group: _ctrl.doc.group);
+
+  /// 参考書のページを、本のページ番号で選んで貼る。
+  Future<void> _openRefBook({bool settings = false}) {
+    final repo = context.read<StudyRepository>();
+    final library = context.read<LibraryProvider>();
+    return showRefBookSheet(
+      context,
+      documents: [
+        for (final d in library.documents)
+          if (d.id != _ctrl.doc.id) d
+      ],
+      loadImage: repo.ensureImageBytes,
+      onPaste: (bytes, label) async {
+        final size = await imageSizeOf(bytes);
+        await _pasteImageNearCenter(bytes,
+            size == null || size.height <= 0 ? 0.7 : size.width / size.height);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          duration: const Duration(seconds: 3),
+          content: Text('「$label」を貼りました。ドラッグで移動、四隅で大きさを変えられます'),
+        ));
+      },
+      onBuildTable: (book, doc) => RefBooks.instance.buildTable(
+        book,
+        doc,
+        loadImage: repo.ensureImageBytes,
+        isBusy: () => _ctrl.isActivelyEditing,
+      ),
+      openSettings: settings,
+    );
+  }
+
   Future<void> _openKanbunGrammar() {
     return showKanbunGrammarSheet(
       context,
@@ -1241,15 +1278,16 @@ class _DocumentScreenState extends State<DocumentScreen>
     );
   }
 
-  Future<void> _pasteKobunTable(KobunEntry entry, KobunImage image) async {
+  /// 画像を、いま見ているページの中央付近に置いて、動かせる・大きさを変えられる状態にする。
+  Future<void> _pasteImageNearCenter(Uint8List png, double aspect) async {
     final page = _ctrl.currentPage;
     final bounds = freeboardBounds(page);
     var width = page.imageWidth * 0.7;
-    var height = width / image.aspect;
+    var height = width / aspect;
     final maxHeight = page.imageHeight * 0.6;
     if (height > maxHeight) {
       height = maxHeight;
-      width = height * image.aspect;
+      width = height * aspect;
     }
     var rect = Rect.fromCenter(
         center: _viewCenterOn(page), width: width, height: height);
@@ -1265,8 +1303,12 @@ class _DocumentScreenState extends State<DocumentScreen>
               ? bounds.bottom - rect.bottom
               : 0,
     ));
-    await _ctrl.addImageNote(page, rect, image.png);
+    await _ctrl.addImageNote(page, rect, png);
     _ctrl.setTool(EditorTool.image);
+  }
+
+  Future<void> _pasteKobunTable(KobunEntry entry, KobunImage image) async {
+    await _pasteImageNearCenter(image.png, image.aspect);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       duration: const Duration(seconds: 3),
@@ -2830,6 +2872,7 @@ class _DocumentScreenState extends State<DocumentScreen>
         button * 3 +
         (ctrl.readOnly ? 96 : 0) +
         (hasAssignment ? 110 : 0) +
+        (_isClassical ? button : 0) +
         (ctrl.currentToc != null ? 250 : 76) +
         (maxWidth > 640 ? 120 : 40);
     var room = maxWidth - fixed;
@@ -2896,6 +2939,13 @@ class _DocumentScreenState extends State<DocumentScreen>
             for (final item in shown)
               ..._toolbarButton(ctrl, item, recordingHere),
             if (_assignmentButton(ctrl) case final assignment?) assignment,
+            if (_isClassical)
+              GlassToolbarButton(
+                key: const ValueKey('ref-book-button'),
+                icon: Icons.menu_book_outlined,
+                tooltip: '参考書のページを貼る',
+                onTap: (_) => _openRefBook(),
+              ),
             GlassToolbarButton(
               key: const ValueKey('toolbar-more'),
               icon: LucideIcons.ellipsis300,
@@ -4484,6 +4534,13 @@ class _DocumentScreenState extends State<DocumentScreen>
                                 !ctrl.stickersHidden(ctrl.currentPage),
                               ),
                             ),
+                          if (_isClassical)
+                            IconButton(
+                              key: const ValueKey('ref-book-button'),
+                              tooltip: '参考書のページを貼る',
+                              icon: const Icon(Icons.menu_book_outlined),
+                              onPressed: () => _openRefBook(),
+                            ),
                           PopupMenuButton<String>(
                             onSelected: (v) {
                               if (v == 'study') _startQuiz();
@@ -4496,6 +4553,9 @@ class _DocumentScreenState extends State<DocumentScreen>
                               if (v == 'addImage') _addImageToCurrentPage();
                               if (v == 'kobun') _openKobunGrammar();
                               if (v == 'kanbun') _openKanbunGrammar();
+                              if (v == 'refBookSettings') {
+                                _openRefBook(settings: true);
+                              }
                               if (v == 'displaySettings') {
                                 _openDisplaySettings();
                               }
@@ -4575,6 +4635,14 @@ class _DocumentScreenState extends State<DocumentScreen>
                                   label: '漢文の句形を貼る',
                                 ),
                               ),
+                              if (_isClassical)
+                                const PopupMenuItem(
+                                  value: 'refBookSettings',
+                                  child: _MenuRow(
+                                    icon: Icons.menu_book_outlined,
+                                    label: '参考書の設定',
+                                  ),
+                                ),
                               const PopupMenuItem(
                                 value: 'addImage',
                                 child: _MenuRow(

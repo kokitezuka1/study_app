@@ -17,6 +17,7 @@ import 'flashcards.dart';
 import 'folder_store.dart';
 import 'quiz_progress.dart';
 import 'recording_sync.dart';
+import 'ref_book.dart';
 import 'study_goals.dart';
 import 'doc_crdt.dart';
 import 'hlc.dart';
@@ -162,6 +163,7 @@ class StudyRepository implements HomeSyncLocal {
       SapuriService.instance.attach(homeSync);
       BriefService.instance.attach(homeSync);
       StudyGoals.instance.attach(homeSync);
+      RefBooks.instance.attach(homeSync);
       ClassQuestions.instance.attach(homeSync);
       SecretaryService.instance.attach(homeSync);
       await FlashcardStore.instance.load();
@@ -189,6 +191,7 @@ class StudyRepository implements HomeSyncLocal {
     SapuriService.instance.attach(homeSync);
     BriefService.instance.attach(homeSync);
     StudyGoals.instance.attach(homeSync);
+    RefBooks.instance.attach(homeSync);
     // 授業でわからなかったこと(予定づくりで振り返りのタスクになる)。
     ClassQuestions.instance.attach(homeSync);
     // 秘書がアプリを操作する命令の口(`secretary:appcmd:`)。`secretary:` の受け口より先に付ける。
