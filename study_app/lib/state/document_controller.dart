@@ -859,8 +859,8 @@ class DocumentController extends ChangeNotifier {
   /// 別のページに触れても無視するため)。
   DateTime? lastPencilContactAt;
 
-  void recordPencilInput() {
-    lastPencilContactAt = DateTime.now();
+  void recordPencilInput({bool contact = true}) {
+    if (contact) lastPencilContactAt = DateTime.now();
     if (_pencilInput.recordPencilInput()) notifyListeners();
   }
 

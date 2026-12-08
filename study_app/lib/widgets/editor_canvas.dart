@@ -514,16 +514,40 @@ class _EditorCanvasState extends State<EditorCanvas>
   PageTextLayout? _textLayout;
   /// Pencilで書いている最中・直後(1秒以内。浮かせている間も含む)か。
   /// このあいだに触れた指は手のひらなので、ページを動かさない。
-  bool get _pencilJustUsed {
+  bool _pencilJustUsed(Offset touchAt) {
     if (_nativeInkPointers.isNotEmpty ||
         _nativePending.isNotEmpty ||
         _activePointerKind == ui.PointerDeviceKind.stylus) {
+      _palmReason = 'writing';
       return true;
     }
-    final at = _ctrl.lastPencilContactAt ?? _lastPencilAt;
-    return at != null &&
-        DateTime.now().difference(at) < const Duration(seconds: 1);
+    final now = DateTime.now();
+    // 実際に画面に触れていたのが1秒以内(手のひらは、書き終えた直後も置かれたまま)。
+    final a = _lastPencilTouchAt, b = _ctrl.lastPencilContactAt;
+    final contact = a == null ? b : (b == null || a.isAfter(b) ? a : b);
+    if (contact != null &&
+        now.difference(contact) < const Duration(seconds: 1)) {
+      _palmReason = 'contact';
+      return true;
+    }
+    // 浮かせているだけ(触れていない)のPencilは、そのペン先の近くに触れた指だけを手のひらとする。
+    // 離れた所を動かす指(もう片方の手でスクロールする)まで止めない。
+    final hover = _lastPencilHoverAt;
+    final hoverPos = _lastPencilHoverPos;
+    if (hover != null &&
+        hoverPos != null &&
+        now.difference(hover) < const Duration(seconds: 1) &&
+        (touchAt - hoverPos).distance < 160) {
+      _palmReason = 'hover-near';
+      return true;
+    }
+    return false;
   }
+
+  String _palmReason = '';
+  DateTime? _lastPencilTouchAt; // Pencilが画面に触れた最後の時刻
+  DateTime? _lastPencilHoverAt; // Pencilが浮いていた最後の時刻
+  Offset? _lastPencilHoverPos;
 
   DateTime? _lastPencilAt; // Pencilが最後に触れた・浮いていた時刻(手のひらの長押しを無視する)
   bool _textLayoutLoading = false;
@@ -681,11 +705,7 @@ class _EditorCanvasState extends State<EditorCanvas>
     // 手のひらが付いただけのタップで、直前の線を消さない:
     // Pencilを使った直後(1秒以内。浮かせている間も含む)・文字の入力中は無視する。
     // (palmRejectionActive は「Pencil使用歴あり」で常時trueのため条件に使わない。)
-    final pencilAt = _lastPencilAt;
-    if (pencilAt != null &&
-        DateTime.now().difference(pencilAt) < const Duration(seconds: 1)) {
-      return;
-    }
+    if (_pencilJustUsed(e.position)) return;
     if (_editingTextNoteId != null) return;
     // Goodnotes と同じ: 2本指のダブルタップで元に戻す、3本指のダブルタップでやり直す。
     // 1回目のタップは記録するだけ。
@@ -1153,7 +1173,9 @@ class _EditorCanvasState extends State<EditorCanvas>
             final tip = _tipDiameter(ctrl);
             if (point == null || tip == null) return const SizedBox.shrink();
             final (diameter, eraser) = tip;
-            return CustomPaint(
+            // 円が動くたびに、まわり(キャンバス全体の層)を描き直させない。
+            return RepaintBoundary(
+                child: CustomPaint(
               painter: _HoverTipPainter(
                 center: point,
                 diameter: diameter * scale,
@@ -1161,7 +1183,7 @@ class _EditorCanvasState extends State<EditorCanvas>
                 eraser: eraser,
                 zoom: _transformationController.value.getMaxScaleOnAxis(),
               ),
-            );
+            ));
           },
         ),
       ),
@@ -2406,9 +2428,15 @@ class _EditorCanvasState extends State<EditorCanvas>
   ) {
     if (!_isPencil(event)) return;
     _lastPencilAt = DateTime.now();
+    if (event is PointerHoverEvent) {
+      _lastPencilHoverAt = _lastPencilAt;
+      _lastPencilHoverPos = event.position;
+    } else {
+      _lastPencilTouchAt = _lastPencilAt;
+    }
     final activeTouchPointer =
         _activePointerKind == ui.PointerDeviceKind.touch ? _activePointer : -1;
-    ctrl.recordPencilInput();
+    ctrl.recordPencilInput(contact: event is! PointerHoverEvent);
     if (activeTouchPointer < 0) return;
 
     // Pencil Proのhoverまたは初回接触より先に手が触れていても、
@@ -2527,7 +2555,8 @@ class _EditorCanvasState extends State<EditorCanvas>
         _fingerNavigatesSticker(e, ctrl, scale) ||
         _viewToolTouch(e, ctrl)) {
       _rejectedPalmPointers.add(e.pointer);
-      if (e.kind == ui.PointerDeviceKind.touch && _pencilJustUsed) {
+      if (e.kind == ui.PointerDeviceKind.touch && _pencilJustUsed(e.position)) {
+        if (PerfLog.enabled) PerfLog.add('PERF finger rejected as palm reason=$_palmReason');
         // Pencilで書いている最中・直後の指は手のひら。ページを動かさない。
         return;
       }
