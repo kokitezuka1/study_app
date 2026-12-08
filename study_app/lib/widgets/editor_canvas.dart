@@ -3887,7 +3887,12 @@ class _EditorCanvasState extends State<EditorCanvas>
           ),
         );
       }
-      return const Center(child: CircularProgressIndicator());
+      // 読み込み中も、ページの枠(白い紙)をその大きさのまま出す
+      // (縦つなぎで、まだ描けていないページがすき間に見えないように)。
+      return const ColoredBox(
+        color: Colors.white,
+        child: Center(child: CircularProgressIndicator()),
+      );
     }
     return LayoutBuilder(builder: (context, constraints) {
       final vw = constraints.maxWidth;

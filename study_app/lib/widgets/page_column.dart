@@ -52,7 +52,115 @@ class PageColumnController extends ChangeNotifier {
   final ValueNotifier<int> multiTouch = ValueNotifier<int>(0);
 
   Size viewport = Size.zero;
-  int pageCount = 0;
+
+  int _pageCount = 0;
+  int get pageCount => _pageCount;
+  set pageCount(int value) {
+    if (value == _pageCount) return;
+    _pageCount = value;
+    _invalidateLayout();
+  }
+
+  /// ページ[i]の高さ÷幅(ページの形)。決めてあれば、各ページは画面の幅いっぱいで
+  /// その形の高さになり、ページ同士は[pageGap]の細いすき間でつながる(Goodnotesと同じ)。
+  /// なければ、どのページも画面と同じ大きさ(すき間なし)。
+  double Function(int index)? _pageAspect;
+  double Function(int index)? get pageAspect => _pageAspect;
+  set pageAspect(double Function(int index)? value) {
+    _pageAspect = value;
+    _invalidateLayout();
+  }
+
+  /// ページとページの間のすき間(倍率1のときの長さ。拡大すると一緒に大きくなる)。
+  static const double pageGap = 6;
+
+  // 倍率1での、各ページの上端(長さ n+1。最後は帯の終わり)と高さ。ページの位置は
+  // すべて倍率に比例するので、拡大縮小のたびに計算し直さなくてよい。
+  List<double>? _starts;
+  List<double>? _heights;
+  int _layoutRevision = 0;
+
+  void _invalidateLayout() {
+    _starts = null;
+    _heights = null;
+    _layoutRevision++;
+  }
+
+  double get _gap => _pageAspect == null ? 0 : pageGap;
+
+  void _ensureLayout() {
+    if (_starts != null) return;
+    final n = math.max(0, _pageCount);
+    final starts = List<double>.filled(n + 1, 0);
+    final heights = List<double>.filled(n, 0);
+    final aspect = _pageAspect;
+    var top = 0.0;
+    for (var i = 0; i < n; i++) {
+      var h = viewport.height;
+      if (aspect != null) {
+        final a = aspect(i);
+        h = viewport.width * (a.isFinite && a > 0 ? a : 1.0);
+      }
+      starts[i] = top;
+      heights[i] = h;
+      top += h + _gap;
+    }
+    starts[n] = top;
+    _starts = starts;
+    _heights = heights;
+  }
+
+  /// 倍率1での、ページ[i]の上端・高さ。
+  double _startOf(int i) {
+    _ensureLayout();
+    return _starts![i];
+  }
+
+  double _heightOf(int i) {
+    _ensureLayout();
+    return _heights![i];
+  }
+
+  /// 倍率1での、帯の全体の高さ(最後のページの下のすき間は含めない)。
+  double get _totalHeight {
+    _ensureLayout();
+    return _pageCount <= 0 ? 0 : _starts![_pageCount] - _gap;
+  }
+
+  /// 倍率1の縦の位置[b]にあるページ(すき間は前のページに含める)。
+  int _indexAt(double b) {
+    _ensureLayout();
+    final n = _pageCount;
+    if (n <= 0) return 0;
+    var lo = 0;
+    var hi = n - 1;
+    while (lo < hi) {
+      final mid = (lo + hi + 1) >> 1;
+      if (_starts![mid] <= b) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return lo;
+  }
+
+  /// [index]のページを見せるときのスクロール量。画面より低いページは真ん中に置く
+  /// (画面の真ん中がそのページに入るので、今のページが隣へずれない)。
+  double _targetYFor(int index, double s) {
+    if (_pageCount <= 0) return 0;
+    final i = index.clamp(0, _pageCount - 1).toInt();
+    final top = _startOf(i) * s;
+    final h = _heightOf(i) * s;
+    final extra = viewport.height - h;
+    return _clampY(extra > 0 ? top - extra / 2 : top, s);
+  }
+
+  /// ページ[index]の、画面の座標での上端と下端(今の倍率・スクロール位置)。
+  (double, double) pageSpan(int index) {
+    final top = _startOf(index) * scale - y;
+    return (top, top + _heightOf(index) * scale);
+  }
 
   /// ページのキャンバスをレイアウトしている倍率(ピンチを離すたびに今の倍率へ更新)。
   double layoutScale = 1;
@@ -68,28 +176,29 @@ class PageColumnController extends ChangeNotifier {
 
   bool get hasClients => _state != null && !viewport.isEmpty && pageCount > 0;
 
-  double get slotHeight => viewport.height * scale;
-  double get maxY => math.max(0, pageCount * slotHeight - viewport.height);
+  double get maxY => math.max(0, _totalHeight * scale - viewport.height);
 
   /// 小数つきのページ位置(上端が合っていれば整数)。
-  double get page => slotHeight <= 0 ? 0 : y / slotHeight;
+  double get page {
+    if (scale <= 0 || pageCount <= 0 || viewport.isEmpty) return 0;
+    final i = _indexAt(y / scale);
+    final h = _heightOf(i);
+    return i + (h <= 0 ? 0 : (y / scale - _startOf(i)) / h);
+  }
 
   /// 画面の真ん中にあるページ。
   int get currentIndex {
-    if (slotHeight <= 0 || pageCount <= 0) return 0;
-    return ((y + viewport.height / 2) / slotHeight)
-        .floor()
-        .clamp(0, pageCount - 1)
-        .toInt();
+    if (scale <= 0 || pageCount <= 0 || viewport.isEmpty) return 0;
+    return _indexAt((y + viewport.height / 2) / scale);
   }
 
   bool get zoomed => scale > 1.01;
 
   /// [index]のページが、画面にいくらかでも見えているか。
   bool isPageVisible(int index) {
-    if (slotHeight <= 0 || index < 0 || index >= pageCount) return false;
-    final top = index * slotHeight;
-    return top + slotHeight > y + 0.5 && top < y + viewport.height - 0.5;
+    if (viewport.isEmpty || index < 0 || index >= pageCount) return false;
+    final (top, bottom) = pageSpan(index);
+    return bottom > 0.5 && top < viewport.height - 0.5;
   }
 
   /// 見えている範囲(画面の座標)。
@@ -103,8 +212,7 @@ class PageColumnController extends ChangeNotifier {
       x.clamp(viewport.width * (1 - s), 0.0).toDouble();
 
   double _clampY(double v, double s) => v
-      .clamp(
-          0.0, math.max(0.0, pageCount * viewport.height * s - viewport.height))
+      .clamp(0.0, math.max(0.0, _totalHeight * s - viewport.height))
       .toDouble();
 
   void _changed() {
@@ -121,7 +229,7 @@ class PageColumnController extends ChangeNotifier {
   void jumpToPage(int index) {
     if (!hasClients) return;
     _state?._stopMotion();
-    y = _clampY(index.clamp(0, pageCount - 1) * slotHeight, scale);
+    y = _targetYFor(index, scale);
     _changed();
   }
 
@@ -129,7 +237,7 @@ class PageColumnController extends ChangeNotifier {
       {Duration duration = const Duration(milliseconds: 260),
       Curve curve = Curves.easeOutCubic}) async {
     if (!hasClients) return;
-    final target = _clampY(index.clamp(0, pageCount - 1) * slotHeight, scale);
+    final target = _targetYFor(index, scale);
     await _state?._animateY(target, duration, curve);
   }
 
@@ -239,10 +347,10 @@ class PageColumnController extends ChangeNotifier {
     _pinchFocal = null;
     if (scale > 1 && scale < 1.01) {
       // わずかな拡大(2本指のタップ・スクロールの揺れ)は、幅いっぱいに戻す。
-      final fraction = slotHeight > 0 ? y / slotHeight : 0.0;
+      final base = scale > 0 ? y / scale : 0.0;
       scale = 1;
       tx = 0;
-      y = _clampY(fraction * viewport.height, 1);
+      y = _clampY(base, 1);
       _changed();
     }
     if (layoutScale != scale) {
@@ -284,7 +392,7 @@ class PageColumnController extends ChangeNotifier {
     scale = 1;
     layoutScale = 1;
     tx = 0;
-    y = _clampY(index * viewport.height, 1);
+    y = _targetYFor(index, 1);
     _changed();
   }
 
@@ -294,12 +402,22 @@ class PageColumnController extends ChangeNotifier {
     if (viewport.isEmpty) {
       // 最初のレイアウト: 今のページの上端から。
       viewport = size;
-      y = _clampY(_reported * size.height * scale, scale);
+      _invalidateLayout();
+      y = _targetYFor(_reported, scale);
       return;
     }
-    final fraction = slotHeight > 0 ? y / slotHeight : 0.0;
+    // 画面の大きさが変わると、ページの高さも変わる。見ているページと、その中の位置を保つ。
+    if (_pageCount <= 0) {
+      viewport = size;
+      _invalidateLayout();
+      return;
+    }
+    final index = _indexAt(y / scale);
+    final h = _heightOf(index);
+    final within = h > 0 ? (y / scale - _startOf(index)) / h : 0.0;
     viewport = size;
-    y = _clampY(fraction * slotHeight, scale);
+    _invalidateLayout();
+    y = _clampY((_startOf(index) + within * _heightOf(index)) * scale, scale);
     tx = _clampX(tx, scale);
   }
 
@@ -323,7 +441,12 @@ class PageColumn extends StatefulWidget {
     required this.currentIndex,
     required this.panEnabled,
     this.onPageChanged,
+    this.pageAspect,
   });
+
+  /// ページの高さ÷幅。あれば、ページは画面の幅いっぱいでその形になり、細いすき間で
+  /// つながる。なければ、どのページも画面と同じ大きさ。
+  final double Function(int index)? pageAspect;
 
   final PageColumnController controller;
   final int pageCount;
@@ -387,6 +510,7 @@ class _PageColumnState extends State<PageColumn> with TickerProviderStateMixin {
     _c.y = 0;
     _c.viewport = Size.zero;
     _c.pageCount = widget.pageCount;
+    _c.pageAspect = widget.pageAspect;
     _c._reported = widget.currentIndex;
     _c.onPageChanged = widget.onPageChanged;
   }
@@ -399,10 +523,10 @@ class _PageColumnState extends State<PageColumn> with TickerProviderStateMixin {
       _attach();
     }
     _c.onPageChanged = widget.onPageChanged;
-    if (_c.pageCount != widget.pageCount) {
-      _c.pageCount = widget.pageCount;
-      _c.y = _c._clampY(_c.y, _c.scale);
-    }
+    // ページの形(読み込み・取り込みで変わりうる)を取り直す。
+    _c.pageCount = widget.pageCount;
+    _c.pageAspect = widget.pageAspect;
+    _c.y = _c._clampY(_c.y, _c.scale);
     _c._reported = widget.currentIndex;
     // 親が作り直された(ツールなどが変わった)ので、ページも作り直す。
     _epoch++;
@@ -676,14 +800,16 @@ class _PageColumnState extends State<PageColumn> with TickerProviderStateMixin {
   Widget _layer(BuildContext context, Size size) {
     final lc = _c.layoutScale;
     final f = _c.scale / lc;
-    final slot = size.height * lc;
     final n = widget.pageCount;
-    if (n == 0 || slot <= 0) return const SizedBox.shrink();
-    final top = _c.y / f;
-    final bottom = (_c.y + size.height) / f;
-    final lo = (top / slot).floor().clamp(0, n - 1).toInt();
-    final hi = ((bottom - 0.001) / slot).floor().clamp(lo, n - 1).toInt();
-    final key = (lo, hi, lc, size, n, _epoch);
+    if (n == 0 || size.height <= 0 || _c.pageCount != n) {
+      return const SizedBox.shrink();
+    }
+    // ページの位置は倍率1の長さに倍率をかけたもの(すき間も同じ倍率で変わる)。
+    final base0 = _c.y / _c.scale;
+    final base1 = (_c.y + size.height) / _c.scale;
+    final lo = _c._indexAt(base0);
+    final hi = math.max(lo, _c._indexAt(base1 - 0.001 / _c.scale));
+    final key = (lo, hi, lc, size, n, _epoch, _c._layoutRevision);
     if (_cacheKey != key) {
       _cacheKey = key;
       _cacheStack = Stack(
@@ -693,9 +819,9 @@ class _PageColumnState extends State<PageColumn> with TickerProviderStateMixin {
             Positioned(
               key: ValueKey('page-column-$i'),
               left: 0,
-              top: i * slot,
+              top: _c._startOf(i) * lc,
               width: size.width * lc,
-              height: slot,
+              height: _c._heightOf(i) * lc,
               child: widget.itemBuilder(context, i),
             ),
         ],
@@ -708,7 +834,7 @@ class _PageColumnState extends State<PageColumn> with TickerProviderStateMixin {
           left: 0,
           top: 0,
           width: size.width * lc,
-          height: n * slot,
+          height: math.max(1.0, _c._totalHeight * lc),
           child: Transform(
             transform: Matrix4.identity()
               ..translateByDouble(_c.tx, -_c.y, 0, 1)
