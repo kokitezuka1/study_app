@@ -4695,6 +4695,19 @@ class _DocumentScreenState extends State<DocumentScreen>
                                               controller: _column,
                                               pageCount: doc.pages.length,
                                               currentIndex: ctrl.pageIndex,
+                                              // ページは画面の幅いっぱいで、それぞれの形のまま
+                                              // 細いすき間でつながる(Goodnotesと同じ)。
+                                              pageAspect: (i) {
+                                                final pages = doc.pages;
+                                                if (i < 0 || i >= pages.length) {
+                                                  return 1;
+                                                }
+                                                final b =
+                                                    freeboardBounds(pages[i]);
+                                                return b.width <= 0
+                                                    ? 1
+                                                    : b.height / b.width;
+                                              },
                                               // 表示ツールの指のドラッグも、キャンバスが
                                               // 受け取って動かす(横めくりと同じ経路)。
                                               panEnabled: false,
