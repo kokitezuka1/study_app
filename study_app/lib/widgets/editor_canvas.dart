@@ -1051,6 +1051,29 @@ class _EditorCanvasState extends State<EditorCanvas>
     _eraseCached = null;
   }
 
+  /// このキャンバスのうち画面に見えている範囲(キャンバスの座標)。
+  Rect _eraseVisible(RenderBox box, Size size) {
+    final viewportBox = _viewportKey.currentContext?.findRenderObject();
+    if (viewportBox is! RenderBox ||
+        !viewportBox.attached ||
+        !viewportBox.hasSize) {
+      return Offset.zero & size;
+    }
+    final global = _visibleGlobalRect(viewportBox);
+    final visible = Rect.fromPoints(
+        box.globalToLocal(global.topLeft), box.globalToLocal(global.bottomRight));
+    final clipped = visible.intersect(Offset.zero & size);
+    return clipped.isEmpty ? Offset.zero & size : clipped;
+  }
+
+  /// 消しゴムの画像が受け持つ範囲: 見えている範囲に、四方へ25%の余白を足したもの。
+  Rect _eraseRegion(RenderBox box, Size size) {
+    final v = _eraseVisible(box, size);
+    return v
+        .inflate(math.max(v.width, v.height) * 0.25)
+        .intersect(Offset.zero & size);
+  }
+
   /// なぞり始めに、線の層の画像を用意する(使えないときは何もせず、普通の描き方のまま)。
   void _prepareEraseBitmap(DocumentController ctrl) {
     _eraseHolder.bitmap = null;
@@ -1071,13 +1094,19 @@ class _EditorCanvasState extends State<EditorCanvas>
         : _visualZoom;
     final wanted =
         MediaQuery.devicePixelRatioOf(context) * math.max(0.5, onScreen);
-    final ratio = EraseBitmap.ratioFor(size, wanted);
-    // 画面より粗くなってしまう(大きく拡大している)ときは、画像を使わない。
+    // 画像は、画面に見えている範囲(と少しの余白)だけ受け持つ。縦つなぎで幅いっぱいに
+    // 大きく表示したページや、拡大したページでも、画像の大きさが画面の大きさで済む
+    // (ページ全体で作ると、1回消すたびに描き直す画像が何倍にもなり、遅れる)。
+    final region = _eraseRegion(box, size);
+    final ratio = EraseBitmap.ratioFor(region.size, wanted);
+    // 画面より粗くなってしまう(画面より細かく拡大している)ときは、画像を使わない。
     if (ratio < wanted * 0.9) return;
     final cached = _eraseCached;
     if (cached != null &&
         _eraseCachedRevision == ctrl.contentRevision &&
         cached.size == size &&
+        cached.region.contains(_eraseVisible(box, size).topLeft) &&
+        cached.region.contains(_eraseVisible(box, size).bottomRight) &&
         (cached.ratio - ratio).abs() < 1e-6) {
       _eraseHolder.bitmap = cached;
       return;
@@ -1094,6 +1123,7 @@ class _EditorCanvasState extends State<EditorCanvas>
         ratio: ratio,
         night: _night(ctrl),
         multiplyHighlights: ctrl.multiplyHighlights,
+        region: region,
       );
       _eraseCachedRevision = ctrl.contentRevision;
       _eraseHolder.bitmap = _eraseCached;

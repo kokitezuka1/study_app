@@ -13,13 +13,17 @@ import 'page_painter.dart';
 /// (その範囲を透明にして、そこに掛かる線だけを描き足す)。
 /// 見た目は、全部の線を描き直したときと同じになる。
 class EraseBitmap {
-  EraseBitmap._(this.image, this.size, this.ratio);
+  EraseBitmap._(this.image, this.size, this.ratio, this.region);
 
-  /// 線の層(透明な背景)。大きさは [size] の [ratio] 倍。
+  /// 線の層(透明な背景)。大きさは [region] の [ratio] 倍。
   final ui.Image image;
 
   /// 描画先の論理サイズ(ウィジェットの大きさ)。
   final Size size;
+
+  /// 画像が受け持つ範囲(ウィジェットの座標)。ページ全体([size])か、見えている範囲だけ。
+  /// 大きく拡大・表示したページでも、画像の大きさが画面の大きさで済む。
+  final Rect region;
 
   /// 論理1あたりの画像のピクセル数。
   final double ratio;
@@ -40,9 +44,12 @@ class EraseBitmap {
     required double ratio,
     bool night = false,
     bool multiplyHighlights = true,
+    Rect? region,
   }) {
+    final area = region ?? Offset.zero & size;
     final image = _render(
       strokes: strokes,
+      region: area,
       size: size,
       imageSize: imageSize,
       insets: insets,
@@ -50,7 +57,7 @@ class EraseBitmap {
       night: night,
       multiplyHighlights: multiplyHighlights,
     );
-    return EraseBitmap._(image, size, ratio);
+    return EraseBitmap._(image, size, ratio, area);
   }
 
   /// [damage](画像座標)の範囲だけを、いまの線([strokes])で描き直した画像を返す。
@@ -64,15 +71,15 @@ class EraseBitmap {
     bool night = false,
     bool multiplyHighlights = true,
   }) {
-    final pixels = Size((size.width * ratio).ceilToDouble(),
-        (size.height * ratio).ceilToDouble());
+    final pixels = Size((region.width * ratio).ceilToDouble(),
+        (region.height * ratio).ceilToDouble());
     final unit = size.width / (imageSize.width + insets.horizontal);
     // 画像座標 → 画像のピクセル。縁の薄い部分が残らないよう、少し広げて整数に丸める。
     final px = Rect.fromLTRB(
-      (damage.left + insets.left) * unit * ratio,
-      (damage.top + insets.top) * unit * ratio,
-      (damage.right + insets.left) * unit * ratio,
-      (damage.bottom + insets.top) * unit * ratio,
+      ((damage.left + insets.left) * unit - region.left) * ratio,
+      ((damage.top + insets.top) * unit - region.top) * ratio,
+      ((damage.right + insets.left) * unit - region.left) * ratio,
+      ((damage.bottom + insets.top) * unit - region.top) * ratio,
     ).inflate(3);
     final clip = Rect.fromLTRB(
       px.left.floorToDouble(),
@@ -83,10 +90,10 @@ class EraseBitmap {
     if (clip.isEmpty) return this;
     // 描き直す範囲に掛かる線だけ(図形は点の外へ広がることがあるので、いつも含める)。
     final area = Rect.fromLTRB(
-      clip.left / (unit * ratio) - insets.left,
-      clip.top / (unit * ratio) - insets.top,
-      clip.right / (unit * ratio) - insets.left,
-      clip.bottom / (unit * ratio) - insets.top,
+      (clip.left / ratio + region.left) / unit - insets.left,
+      (clip.top / ratio + region.top) / unit - insets.top,
+      (clip.right / ratio + region.left) / unit - insets.left,
+      (clip.bottom / ratio + region.top) / unit - insets.top,
     );
     final touching = [
       for (final s in strokes)
@@ -94,6 +101,7 @@ class EraseBitmap {
     ];
     final next = _render(
       strokes: touching,
+      region: region,
       size: size,
       imageSize: imageSize,
       insets: insets,
@@ -104,13 +112,14 @@ class EraseBitmap {
       clearPixels: clip,
     );
     image.dispose();
-    return EraseBitmap._(next, size, ratio);
+    return EraseBitmap._(next, size, ratio, region);
   }
 
   void dispose() => image.dispose();
 
   static ui.Image _render({
     required List<Stroke> strokes,
+    required Rect region,
     required Size size,
     required Size imageSize,
     required EdgeInsets insets,
@@ -129,6 +138,7 @@ class EraseBitmap {
       canvas.drawRect(clearPixels, Paint()..blendMode = BlendMode.clear);
     }
     canvas.scale(ratio);
+    canvas.translate(-region.left, -region.top);
     PagePainter(
       strokes: strokes,
       drawImage: false,
@@ -140,7 +150,7 @@ class EraseBitmap {
     if (clearPixels != null) canvas.restore();
     final picture = recorder.endRecording();
     final image = picture.toImageSync(
-        (size.width * ratio).ceil(), (size.height * ratio).ceil());
+        (region.width * ratio).ceil(), (region.height * ratio).ceil());
     picture.dispose();
     return image;
   }
@@ -169,7 +179,7 @@ class EraseAwareStrokesPainter extends CustomPainter {
       bitmap.image,
       Offset.zero &
           Size(bitmap.image.width.toDouble(), bitmap.image.height.toDouble()),
-      Offset.zero & size,
+      bitmap.region,
       Paint()..filterQuality = FilterQuality.low,
     );
   }
