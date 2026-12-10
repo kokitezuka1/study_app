@@ -38,6 +38,7 @@ import '../data/page_text_layout.dart';
 import '../data/chat_edit_tools.dart';
 import '../data/note_ai_editor.dart';
 import '../data/pdf_export_service.dart';
+import '../widgets/activity_bar.dart';
 import '../data/pencil_input_service.dart';
 import '../data/raw_export_service.dart';
 import '../data/share_helper.dart';
@@ -2017,11 +2018,16 @@ class _DocumentScreenState extends State<DocumentScreen>
       await _ctrl.flush();
       if (!mounted) return;
       if (request.format == ExportFormat.png) {
-        final files = await withLoadingDialog(context, '画像を作成しています…', () async {
+        final files =
+            await ActivityCenter.instance.run('画像を作成しています…', (task) async {
+          task.enableCancel();
+          task.update(progress: 0);
           final pngs = await service.buildPngs(doc, repo,
               pages: request.pages,
               includeAnnotations: request.annotations,
-              includeBackground: request.background);
+              includeBackground: request.background,
+              onProgress: (f) => task.update(progress: f),
+              isCancelled: () => task.cancelled);
           final dir = await getTemporaryDirectory();
           final out = <XFile>[];
           for (final (i, png) in pngs.indexed) {
@@ -2037,14 +2043,17 @@ class _DocumentScreenState extends State<DocumentScreen>
             files: files, subject: doc.title, context: context, origin: anchor);
         return;
       }
-      final bytes = await withLoadingDialog(
-        context,
-        'PDFを作成しています…',
-        () => service.buildPdf(doc, repo,
+      final bytes =
+          await ActivityCenter.instance.run('PDFを作成しています…', (task) async {
+        task.enableCancel();
+        task.update(progress: 0);
+        return service.buildPdf(doc, repo,
             pages: request.pages,
             includeAnnotations: request.annotations,
-            includeBackground: request.background),
-      );
+            includeBackground: request.background,
+            onProgress: (f) => task.update(progress: f),
+            isCancelled: () => task.cancelled);
+      });
       if (!mounted) return;
       if (request.action == ExportAction.print) {
         await Printing.layoutPdf(
@@ -2063,6 +2072,8 @@ class _DocumentScreenState extends State<DocumentScreen>
         context: context,
         origin: anchor,
       );
+    } on PdfExportCancelled {
+      // 本人がキャンセルした。何も出さない。
     } catch (e) {
       _exportFailed(
           request.action == ExportAction.print ? '印刷' : 'ノートの書き出し', e);

@@ -2418,9 +2418,12 @@ class _LibraryScreenState extends State<LibraryScreen>
         center: Offset(size.width / 2, size.height - 40), width: 44, height: 44);
     _endSelecting();
     await ActivityCenter.instance.run('PDFを書き出しています', (task) {
+      task.enableCancel();
+      task.update(progress: 0);
       return shareDocumentsPdf(docs, repo,
           origin: origin,
-          onProgress: (done) => task.update(progress: done / docs.length),
+          isCancelled: () => task.cancelled,
+          onProgress: (f) => task.update(progress: f),
           onError: (e) => _message('書き出しに失敗しました: $e'));
     });
   }
