@@ -135,6 +135,26 @@ final class NoteDrawingUITests: XCTestCase {
         attachScreenshot(app, name: "curve-smooth")
     }
 
+    /// 線を2本描き、ピンチで約3倍に拡大して止める。拡大前と拡大後を撮る（線の縁がぼやけないことを見る用）。
+    /// 拡大しても線は消えず、本数も変わらない。
+    func testPinchZoomKeepsStrokesAndSavesScreenshots() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestTempStore", "-UITestFingerInk"]
+        app.launch()
+
+        openNewNote(in: app)
+        let page = pageElement(in: app)
+        drawLine(in: app, on: page, from: (0.15, 0.25), to: (0.85, 0.30))
+        drawLine(in: app, on: page, from: (0.20, 0.45), to: (0.80, 0.60))
+        XCTAssertEqual(page.value as? String, "2")
+        attachScreenshot(app, name: "zoom-1x")
+
+        page.pinch(withScale: 3, velocity: 3)
+        Thread.sleep(forTimeInterval: 2.0)
+        XCTAssertEqual(page.value as? String, "2", "拡大で線の本数が変わった")
+        attachScreenshot(app, name: "zoom-3x")
+    }
+
     // MARK: 補助
 
     private func openNewNote(in app: XCUIApplication) {

@@ -9,6 +9,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         ("黒", 0xFF000000), ("青", 0xFF1E63D6), ("赤", 0xFFE53935), ("緑", 0xFF2E7D32),
     ]
     static let widthPresets: [(name: String, width: Double)] = [("細", 1.5), ("中", 3), ("太", 6)]
+    static let minZoom: CGFloat = 0.5
+    static let maxZoom: CGFloat = 5
     static let penDefaultsKey = "notes.pens.v1"
 
     /// テスト用の切り替え（DEBUG ビルドで起動引数 -UITestFingerInk があるときだけ）。
@@ -33,6 +35,9 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private let pageContainer = UIView()
     private let addPageButton = UIButton(type: .system)
     private var pageViews: [PageCanvasView] = []
+    /// 確定している拡大率（ページの枠を実際の大きさで並べている倍率）。
+    /// 拡大中は外側のスクロールビューの zoomScale で見せ、止まったらここに取り込んで並べ直す。
+    private var committedZoom: CGFloat = 1
     private var penItems: [UIBarButtonItem] = []
     private var eraserItem = UIBarButtonItem()
     private var undoItem = UIBarButtonItem()
@@ -100,6 +105,12 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         relayoutPages()
     }
 
+    /// 外側のスクロールビューの拡大の範囲。確定の拡大率を基準にした相対の値にする。
+    private func applyZoomLimits() {
+        scrollView.minimumZoomScale = Self.minZoom / committedZoom
+        scrollView.maximumZoomScale = Self.maxZoom / committedZoom
+    }
+
     private func configureToolbar() {
         toolbar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(toolbar)
@@ -146,8 +157,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private func configureScrollView() {
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.delegate = self
-        scrollView.minimumZoomScale = 0.5
-        scrollView.maximumZoomScale = 5
+        applyZoomLimits()
         scrollView.delaysContentTouches = false
         scrollView.alwaysBounceVertical = true
         // 指はスクロールと拡大だけに使う。Apple Pencil は描く（スクロールには渡さない）。
@@ -179,21 +189,37 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     // MARK: ページ
 
-    /// ページを縦に並べる。幅は画面に合わせ、高さは画像の縦横比のまま。
+    /// ページを縦に並べる。幅は画面に合わせ（拡大率ぶん大きく）、高さは画像の縦横比のまま。
+    /// 余白・すき間も拡大率ぶん大きくするので、拡大した絵と同じ配置になる。
+    /// 拡大の途中（外側のスクロールビューが zoomScale を持っている間）は、終わってから並べ直す。
     private func relayoutPages() {
-        let width = max(scrollView.bounds.width - 2 * Self.sideInset, 50)
-        var y = Self.sideInset
+        guard scrollView.zoomScale == 1 else { return }
+        let s = committedZoom
+        let contentWidth = max(scrollView.bounds.width * s, 1)
+        let inset = Self.sideInset * s
+        let gap = Self.pageGap * s
+        let width = max(contentWidth - 2 * inset, 1)
+        var y = inset
         for page in pageViews {
             let height = width * page.imageSize.height / page.imageSize.width
-            page.frame = CGRect(x: Self.sideInset, y: y, width: width, height: height)
-            y += height + Self.pageGap
+            page.frame = CGRect(x: inset, y: y, width: width, height: height)
+            page.layoutIfNeeded()
+            y += height + gap
         }
-        addPageButton.frame = CGRect(x: Self.sideInset, y: y, width: width, height: 56)
-        y += 56 + Self.sideInset
-        let size = CGSize(width: scrollView.bounds.width, height: y)
+        addPageButton.frame = CGRect(x: inset, y: y, width: width, height: 56 * s)
+        y += 56 * s + inset
+        let size = CGSize(width: contentWidth, height: y)
         pageContainer.frame = CGRect(origin: .zero, size: size)
         scrollView.contentSize = size
+        centerContent()
         updateVisiblePages()
+    }
+
+    /// 縮小して内容が画面より小さい時は、真ん中に寄せる。
+    private func centerContent() {
+        let contentWidth = scrollView.contentSize.width * scrollView.zoomScale
+        let insetX = max((scrollView.bounds.width - contentWidth) / 2, 0)
+        scrollView.contentInset = UIEdgeInsets(top: 0, left: insetX, bottom: 0, right: insetX)
     }
 
     /// 画面に見えているページ（上下に1画面ぶんの余裕）にだけ PencilKit のキャンバスを載せる。
@@ -202,7 +228,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         let visible = pageContainer.convert(scrollView.bounds, from: scrollView).insetBy(dx: 0, dy: -margin)
         for page in pageViews {
             if page.frame.intersects(visible) {
-                page.attachCanvas(undoManager: inkUndoManager, zoomScale: scrollView.zoomScale)
+                page.attachCanvas(undoManager: inkUndoManager)
             } else {
                 page.detachCanvas()
             }
@@ -380,11 +406,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         pageContainer
     }
 
-    /// 縮小して内容が画面より小さい時は、真ん中に寄せる。
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
-        let contentWidth = scrollView.contentSize.width * scrollView.zoomScale
-        let insetX = max((scrollView.bounds.width - contentWidth) / 2, 0)
-        scrollView.contentInset = UIEdgeInsets(top: 0, left: insetX, bottom: 0, right: insetX)
+        centerContent()
         updateVisiblePages()
     }
 
@@ -392,10 +415,16 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         updateVisiblePages()
     }
 
-    /// 拡大が止まったら、見えているページを今の倍率でくっきり描き直させる。
+    /// 拡大が止まったら、その倍率を確定し、ページの枠を実際の大きさで並べ直す。
+    /// 外側の拡大（transform）はやめて、各キャンバスは自分の zoomScale で描き直すので、線がくっきりする。
+    /// 表示している場所は変えない（拡大した後の見え方と同じ位置に止める）。
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
-        for page in pageViews {
-            page.setZoomScale(scale)
-        }
+        guard abs(scale - 1) > 0.0001 else { return }
+        let visibleOffset = scrollView.contentOffset
+        committedZoom = min(max(committedZoom * scale, Self.minZoom), Self.maxZoom)
+        scrollView.zoomScale = 1
+        applyZoomLimits()
+        relayoutPages()
+        scrollView.contentOffset = visibleOffset
     }
 }

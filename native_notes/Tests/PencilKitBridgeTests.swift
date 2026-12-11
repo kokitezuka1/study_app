@@ -84,7 +84,7 @@ final class PencilKitBridgeTests: XCTestCase {
         )
         page.frame = CGRect(x: 0, y: 0, width: 620, height: 877)
 
-        page.attachCanvas(undoManager: undo, zoomScale: 1)
+        page.attachCanvas(undoManager: undo)
         XCTAssertTrue(page.isAttached)
         XCTAssertEqual(page.canvas?.drawing.strokes.count, 1)
         XCTAssertFalse(undo.canUndo, "読み込みは元に戻す履歴に入らない")
@@ -107,10 +107,41 @@ final class PencilKitBridgeTests: XCTestCase {
             tool: .eraser
         )
         page.frame = CGRect(x: 0, y: 0, width: 620, height: 877)
-        page.attachCanvas(undoManager: undo, zoomScale: 2)
+        page.attachCanvas(undoManager: undo)
         page.detachCanvas()
-        page.attachCanvas(undoManager: undo, zoomScale: 1)
+        page.attachCanvas(undoManager: undo)
         page.syncStrokesFromCanvas()
         XCTAssertEqual(page.strokes.map(\.id), ["x", "y"])
+    }
+
+    /// 拡大率を変えても、保存される線の座標は変わらない（ページ座標のまま）。
+    /// 拡大は PencilKit の zoomScale で掛かり、キャンバスの大きさは枠に合う。
+    func testZoomKeepsSavedCoordinatesAndFitsTheFrame() throws {
+        let undo = UndoManager()
+        let original = [sample(id: "a"), sample(id: "b", color: 0xFFE53935, width: 6)]
+        let page = PageCanvasView(
+            pageID: "p",
+            imageSize: CGSize(width: 1240, height: 1754),
+            strokes: original,
+            tool: .pen(PenSettings(color: 0xFF000000, width: 3))
+        )
+        page.frame = CGRect(x: 0, y: 0, width: 620, height: 877)
+        page.attachCanvas(undoManager: undo)
+
+        for scale in [CGFloat(1), 3, 0.5, 5] {
+            page.frame = CGRect(x: 0, y: 0, width: 620 * scale, height: 877 * scale)
+            page.layoutIfNeeded()
+            let canvas = try XCTUnwrap(page.canvas)
+            XCTAssertEqual(canvas.frame.width, 620 * scale, accuracy: 0.001, "拡大率 \(scale)")
+            XCTAssertEqual(canvas.zoomScale, 0.5 * scale, accuracy: 0.001, "拡大率 \(scale)")
+
+            page.syncStrokesFromCanvas()
+            XCTAssertEqual(page.strokes.map(\.id), ["a", "b"], "拡大率 \(scale)")
+            for (before, after) in zip(original, page.strokes) {
+                assertSameGeometry(before, after)
+            }
+        }
+        XCTAssertFalse(page.isPinned, "拡大しただけでは線は変わらない")
+        XCTAssertFalse(undo.canUndo, "拡大は元に戻す履歴に入らない")
     }
 }

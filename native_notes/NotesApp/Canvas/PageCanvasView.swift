@@ -51,7 +51,6 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     private(set) var canvas: InkCanvasView?
     var isAttached: Bool { canvas != nil }
 
-    private var zoomScale: CGFloat = 1
     private var isUsingTool = false
     private let bridge = InkBridge()
 
@@ -83,21 +82,16 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     // MARK: キャンバスの出し入れ
 
     /// キャンバスを載せ、保存されている線を読み込む。読み込みは元に戻す履歴に入れない。
-    func attachCanvas(undoManager: UndoManager, zoomScale: CGFloat) {
-        guard canvas == nil else {
-            setZoomScale(zoomScale)
-            return
-        }
-        self.zoomScale = zoomScale
+    func attachCanvas(undoManager: UndoManager) {
+        guard canvas == nil else { return }
 
         let canvas = InkCanvasView(frame: .zero)
         canvas.sharedUndoManager = undoManager
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
-        // キャンバス自身のスクロールと拡大は止める（ノートの外側のスクロールビューが受け持つ）。
+        // キャンバス自身のスクロールは止める（ノートの外側のスクロールビューが受け持つ）。
+        // 拡大は外側で行い、ここでは拡大率を1つに固定して、PencilKit に今の拡大率でくっきり描かせる（layoutCanvas）。
         canvas.isScrollEnabled = false
-        canvas.minimumZoomScale = 1
-        canvas.maximumZoomScale = 1
         canvas.bouncesZoom = false
         // 指はスクロールと拡大だけに使う。Apple Pencil だけで描く。
         canvas.drawingPolicy = acceptsFingerInk ? .anyInput : .pencilOnly
@@ -123,12 +117,6 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         self.canvas = nil
     }
 
-    /// 外側のスクロールビューの拡大率。くっきり描き直させるため、キャンバスの解像度に反映する。
-    func setZoomScale(_ scale: CGFloat) {
-        zoomScale = scale
-        layoutCanvas()
-    }
-
     /// キャンバスの今の線を読み、変わっていれば知らせる（描き終わり・元に戻す・やり直しの後に呼ぶ）。
     func syncStrokesFromCanvas() {
         guard let canvas else { return }
@@ -142,16 +130,24 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
 
     // MARK: 配置
 
-    /// キャンバスを、ページの大きさに合わせて置く。canvas の座標は画像の座標のまま。
+    /// キャンバスを、ページの枠と同じ大きさに置く。
+    ///
+    /// キャンバスの座標はページの画像の座標（imageSize）のまま。拡大は transform で掛けず、
+    /// キャンバス自身の zoomScale（＝画面の大きさ ÷ 画像の大きさ）で掛ける。
+    /// こうすると PencilKit が今の拡大率で線を描き直すので、拡大しても線の縁がぼやけない。
     private func layoutCanvas() {
         guard let canvas, bounds.width > 0 else { return }
         let k = bounds.width / imageSize.width
-        canvas.bounds = CGRect(origin: .zero, size: imageSize)
-        canvas.center = CGPoint(x: bounds.midX, y: bounds.midY)
-        canvas.transform = CGAffineTransform(scaleX: k, y: k)
-        // 1 画像ピクセルが画面の何ピクセルになるか（画面の倍率 × 今の拡大率）で描き直させる。
-        let scale = traitCollection.displayScale * k * zoomScale
-        canvas.contentScaleFactor = min(max(scale, 1), 12)
+        canvas.transform = .identity
+        canvas.frame = CGRect(origin: .zero, size: bounds.size)
+        canvas.contentSize = imageSize
+        // 拡大率は固定する（キャンバス自身のピンチ拡大は使わない）。
+        canvas.minimumZoomScale = min(k, canvas.minimumZoomScale)
+        canvas.maximumZoomScale = max(k, canvas.maximumZoomScale)
+        canvas.setZoomScale(k, animated: false)
+        canvas.minimumZoomScale = k
+        canvas.maximumZoomScale = k
+        canvas.pinchGestureRecognizer?.isEnabled = false
     }
 
     private func makePKTool() -> PKTool {
