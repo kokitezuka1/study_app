@@ -72,6 +72,69 @@ final class NoteDrawingUITests: XCTestCase {
         attachScreenshot(app, name: "rightward-strokes")
     }
 
+    /// 1ページ目に線を描き、2ページ目を足して描き、元に戻すを2回。ページをまたいで描いた順に戻る。
+    func testUndoCrossesPagesInOrder() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestTempStore", "-UITestFingerInk"]
+        app.launch()
+
+        openNewNote(in: app)
+        let first = pageElement(in: app)
+        drawLine(in: app, on: first, from: (0.20, 0.20), to: (0.80, 0.22))
+        XCTAssertEqual(first.value as? String, "1")
+
+        // テストでは指のスクロールを止めているので、ピンチで縮小して下のボタンを画面に出す。
+        first.pinch(withScale: 0.4, velocity: -1)
+        Thread.sleep(forTimeInterval: 1.5)
+        let addPage = app.buttons["addPageButton"]
+        XCTAssertTrue(addPage.waitForExistence(timeout: 5))
+        addPage.tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        let pages = pageElements(in: app)
+        XCTAssertEqual(pages.count, 2, "ページが2つになっていない")
+        // 上のページ（先に描いたほう）と、下のページ（今足したほう）。
+        let top = pages[0]
+        let bottom = pages[1]
+        drawLine(in: app, on: bottom, from: (0.20, 0.30), to: (0.80, 0.34))
+        XCTAssertEqual(bottom.value as? String, "1")
+        XCTAssertEqual(top.value as? String, "1", "2ページ目に描いても1ページ目は変わらない")
+
+        let undo = app.buttons["undo"]
+        undo.tap()
+        XCTAssertEqual(bottom.value as? String, "0", "最後に描いた2ページ目の線が戻っていない")
+        XCTAssertEqual(top.value as? String, "1")
+
+        undo.tap()
+        XCTAssertEqual(top.value as? String, "0", "1ページ目の線が戻っていない")
+        XCTAssertFalse(undo.isEnabled, "戻せるものが無いのに元に戻すが押せる")
+
+        app.buttons["redo"].tap()
+        XCTAssertEqual(top.value as? String, "1", "やり直しで1ページ目の線が戻っていない")
+    }
+
+    /// 曲線を描いて撮る（線がなめらかに見えることを確かめる用）。
+    /// XCUITest は一続きの曲線を出せないので、短い線を連ねて弧にする。
+    func testCurvedStrokeScreenshot() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestTempStore", "-UITestFingerInk"]
+        app.launch()
+
+        openNewNote(in: app)
+        let page = pageElement(in: app)
+        let segments = 18
+        for index in 0..<segments {
+            let t0 = Double(index) / Double(segments)
+            let t1 = Double(index + 1) / Double(segments)
+            // 左上から右下へ膨らむ弧（ページの中の正規化した座標）。
+            func arc(_ t: Double) -> (Double, Double) {
+                (0.15 + 0.70 * t, 0.25 + 0.30 * sin(t * .pi / 2) + 0.20 * t)
+            }
+            drawLine(in: app, on: page, from: arc(t0), to: arc(t1))
+        }
+        XCTAssertEqual(page.value as? String, "\(segments)", "曲線の線が全部描けていない")
+        attachScreenshot(app, name: "curve-smooth")
+    }
+
     // MARK: 補助
 
     private func openNewNote(in app: XCUIApplication) {
@@ -80,6 +143,22 @@ final class NoteDrawingUITests: XCTestCase {
         newNote.tap()
         // 画面の切り替えアニメーションが終わってから操作する。
         Thread.sleep(forTimeInterval: 1.5)
+    }
+
+    /// 描く面の中の正規化した座標で、指（テストではペン）の線を1本引く。
+    private func drawLine(in app: XCUIApplication, on page: XCUIElement, from: (Double, Double), to: (Double, Double)) {
+        let frame = page.frame
+        let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+        func point(_ p: (Double, Double)) -> XCUICoordinate {
+            origin.withOffset(CGVector(dx: frame.minX + frame.width * CGFloat(p.0), dy: frame.minY + frame.height * CGFloat(p.1)))
+        }
+        point(from).press(forDuration: 0.05, thenDragTo: point(to))
+    }
+
+    private func pageElements(in app: XCUIApplication) -> [XCUIElement] {
+        let all = app.descendants(matching: .any).matching(identifier: "page").allElementsBoundByIndex
+        // 上から下の順。
+        return all.sorted { $0.frame.minY < $1.frame.minY }
     }
 
     private func pageElement(in app: XCUIApplication) -> XCUIElement {

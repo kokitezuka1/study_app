@@ -22,7 +22,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     private let store: DocumentStore
     private(set) var document: StudyDocument
-    private var history = UndoHistory()
+    /// 全ページで1つの元に戻す履歴（ページをまたいで、描いた順に戻る）。
+    private let inkUndoManager = UndoManager()
     private var pens: [PenSettings]
     private var activePen = 0
     private var isEraserOn = false
@@ -63,6 +64,12 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         }
         configureAddPageButton()
         view.addInteraction(UIPencilInteraction(delegate: self))
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(undoManagerGroupClosed),
+            name: .NSUndoManagerDidCloseUndoGroup,
+            object: inkUndoManager
+        )
         refreshTool()
         updateUndoButtons()
     }
@@ -186,6 +193,20 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         let size = CGSize(width: scrollView.bounds.width, height: y)
         pageContainer.frame = CGRect(origin: .zero, size: size)
         scrollView.contentSize = size
+        updateVisiblePages()
+    }
+
+    /// 画面に見えているページ（上下に1画面ぶんの余裕）にだけ PencilKit のキャンバスを載せる。
+    private func updateVisiblePages() {
+        let margin = scrollView.bounds.height
+        let visible = pageContainer.convert(scrollView.bounds, from: scrollView).insetBy(dx: 0, dy: -margin)
+        for page in pageViews {
+            if page.frame.intersects(visible) {
+                page.attachCanvas(undoManager: inkUndoManager, zoomScale: scrollView.zoomScale)
+            } else {
+                page.detachCanvas()
+            }
+        }
     }
 
     @discardableResult
@@ -193,10 +214,10 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         let view = PageCanvasView(
             pageID: page.id,
             imageSize: CGSize(width: page.imageWidth, height: page.imageHeight),
-            strokes: page.strokes
+            strokes: page.strokes,
+            tool: currentTool
         )
         view.delegate = self
-        view.tool = currentTool
         view.acceptsFingerInk = Self.fingerInkForTesting
         pageContainer.addSubview(view)
         pageViews.append(view)
@@ -209,7 +230,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         let view = addPageView(for: page)
         relayoutPages()
         documentDidChange()
-        let rect = pageContainer.convert(view.bounds, from: view)
+        // 拡大されているので、スクロールビューの座標（拡大後）に直してから見せる。
+        let rect = scrollView.convert(view.bounds, from: view)
         scrollView.scrollRectToVisible(rect, animated: true)
     }
 
@@ -282,28 +304,35 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         }
     }
 
-    // MARK: 元に戻す・やり直す
+    // MARK: 元に戻す・やり直す（PencilKit の履歴を、全ページで1つ共有する）
 
     private func undo() {
-        guard let change = history.popUndo() else { return }
-        applyStrokes(change.before, pageID: change.pageID)
+        guard inkUndoManager.canUndo else { return }
+        inkUndoManager.undo()
+        syncAfterUndoOrRedo()
     }
 
     private func redo() {
-        guard let change = history.popRedo() else { return }
-        applyStrokes(change.after, pageID: change.pageID)
+        guard inkUndoManager.canRedo else { return }
+        inkUndoManager.redo()
+        syncAfterUndoOrRedo()
     }
 
-    private func applyStrokes(_ strokes: [Stroke], pageID: String) {
-        guard let index = document.pages.firstIndex(where: { $0.id == pageID }) else { return }
-        document.pages[index].strokes = strokes
-        pageViews.first { $0.pageID == pageID }?.setStrokes(strokes)
-        documentDidChange()
+    /// 元に戻す・やり直しの後、見えているページの線を読み直して保存へ回す。
+    private func syncAfterUndoOrRedo() {
+        for page in pageViews where page.isAttached {
+            page.syncStrokesFromCanvas()
+        }
+        updateUndoButtons()
     }
 
     private func updateUndoButtons() {
-        undoItem.isEnabled = history.canUndo
-        redoItem.isEnabled = history.canRedo
+        undoItem.isEnabled = inkUndoManager.canUndo
+        redoItem.isEnabled = inkUndoManager.canRedo
+    }
+
+    @objc private func undoManagerGroupClosed() {
+        updateUndoButtons()
     }
 
     // MARK: 保存
@@ -317,10 +346,9 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     // MARK: PageCanvasDelegate
 
-    func pageCanvas(_ page: PageCanvasView, didChangeStrokesFrom before: [Stroke], to after: [Stroke]) {
+    func pageCanvas(_ page: PageCanvasView, didChangeStrokes strokes: [Stroke]) {
         guard let index = document.pages.firstIndex(where: { $0.id == page.pageID }) else { return }
-        document.pages[index].strokes = after
-        history.record(StrokeChange(pageID: page.pageID, before: before, after: after))
+        document.pages[index].strokes = strokes
         documentDidChange()
     }
 
@@ -357,5 +385,17 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         let contentWidth = scrollView.contentSize.width * scrollView.zoomScale
         let insetX = max((scrollView.bounds.width - contentWidth) / 2, 0)
         scrollView.contentInset = UIEdgeInsets(top: 0, left: insetX, bottom: 0, right: insetX)
+        updateVisiblePages()
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        updateVisiblePages()
+    }
+
+    /// 拡大が止まったら、見えているページを今の倍率でくっきり描き直させる。
+    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+        for page in pageViews {
+            page.setZoomScale(scale)
+        }
     }
 }

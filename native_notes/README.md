@@ -22,14 +22,12 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - `NotesApp/Model/InkModel.swift` … `Stroke` / `StudyPage` / `StudyDocument`。Dart 版（`models.dart`）と同じキー名・同じ形の JSON。
 - `NotesApp/Model/NoteJSON.swift` … JSON の読み書き（日付は Dart の `toIso8601String` と合う形）。
 - `NotesApp/Model/DocumentStore.swift` … `Documents/notes/<id>.json` の保存。変更から0.5秒後にまとめて書き、JSON を作って書くのは裏のキュー。
-- `NotesApp/Model/UndoHistory.swift` … 元に戻す／やり直し（ページごとの線の前後を記録）。
-- `NotesApp/Model/StrokeGeometry.swift` … 消しゴムの当たり判定、線を囲む範囲。
-- `NotesApp/Canvas/StrokeTileLayer.swift` … 書き終わった線を描くタイル（`CATiledLayer`）。見えているタイルだけを描く。
-- `NotesApp/Canvas/PageCanvasView.swift` … 1ページの描く面。Apple Pencil の入力（coalesced / predicted touches）、消しゴム。
-- `NotesApp/Editor/NoteEditorViewController.swift` … 編集画面（ツールバー、ページの縦並び、拡大縮小、Pencil のダブルタップ・スクイーズ）。
+- `NotesApp/Canvas/InkBridge.swift` … `Stroke` と PencilKit の `PKStroke` / `PKDrawing` の相互変換。線の id は、色・太さ・点が同じ線に前の id を引き継がせる。
+- `NotesApp/Canvas/PageCanvasView.swift` … 1ページの枠。見えている間だけ `PKCanvasView`（`InkCanvasView`）を載せ、外れたら外す。元に戻す対象になったページは外さない。
+- `NotesApp/Editor/NoteEditorViewController.swift` … 編集画面（ツールバー、ページの縦並び、拡大縮小、見えているページの管理、全ページで1つの元に戻す履歴、Pencil のダブルタップ・スクイーズ）。
 - `NotesApp/List/NotesListViewController.swift` … ノートの一覧（新規・開く・名前の変更・削除）。
-- `Tests/` … 単体テスト（JSON の形、当たり判定、元に戻す、保存の0.5秒）。
-- `UITests/NoteDrawingUITests.swift` … 新規作成→線を3本→元に戻す、をシミュレーターで流す。
+- `Tests/` … 単体テスト（JSON の形、保存の0.5秒、PencilKit との往復）。
+- `UITests/NoteDrawingUITests.swift` … 新規作成→線を3本→元に戻す、ページをまたいだ元に戻す、右向きの横ドラッグ、曲線（スクリーンショット用）。
 - `screenshots/` … UI テストの結果のスクリーンショット。
 
 ## テスト専用の切り替え（DEBUG ビルドだけ）
@@ -39,6 +37,14 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 
 ## 段1でまだ無いもの・既知の問題
 
-- 筆圧による太さの変化、マーカー、図形、画像、テキストは作っていない（保存の形だけ合わせてある）。
-- 書いている途中の線から書き終わった線へ切り替わる時に、一瞬ちらつく可能性がある（実機で要確認）。
+- 描く線は PencilKit（`PKCanvasView`）で描く。線のなめらかさ・書き終わりの切り替え・消しゴムは Apple の標準どおり。
+- 筆圧による太さの変化、マーカー（読み書きだけ保つ）、図形、画像、テキストは作っていない。
+- PencilKit に移したことで、次のものは今の保存の形とは完全には一致しない（書き出すと失われる）:
+  - `shape`（図形の種類）と `k`（ペンの種類）: PencilKit の線に持たせられないため、書き出すと消える。段1では作らないので、今の使い方では問題にならない。段2で読み込む時は別に持つ必要がある。
+  - 筆圧（`prs`）: PencilKit が持つ `force` の値をそのまま書く（0〜1 に正規化していない）。Pencil の生の値が入るので、Dart 版の使い方とは合わないかもしれない。
+  - 消しゴムの跡（`mask`）: 消しゴムで分かれた線は、分かれた先ごとに新しい id になる。
+  - 線の id: 色・太さ・点が同じ線だけ前の id を引き継ぐ。同じ形の線を消して描き直すと id が変わる。
+- 元に戻す／やり直しは PencilKit の履歴を全ページで1つ共有している。読み込みだけの操作は履歴に入らない。
+- 画面の外にあるページのキャンバスは外している（描いた後に元に戻す対象になったページは外さない）。
+- 拡大時のくっきり描き直し（`contentScaleFactor`）は、シミュレーターでは見た目を確かめきれていない。実機で要確認。
 - 今のアプリのノートを読み込むのは段2以降。今の形にないキー（`ink` など）は読んでも捨てる。
