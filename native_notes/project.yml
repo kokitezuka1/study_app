@@ -1,0 +1,74 @@
+name: PrintNoteNotes
+options:
+  bundleIdPrefix: com.kokitezuka.printnote
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: WKQ5X9RU93
+    TARGETED_DEVICE_FAMILY: "2"
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    CODE_SIGN_STYLE: Automatic
+
+targets:
+  PrintNoteNotes:
+    type: application
+    platform: iOS
+    sources:
+      - NotesApp
+    info:
+      path: NotesApp/Info.plist
+      properties:
+        CFBundleDisplayName: ノート試作
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+          - UIInterfaceOrientationPortraitUpsideDown
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kokitezuka.printnote.notes
+        PRODUCT_NAME: PrintNoteNotes
+        ENABLE_PREVIEWS: NO
+
+  PrintNoteNotesTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+    dependencies:
+      - target: PrintNoteNotes
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kokitezuka.printnote.notes.tests
+        GENERATE_INFOPLIST_FILE: YES
+
+  PrintNoteNotesUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: PrintNoteNotes
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kokitezuka.printnote.notes.uitests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  PrintNoteNotes:
+    build:
+      targets:
+        PrintNoteNotes: all
+        PrintNoteNotesTests: [test]
+        PrintNoteNotesUITests: [test]
+    test:
+      targets:
+        - PrintNoteNotesTests
+        - PrintNoteNotesUITests

@@ -1,0 +1,5 @@
+# XcodeGen の生成物（project.yml から作る）
+*.xcodeproj/
+DerivedData/
+build/
+xcuserdata/
