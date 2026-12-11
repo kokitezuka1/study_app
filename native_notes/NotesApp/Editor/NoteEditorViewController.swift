@@ -67,9 +67,25 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         updateUndoButtons()
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        setBackSwipeEnabled(false)
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         store.flush()
+        setBackSwipeEnabled(true)
+    }
+
+    /// 編集画面では、横ドラッグで一覧へ戻らないようにする（戻るのは左上のボタンだけ）。
+    /// 端からの戻るスワイプと、iPadOS 26 以降の画面全体の戻るジェスチャーの両方を止める。
+    private func setBackSwipeEnabled(_ enabled: Bool) {
+        guard let nav = navigationController else { return }
+        nav.interactivePopGestureRecognizer?.isEnabled = enabled
+        if #available(iOS 26.0, *) {
+            nav.interactiveContentPopGestureRecognizer?.isEnabled = enabled
+        }
     }
 
     override func viewDidLayoutSubviews() {

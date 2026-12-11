@@ -7,8 +7,8 @@ import XCTest
 /// 指のドラッグをペンの線として扱う（DEBUG ビルドだけ。このときスクロールは止める）。
 /// 実際のペンシルの書き味は実機で別に確かめる。
 ///
-/// 既知の問題: 指で「右向き」に長く横へ動かすと、編集画面から一覧へ戻ってしまうことがある
-/// （原因は未特定。戻るジェスチャーを止める対策は効かなかった）。そのためテストの線は右から左へ引く。
+/// 右向きの長い横ドラッグが一覧へ戻るスワイプに取られる問題は、編集画面で戻るジェスチャーを
+/// 止めて直した（testRightwardLongDragKeepsStrokeAndStaysInNote が確認する）。
 final class NoteDrawingUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -30,7 +30,6 @@ final class NoteDrawingUITests: XCTestCase {
         func point(_ dx: CGFloat, _ dy: CGFloat) -> XCUICoordinate {
             origin.withOffset(CGVector(dx: frame.minX + frame.width * dx, dy: frame.minY + frame.height * dy))
         }
-        // 右から左へ引く（右向きの横ドラッグは上の既知の問題を起こすため）。
         let strokes: [(from: CGPoint, to: CGPoint)] = [
             (CGPoint(x: 0.80, y: 0.20), CGPoint(x: 0.20, y: 0.22)),
             (CGPoint(x: 0.80, y: 0.35), CGPoint(x: 0.20, y: 0.45)),
@@ -47,6 +46,30 @@ final class NoteDrawingUITests: XCTestCase {
         XCTAssertEqual(page.value as? String, "2", "元に戻すで1本減っていない")
 
         attachScreenshot(app, name: "strokes-3-then-undo-1")
+    }
+
+    /// 左から右へ長く横に引いても、線が残り、一覧へ戻らない（戻るのは左上の戻るボタンだけ）。
+    func testRightwardLongDragKeepsStrokeAndStaysInNote() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestTempStore", "-UITestFingerInk"]
+        app.launch()
+
+        openNewNote(in: app)
+        let page = pageElement(in: app)
+        let frame = page.frame
+        let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+        func point(_ dx: CGFloat, _ dy: CGFloat) -> XCUICoordinate {
+            origin.withOffset(CGVector(dx: frame.minX + frame.width * dx, dy: frame.minY + frame.height * dy))
+        }
+        // 左端に近いところから右へ長く引く（戻るスワイプと同じ向き）。
+        point(0.02, 0.30).press(forDuration: 0.05, thenDragTo: point(0.90, 0.32))
+        point(0.20, 0.50).press(forDuration: 0.05, thenDragTo: point(0.85, 0.55))
+        Thread.sleep(forTimeInterval: 1.0)
+
+        XCTAssertFalse(app.buttons["newNoteButton"].exists, "右向きのドラッグで一覧へ戻ってしまった")
+        XCTAssertTrue(app.buttons["undo"].exists, "編集画面にいない")
+        XCTAssertEqual(page.value as? String, "2", "右向きに引いた線が残っていない")
+        attachScreenshot(app, name: "rightward-strokes")
     }
 
     // MARK: 補助
