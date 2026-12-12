@@ -29,7 +29,8 @@ enum SecretaryBatchAction {
     @MainActor
     static func install(into registry: inout SecretaryActionRegistry) {
         let inner = registry
-        registry.add([definition], [name: { c, a in try plan(c, a, registry: inner) }])
+        let handler: SecretaryActionHandler = { c, a in try await plan(c, a, registry: inner) }
+        registry.add([definition], [name: handler])
     }
 
     struct Step {

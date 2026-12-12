@@ -344,12 +344,12 @@ final class SecretaryMoreActionsTests: XCTestCase {
         XCTAssertEqual(image.id, "img-1")
         XCTAssertTrue(FileManager.default.fileExists(atPath: imageDir.appendingPathComponent(image.imageKey).path))
         let page = try XCTUnwrap(env.repo.note(id: "n1")?.pages[0])
-        XCTAssertEqual(image.rect.width, page.imageWidth * 0.2, accuracy: 0.01)
+        XCTAssertEqual(image.rect.width, CGFloat(page.imageWidth) * 0.2, accuracy: 0.01)
         XCTAssertEqual(image.rect.height, image.rect.width, accuracy: 0.01) // 正方形の画像は縦横比を保つ
 
         await run(env, "image_move", ["note": "n1", "id": "img-1", "width": 0.4, "rotation": 90])
         let moved = try XCTUnwrap(env.repo.note(id: "n1")?.pages[0].imageNotes.first)
-        XCTAssertEqual(moved.rect.width, page.imageWidth * 0.4, accuracy: 0.01)
+        XCTAssertEqual(moved.rect.width, CGFloat(page.imageWidth) * 0.4, accuracy: 0.01)
         XCTAssertEqual(moved.rect.height, moved.rect.width, accuracy: 0.01)
         XCTAssertEqual(moved.rotation, 90)
 

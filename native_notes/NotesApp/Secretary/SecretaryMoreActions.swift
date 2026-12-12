@@ -286,6 +286,7 @@ enum SecretaryMoreActions {
         return map
     }
 
+    @MainActor
     static func hasPDF(_ noteID: String, _ resources: SecretaryResources) -> Bool {
         guard let dir = resources.pdfDirectory else { return false }
         return FileManager.default.fileExists(atPath: DocumentStore.pdfFile(in: dir, noteID: noteID).path)
