@@ -88,13 +88,13 @@ final class AgentHistoryViewController: UITableViewController {
         return "「\(AgentPrompt.clip(run.request, 40))」・\(Self.timeFormatter.string(from: run.at))"
     }
 
-    private func entry(at indexPath: IndexPath) -> AgentHistoryEntry? {
+    private func historyEntry(at indexPath: IndexPath) -> AgentHistoryEntry? {
         let run = runs[indexPath.section]
         return run.entries.indices.contains(indexPath.row) ? run.entries[indexPath.row] : nil
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        guard let entry = entry(at: indexPath) else {
+        guard let entry = historyEntry(at: indexPath) else {
             let cell = tableView.dequeueReusableCell(withIdentifier: "undoAll", for: indexPath)
             var content = UIListContentConfiguration.cell()
             content.text = "この依頼をまとめて戻す"
@@ -133,17 +133,17 @@ final class AgentHistoryViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        guard entry(at: indexPath) == nil else { return }
+        guard historyEntry(at: indexPath) == nil else { return }
         confirmUndoRun(runs[indexPath.section])
     }
 
     override func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
-        entry(at: indexPath) == nil
+        historyEntry(at: indexPath) == nil
     }
 
     override func tableView(_ tableView: UITableView,
                             trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
-        guard let entry = entry(at: indexPath) else { return nil }
+        guard let entry = historyEntry(at: indexPath) else { return nil }
         let id = entry.id
         if entry.canUndo {
             let action = UIContextualAction(style: .normal, title: "元に戻す") { [weak self] _, _, done in
@@ -168,7 +168,7 @@ final class AgentHistoryViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,
                             point: CGPoint) -> UIContextMenuConfiguration? {
-        guard let entry = entry(at: indexPath) else { return nil }
+        guard let entry = historyEntry(at: indexPath) else { return nil }
         let run = runs[indexPath.section]
         let id = entry.id
         return UIContextMenuConfiguration(actionProvider: { [weak self] _ in

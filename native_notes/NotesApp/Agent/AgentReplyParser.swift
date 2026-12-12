@@ -6,7 +6,7 @@ import Foundation
 enum AgentReplyParser {
     nonisolated static func parse(_ text: String) -> AgentReply {
         for candidate in candidates(in: text) {
-            if let reply = reply(from: candidate) { return reply }
+            if let parsed = reply(from: candidate) { return parsed }
         }
         let plain = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return AgentReply(say: plain, actions: [], done: true, structured: false)
