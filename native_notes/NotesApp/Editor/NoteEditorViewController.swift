@@ -2213,7 +2213,7 @@ extension NoteEditorViewController: SystemToolPickerHost {
     var systemPickerPens: [PenSettings] { pens }
     var systemPickerTransientPen: PenSettings? { transientPen }
     var systemPickerEraser: EraserSettings { penBox.eraser }
-    var systemPickerPageWidth: Double { Double(mostVisiblePage()?.imageSize.width ?? StudyPage.blankWidth) }
+    var systemPickerPageWidth: Double { mostVisiblePage().map { Double($0.imageSize.width) } ?? StudyPage.blankWidth }
     var systemPickerRulerOn: Bool { isRulerOn }
 
     func systemPickerSelectPen(id: String) {
