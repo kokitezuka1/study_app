@@ -17,7 +17,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 
 ## ファイルの役割
 
-- `project.yml` … XcodeGen の設定（アプリ・共有シートの拡張機能・単体テスト・UI テストの4つ）。
+- `project.yml` … XcodeGen の設定（アプリ・単体テスト・UI テスト。iPhone と iPad）。`project-share.yml` は共有シートの拡張と App Group、`project-mac.yml` は Mac Catalyst を足す時だけ使う。
 - `NotesApp/PrintNoteNotesApp.swift` … アプリの入口（SwiftUI の外枠）と、UIKit の一覧を載せる部分。
 - `NotesApp/Model/InkModel.swift` … `Stroke` / `StudyPage` / `StudyDocument`。Dart 版（`models.dart`）と同じキー名・同じ形の JSON。
 - `NotesApp/Model/NoteJSON.swift` … JSON の読み書き（日付は Dart の `toIso8601String` と合う形）。
@@ -500,3 +500,37 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 苦手の記録: 上に「01 ・苦手」のタイル（合計を大きな点の数字・カード／付箋／AI の数・最近14日の暗記を点の棒、まちがえた分は赤橙）。見出しは「02 ・教科別」…、数は赤橙の点の数字。
 - 書くページ（編集画面の紙・キャンバス）は変えない（ダークの時と同じ）。
 - テストは `Tests/DotThemeTests.swift`。ファイルが増えたので `xcodegen generate` が要る。
+
+## iPhone と Mac で動かす（`NotesApp/Platform/`）
+
+いつもの組み立て（`xcodegen generate` → iPad へのビルド）はそのまま。署名・entitlements・App Group・拡張は足していない。
+
+- iPhone: `project.yml` の `TARGETED_DEVICE_FAMILY` を `"1,2"`（iPhone と iPad）にした。iPhone の向きは縦と横（上下逆さは除く。`UISupportedInterfaceOrientations~iphone`）。
+  - 本棚: 狭い幅ではサイドバーの一覧から押して入る1列（前から `.compact` の列がある）。大きい iPhone を横にした時・iPad の Slide Over で幅が変わった時は、開いているノートを見える側へ移す（`LibrarySplitViewController` の `UISplitViewControllerDelegate`、決まりは `SplitStackTransfer`）。
+  - 編集画面: 狭い幅（`horizontalSizeClass == .compact`）では、書く道具（ペン・消しゴム・投げ縄・テキスト・暗記マーカー・＋）を下のツールバーに並べ、入らないペンは「⋯ › ペン」から選ぶ。右上は「⋯」だけにして、検索・ページ・AI・見せる隠すは「⋯」のいちばん上に入れる。広くなればバーに戻す（`applyBarLayout`）。吹き出し（検索・目次・録音・ペンの設定・囲んで質問）は、狭い幅ではシステムが下からのシートに変える。
+  - 指で描く: iPhone には Apple Pencil が無いので、「指で描く」（⋯ の中・設定 › 書く）を作った。自動（既定）は iPhone と Mac でオン、iPad は今までどおり Apple Pencil だけ。オンの時は指1本で描き、2本指でスクロール・拡大する（`InkScrollPlan`）。暗記マーカーのなぞりも指で受ける。握るパレット（Apple標準の道具パレット）は iPad だけつなぐ。
+- Mac（2つのやり方）
+  1. **Designed for iPad（設定はいらない）**: Apple シリコンの Mac で、iPad のアプリをそのまま動かす。Xcode で `PrintNoteNotes.xcodeproj` を開き、行き先に「My Mac (Designed for iPad)」を選んで ⌘R。マウス・トラックパッドで描ける（自動でオン。マウスのドラッグは描く、トラックパッドの2本指・ホイールでスクロール）。
+  2. **Mac Catalyst（Mac のアプリとして組み立てる。使う時だけ）**: `project-mac.yml` が `project.yml` を読み込んで `SUPPORTS_MACCATALYST` を足す（bundle id は `maccatalyst.com.kokitezuka.printnote.notes`。Mac では Apple ID の要らない「Sign to Run Locally」の署名）。
+     ```sh
+     cd native_notes
+     /opt/homebrew/bin/xcodegen generate --spec project-mac.yml
+     xcodebuild build -scheme PrintNoteNotes -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath ./DerivedData
+     open DerivedData/Build/Products/Debug-maccatalyst/PrintNoteNotes.app
+     /opt/homebrew/bin/xcodegen generate   # iPad・iPhone 用に戻す
+     ```
+     署名で止まる時は Xcode › 設定 › アカウントで Apple ID を入れ、`project-mac.yml` の `[sdk=macosx*]` の4行を消して作り直す。仮の署名では、つなぐ先の秘密（キーチェーン）が保存できないことがある。
+- メニューバー（Mac・iPad のキーボード）: 「新規ノート」（⌘N）・「ノート › すべてを検索」（⇧⌘F）・「設定…」（⌘,）。SwiftUI の `.commands` から、いちばん前の窓の本棚へ渡す（`AppMenuCommands.swift`）。
+- iPhone の組み立て（`<iPhone の UDID>` は `xcrun devicectl list devices` で見る）:
+  ```sh
+  cd native_notes
+  /opt/homebrew/bin/xcodegen generate
+  # シミュレーター
+  xcodebuild build -scheme PrintNoteNotes -destination 'platform=iOS Simulator,name=iPhone 17' -derivedDataPath ./DerivedData CODE_SIGNING_ALLOWED=NO
+  # 実機（iPad と同じ自動の署名）
+  xcodebuild build -scheme PrintNoteNotes -destination 'platform=iOS,id=<iPhone の UDID>' -derivedDataPath ./DerivedData
+  xcrun devicectl device install app --device <iPhone の UDID> DerivedData/Build/Products/Debug-iphoneos/PrintNoteNotes.app
+  ```
+  Xcode からなら、行き先に iPhone を選んで ⌘R でもよい。
+- 新しいファイル: `Platform/CompactLayout.swift`（端末の種類・指で描く設定・スクロールの触れ方・狭い画面のツールバー・2列の移し方）、`Platform/AppMenuCommands.swift`（メニューバー）、`project-mac.yml`、テスト `Tests/CompactLayoutTests.swift`。`xcodegen generate` が要る。
+- まだ確かめていないこと: 実機の iPhone・Mac で一度も動かしていない。Mac Catalyst の組み立てでは、PencilKit の新しい道具パレットの型（iOS 18 の `PKToolPicker…Item`）や Apple Pencil の API が Catalyst で通るかを見る。Mac でスクロールがトラックパッドで効くかも確かめる。

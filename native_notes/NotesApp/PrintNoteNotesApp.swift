@@ -27,6 +27,8 @@ struct PrintNoteNotesApp: App {
                     _ = SharedImportCoordinator.shared.handleOpenURL(url)
                 }
         }
+        // メニューバー（Mac・iPad のキーボード）: 新規ノート・すべてを検索・設定（Platform/AppMenuCommands.swift）。
+        .commands { NotesMenuCommands() }
         .onChange(of: scenePhase) { _, phase in
             // 裏へ回る前に、予定されている保存を書き切る。
             if phase == .background {
@@ -69,6 +71,7 @@ struct NotesRootView: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> LibrarySplitViewController {
         let store = store
         let split = LibrarySplitViewController(store: store, cards: cards)
+        AppMenuRouter.shared.register(split)
         // ショートカット・URL から「このノートを開いて」が来たら開く（printnote://open）。
         ExternalOpenRouter.shared.handler = ExternalOpenRouter.libraryHandler(store: store, split: split)
         // 共有シートや「このアプリで開く」で届いたものは、取り込んだノートを開く。

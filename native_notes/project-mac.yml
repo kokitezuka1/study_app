@@ -1,0 +1,23 @@
+# Mac Catalyst（Mac のアプリとして組み立てる）を足した作り。
+# いつもの組み立て（project.yml）は変えない。使う時だけ
+#   xcodegen generate --spec project-mac.yml
+# で作り直し、Mac の行き先で組み立てる（README の「Mac で動かす」）。もとに戻すときは `xcodegen generate`。
+#
+# - Mac の bundle id は、iOS の id の前に「maccatalyst.」が付いた別の id になる（iPad・iPhone の署名に触らない）。
+# - Apple ID 無しでも動かせるよう、Mac では「Sign to Run Locally」（その Mac だけで動く仮の署名）にする。
+#   それで組み立てられない時は、Xcode › 設定 › アカウントで Apple ID を入れ、下の [sdk=macosx*] の4行を消して作り直す。
+# - 見た目は iPad と同じ（Mac 用に描き直さない「Scale Interface to Match iPad」）。
+# - App Group・共有シートの拡張・entitlements は足さない（Mac ではサンドボックス無しで動く）。
+include:
+  - project.yml
+
+targets:
+  PrintNoteNotes:
+    settings:
+      base:
+        SUPPORTS_MACCATALYST: YES
+        DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: YES
+        "CODE_SIGN_IDENTITY[sdk=macosx*]": "-"
+        "CODE_SIGN_STYLE[sdk=macosx*]": Manual
+        "DEVELOPMENT_TEAM[sdk=macosx*]": ""
+        "PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]": ""

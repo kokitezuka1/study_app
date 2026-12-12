@@ -10,7 +10,8 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     DEVELOPMENT_TEAM: WKQ5X9RU93
-    TARGETED_DEVICE_FAMILY: "2"
+    # 1 = iPhone、2 = iPad（iPhone でも動かす。Mac は「Designed for iPad」か project-mac.yml の Mac Catalyst）。
+    TARGETED_DEVICE_FAMILY: "1,2"
     IPHONEOS_DEPLOYMENT_TARGET: "18.0"
     CODE_SIGN_STYLE: Automatic
 
@@ -55,6 +56,11 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
           - UIInterfaceOrientationPortraitUpsideDown
+        # iPhone は上下逆さを除く（iPad は上の4つ）。
+        UISupportedInterfaceOrientations~iphone:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
     # 共有シートの「ノートに送る」と App Group は project-share.yml（Apple ID が要る）。ここでは付けない。
     settings:
       base:
