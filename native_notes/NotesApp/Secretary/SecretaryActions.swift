@@ -90,6 +90,8 @@ struct SecretaryActionDefinition: Sendable {
     var needsDevice = false
     /// 確認のカードの題（日本語。「ノートの題を変える」など）。省略なら description。
     var confirmTitle: String?
+    /// 消す・ゴミ箱へ入れるなど、取り消しに気をつけたい命令（任せるモードでも必ず確かめる）。
+    var destructive = false
 
     /// 本人の確認が要るか（データを変える命令はすべて）。
     var needsConfirmation: Bool { !readOnly }
@@ -101,6 +103,7 @@ struct SecretaryActionDefinition: Sendable {
             "args": .object(args.mapValues(\.json)),
             "readOnly": .bool(readOnly),
             "needsDevice": .bool(needsDevice),
+            "destructive": .bool(destructive),
         ])
     }
 

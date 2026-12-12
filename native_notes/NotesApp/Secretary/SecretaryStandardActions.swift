@@ -65,7 +65,7 @@ enum SecretaryStandardActions {
             SecretaryActionDefinition(
                 name: "note_trash", description: "ノートをゴミ箱へ入れる（30日は戻せる。完全な削除はしない）",
                 args: ["note": .string(noteArg, required: true)],
-                confirmTitle: "ノートをゴミ箱へ入れる"),
+                confirmTitle: "ノートをゴミ箱へ入れる", destructive: true),
             SecretaryActionDefinition(
                 name: "note_restore", description: "ゴミ箱のノートを元に戻す",
                 args: ["note": .string(noteArg, required: true)],
@@ -83,7 +83,7 @@ enum SecretaryStandardActions {
             SecretaryActionDefinition(
                 name: "page_delete", description: "ページを消す（控えがあるので戻せる。最後の1ページは消せない）",
                 args: ["note": .string(noteArg, required: true), "page": .any(pageArg, required: true)],
-                confirmTitle: "ページを消す"),
+                confirmTitle: "ページを消す", destructive: true),
             SecretaryActionDefinition(
                 name: "page_move", description: "ページを並べ替える（別の位置へ）",
                 args: [
@@ -125,7 +125,7 @@ enum SecretaryStandardActions {
                     "note": .string(noteArg, required: true),
                     "id": .string("テキストボックスの id", required: true),
                     "page": .any("\(pageArg)（省略なら id から探す）"),
-                ], confirmTitle: "テキストボックスを消す"),
+                ], confirmTitle: "テキストボックスを消す", destructive: true),
 
             // ---- しおり ----
             SecretaryActionDefinition(
@@ -145,7 +145,7 @@ enum SecretaryStandardActions {
             SecretaryActionDefinition(
                 name: "outline_delete", description: "アウトラインの項目を消す（控えがあるので戻せる）",
                 args: ["note": .string(noteArg, required: true), "id": .string("アウトライン項目の id", required: true)],
-                confirmTitle: "しおりを消す"),
+                confirmTitle: "しおりを消す", destructive: true),
 
             // ---- 戻す ----
             SecretaryActionDefinition(
