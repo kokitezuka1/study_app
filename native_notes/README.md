@@ -25,6 +25,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - `NotesApp/Canvas/InkBridge.swift` … `Stroke` と PencilKit の `PKStroke` / `PKDrawing` の相互変換。線の id は、色・太さ・点が同じ線に前の id を引き継がせる。
 - `NotesApp/Canvas/PageCanvasView.swift` … 1ページの枠。見えている間だけ `PKCanvasView`（`InkCanvasView`）を載せ、外れたら外す。元に戻す対象になったページは外さない。手書きがぼやけないよう、キャンバスはページの画像座標を `inkScale` 倍した座標で描く（ページが画面に合うとき拡大率がほぼ1になる）。読み込むときに線へ拡大を掛け、保存するときに外して画像座標に戻す（線の id と「変わっていない」の判定はそのまま）。
 - `NotesApp/Editor/NoteEditorViewController.swift` … 編集画面（ツールバー、ページの縦並び、拡大縮小、見えているページの管理、全ページで1つの元に戻す履歴、Pencil のダブルタップ・スクイーズ）。
+- `NotesApp/Editor/ExtraUndoPatch.swift` … ページの操作を元に戻す・やり直す時、ノートの `extra` のうちその操作が変えたキーだけを戻す差分（後でほかの所が書いた会話・しおり・目次などは消さない。キーごと、中までは見ない）。テストは `Tests/ExtraUndoPatchTests.swift`。
 - `NotesApp/List/NotesListViewController.swift` … ノートの一覧（新規・開く・名前の変更・削除）。
 - `Tests/` … 単体テスト（JSON の形、保存の0.5秒、PencilKit との往復）。
 - `UITests/NoteDrawingUITests.swift` … 新規作成→線を3本→元に戻す、ページをまたいだ元に戻す、右向きの横ドラッグ、曲線（スクリーンショット用）。
