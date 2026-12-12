@@ -8,13 +8,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     UINavigationItemRenameDelegate, PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     static let pageGap: CGFloat = 6
     static let sideInset: CGFloat = 16
-    static let colorPresets: [(name: String, argb: Int)] = [
-        ("黒", 0xFF000000), ("青", 0xFF1E63D6), ("赤", 0xFFE53935), ("緑", 0xFF2E7D32),
-    ]
-    static let widthPresets: [(name: String, width: Double)] = [("細", 1.5), ("中", 3), ("太", 6)]
     static let minZoom: CGFloat = 0.5
     static let maxZoom: CGFloat = 5
-    static let penDefaultsKey = "notes.pens.v1"
 
     /// テスト用の切り替え（DEBUG ビルドで起動引数 -UITestFingerInk があるときだけ）。
     static var fingerInkForTesting: Bool {
@@ -29,7 +24,9 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private(set) var document: StudyDocument
     /// 全ページで1つの元に戻す履歴（ページをまたいで、描いた順に戻る）。
     private let inkUndoManager = UndoManager()
-    private var pens: [PenSettings]
+    /// ペンケース・消しゴムの設定（Pens/PenToolbox.swift。保存もそこ）。
+    private let penBox = PenToolbox()
+    private var pens: [PenSettings] { penBox.pens }
     private var activePen = 0
     /// いまの道具の種類。ペンは activePen のペンを使う。
     private enum ToolKind { case pen, eraser, lasso, marker, text }
@@ -104,7 +101,6 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     init(store: DocumentStore, document: StudyDocument) {
         self.store = store
         self.document = document
-        self.pens = Self.loadPens()
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -128,6 +124,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         title = document.title
         navigationItem.largeTitleDisplayMode = .never
 
+        penBox.host = self
         configureToolbar()
         configureScrollView()
         for page in document.pages {
@@ -187,20 +184,11 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     /// - 題名をタップすると「名前を変更」（UINavigationItemRenameDelegate）。
     /// 色や背景は付けない（Liquid Glass の見た目はシステムに任せる）。選んでいる道具は isSelected で示す。
     private func configureToolbar() {
-        penItems = pens.indices.map { index in
-            let item = UIBarButtonItem(
-                image: UIImage(systemName: index == 0 ? "pencil.tip" : "highlighter"),
-                primaryAction: UIAction(title: "ペン\(index + 1)") { [weak self] _ in
-                    self?.selectPen(index)
-                },
-                menu: penMenu(index)
-            )
-            item.accessibilityIdentifier = "pen\(index + 1)"
-            return item
-        }
+        penItems = makePenItems()
         eraserItem = UIBarButtonItem(
             image: UIImage(systemName: "eraser"),
-            primaryAction: UIAction(title: "消しゴム") { [weak self] _ in self?.selectEraser() }
+            primaryAction: UIAction(title: "消しゴム") { [weak self] _ in self?.selectEraser() },
+            menu: penBox.eraserMenu()
         )
         eraserItem.accessibilityIdentifier = "eraser"
         lassoItem = UIBarButtonItem(
@@ -459,6 +447,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         view.acceptsFingerInk = Self.fingerInkForTesting
         view.imageStore = store.images
         view.isRulerOn = isRulerOn
+        view.eraserSettings = penBox.eraser
+        view.onEraserFinished = { [weak self] in self?.eraserFinished() }
         // 画像を指で動かしているときは、ページの外側のスクロールを待たせる（画像の操作を優先する）。
         scrollView.panGestureRecognizer.require(toFail: view.moveGesture)
         pageContainer.addSubview(view)
@@ -606,6 +596,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     }
 
     private func selectPen(_ index: Int) {
+        guard pens.indices.contains(index) else { return }
         activePen = index
         toolKind = .pen
         refreshTool()
@@ -711,12 +702,15 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         if toolKind != .text { endTextEditing() }
         let tool = currentTool
         for page in pageViews {
+            page.eraserSettings = penBox.eraser
             page.tool = tool
             page.isRulerOn = isRulerOn
         }
-        for (index, item) in penItems.enumerated() {
+        for (index, item) in penItems.enumerated() where pens.indices.contains(index) {
             item.isSelected = toolKind == .pen && activePen == index
             item.tintColor = Self.toolbarTint(forInk: pens[index].color)
+            item.image = UIImage(systemName: pens[index].type.symbolName)
+            item.accessibilityLabel = pens[index].type.label
         }
         eraserItem.isSelected = toolKind == .eraser
         lassoItem.isSelected = toolKind == .lasso
@@ -807,44 +801,37 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         revealItem.accessibilityValue = stickers.isEmpty ? nil : (anyHidden ? "隠れている" : "見えている")
     }
 
-    private func penMenu(_ index: Int) -> UIMenu {
-        let colors = Self.colorPresets.map { preset in
-            UIAction(title: preset.name, image: Self.swatch(preset.argb), state: pens[index].color == preset.argb ? .on : .off) { [weak self] _ in
-                self?.updatePen(index) { $0.color = preset.argb }
-            }
+    /// ペンのボタン（ペンケースの数だけ）。長押しで色・太さ・種類・設定のメニュー。
+    private func makePenItems() -> [UIBarButtonItem] {
+        pens.indices.map { index in
+            let item = UIBarButtonItem(
+                image: UIImage(systemName: pens[index].type.symbolName),
+                primaryAction: UIAction(title: "ペン\(index + 1)") { [weak self] _ in
+                    self?.selectPen(index)
+                },
+                menu: penBox.menu(forPenAt: index)
+            )
+            item.accessibilityIdentifier = "pen\(index + 1)"
+            return item
         }
-        let widths = Self.widthPresets.map { preset in
-            UIAction(title: preset.name, image: Self.widthSymbol(preset.width), state: pens[index].width == preset.width ? .on : .off) { [weak self] _ in
-                self?.updatePen(index) { $0.width = preset.width }
-            }
-        }
-        return UIMenu(title: "ペン\(index + 1)", children: [
-            UIMenu(title: "色", options: .displayInline, children: colors),
-            UIMenu(title: "太さ", options: .displayInline, children: widths),
-        ])
     }
 
-    private func updatePen(_ index: Int, _ change: (inout PenSettings) -> Void) {
-        change(&pens[index])
-        Self.savePens(pens)
-        penItems[index].menu = penMenu(index)
+    /// ペンの数・並びが変わった時、ツールバーのペンのボタンを作り直す。
+    private func rebuildPenItems() {
+        let old = penItems
+        penItems = makePenItems()
+        var groups = navigationItem.centerItemGroups
+        if let index = groups.firstIndex(where: { group in group.barButtonItems.contains { item in item === eraserItem || old.contains(item) } }) {
+            groups[index] = UIBarButtonItemGroup.fixedGroup(items: penItems + [eraserItem, lassoItem, textItem])
+            navigationItem.centerItemGroups = groups
+        }
+    }
+
+    /// 消しゴムで消し終えた時（「自動で選択解除」）。前のペンに戻る。
+    private func eraserFinished() {
+        guard toolKind == .eraser else { return }
+        toolKind = .pen
         refreshTool()
-    }
-
-    private static func loadPens() -> [PenSettings] {
-        let defaults = [PenSettings(color: 0xFF000000, width: 3), PenSettings(color: 0xFF1E63D6, width: 3)]
-        guard let data = UserDefaults.standard.data(forKey: penDefaultsKey),
-              let saved = try? JSONDecoder().decode([PenSettings].self, from: data),
-              saved.count == 2 else {
-            return defaults
-        }
-        return saved
-    }
-
-    private static func savePens(_ pens: [PenSettings]) {
-        if let data = try? JSONEncoder().encode(pens) {
-            UserDefaults.standard.set(data, forKey: penDefaultsKey)
-        }
     }
 
     // MARK: 元に戻す・やり直す（PencilKit の履歴を、全ページで1つ共有する）
@@ -1346,6 +1333,7 @@ extension NoteEditorViewController: PageListDelegate {
         pageContainer.addSubview(view)
         view.delegate = self
         view.moveGesture.isEnabled = true
+        view.eraserSettings = penBox.eraser
         view.tool = currentTool
         view.isRulerOn = isRulerOn
         view.textStyle = textStyle
@@ -1524,5 +1512,42 @@ extension NoteEditorViewController: NoteSearchDelegate {
         isShowingSearch = false
         currentSearchMatch = nil
         applySearchHighlights()
+    }
+}
+
+// MARK: - ペンの道具箱（Pens/PenToolbox.swift）から
+
+extension NoteEditorViewController: PenToolboxHost {
+    func penToolboxPensDidChange(_ toolbox: PenToolbox, rebuildItems: Bool) {
+        activePen = min(max(activePen, 0), max(pens.count - 1, 0))
+        if rebuildItems || penItems.count != pens.count {
+            rebuildPenItems()
+        } else {
+            for (index, item) in penItems.enumerated() {
+                item.menu = penBox.menu(forPenAt: index)
+            }
+        }
+        refreshTool()
+    }
+
+    func penToolbox(_ toolbox: PenToolbox, selectPenAt index: Int) {
+        guard pens.indices.contains(index) else { return }
+        activePen = index
+        toolKind = .pen
+        refreshTool()
+    }
+
+    func penToolboxEraserDidChange(_ toolbox: PenToolbox) {
+        eraserItem.menu = penBox.eraserMenu()
+        refreshTool()
+    }
+
+    func penToolboxClearPage(_ toolbox: PenToolbox) {
+        endTextEditing()
+        mostVisiblePage()?.clearInk()
+    }
+
+    func penToolbox(_ toolbox: PenToolbox, barItemForPenAt index: Int) -> UIBarButtonItem? {
+        penItems.indices.contains(index) ? penItems[index] : nil
     }
 }

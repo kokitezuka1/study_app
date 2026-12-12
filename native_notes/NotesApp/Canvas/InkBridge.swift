@@ -17,7 +17,10 @@ final class InkBridge {
         init(_ stroke: Stroke) {
             color = stroke.color
             width = stroke.width
-            coordinates = stroke.points.flatMap { [Double($0.x), Double($0.y)] }
+            // 今のアプリの図形は、描いた形（輪郭の点の並び）で比べる。
+            let points = stroke.shape != nil && stroke.points.count >= 2
+                ? StrokeShapeGeometry.densePolyline(stroke) : stroke.points
+            coordinates = points.flatMap { [Double($0.x), Double($0.y)] }
         }
     }
 
@@ -29,17 +32,19 @@ final class InkBridge {
     /// PKDrawing → Stroke。前の線（previous）と形が同じ線は、前の id をそのまま使う。
     /// 新しく描いた線（や、消しゴムで分かれた線）には新しい id を付ける。
     func strokes(from drawing: PKDrawing, previous: [Stroke]) -> [Stroke] {
-        var pool: [Shape: [String]] = [:]
+        var pool: [Shape: [Stroke]] = [:]
         for stroke in previous {
-            pool[Shape(stroke), default: []].append(stroke.id)
+            pool[Shape(stroke), default: []].append(stroke)
         }
         return drawing.strokes.map { pk in
             var converted = Self.stroke(from: pk, id: "")
             let key = Shape(converted)
             // 同じ形が複数あるときは、前にあった順に id を配る。
-            if var ids = pool[key], !ids.isEmpty {
-                converted.id = ids.removeFirst()
-                pool[key] = ids
+            // 形が同じ線は前の線をそのまま使う（ペンの種類 k や、今のアプリの ink などの項目を落とさない）。
+            if var same = pool[key], !same.isEmpty {
+                let kept = same.removeFirst()
+                pool[key] = same
+                return kept
             } else {
                 converted.id = NoteID.make()
             }
@@ -56,11 +61,14 @@ final class InkBridge {
 
     nonisolated static func makePKStroke(_ stroke: Stroke) -> PKStroke? {
         guard !stroke.points.isEmpty else { return nil }
-        let ink = PKInk(stroke.isMarker ? .marker : .pen, color: uiColor(stroke.color))
+        let ink = PKInk(InkKind.inkType(kind: stroke.kind, isMarker: stroke.isMarker), color: uiColor(stroke.color))
         let width = CGFloat(stroke.width)
         let size = CGSize(width: width, height: width)
-        let pressures = stroke.pressures ?? []
-        let controlPoints = stroke.points.enumerated().map { index, point in
+        // 今のアプリの図形（shape。四角は2点など）は、輪郭の点の並びに直して描く。
+        let isShape = stroke.shape != nil && stroke.points.count >= 2
+        let points = isShape ? StrokeShapeGeometry.densePolyline(stroke) : stroke.points
+        let pressures = isShape ? [] : (stroke.pressures ?? [])
+        let controlPoints = points.enumerated().map { index, point in
             PKStrokePoint(
                 location: point,
                 timeOffset: TimeInterval(index) * 0.01,
@@ -88,7 +96,8 @@ final class InkBridge {
             width: width,
             isMarker: pk.ink.inkType == .marker,
             points: points,
-            pressures: pressures
+            pressures: pressures,
+            kind: InkKind.strokeKind(for: pk.ink.inkType)
         )
     }
 
