@@ -133,7 +133,9 @@ final class PencilKitBridgeTests: XCTestCase {
             page.layoutIfNeeded()
             let canvas = try XCTUnwrap(page.canvas)
             XCTAssertEqual(canvas.frame.width, 620 * scale, accuracy: 0.001, "拡大率 \(scale)")
-            XCTAssertEqual(canvas.zoomScale, 0.5 * scale, accuracy: 0.001, "拡大率 \(scale)")
+            // 線はキャンバスに画面の大きさに近い座標（inkScale = 載せた時の 0.5）で載るので、zoomScale は拡大率そのもの。
+            XCTAssertEqual(page.inkScale, 0.5, accuracy: 0.001)
+            XCTAssertEqual(canvas.zoomScale, scale, accuracy: 0.001, "拡大率 \(scale)")
 
             page.syncStrokesFromCanvas()
             XCTAssertEqual(page.strokes.map(\.id), ["a", "b"], "拡大率 \(scale)")
@@ -143,5 +145,23 @@ final class PencilKitBridgeTests: XCTestCase {
         }
         XCTAssertFalse(page.isPinned, "拡大しただけでは線は変わらない")
         XCTAssertFalse(undo.canUndo, "拡大は元に戻す履歴に入らない")
+    }
+
+    /// キャンバスに描いた線（キャンバスの座標）は、画像の座標・太さに直して保存する。
+    func testStrokeDrawnOnScaledCanvasIsSavedInImageCoordinates() throws {
+        let page = PageCanvasView(pageID: "p", imageSize: CGSize(width: 1240, height: 1754), strokes: [],
+                                  tool: .pen(PenSettings(color: 0xFF000000, width: 3)))
+        page.frame = CGRect(x: 0, y: 0, width: 620, height: 877)
+        page.attachCanvas(undoManager: UndoManager())
+        let canvas = try XCTUnwrap(page.canvas)
+        let drawn = try XCTUnwrap(InkBridge.makePKStroke(sample(id: "n", width: 2)))
+        canvas.drawing = PKDrawing(strokes: [drawn])
+        page.syncStrokesFromCanvas()
+        let saved = try XCTUnwrap(page.strokes.first)
+        XCTAssertEqual(saved.width, 4, accuracy: 0.001, "キャンバスで 2 の太さは、画像の座標で 4")
+        for (p, q) in zip(drawn.path.map(\.location), saved.points) {
+            XCTAssertEqual(q.x, p.x * 2, accuracy: 0.001)
+            XCTAssertEqual(q.y, p.y * 2, accuracy: 0.001)
+        }
     }
 }

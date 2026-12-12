@@ -89,7 +89,9 @@ final class InkBridge {
         let pressures = pk.path.map { Double($0.force) }
         // 太さは点ごとの幅の真ん中の値（描いた線は同じ太さのはず）。
         let widths = pk.path.map { Double($0.size.width) }.sorted()
-        let width = widths.isEmpty ? 1 : widths[widths.count / 2]
+        // 線の transform が大きさを変えていれば（キャンバスの座標から画像の座標へ戻した線など）、太さにも掛ける。
+        let scale = Double(sqrt(abs(transform.a * transform.d - transform.b * transform.c)))
+        let width = (widths.isEmpty ? 1 : widths[widths.count / 2]) * (abs(scale - 1) < 1e-9 || scale == 0 ? 1 : scale)
         return Stroke(
             id: id,
             color: argb(from: pk.ink.color),

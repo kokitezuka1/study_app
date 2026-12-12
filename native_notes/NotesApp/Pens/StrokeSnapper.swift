@@ -215,12 +215,13 @@ final class StrokeSnapper {
         if let shape {
             replacement = shape
         } else if let pen, pen.type == .highlighter, pen.straightLine {
-            replacement = StrokeShapeRecognizer.straightLine(InkBridge.stroke(from: last, id: ""))
+            replacement = StrokeShapeRecognizer.straightLine(InkBridge.stroke(from: page.imageStroke(last), id: ""))
         } else {
             replacement = nil
         }
         guard let replacement else { return false }
-        let points = StrokeShapeGeometry.densePolyline(replacement, imageWidth: page.imageSize.width)
+        // 図形は画像の座標で作るので、キャンバスの座標（PageCanvasView.inkScale）に直して置く。
+        let points = StrokeShapeGeometry.densePolyline(replacement, imageWidth: page.imageSize.width).map { page.canvasPoint($0) }
         guard points.count >= 2 else { return false }
         let snapped = StrokeBox(stroke: Self.pkStroke(points: points, like: last))
         let created = last.path.creationDate

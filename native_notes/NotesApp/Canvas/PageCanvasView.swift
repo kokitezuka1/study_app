@@ -143,6 +143,13 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     /// 元に戻す／やり直しの対象になったページ（キャンバスを外さない）。
     private(set) var isPinned = false
     private(set) var canvas: InkCanvasView?
+    /// キャンバスの中の座標 ＝ ページの画像の座標 × inkScale（載せた時の画面の大きさ ÷ 画像の大きさ）。
+    ///
+    /// PencilKit は zoomScale が 1 より小さいと線を粗く描く（拡大した画面は Notes と同じくきれい）。
+    /// 画像の座標のまま縮小して見せると、ページ全体を見ている時の線がぼやけるので、
+    /// 線を画面の大きさに近い座標で持たせ、zoomScale が 1 前後になるようにする。保存の線は画像の座標のまま。
+    /// 元に戻す履歴の線がこの座標で残るので、キャンバスを載せている間は変えない。
+    private(set) var inkScale: CGFloat = 1
     var isAttached: Bool { canvas != nil }
 
     private(set) var imageNotes: [ImageNote]
@@ -404,8 +411,9 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         canvas.overrideUserInterfaceStyle = .light
         canvas.isAccessibilityElement = false
 
+        inkScale = Self.inkScale(viewWidth: bounds.width, imageWidth: imageSize.width)
         undoManager.disableUndoRegistration()
-        canvas.drawing = PKDrawing(strokes: bridge.makePKStrokes(strokes))
+        canvas.drawing = canvasDrawing(from: strokes)
         undoManager.enableUndoRegistration()
 
         canvas.tool = makePKTool()
@@ -430,12 +438,60 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     /// キャンバスの今の線を読み、変わっていれば知らせる（描き終わり・元に戻す・やり直しの後に呼ぶ）。
     func syncStrokesFromCanvas() {
         guard let canvas else { return }
-        let exported = bridge.strokes(from: canvas.drawing, previous: strokes)
+        let exported = bridge.strokes(from: imageDrawing(canvas.drawing), previous: strokes)
         guard exported != strokes else { return }
         isPinned = true
         strokes = exported
         pageAccessibility.accessibilityValue = "\(strokes.count)"
         delegate?.pageCanvas(self, didChangeStrokes: strokes)
+    }
+
+    // MARK: キャンバスの座標と画像の座標
+
+    /// 載せる時の inkScale。画面の大きさが分からない時は 1（今までと同じ）。
+    nonisolated static func inkScale(viewWidth: CGFloat, imageWidth: CGFloat) -> CGFloat {
+        guard viewWidth > 0, imageWidth > 0 else { return 1 }
+        return min(max(viewWidth / imageWidth, 0.1), 8)
+    }
+
+    /// 画像の座標の線 → キャンバスに載せる絵（線ごとの transform で inkScale を掛ける。点はそのまま）。
+    func canvasDrawing(from strokes: [Stroke]) -> PKDrawing {
+        let pkStrokes = bridge.makePKStrokes(strokes)
+        guard inkScale != 1 else { return PKDrawing(strokes: pkStrokes) }
+        let forward = CGAffineTransform(scaleX: inkScale, y: inkScale)
+        return PKDrawing(strokes: pkStrokes.map { stroke in
+            var stroke = stroke
+            stroke.transform = stroke.transform.concatenating(forward)
+            return stroke
+        })
+    }
+
+    /// キャンバスの絵 → 画像の座標の絵（読み込んだままの線は transform が元の単位行列に戻り、点も変わらない）。
+    func imageDrawing(_ drawing: PKDrawing) -> PKDrawing {
+        guard inkScale != 1 else { return drawing }
+        return PKDrawing(strokes: drawing.strokes.map(imageStroke))
+    }
+
+    /// キャンバスの線1本 → 画像の座標の線。
+    func imageStroke(_ stroke: PKStroke) -> PKStroke {
+        guard inkScale != 1 else { return stroke }
+        var stroke = stroke
+        let back = CGAffineTransform(scaleX: 1 / inkScale, y: 1 / inkScale)
+        stroke.transform = Self.snapped(stroke.transform.concatenating(back))
+        return stroke
+    }
+
+    /// 画像の座標の点 → キャンバスの座標の点。
+    func canvasPoint(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x * inkScale, y: point.y * inkScale)
+    }
+
+    /// 掛けて戻しただけの transform（計算の誤差だけ単位行列からずれる）は、単位行列にそろえる。
+    /// 線の点が変わらないので、保存の線の id と「変わっていない」の判断がそのまま使える。
+    nonisolated static func snapped(_ t: CGAffineTransform) -> CGAffineTransform {
+        let near = abs(t.a - 1) < 1e-9 && abs(t.b) < 1e-9 && abs(t.c) < 1e-9 && abs(t.d - 1) < 1e-9
+            && abs(t.tx) < 1e-6 && abs(t.ty) < 1e-6
+        return near ? .identity : t
     }
 
     // MARK: 配置
@@ -447,10 +503,10 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     /// こうすると PencilKit が今の拡大率で線を描き直すので、拡大しても線の縁がぼやけない。
     private func layoutCanvas() {
         guard let canvas, bounds.width > 0 else { return }
-        let k = bounds.width / imageSize.width
+        let k = bounds.width / imageSize.width / inkScale
         canvas.transform = .identity
         canvas.frame = CGRect(origin: .zero, size: bounds.size)
-        canvas.contentSize = imageSize
+        canvas.contentSize = CGSize(width: imageSize.width * inkScale, height: imageSize.height * inkScale)
         // 拡大率は固定する（キャンバス自身のピンチ拡大は使わない）。
         canvas.minimumZoomScale = min(k, canvas.minimumZoomScale)
         canvas.maximumZoomScale = max(k, canvas.maximumZoomScale)
@@ -465,12 +521,12 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         case .pen(let pen):
             // 太さはページの幅に合わせる（今のアプリの widthOn と同じ。写真のページでも見た目の太さがそろう）。
             return PKInkingTool(pen.type.inkType, color: InkBridge.uiColor(pen.inkColor),
-                                width: CGFloat(pen.width(onPageWidth: imageSize.width)))
+                                width: CGFloat(pen.width(onPageWidth: imageSize.width)) * inkScale)
         case .eraser:
             // ストロークは線ごと消す。精密・標準は触れた所だけ消す（大きさはページの幅に合わせる）。
             guard eraserSettings.type != .stroke else { return PKEraserTool(.vector) }
             let width = eraserSettings.width * imageSize.width / StudyPage.blankWidth
-            return PKEraserTool(eraserSettings.type.pencilKitType, width: CGFloat(width))
+            return PKEraserTool(eraserSettings.type.pencilKitType, width: CGFloat(width) * inkScale)
         case .lasso:
             return PKLassoTool()
         case .marker, .text:

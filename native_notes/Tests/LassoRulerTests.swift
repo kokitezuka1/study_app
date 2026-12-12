@@ -80,7 +80,9 @@ final class LassoRulerTests: XCTestCase {
         let moved = PKStroke(
             ink: canvas.drawing.strokes[0].ink,
             path: canvas.drawing.strokes[0].path,
-            transform: CGAffineTransform(translationX: 100, y: 50)
+            // キャンバスの座標は画像の座標 × inkScale（PencilKit は今の transform に動きを掛ける）。
+            transform: canvas.drawing.strokes[0].transform
+                .concatenating(CGAffineTransform(translationX: 100 * page.inkScale, y: 50 * page.inkScale))
         )
         canvas.drawing = PKDrawing(strokes: [moved])
         page.syncStrokesFromCanvas()
