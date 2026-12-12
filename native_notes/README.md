@@ -304,3 +304,14 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 学習ガイド: ノートの `studyGuides`（今のアプリが AI で作って保存したもの）を一覧で読み、Markdown（見出し・箇条書き・番号・引用・コード・表・太字など）を文字で組んで出す。削除もできる。AI で新しく作るのはまだ（AI の段で）。
 - 入口: `KobunTools.menu(...)`（古典文法・漢文の句形・参考書・学習ガイドのメニュー）、`KobunGrammarViewController.make(kind:handlers:)`、`RefBookPasteViewController.make(...)`、`StudyGuideListViewController.make(document:onDelete:)`。
 - テスト: `Tests/KobunTests.swift`（辞典・活用・検索・貼る形・学習ガイド）、`Tests/RefBookTests.swift`（ページ番号・対応表・場所・保存）。`xcodegen generate` が要る。
+## 段4: 通知・朝の音声・Podcast・テーマ・共有シートからの取り込み
+- 設定の画面 `Settings/SettingsViewController`（`SettingsViewController.make()`）: 外観（テーマ）・通知・朝の学校連絡・自宅サーバー・省電力の様子を、設定アプリのような角丸のリストにまとめた。
+- 通知（`Notify/ReminderSchedule.swift`・`NotificationService.swift`）: 今のアプリと同じ決まり。毎日の「今日の復習」（既定 20:00・オフ。毎日くり返しの通知）と、学習マネージャーの予定（今日・明日・あさっての、これから始まる時間帯ごとに「N分前」。済んだ時間帯は出さない。時刻の無い最優先は 20:00 に1回。番号 100〜199）。起動しただけでは許可を求めず、オンにした時に求める。設定は `notification_settings`（同じキー）。予定は `AgendaNotificationSource` でつなぐ（学習マネージャーを移した担当が合わせる）。
+- 朝の学校連絡（`MorningAudio.swift`・`MorningAudioViewController.swift`）: 家のサーバーの kv `morningAudio` と blobs から取る。直近7日分を選べる・15秒戻る・30秒進む・×1.0/1.25/1.5・前回の位置から（残り10秒未満なら頭から）。端末に7日分まで。朝の提案（4時〜正午・「あとで」は3回まで・「聞く」「今日はいい」はその日覚える）は `MorningAudioPrompt.presentIfNeeded(from:)`。再生は AVAudioPlayer（話し声の再生・消音スイッチでも鳴る）。
+- Podcast（`PodcastService.swift`・`PodcastViewController.swift`）: 形式・長さ・範囲（全ページ30枚まで／今のページ）・話してほしいことを選び、`/ai/podcast` へ送る。8秒ごとに進み具合を聞き、できたら `PodcastAudioSink` に渡す（録音の一覧が無い間は Application Support/podcasts/<ノートid>/ に置く）。閉じても次に開いた時に続きを待つ（`podcastJobs`）。
+- 自宅サーバー（`NotifyServer.swift`・`Settings/HomeServerSettingsViewController.swift`）: URL・AI の合言葉・同期の合言葉は本人が入れる（既定は空）。URL は端末の設定、合言葉はキーチェーン。
+- テーマ（`ThemeService.swift`・`ThemeSettingsViewController.swift`）: システムに合わせる・ライト・ダーク（今のアプリと同じ `theme_mode`）と強調の色（`theme_accent`）。すべてのウインドウの `overrideUserInterfaceStyle`・`tintColor` に当て、選ぶとすぐ変わる。
+- 省電力（`PowerSaver.swift`）: 低電力モードで電源につながっていない時だけ「節約中」。変わったら `PowerSaver.didChange`。
+- 共有シートからの取り込み（`SharedInbox.swift`・`SharedContentImporter.swift`・`SharedImportCoordinator.swift`）: 今のアプリの Share Extension と同じ App Group の受信箱（`PrintNoteIntegration/Manifests`・`Payloads`）を、前面に来た時と `printnote://` で開かれた時に読む。アプリに直接渡されたファイル（`onOpenURL`）も取り込む。画像は1枚1ページ、PDF は1ページずつ画像、URL・テキストは 1600×2100 の紙に描いたページ（27行ずつ・`\f` で区切る・最初のページの `txt` に原文）。取り込めた項目だけを受信箱から消し、送り先のノートが消えていれば新しいノートにする。
+- テスト: `Tests/ReminderScheduleTests.swift`・`ThemeServiceTests.swift`・`MorningAudioTests.swift`・`SharedImportTests.swift`。`xcodegen generate` が要る。
+- まだ: Share Extension のターゲット（project.yml に足していない）・ウィジェット・ロック画面の再生操作・自宅サーバーの独自のルート証明書・複数の URL の切り替え。
