@@ -75,6 +75,8 @@ final class WeakPointDashboardViewController: UITableViewController {
     /// 最後に保存を頼んだノート（DocumentStore は1冊ずつしか待たないので、別のノートの前に送り出す）。
     private var lastSavedNoteID: String?
     private lazy var actionsItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: nil)
+    /// ドットのテーマの時だけ、表の上に出すタイル。
+    private lazy var dotHeader = WeakDotHeaderView(frame: CGRect(x: 0, y: 0, width: 320, height: WeakDotHeaderView.height))
 
     init(library: CardLibrary, notes: DocumentStore?, progressStore: QuizProgressStore = .shared) {
         self.library = library
@@ -100,6 +102,17 @@ final class WeakPointDashboardViewController: UITableViewController {
         for name in [Notification.Name.libraryDidChange, .homeSyncNoteDidChange, .secretaryDidEditNote] {
             NotificationCenter.default.addObserver(self, selector: #selector(notesChangedElsewhere), name: name, object: nil)
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(themeDidChange), name: ThemeService.didChange, object: nil)
+        applyThemeBackground()
+    }
+
+    @objc private func themeDidChange() {
+        applyThemeBackground()
+        if loaded { rebuild() }
+    }
+
+    private func applyThemeBackground() {
+        tableView.backgroundColor = DotTheme.isOn ? DotTheme.background : .systemGroupedBackground
     }
 
     @objc private func notesChangedElsewhere() {
@@ -160,7 +173,9 @@ final class WeakPointDashboardViewController: UITableViewController {
 
     private func rebuild() {
         var list: [(kind: Section, title: String?, rows: [Row])] = []
-        list.append((.summary, nil, [.summary]))
+        let dot = DotTheme.isOn
+        // ドットの時は、まとめの数は上のタイルに出す（説明の文だけ残す）。
+        list.append((.summary, nil, dot ? [] : [.summary]))
         var subjectRows: [Row] = []
         if report.weakTotal > 0 { subjectRows.append(.subjectChart) }
         subjectRows += report.bySubject.filter { $0.total > 0 }.map { Row.subject($0) }
@@ -177,6 +192,13 @@ final class WeakPointDashboardViewController: UITableViewController {
         let groups = report.byGroup.filter { $0.total > 0 }
         if !groups.isEmpty { list.append((.groups, "フォルダ別", groups.map { Row.group($0) })) }
         sections = list
+        if dot && !report.isEmpty {
+            dotHeader.frame.size = CGSize(width: tableView.bounds.width, height: WeakDotHeaderView.height)
+            dotHeader.update(report)
+            tableView.tableHeaderView = dotHeader
+        } else {
+            tableView.tableHeaderView = nil
+        }
         tableView.reloadData()
         updateEmptyState()
         updateActions()
@@ -219,7 +241,11 @@ final class WeakPointDashboardViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        sections[section].title
+        guard let title = sections[section].title else { return nil }
+        guard DotTheme.isOn else { return title }
+        // ドット: 「02 ・教科別」（01 は上のタイル）。
+        let number = sections.prefix(section).filter { $0.title != nil }.count + 2
+        return "\(DotHeading.number(number)) ・\(title)"
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
@@ -312,6 +338,13 @@ final class WeakPointDashboardViewController: UITableViewController {
             image.tintColor = .tertiaryLabel
             image.accessibilityLabel = "苦手なし"
             return image
+        }
+        if DotTheme.isOn {
+            let dots = DotMatrixLabel(pitch: 2, color: DotTheme.accent)
+            dots.text = "\(n)"
+            dots.spokenText = "苦手 \(n)"
+            dots.frame = CGRect(origin: .zero, size: dots.intrinsicContentSize)
+            return dots
         }
         let label = PaddedLabel()
         label.text = "\(n)"

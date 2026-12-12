@@ -75,29 +75,68 @@ enum AppAccent: String, CaseIterable, Sendable {
     }
 }
 
-/// テーマの設定。明るさは今のアプリと同じキー `theme_mode`、強調の色は `theme_accent`。
+/// 見た目の作り（標準は Apple らしい見た目。ドットは黒い背景・角丸のタイル・点の数字・赤橙の強調）。
+enum AppVisualStyle: String, CaseIterable, Sendable {
+    case standard
+    case dot
+
+    var label: String {
+        switch self {
+        case .standard: "標準"
+        case .dot: "ドット（黒）"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .standard: "システムの見た目（外観と強調の色を選べます）"
+        case .dot: "黒い背景に角丸のタイル、点の数字、赤橙の強調"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .standard: "square.on.square"
+        case .dot: "circle.grid.3x3.fill"
+        }
+    }
+}
+
+/// テーマの設定。明るさは今のアプリと同じキー `theme_mode`、強調の色は `theme_accent`、
+/// 見た目の作りは `theme_style`（Swift 版だけ）。
 struct ThemePreferences: Equatable, Sendable {
     static let modeKey = "theme_mode"
     static let accentKey = "theme_accent"
+    static let styleKey = "theme_style"
 
     var mode: AppThemeMode = .system
     var accent: AppAccent = .blue
+    /// 既定はドット（黒）。Apple らしい標準の見た目は設定で選べる。
+    var style: AppVisualStyle = .dot
 
-    /// 読めない値は既定（システムに合わせる・ブルー）にする（今のアプリと同じ）。
+    /// 設定の一覧に出す短い説明（ドットの時はそれだけ）。
+    var summary: String {
+        style == .dot ? style.label : mode.label
+    }
+
+    /// 読めない値は既定（システムに合わせる・ブルー・ドット）にする（今のアプリと同じ）。
     static func load(_ defaults: UserDefaults = .standard) -> ThemePreferences {
         ThemePreferences(
             mode: defaults.string(forKey: modeKey).flatMap(AppThemeMode.init(rawValue:)) ?? .system,
-            accent: defaults.string(forKey: accentKey).flatMap(AppAccent.init(rawValue:)) ?? .blue
+            accent: defaults.string(forKey: accentKey).flatMap(AppAccent.init(rawValue:)) ?? .blue,
+            style: defaults.string(forKey: styleKey).flatMap(AppVisualStyle.init(rawValue:)) ?? .dot
         )
     }
 
     func save(_ defaults: UserDefaults = .standard) {
         defaults.set(mode.rawValue, forKey: Self.modeKey)
         defaults.set(accent.rawValue, forKey: Self.accentKey)
+        defaults.set(style.rawValue, forKey: Self.styleKey)
     }
 }
 
 /// テーマをすべてのウインドウに当てる（overrideUserInterfaceStyle と tintColor）。選ぶとすぐ反映する。
+/// 画面ごとの見た目（ドットのタイルなど）は didChange を受けて各画面が描き直す。
 @MainActor
 final class ThemeService {
     static let shared = ThemeService()
@@ -139,6 +178,13 @@ final class ThemeService {
         commit()
     }
 
+    /// 見た目の作り（ドットにすると、ウインドウごとダーク・強調は赤橙）。
+    func setStyle(_ style: AppVisualStyle) {
+        guard preferences.style != style else { return }
+        preferences.style = style
+        commit()
+    }
+
     private func commit() {
         preferences.save(defaults)
         applyToAllWindows()
@@ -151,8 +197,14 @@ final class ThemeService {
 
     /// 設定をウインドウに当てる（テストからも呼べるように static）。
     static func apply(_ preferences: ThemePreferences, to window: UIWindow) {
-        window.overrideUserInterfaceStyle = preferences.mode.interfaceStyle
-        window.tintColor = preferences.accent.color
+        if preferences.style == .dot {
+            // ドット: システムの部品（バー・メニュー・入力欄）も黒に合わせる。強調は赤橙の1色。
+            window.overrideUserInterfaceStyle = .dark
+            window.tintColor = DotTheme.accent
+        } else {
+            window.overrideUserInterfaceStyle = preferences.mode.interfaceStyle
+            window.tintColor = preferences.accent.color
+        }
     }
 
     func applyToAllWindows() {

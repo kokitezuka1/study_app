@@ -70,10 +70,10 @@ final class ThemeServiceTests: XCTestCase {
 
     func testApplyToWindow() {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
-        ThemeService.apply(ThemePreferences(mode: .dark, accent: .red), to: window)
+        ThemeService.apply(ThemePreferences(mode: .dark, accent: .red, style: .standard), to: window)
         XCTAssertEqual(window.overrideUserInterfaceStyle, .dark)
         XCTAssertEqual(window.tintColor, UIColor.systemRed)
-        ThemeService.apply(ThemePreferences(mode: .system, accent: .blue), to: window)
+        ThemeService.apply(ThemePreferences(mode: .system, accent: .blue, style: .standard), to: window)
         XCTAssertEqual(window.overrideUserInterfaceStyle, .unspecified)
         XCTAssertEqual(window.tintColor, UIColor.systemBlue)
     }

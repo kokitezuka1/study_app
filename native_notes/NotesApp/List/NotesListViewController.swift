@@ -108,7 +108,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         super.viewDidLoad()
         navigationController?.navigationBar.prefersLargeTitles = true
         collectionView.setCollectionViewLayout(makeLayout(), animated: false)
-        collectionView.backgroundColor = .systemBackground
+        collectionView.backgroundColor = DotTheme.isOn ? DotTheme.background : .systemBackground
         collectionView.alwaysBounceVertical = true
         collectionView.allowsMultipleSelectionDuringEditing = true
         collectionView.dragDelegate = self
@@ -128,6 +128,8 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         applySnapshot(animated: false)
 
         NotificationCenter.default.addObserver(self, selector: #selector(libraryDidChange), name: .libraryDidChange, object: library)
+        // テーマ（ドット・標準）を切り替えたら、その場で描き直す。
+        NotificationCenter.default.addObserver(self, selector: #selector(themeDidChange), name: ThemeService.didChange, object: nil)
         // ほかの端末・秘書がノートを変えたら読み直す。
         NotificationCenter.default.addObserver(self, selector: #selector(notesChangedElsewhere), name: .homeSyncNoteDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(notesChangedElsewhere), name: .secretaryDidEditNote, object: nil)
@@ -193,6 +195,14 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         followFolderChanges()
         applySnapshot(animated: view.window != nil)
         updateBarItems()
+    }
+
+    @objc private func themeDidChange() {
+        guard isViewLoaded else { return }
+        collectionView.backgroundColor = DotTheme.isOn ? DotTheme.background : .systemBackground
+        applySnapshot(animated: false)
+        collectionView.collectionViewLayout.invalidateLayout()
+        refreshVisibleHeaders()
     }
 
     @objc private func notesChangedElsewhere() {
@@ -598,8 +608,8 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     }
 
     private func configureDataSource() {
-        let noteRegistration = UICollectionView.CellRegistration<NoteGridCell, String> { [weak self] cell, _, id in
-            self?.configure(cell, noteID: id)
+        let noteRegistration = UICollectionView.CellRegistration<NoteGridCell, String> { [weak self] cell, indexPath, id in
+            self?.configure(cell, noteID: id, index: indexPath.item + 1)
         }
         let folderRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, path in
             self?.configure(cell, folder: path)
@@ -608,10 +618,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             elementKind: UICollectionView.elementKindSectionHeader
         ) { [weak self] header, _, indexPath in
             guard let self else { return }
-            let section = self.dataSource.sectionIdentifier(for: indexPath.section)
-            var content = self.scope == .trash ? UIListContentConfiguration.groupedHeader() : UIListContentConfiguration.prominentInsetGroupedHeader()
-            content.text = section.flatMap { self.sectionTitles[$0] }
-            header.contentConfiguration = content
+            header.contentConfiguration = self.headerContent(at: indexPath)
             header.backgroundConfiguration = .clear()
         }
         dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: collectionView) { collectionView, indexPath, item in
@@ -627,7 +634,33 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         }
     }
 
-    private func configure(_ cell: NoteGridCell, noteID: String) {
+    /// 見出しの中身。ドットのテーマでは「01 ・ノート」のように番号を付け、右に数を出す。
+    private func headerContent(at indexPath: IndexPath) -> UIListContentConfiguration {
+        let section = dataSource.sectionIdentifier(for: indexPath.section)
+        var content = scope == .trash ? UIListContentConfiguration.groupedHeader() : UIListContentConfiguration.prominentInsetGroupedHeader()
+        let text = section.flatMap { sectionTitles[$0] }
+        if DotTheme.isOn, scope != .trash, let text, let section {
+            content.attributedText = DotHeading.attributed(number: indexPath.section + 1, title: text)
+            content.secondaryText = "\(dataSource.snapshot().numberOfItems(inSection: section))"
+            content.secondaryTextProperties.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+            content.secondaryTextProperties.color = DotTheme.textSecondary
+            content.prefersSideBySideTextAndSecondaryText = true
+        } else {
+            content.text = text
+        }
+        return content
+    }
+
+    /// 見えている見出しを付け直す。
+    private func refreshVisibleHeaders() {
+        for indexPath in collectionView.indexPathsForVisibleSupplementaryElements(ofKind: UICollectionView.elementKindSectionHeader) {
+            guard let header = collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader, at: indexPath)
+                as? UICollectionViewListCell else { continue }
+            header.contentConfiguration = headerContent(at: indexPath)
+        }
+    }
+
+    private func configure(_ cell: NoteGridCell, noteID: String, index: Int? = nil) {
         cell.noteID = noteID
         cell.isSelectionMode = isEditing
         guard let note = library.document(id: noteID) else { return }
@@ -644,6 +677,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             isFavorite: note.isFavorite,
             daysLeft: scope == .trash ? LibraryOperations.trashDaysLeft(note) : nil
         )
+        cell.setDotStyle(DotTheme.isOn, index: index, pages: note.pages.count)
         if let image = library.thumbnails.cached(for: note) {
             cell.setThumbnail(image)
         } else {
@@ -666,6 +700,13 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         content.secondaryTextProperties.color = .secondaryLabel
         content.image = UIImage(systemName: "folder.fill")
         content.imageProperties.tintColor = LibraryColors.folder(library.tree.colorOf(path))
+        let dot = DotTheme.isOn
+        if dot {
+            // ドット: 色は白と灰色だけ（強調の赤橙は星だけ）。
+            content.imageProperties.tintColor = DotTheme.dotNeutral
+            content.textProperties.color = DotTheme.text
+            content.secondaryTextProperties.color = DotTheme.textSecondary
+        }
         content.imageProperties.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .title2)
         cell.contentConfiguration = content
         var accessories: [UICellAccessory] = []
@@ -673,7 +714,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             accessories.append(.customView(configuration: .init(
                 customView: UIImageView(image: UIImage(systemName: "star.fill")),
                 placement: .trailing(displayed: .always),
-                tintColor: .systemYellow,
+                tintColor: dot ? DotTheme.accent : .systemYellow,
                 maintainsFixedSize: true
             )))
         }
@@ -682,11 +723,15 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         cell.accessibilityIdentifier = "folderCell"
         cell.configurationUpdateHandler = { cell, state in
             var background = UIBackgroundConfiguration.listGroupedCell().updated(for: state)
-            background.cornerRadius = 12
+            background.cornerRadius = dot ? 18 : 12
             if state.cellDropState == .targeted {
                 background.backgroundColor = UIColor.tintColor.withAlphaComponent(0.25)
             } else if !state.isHighlighted && !state.isSelected {
-                background.backgroundColor = .secondarySystemBackground
+                background.backgroundColor = dot ? DotTheme.tile : .secondarySystemBackground
+            }
+            if dot {
+                background.strokeColor = DotTheme.hairline
+                background.strokeWidth = 0.5
             }
             cell.backgroundConfiguration = background
         }
@@ -731,12 +776,13 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         } else if !notes.isEmpty {
             snapshot.appendSections([.notes("")])
             snapshot.appendItems(notes.map { Item.note($0.id) }, toSection: .notes(""))
-            if !folders.isEmpty { titles[.notes("")] = "ノート" }
+            // ドットのテーマでは、フォルダが無くても「01 ・ノート」の見出しを出す。
+            if !folders.isEmpty || DotTheme.isOn { titles[.notes("")] = "ノート" }
             if scope == .trash {
                 titles[.notes("")] = "長押しで元に戻せます。\(LibraryOperations.trashDays)日たつと自動で完全に削除されます。"
             }
         }
-        if !folders.isEmpty && snapshot.numberOfSections > 1 { titles[.folders] = "フォルダ" }
+        if !folders.isEmpty && (snapshot.numberOfSections > 1 || DotTheme.isOn) { titles[.folders] = "フォルダ" }
 
         // 同じノート・フォルダ（題名・星・数だけ変わったもの）も描き直す。
         let before = Set(dataSource.snapshot().itemIdentifiers)
@@ -747,13 +793,10 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         if headersChanged {
             collectionView.collectionViewLayout.invalidateLayout()
             // 見出しの文字を付け直す。
-            for indexPath in collectionView.indexPathsForVisibleSupplementaryElements(ofKind: UICollectionView.elementKindSectionHeader) {
-                guard let header = collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader, at: indexPath)
-                    as? UICollectionViewListCell,
-                    var content = header.contentConfiguration as? UIListContentConfiguration else { continue }
-                content.text = dataSource.sectionIdentifier(for: indexPath.section).flatMap { sectionTitles[$0] }
-                header.contentConfiguration = content
-            }
+            refreshVisibleHeaders()
+        } else if DotTheme.isOn {
+            // 見出しの右の数だけ変わった時。
+            refreshVisibleHeaders()
         }
         updateEmptyState(isEmpty: snapshot.numberOfItems == 0, searching: !query.isEmpty)
     }
