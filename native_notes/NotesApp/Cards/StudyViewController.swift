@@ -2,6 +2,8 @@ import UIKit
 
 /// カードをめくる画面。表を大きく出し、タップかスペースで答えを見て、4つの評価で次へ進む。
 /// キーボード: 1〜4 で評価、スペースで答え（答えが出ていれば「正解」）、→ 正解、← もう一度、⌘Z 取り消し、esc 閉じる。
+/// 選択問題は、答えを見ると正解の選択肢が緑になる。「書いて答える」をオンにすると下に書く枠が出て、
+/// 答えを見たときに書いた文字を端末の中で読み、正解と合っていそうかを出す（今のアプリと同じ）。
 @MainActor
 final class StudyViewController: UIViewController {
     private let library: CardLibrary
@@ -13,7 +15,17 @@ final class StudyViewController: UIViewController {
     private let scrollView = UIScrollView()
     private let cardStack = UIStackView()
     private let frontLabel = UILabel()
-    private let choicesLabel = UILabel()
+    private let choicesStack = UIStackView()
+    private var choiceRows: [ChoiceRowView] = []
+    private let hintLabel = UILabel()
+    private let answerPad = AnswerPadView()
+    private var writeMode: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.writeKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.writeKey) }
+    }
+    static let writeKey = "cards.write"
+    /// 読み取りの途中で別のカードへ進んだら、結果を捨てるための番号。
+    private var readingToken = 0
     private let divider = UIView()
     private let answerLabel = UILabel()
     private let detailLabel = UILabel()
@@ -21,6 +33,10 @@ final class StudyViewController: UIViewController {
     private let gradeStack = UIStackView()
     private let contentStack = UIStackView()
     private var gradeButtons: [ReviewGrade: UIButton] = [:]
+    private lazy var writeItem = UIBarButtonItem(
+        image: UIImage(systemName: "hand.draw"),
+        primaryAction: UIAction(title: "書いて答える") { [weak self] _ in self?.toggleWrite() }
+    )
     private lazy var undoItem = UIBarButtonItem(
         image: UIImage(systemName: "arrow.uturn.backward"),
         primaryAction: UIAction(title: "取り消す") { [weak self] _ in self?.undo() }
@@ -43,7 +59,9 @@ final class StudyViewController: UIViewController {
         view.backgroundColor = .systemGroupedBackground
         navigationItem.largeTitleDisplayMode = .never
         undoItem.accessibilityLabel = "取り消す"
-        navigationItem.rightBarButtonItem = undoItem
+        writeItem.accessibilityIdentifier = "writeToggle"
+        navigationItem.rightBarButtonItems = [undoItem, writeItem]
+        updateWriteItem()
         buildLayout()
         render(animated: false)
     }
@@ -75,10 +93,13 @@ final class StudyViewController: UIViewController {
         frontLabel.textAlignment = .center
         frontLabel.accessibilityIdentifier = "cardFront"
 
-        choicesLabel.font = .preferredFont(forTextStyle: .title3)
-        choicesLabel.textColor = .secondaryLabel
-        choicesLabel.numberOfLines = 0
-        choicesLabel.textAlignment = .center
+        choicesStack.axis = .vertical
+        choicesStack.spacing = 8
+
+        hintLabel.font = .preferredFont(forTextStyle: .footnote)
+        hintLabel.textColor = .tertiaryLabel
+        hintLabel.numberOfLines = 0
+        hintLabel.textAlignment = .center
 
         divider.backgroundColor = .separator
         divider.heightAnchor.constraint(equalToConstant: 1 / max(traitCollection.displayScale, 1)).isActive = true
@@ -96,7 +117,7 @@ final class StudyViewController: UIViewController {
         cardStack.axis = .vertical
         cardStack.spacing = 20
         cardStack.alignment = .fill
-        for v in [frontLabel, choicesLabel, divider, answerLabel, detailLabel] { cardStack.addArrangedSubview(v) }
+        for v in [frontLabel, choicesStack, hintLabel, divider, answerLabel, detailLabel] { cardStack.addArrangedSubview(v) }
 
         scrollView.alwaysBounceVertical = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -140,7 +161,7 @@ final class StudyViewController: UIViewController {
         top.spacing = 8
 
         let content = contentStack
-        for v in [top, cardView, bottom] { content.addArrangedSubview(v) }
+        for v in [top, cardView, answerPad, bottom] { content.addArrangedSubview(v) }
         content.axis = .vertical
         content.spacing = 20
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -153,6 +174,9 @@ final class StudyViewController: UIViewController {
             content.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
             content.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -20),
             bottom.heightAnchor.constraint(greaterThanOrEqualToConstant: 64),
+            answerPad.heightAnchor.constraint(equalTo: view.heightAnchor, multiplier: 0.28).withPriority(.defaultHigh),
+            answerPad.heightAnchor.constraint(greaterThanOrEqualToConstant: 150),
+            answerPad.heightAnchor.constraint(lessThanOrEqualToConstant: 300),
 
             scrollView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor),
@@ -189,9 +213,14 @@ final class StudyViewController: UIViewController {
 
         let apply = { [self] in
             frontLabel.text = card.front
-            choicesLabel.text = card.choices.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
-            choicesLabel.isHidden = card.choices.isEmpty
+            // 短い表は大きく、長い文や選択問題は読みやすい大きさで（今のアプリと同じ考え方）。
+            let short = card.front.count <= 24 && card.choices.isEmpty
+            frontLabel.font = short ? .systemFont(ofSize: 34, weight: .semibold) : .systemFont(ofSize: 22, weight: .medium)
+            frontLabel.textAlignment = short ? .center : .natural
             let revealed = session.revealed
+            updateChoices(card, revealed: revealed)
+            hintLabel.isHidden = revealed
+            hintLabel.text = writeMode ? "下に答えを書いてから、タップして答えを見る" : "思い出したら、タップして答えを見る"
             divider.isHidden = !revealed
             answerLabel.isHidden = !revealed
             answerLabel.text = card.answer
@@ -286,6 +315,7 @@ final class StudyViewController: UIViewController {
         guard session.current != nil, !session.revealed else { return }
         session.reveal()
         render(animated: true)
+        readHandwritingIfNeeded()
     }
 
     private func grade(_ grade: ReviewGrade) {
@@ -294,13 +324,84 @@ final class StudyViewController: UIViewController {
         store.answer(item.deck, item.card.id, grade: grade)
         session.grade(grade, before: before)
         UISelectionFeedbackGenerator().selectionChanged()
+        resetPad()
         render(animated: true)
     }
 
     private func undo() {
         guard let rating = session.undo() else { return }
         store.restore(rating.item.deck, rating.item.card.id, to: rating.before)
+        resetPad()
         render(animated: true)
+    }
+
+    // MARK: 選択肢
+
+    private func updateChoices(_ card: Flashcard, revealed: Bool) {
+        choicesStack.isHidden = card.choices.isEmpty
+        let correct = AnswerJudge.correctChoice(card)
+        while choiceRows.count < card.choices.count {
+            let row = ChoiceRowView()
+            choiceRows.append(row)
+            choicesStack.addArrangedSubview(row)
+        }
+        for (i, row) in choiceRows.enumerated() {
+            guard i < card.choices.count else {
+                row.isHidden = true
+                continue
+            }
+            row.isHidden = false
+            row.configure(number: i + 1, text: card.choices[i],
+                          highlight: revealed && correct == i,
+                          dim: revealed && correct != nil && correct != i)
+        }
+    }
+
+    // MARK: 書いて答える
+
+    private func toggleWrite() {
+        writeMode.toggle()
+        updateWriteItem()
+        resetPad()
+        render(animated: false)
+    }
+
+    private func updateWriteItem() {
+        let on = writeMode
+        writeItem.image = UIImage(systemName: on ? "hand.draw.fill" : "hand.draw")
+        writeItem.accessibilityLabel = on ? "書いて答える: オン" : "書いて答える: オフ"
+        answerPad.isHidden = !on
+    }
+
+    private func resetPad() {
+        readingToken += 1
+        answerPad.clear()
+        answerPad.showFooter(nil)
+    }
+
+    /// 答えを見たとき、書いた文字を読んで正解と照らす。
+    private func readHandwritingIfNeeded() {
+        guard writeMode, let card = session.current?.card, let png = answerPad.pngForReading() else { return }
+        readingToken += 1
+        let token = readingToken
+        answerPad.showFooter("読み取り中…")
+        Task { [weak self] in
+            let text = await HandwritingReader.read(png: png)
+            guard let self, token == self.readingToken else { return }
+            guard let text else {
+                self.answerPad.showFooter("読み取れませんでした")
+                return
+            }
+            let line = text.replacingOccurrences(of: "\n", with: " ")
+            switch AnswerJudge.judge(written: line, answer: card.answer) {
+            case true?:
+                self.answerPad.showFooter("読み取り: \(line)　合っていそう", color: .systemGreen)
+            case false?:
+                self.answerPad.showFooter("読み取り: \(line)　違うかも", color: .systemOrange)
+            case nil:
+                self.answerPad.showFooter("読み取り: \(line)")
+            }
+        }
     }
 
     private func restartMissed() {
@@ -363,5 +464,49 @@ private extension NSLayoutConstraint {
     func withPriority(_ priority: UILayoutPriority) -> NSLayoutConstraint {
         self.priority = priority
         return self
+    }
+}
+
+/// 選択肢の1行。答えを見たとき、正解は緑の枠、ほかは薄くする。
+@MainActor
+private final class ChoiceRowView: UIView {
+    private let numberLabel = UILabel()
+    private let textLabel = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.cornerRadius = 12
+        layer.cornerCurve = .continuous
+        numberLabel.font = .monospacedDigitSystemFont(ofSize: 17, weight: .semibold)
+        numberLabel.textColor = .secondaryLabel
+        numberLabel.setContentHuggingPriority(.required, for: .horizontal)
+        textLabel.font = .preferredFont(forTextStyle: .body)
+        textLabel.adjustsFontForContentSizeCategory = true
+        textLabel.numberOfLines = 0
+        let row = UIStackView(arrangedSubviews: [numberLabel, textLabel])
+        row.spacing = 10
+        row.alignment = .firstBaseline
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+        ])
+        isAccessibilityElement = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(number: Int, text: String, highlight: Bool, dim: Bool) {
+        numberLabel.text = "\(number)"
+        textLabel.text = text
+        backgroundColor = highlight ? UIColor.systemGreen.withAlphaComponent(0.15) : .tertiarySystemFill
+        layer.borderWidth = highlight ? 1.5 : 0
+        layer.borderColor = UIColor.systemGreen.cgColor
+        alpha = dim ? 0.45 : 1
+        accessibilityLabel = "\(number) \(text)" + (highlight ? "、正解" : "")
     }
 }

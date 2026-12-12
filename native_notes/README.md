@@ -115,4 +115,10 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - めくる画面: 表を大きく、タップかスペースで答え（ポイント・訳・語源も）。4つの評価のボタンに次の間隔を出す。「もう一度」は全部めくってからやり直し。⌘Z で1つずつ取り消し（覚え具合も戻す）。キーボード: 1〜4、スペース、→ 正解、← もう一度、esc。終わると回数のまとめと、まちがえたカードだけもう一度。
 - 単語帳は `Documents/cards` に保存（変わって少ししてから。裏へ回る前にも書き切る）。端末名は `swift-` で始まる名前を1度だけ作る。
 - 新しいファイル: `Cards/StudySession.swift`、`Cards/CardLibrary.swift`、`Cards/DecksViewController.swift`、`Cards/DeckViewController.swift`、`Cards/StudyViewController.swift`、`Tests/StudySessionTests.swift`。`xcodegen generate` が要る。
-- まだ: 家のサーバーとの同期（段3の同期でまとめて）、クイズ（選択肢・書いて答える）、採点で×だった問題の取り込み。
+- まだ: 家のサーバーとの同期（段3の同期でまとめて）、採点で×だった問題の取り込み。
+
+## 段3-6c: 選択問題と、書いて答える
+
+- 選択問題: 選択肢を角丸の行で出し、答えを見ると正解の行を緑の枠に、ほかを薄くする。正解の番号は「③ go」「3. go」や選択肢と同じ文字から読む（今のアプリと同じ）。
+- 書いて答える: めくる画面の右上（`hand.draw`）でオン・オフ（覚えておく）。オンのとき下に PencilKit の書く枠（罫線・1つ戻す・消す）。「Apple Pencil だけで描画」の設定なら指では書かない。答えを見たとき、書いた文字を Vision で端末の中で読み（日本語・英語）、正解と合っていそうか・違うかもを枠の下に出す。照らし方は今のアプリの `judgeHandwrittenAnswer` と同じ（全角・①・記号のゆれ、括弧の補足、「／」で分けた候補、少しの読み違い）。
+- 新しいファイル: `Cards/AnswerJudge.swift`、`Cards/AnswerPadView.swift`、`Tests/AnswerJudgeTests.swift`。`xcodegen generate` が要る。
