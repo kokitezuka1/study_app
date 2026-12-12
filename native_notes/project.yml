@@ -25,6 +25,7 @@ targets:
         CFBundleDisplayName: ノート試作
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
+        NSCameraUsageDescription: ノートに写真を貼るためにカメラを使います
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

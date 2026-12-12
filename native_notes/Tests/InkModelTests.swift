@@ -92,7 +92,7 @@ final class InkModelTests: XCTestCase {
             ["id", "title", "subject", "group", "sync", "created", "updated", "pages"]
         )
         let page = try XCTUnwrap((encoded["pages"] as? [NSDictionary])?.first)
-        XCTAssertEqual(Set(page.allKeys.map { $0 as! String }), ["id", "img", "w", "h", "strokes"])
+        XCTAssertEqual(Set(page.allKeys.map { $0 as! String }), ["id", "img", "w", "h", "strokes", "imageNotes"])  // Dart の toJson と同じく、画像の一覧は常に書く
         let original = try jsonObject(dartDocumentJSON)
         let originalPage = try XCTUnwrap((original["pages"] as? [NSDictionary])?.first)
         XCTAssertEqual(page["strokes"] as? NSArray, originalPage["strokes"] as? NSArray)

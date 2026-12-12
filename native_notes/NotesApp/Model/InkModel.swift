@@ -39,6 +39,8 @@ struct StudyPage: Equatable, Identifiable, Sendable {
     var imageWidth: Double
     var imageHeight: Double
     var strokes: [Stroke] = []
+    /// 貼った画像（後ろほど前面）。
+    var imageNotes: [ImageNote] = []
 }
 
 /// ノート1冊。段1では id・title・subject・group・sync・created・updated・pages だけを扱う。
@@ -137,7 +139,7 @@ extension Stroke: Codable {
 
 extension StudyPage: Codable {
     enum CodingKeys: String, CodingKey {
-        case id, img, w, h, strokes
+        case id, img, w, h, strokes, imageNotes
     }
 
     init(from decoder: Decoder) throws {
@@ -147,6 +149,7 @@ extension StudyPage: Codable {
         imageWidth = try c.decode(Double.self, forKey: .w)
         imageHeight = try c.decode(Double.self, forKey: .h)
         strokes = try c.decodeIfPresent([Stroke].self, forKey: .strokes) ?? []
+        imageNotes = try c.decodeIfPresent([ImageNote].self, forKey: .imageNotes) ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -156,6 +159,7 @@ extension StudyPage: Codable {
         try c.encode(imageWidth, forKey: .w)
         try c.encode(imageHeight, forKey: .h)
         try c.encode(strokes, forKey: .strokes)
+        try c.encode(imageNotes, forKey: .imageNotes)
     }
 }
 

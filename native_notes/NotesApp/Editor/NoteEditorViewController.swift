@@ -1,8 +1,11 @@
+import PhotosUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// ノートの画面。ページを縦に並べ、指でスクロール・2本指で拡大縮小、Apple Pencil で描く。
 @MainActor
-final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPencilInteractionDelegate, UIScrollViewDelegate {
+final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPencilInteractionDelegate, UIScrollViewDelegate,
+    PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     static let pageGap: CGFloat = 6
     static let sideInset: CGFloat = 16
     static let colorPresets: [(name: String, argb: Int)] = [
@@ -45,6 +48,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private var eraserItem = UIBarButtonItem()
     private var lassoItem = UIBarButtonItem()
     private var rulerItem = UIBarButtonItem()
+    private var imageItem = UIBarButtonItem()
     private var undoItem = UIBarButtonItem()
     private var redoItem = UIBarButtonItem()
 
@@ -156,9 +160,11 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             primaryAction: UIAction(title: "やり直す") { [weak self] _ in self?.redo() }
         )
         redoItem.accessibilityIdentifier = "redo"
+        imageItem = UIBarButtonItem(image: UIImage(systemName: "photo"), primaryAction: nil, menu: imageMenu())
+        imageItem.accessibilityIdentifier = "image"
 
         toolbar.items = penItems + [
-            UIBarButtonItem.flexibleSpace(), eraserItem, lassoItem, rulerItem,
+            UIBarButtonItem.flexibleSpace(), eraserItem, lassoItem, rulerItem, imageItem,
             UIBarButtonItem.flexibleSpace(), undoItem, redoItem,
         ]
 
@@ -256,11 +262,15 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             pageID: page.id,
             imageSize: CGSize(width: page.imageWidth, height: page.imageHeight),
             strokes: page.strokes,
-            tool: currentTool
+            tool: currentTool,
+            imageNotes: page.imageNotes
         )
         view.delegate = self
         view.acceptsFingerInk = Self.fingerInkForTesting
+        view.imageStore = store.images
         view.isRulerOn = isRulerOn
+        // 画像を指で動かしているときは、ページの外側のスクロールを待たせる（画像の操作を優先する）。
+        scrollView.panGestureRecognizer.require(toFail: view.moveGesture)
         pageContainer.addSubview(view)
         pageViews.append(view)
         return view
@@ -275,6 +285,129 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         // 拡大されているので、スクロールビューの座標（拡大後）に直してから見せる。
         let rect = scrollView.convert(view.bounds, from: view)
         scrollView.scrollRectToVisible(rect, animated: true)
+    }
+
+    // MARK: 画像（貼る・選ぶ・元に戻す）
+
+    private func imageMenu() -> UIMenu {
+        var items = [
+            UIAction(title: "写真", image: UIImage(systemName: "photo.on.rectangle")) { [weak self] _ in
+                self?.pickPhoto()
+            },
+            UIAction(title: "ファイル", image: UIImage(systemName: "folder")) { [weak self] _ in
+                self?.pickFile()
+            },
+        ]
+        if UIImagePickerController.isSourceTypeAvailable(.camera) {
+            items.append(UIAction(title: "カメラ", image: UIImage(systemName: "camera")) { [weak self] _ in
+                self?.pickCamera()
+            })
+        }
+        return UIMenu(children: items)
+    }
+
+    private func pickPhoto() {
+        #if DEBUG
+        // テスト用：写真の選択を通さず、テスト用の画像を貼る（起動引数 -UITestStubImage のときだけ）。
+        if ProcessInfo.processInfo.arguments.contains("-UITestStubImage") {
+            insertImage(data: Self.stubImageData())
+            return
+        }
+        #endif
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    private func pickFile() {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.image], asCopy: true)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    private func pickCamera() {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    #if DEBUG
+    /// テスト用の画像（青地に赤い四角）。
+    private static func stubImageData() -> Data {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 800, height: 600))
+        return renderer.pngData { context in
+            UIColor.systemBlue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 800, height: 600))
+            UIColor.systemRed.setFill()
+            context.fill(CGRect(x: 200, y: 150, width: 400, height: 300))
+        }
+    }
+    #endif
+
+    /// 取り込み（縮める・書く）は裏で行い、終わったら今見えているページの中央に貼る。
+    private func insertImage(data: Data) {
+        let directory = store.images.directory
+        Task {
+            let imported = await Task.detached(priority: .userInitiated) {
+                ImageStore.importImage(data, into: directory)
+            }.value
+            guard let imported else {
+                presentImageError()
+                return
+            }
+            placeImage(imported)
+        }
+    }
+
+    private func presentImageError() {
+        let alert = UIAlertController(title: "画像を貼れませんでした", message: "この画像は読めませんでした。", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "閉じる", style: .default))
+        present(alert, animated: true)
+    }
+
+    /// 貼る場所：いま画面に見えているページのうち、一番広く見えているもの。その見えている所の中心。
+    private func placeImage(_ image: ImportedImage) {
+        let visible = pageContainer.convert(scrollView.bounds, from: scrollView)
+        func shownArea(_ page: PageCanvasView) -> CGFloat {
+            let shown = page.frame.intersection(visible)
+            return shown.isNull ? 0 : shown.width * shown.height
+        }
+        guard let page = pageViews.max(by: { shownArea($0) < shownArea($1) }) ?? pageViews.first else { return }
+        let shown = page.frame.intersection(visible)
+        let center = shown.isNull
+            ? CGPoint(x: page.frame.midX, y: page.frame.midY)
+            : CGPoint(x: shown.midX, y: shown.midY)
+        let k = page.imageSize.width / page.frame.width
+        let size = page.imageSize
+        let cx = min(max((center.x - page.frame.minX) * k, 0), size.width)
+        let cy = min(max((center.y - page.frame.minY) * k, 0), size.height)
+
+        // 大きさは、ページの半分まで（縦横比は保つ）。ページの中に収まるように寄せる。
+        let fitted = ImageGeometry.fitted(
+            natural: CGSize(width: image.pixelWidth, height: image.pixelHeight),
+            within: CGSize(width: size.width / 2, height: size.height / 2)
+        )
+        let x = min(max(cx - fitted.width / 2, 0), max(0, size.width - fitted.width))
+        let y = min(max(cy - fitted.height / 2, 0), max(0, size.height - fitted.height))
+        let note = ImageNote(id: NoteID.make(), rect: CGRect(x: x, y: y, width: fitted.width, height: fitted.height), imageKey: image.key)
+        // 貼ると、そのページが選び・変更を知らせてくる（delegate で元に戻す履歴に入る）。
+        page.addImage(note)
+    }
+
+    /// 画像の変更を1つの操作として扱う。元に戻す・やり直すで、同じ仕組みで前後を入れ替える。
+    private func changeImages(pageID: String, from before: [ImageNote], to after: [ImageNote]) {
+        guard let index = document.pages.firstIndex(where: { $0.id == pageID }) else { return }
+        document.pages[index].imageNotes = after
+        pageViews.first { $0.pageID == pageID }?.setImageNotes(after)
+        inkUndoManager.registerUndo(withTarget: self) { target in
+            target.changeImages(pageID: pageID, from: after, to: before)
+        }
+        inkUndoManager.setActionName("画像の変更")
+        documentDidChange()
     }
 
     // MARK: 道具
@@ -411,6 +544,54 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         guard let index = document.pages.firstIndex(where: { $0.id == page.pageID }) else { return }
         document.pages[index].strokes = strokes
         documentDidChange()
+    }
+
+    func pageCanvas(_ page: PageCanvasView, didChangeImagesFrom before: [ImageNote]) {
+        changeImages(pageID: page.pageID, from: before, to: page.imageNotes)
+    }
+
+    /// 画像を選んだら、ほかのページの選びを外す（選んでいるのは1つだけ）。
+    func pageCanvasDidSelectImage(_ page: PageCanvasView) {
+        for other in pageViews where other !== page {
+            other.selectImage(nil)
+        }
+    }
+
+    // MARK: 写真・ファイル・カメラの選択
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard let provider = results.first?.itemProvider,
+              provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) else { return }
+        provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { [weak self] data, _ in
+            guard let data else { return }
+            Task { @MainActor in
+                self?.insertImage(data: data)
+            }
+        }
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else {
+            presentImageError()
+            return
+        }
+        insertImage(data: data)
+    }
+
+    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+        picker.dismiss(animated: true)
+        guard let image = info[.originalImage] as? UIImage, let data = image.jpegData(compressionQuality: 0.95) else {
+            return
+        }
+        insertImage(data: data)
+    }
+
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: true)
     }
 
     // MARK: Apple Pencil のダブルタップ・スクイーズ（Apple の設定に従う）

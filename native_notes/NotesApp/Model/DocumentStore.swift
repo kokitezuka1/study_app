@@ -11,6 +11,8 @@ final class DocumentStore {
     static let debounceNanoseconds: UInt64 = 500_000_000
 
     let directory: URL
+    /// 貼った画像のファイル（directory/images）。
+    let images: ImageStore
     private let writeQueue = DispatchQueue(label: "notes.store.write", qos: .utility)
     private var pending: StudyDocument?
     private var saveTask: Task<Void, Never>?
@@ -18,6 +20,7 @@ final class DocumentStore {
     init(directory: URL) throws {
         self.directory = directory
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        self.images = try ImageStore(directory: directory.appendingPathComponent("images", isDirectory: true))
     }
 
     static func defaultDirectory() throws -> URL {
@@ -70,6 +73,10 @@ final class DocumentStore {
         if pending?.id == id {
             pending = nil
             saveTask?.cancel()
+        }
+        // このノートが使っている画像も消す（ほかのノートは同じ画像を使わないので安全）。
+        if let document = try? load(id: id) {
+            images.delete(keys: document.pages.flatMap { $0.imageNotes.map(\.imageKey) })
         }
         try FileManager.default.removeItem(at: fileURL(id))
     }
