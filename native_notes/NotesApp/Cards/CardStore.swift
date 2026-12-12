@@ -23,6 +23,10 @@ final class CardStore {
     private(set) var dirtyProgress: Set<String> = []
     /// 束（目次・カード）が変わり、まだファイルに書いていない。
     private(set) var decksChanged = false
+    /// 次のテストの範囲（束 → 範囲）。
+    private(set) var testRanges: [String: CardTestRange] = [:]
+    /// テストの範囲を変えて、まだ送っていない。
+    private(set) var testRangesDirty = false
     var onChange: (() -> Void)?
 
     init(device: String) {
@@ -101,6 +105,15 @@ final class CardStore {
             onChange?()
             return true
         }
+        if key == "testRanges" {
+            var next: [String: CardTestRange] = [:]
+            for (deck, v) in value?.objectValue ?? [:] {
+                if let r = CardTestRange(deck: deck, json: v) { next[deck] = r }
+            }
+            testRanges = next
+            onChange?()
+            return true
+        }
         let parts = key.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
         if parts.first == "deck", parts.count >= 3 {
             let deck = parts[1]
@@ -139,6 +152,76 @@ final class CardStore {
     }
 
     func markProgressSent() { dirtyProgress.removeAll() }
+
+    // MARK: 次のテストの範囲
+
+    /// 束の次のテストの範囲（テストの日が過ぎたものは返さない）。
+    func testRangeOf(_ deck: String, now: Date = Date(), calendar: Calendar = .current) -> CardTestRange? {
+        guard let r = testRanges[deck], r.isActive(on: now, calendar: calendar) else { return nil }
+        return r
+    }
+
+    /// 次のテストの範囲を決める（nil で消す）。ほかの端末と予定づくりにも送る。
+    func setTestRange(_ deck: String, _ range: CardTestRange?, now: Date = Date()) {
+        if var range {
+            range.deck = deck
+            range.updated = now.millis
+            testRanges[deck] = range
+        } else {
+            testRanges[deck] = nil
+        }
+        testRangesDirty = true
+        onChange?()
+    }
+
+    var testRangesJSON: JSONValue {
+        .object(testRanges.mapValues { $0.json(updated: $0.updated) })
+    }
+
+    /// 送る分（変えたときだけ）。
+    func pendingTestRangesKv() -> (key: String, value: JSONValue)? {
+        testRangesDirty ? ("testRanges", testRangesJSON) : nil
+    }
+
+    func markTestRangesSent() { testRangesDirty = false }
+
+    /// テスト範囲のカード（範囲が複数なら、まとめて重ならないように）。
+    func testRangeCards(_ range: CardTestRange, now: Date = Date(), calendar: Calendar = .current) -> [Flashcard] {
+        var seen: Set<String> = []
+        var out: [Flashcard] = []
+        for r in range.ranges {
+            for c in select(r, now: now, calendar: calendar) where seen.insert(c.id).inserted { out.append(c) }
+        }
+        return out
+    }
+
+    /// まだ答えていない・学び直し中・復習の時期が来ているカードだけ（並びはそのまま）。
+    /// 一度正解して次に出す日がまだ先のカードは、範囲をめくり直しても出さない。
+    func unfinished(_ deck: String, _ list: [Flashcard], now: Date = Date(), calendar: Calendar = .current) -> [Flashcard] {
+        list.filter { c in
+            let s = stateOf(deck, c.id)
+            return s.isNew || s.phase == .learning || s.phase == .relearning || isDueCard(deck, c, now: now, calendar: calendar)
+        }
+    }
+
+    struct TestRangeStats: Equatable, Sendable {
+        var learned = 0
+        var total = 0
+        var fresh = 0
+        var left = 0
+    }
+
+    func testRangeStats(_ range: CardTestRange, now: Date = Date(), calendar: Calendar = .current) -> TestRangeStats {
+        let list = testRangeCards(range, now: now, calendar: calendar)
+        var stats = TestRangeStats(total: list.count)
+        for c in list {
+            let s = stateOf(range.deck, c.id)
+            if s.learned { stats.learned += 1 }
+            if s.isNew, !isDueCard(range.deck, c, now: now, calendar: calendar) { stats.fresh += 1 }
+        }
+        stats.left = unfinished(range.deck, list, now: now, calendar: calendar).count
+        return stats
+    }
 
     // MARK: 覚え具合
 
@@ -282,6 +365,7 @@ final class CardStore {
         for (deck, devices) in progress {
             for (dev, value) in devices { files["cardProgress:\(deck):\(dev)"] = value.json() }
         }
+        if !testRanges.isEmpty { files["testRanges"] = testRangesJSON }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         for (key, value) in files {
@@ -314,6 +398,7 @@ final class CardStore {
         }
         for (key, value) in records { applyKv(key: key, value: value) }
         dirtyProgress.removeAll()
+        testRangesDirty = false
         decksChanged = false
     }
 

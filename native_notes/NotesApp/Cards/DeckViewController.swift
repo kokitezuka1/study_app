@@ -6,6 +6,8 @@ final class DeckViewController: UITableViewController {
     private enum Row {
         case range(CardRange.By, title: String, symbol: String)
         case part(DeckPart)
+        case test(CardTestRange)
+        case setTest
     }
 
     private let library: CardLibrary
@@ -43,7 +45,9 @@ final class DeckViewController: UITableViewController {
 
     private func reload() {
         title = info?.title ?? "単語帳"
+        let testRow: Row = store.testRangeOf(deckID).map { Row.test($0) } ?? .setTest
         sections = [
+            ("次のテスト", [testRow]),
             (nil, [
                 .range(.due, title: "今日の復習", symbol: "clock.arrow.circlepath"),
                 .range(.new, title: "新しいカード", symbol: "sparkles"),
@@ -126,8 +130,37 @@ final class DeckViewController: UITableViewController {
             content.text = part.label
             content.secondaryText = "\(cards(of: part).count)"
             cell.accessibilityIdentifier = "part-\(part.part)"
+        case .test(let range):
+            var c = UIListContentConfiguration.subtitleCell()
+            c.text = range.label.isEmpty ? range.rangeLabel : "\(range.label)  \(range.rangeLabel)"
+            let stats = store.testRangeStats(range)
+            var detail = [String]()
+            if let d = range.dateLabel() { detail.append(d) }
+            detail.append("覚えた \(stats.learned) / \(stats.total)")
+            detail.append(stats.left > 0 ? "今めくる \(stats.left)枚" : "今めくるカードはありません")
+            c.secondaryText = detail.joined(separator: " · ")
+            c.secondaryTextProperties.color = .secondaryLabel
+            c.image = UIImage(systemName: "calendar")
+            cell.contentConfiguration = c
+            let edit = UIButton(type: .system)
+            edit.setTitle("変える", for: .normal)
+            edit.sizeToFit()
+            edit.addAction(UIAction { [weak self] _ in self?.editTestRange() }, for: .primaryActionTriggered)
+            cell.accessoryView = edit
+            cell.accessibilityIdentifier = "testRange"
+            return cell
+        case .setTest:
+            content.text = "次のテストの範囲を決める"
+            content.image = UIImage(systemName: "calendar.badge.plus")
+            content.textProperties.color = .tintColor
+            cell.contentConfiguration = content
+            cell.accessoryType = .none
+            cell.accessoryView = nil
+            cell.accessibilityIdentifier = "setTestRange"
+            return cell
         }
         cell.contentConfiguration = content
+        cell.accessoryView = nil
         cell.accessoryType = .disclosureIndicator
         return cell
     }
@@ -149,6 +182,15 @@ final class DeckViewController: UITableViewController {
                 list = cards(of: part)
             }
             name = "\(info?.title ?? "") \(part.label)"
+        case .test(let range):
+            let all = store.testRangeCards(range)
+            let left = store.unfinished(deckID, all)
+            // 今めくるものが無ければ、範囲を全部めくり直す。
+            list = left.isEmpty ? all : left
+            name = range.label.isEmpty ? "\(info?.title ?? "") \(range.rangeLabel)" : range.label
+        case .setTest:
+            editTestRange()
+            return
         }
         guard !list.isEmpty else {
             let alert = UIAlertController(title: "めくるカードがありません", message: nil, preferredStyle: .alert)
@@ -158,6 +200,18 @@ final class DeckViewController: UITableViewController {
         }
         let study = StudyViewController(library: library, title: name, session: StudySession(deck: deckID, cards: list))
         navigationController?.pushViewController(study, animated: true)
+    }
+
+    private func editTestRange() {
+        guard let info else { return }
+        let editor = TestRangeViewController(info: info, current: store.testRanges[deckID]) { [weak self] range in
+            guard let self else { return }
+            self.store.setTestRange(self.deckID, range)
+            self.reload()
+        }
+        let nav = UINavigationController(rootViewController: editor)
+        nav.modalPresentationStyle = .formSheet
+        present(nav, animated: true)
     }
 
     private func cards(of part: DeckPart) -> [Flashcard] {

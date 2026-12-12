@@ -122,3 +122,10 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 選択問題: 選択肢を角丸の行で出し、答えを見ると正解の行を緑の枠に、ほかを薄くする。正解の番号は「③ go」「3. go」や選択肢と同じ文字から読む（今のアプリと同じ）。
 - 書いて答える: めくる画面の右上（`hand.draw`）でオン・オフ（覚えておく）。オンのとき下に PencilKit の書く枠（罫線・1つ戻す・消す）。「Apple Pencil だけで描画」の設定なら指では書かない。答えを見たとき、書いた文字を Vision で端末の中で読み（日本語・英語）、正解と合っていそうか・違うかもを枠の下に出す。照らし方は今のアプリの `judgeHandwrittenAnswer` と同じ（全角・①・記号のゆれ、括弧の補足、「／」で分けた候補、少しの読み違い）。
 - 新しいファイル: `Cards/AnswerJudge.swift`、`Cards/AnswerPadView.swift`、`Tests/AnswerJudgeTests.swift`。`xcodegen generate` が要る。
+
+## 段3-6d: 次のテストの範囲
+
+- 1冊の画面のいちばん上に「次のテスト」。範囲（番号かページ、2つ目以降の範囲も）・テストの名前・テストの日を決められる。テストの日が過ぎると使わない。
+- 行には日付・覚えた枚数・今めくる枚数。タップで、まだ答えていない・学び直し中・復習の時期のカードだけをめくる（全部終わっていれば範囲を全部）。今のアプリの `testRangeCards`・`unfinished`・`testRangeStats` と同じ。
+- 家のサーバーの kv `testRanges`（`{束: {label, date, by, from, to, ranges, source, updated}}`）と同じ形で持ち、端末の中にも保存する。送る分は `pendingTestRangesKv()`（同期の段でつなぐ）。予定づくりもこの範囲を読む。
+- 新しいファイル: `Cards/CardTestRange.swift`、`Cards/TestRangeViewController.swift`、`Tests/CardTestRangeTests.swift`。`xcodegen generate` が要る。
