@@ -27,6 +27,9 @@ final class CardStore {
     private(set) var testRanges: [String: CardTestRange] = [:]
     /// テストの範囲を変えて、まだ送っていない。
     private(set) var testRangesDirty = false
+    /// めくっている途中の続き（めくる画面の名前 → 続き）。kv `cardSession:{名前}`。
+    private(set) var sessions: [String: JSONValue] = [:]
+    private(set) var dirtySessions: Set<String> = []
     var onChange: (() -> Void)?
 
     init(device: String) {
@@ -114,6 +117,17 @@ final class CardStore {
             onChange?()
             return true
         }
+        if key.hasPrefix("cardSession:") {
+            let title = String(key.dropFirst("cardSession:".count))
+            // 終わった（left が無い）なら消す。そうでなければ新しいほうを使う（今のアプリと同じ）。
+            guard let value, value.objectValue?["left"] != nil else {
+                sessions[title] = nil
+                return true
+            }
+            let mine = sessions[title]?.objectValue?["at"]?.numberValue ?? 0
+            if (value.objectValue?["at"]?.numberValue ?? 0) > mine { sessions[title] = value }
+            return true
+        }
         let parts = key.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
         if parts.first == "deck", parts.count >= 3 {
             let deck = parts[1]
@@ -152,6 +166,31 @@ final class CardStore {
     }
 
     func markProgressSent() { dirtyProgress.removeAll() }
+
+    // MARK: めくっている途中の続き
+
+    /// 続き（終わっていれば nil）。
+    func session(_ title: String) -> JSONValue? {
+        guard let v = sessions[title], v.objectValue?["left"] != nil else { return nil }
+        return v
+    }
+
+    /// 続きを覚える。nil は終わった印（ほかの端末でも消えるよう、時刻だけを送る）。
+    func setSession(_ title: String, _ value: JSONValue?, now: Date = Date()) {
+        sessions[title] = value ?? .object(["at": .number(Double(now.millis))])
+        dirtySessions.insert(title)
+        onChange?()
+    }
+
+    func pendingSessionKv() -> [(key: String, value: JSONValue)] {
+        dirtySessions.sorted().compactMap { t in sessions[t].map { ("cardSession:\(t)", $0) } }
+    }
+
+    func markSessionsSent() {
+        // 終わった印は送ったら要らない。
+        for t in dirtySessions where session(t) == nil { sessions[t] = nil }
+        dirtySessions.removeAll()
+    }
 
     // MARK: 次のテストの範囲
 
@@ -366,6 +405,9 @@ final class CardStore {
             for (dev, value) in devices { files["cardProgress:\(deck):\(dev)"] = value.json() }
         }
         if !testRanges.isEmpty { files["testRanges"] = testRangesJSON }
+        for (title, value) in sessions where value.objectValue?["left"] != nil {
+            files["cardSession:\(title)"] = value
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         for (key, value) in files {
@@ -399,6 +441,7 @@ final class CardStore {
         for (key, value) in records { applyKv(key: key, value: value) }
         dirtyProgress.removeAll()
         testRangesDirty = false
+        dirtySessions.removeAll()
         decksChanged = false
     }
 

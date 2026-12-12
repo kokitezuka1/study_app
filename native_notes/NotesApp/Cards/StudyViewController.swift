@@ -207,8 +207,8 @@ final class StudyViewController: UIViewController {
         let card = item.card
         let pos = session.position
         positionLabel.text = session.isRedoRound
-            ? "やり直し \(pos.index) / \(pos.total)"
-            : "\(pos.index) / \(pos.total)"
+            ? "まちがえたカード \(pos.index) / \(pos.total)"
+            : (session.resumed && pos.index == 1 ? "続きから・" : "") + "\(pos.index) / \(pos.total)"
         progressView.setProgress(Float(pos.index - 1) / Float(max(pos.total, 1)), animated: animated)
 
         let apply = { [self] in
@@ -323,6 +323,7 @@ final class StudyViewController: UIViewController {
         let before = store.stateOf(item.deck, item.card.id)
         store.answer(item.deck, item.card.id, grade: grade)
         session.grade(grade, before: before)
+        saveResume()
         UISelectionFeedbackGenerator().selectionChanged()
         resetPad()
         render(animated: true)
@@ -331,6 +332,7 @@ final class StudyViewController: UIViewController {
     private func undo() {
         guard let rating = session.undo() else { return }
         store.restore(rating.item.deck, rating.item.card.id, to: rating.before)
+        saveResume()
         resetPad()
         render(animated: true)
     }
@@ -401,6 +403,18 @@ final class StudyViewController: UIViewController {
             case nil:
                 self.answerPad.showFooter("読み取り: \(line)")
             }
+        }
+    }
+
+    // MARK: 続きから
+
+    /// まだめくっていないカードを覚えておく（閉じても次に続きから。ほかの端末にも送る）。
+    private func saveResume() {
+        guard let title else { return }
+        if let value = session.resumeJSON(now: Date()) {
+            store.setSession(title, value)
+        } else if store.session(title) != nil {
+            store.setSession(title, nil)
         }
     }
 

@@ -101,6 +101,65 @@ final class StudySessionTests: XCTestCase {
         XCTAssertTrue(store.dirtyProgress.contains("d"))
     }
 
+    // MARK: 続きから
+
+    func testResumeKeepsTheOrderAndRedoCards() throws {
+        let list = cards("a", "b", "c", "d")
+        var s = StudySession(deck: "d", cards: list)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        s.grade(.again, before: CardProgress())   // a → やり直し待ち
+        s.grade(.good, before: CardProgress())    // b
+        let saved = try XCTUnwrap(s.resumeJSON(now: now))
+        let o = try XCTUnwrap(saved.objectValue)
+        XCTAssertEqual(o["left"], .array([.string("d|d:0:c"), .string("d|d:0:d")]))
+        XCTAssertEqual(o["redo"], .array([.string("d|d:0:a")]))
+        XCTAssertEqual(o["missed"], .array([.string("d:0:a")]))
+
+        // 範囲に新しいカード e が入っていても、続きのあとに足す。
+        let items = (list + cards("e")).map { StudySession.Item(deck: "d", card: $0) }
+        var r = try XCTUnwrap(StudySession(items: items, resume: saved, now: now.addingTimeInterval(60)))
+        XCTAssertTrue(r.resumed)
+        XCTAssertEqual(ids(r), "c")
+        XCTAssertEqual(r.queue.map(\.card.id), ["d:0:c", "d:0:d", "d:0:e"])
+        XCTAssertEqual(r.waiting.map(\.card.id), ["d:0:a"])
+        XCTAssertEqual(r.missed, ["d:0:a"])
+        r.grade(.good, before: CardProgress())
+        XCTAssertFalse(r.resumed)
+
+        XCTAssertNil(StudySession(items: items, resume: saved, now: now.addingTimeInterval(8 * 24 * 3600)),
+                     "7日より前の続きは使わない")
+        XCTAssertNil(StudySession(items: items, resume: .object(["at": .number(1)]), now: now), "終わった印")
+        XCTAssertNil(StudySession(items: [], resume: saved, now: now))
+    }
+
+    func testFinishedSessionHasNoResume() {
+        var s = StudySession(deck: "d", cards: cards("a"))
+        s.grade(.good, before: CardProgress())
+        XCTAssertNil(s.resumeJSON(now: Date()))
+    }
+
+    func testStoreSessionsSyncNewerWinsAndFinishedClears() throws {
+        let store = CardStore(device: "swift-test")
+        let v1 = JSONValue.object(["left": .array([.string("d|x")]), "at": .number(100)])
+        let v0 = JSONValue.object(["left": .array([]), "at": .number(50)])
+        XCTAssertTrue(store.applyKv(key: "cardSession:英単語 今日の復習", value: v1))
+        store.applyKv(key: "cardSession:英単語 今日の復習", value: v0)
+        XCTAssertEqual(store.session("英単語 今日の復習"), v1, "古い続きでは上書きしない")
+        store.applyKv(key: "cardSession:英単語 今日の復習", value: .object(["at": .number(200)]))
+        XCTAssertNil(store.session("英単語 今日の復習"), "ほかの端末で終わった")
+
+        store.setSession("t", v1)
+        XCTAssertEqual(store.pendingSessionKv().map(\.key), ["cardSession:t"])
+        store.markSessionsSent()
+        store.setSession("t", nil, now: Date(timeIntervalSince1970: 1))
+        XCTAssertNil(store.session("t"))
+        let pending = store.pendingSessionKv()
+        XCTAssertNotNil(pending.first)
+        XCTAssertNil(pending.first?.value.objectValue?["left"], "終わった印は時刻だけ")
+        store.markSessionsSent()
+        XCTAssertTrue(store.pendingSessionKv().isEmpty)
+    }
+
     // MARK: 読み込み
 
     func testImportDecksJS() {

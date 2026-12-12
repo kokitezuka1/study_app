@@ -40,6 +40,8 @@ struct StudySession: Equatable, Sendable {
     private(set) var missed: Set<String> = []
     private(set) var history: [Rating] = []
     var revealed = false
+    /// 前回途中で閉じた続きから始めたか（1枚目を答えるまで「続きから」と出す）。
+    private(set) var resumed = false
 
     init(items: [Item]) {
         queue = items
@@ -76,6 +78,7 @@ struct StudySession: Equatable, Sendable {
         index += 1
         startRedoRoundIfNeeded()
         revealed = false
+        resumed = false
         return item
     }
 
@@ -92,6 +95,45 @@ struct StudySession: Equatable, Sendable {
         missed = s.missed
         revealed = true
         return last
+    }
+
+    // MARK: 続きから（今のアプリの cardSession と同じ形）
+
+    /// 続きを覚えておく期間。
+    static let resumeValidMillis: Int64 = 7 * 24 * 60 * 60 * 1000
+
+    static func resumeKey(_ item: Item) -> String { "\(item.deck)|\(item.card.id)" }
+
+    /// まだめくっていないカードの順番と、やり直し待ちの間違えたカード。終わっていれば nil。
+    func resumeJSON(now: Date) -> JSONValue? {
+        guard !finished else { return nil }
+        return .object([
+            "left": .array(queue[index...].map { .string(Self.resumeKey($0)) }),
+            "redo": .array(waiting.map { .string(Self.resumeKey($0)) }),
+            "missed": .array(missed.sorted().map { .string($0) }),
+            "at": .number(Double(now.millis)),
+        ])
+    }
+
+    /// 前回途中で閉じていれば、その続きの順番に並べ直す。続きが無い・古い（7日より前）なら nil。
+    /// 範囲のカードが変わっていても、残っているカードだけで続ける（新しく入ったカードは後ろに足す）。
+    init?(items: [Item], resume saved: JSONValue, now: Date) {
+        guard let o = saved.objectValue, o["left"] != nil else { return nil }
+        let at = Int64(o["at"]?.numberValue ?? 0)
+        guard now.millis - at <= Self.resumeValidMillis else { return nil }
+        let left = (o["left"]?.arrayValue ?? []).compactMap(\.textValue)
+        let redo = Set((o["redo"]?.arrayValue ?? []).compactMap(\.textValue))
+        let byKey = Dictionary(items.map { (Self.resumeKey($0), $0) }, uniquingKeysWith: { a, _ in a })
+        let order = Set(left)
+        let known = order.union(redo)
+        let main = left.compactMap { byKey[$0] } + items.filter { !known.contains(Self.resumeKey($0)) }
+        let waiting = items.filter { redo.contains(Self.resumeKey($0)) && !order.contains(Self.resumeKey($0)) }
+        guard !main.isEmpty || !waiting.isEmpty else { return nil }
+        self.init(items: main)
+        self.waiting = waiting
+        missed = Set((o["missed"]?.arrayValue ?? []).compactMap(\.textValue))
+        startRedoRoundIfNeeded()
+        resumed = true
     }
 
     private var snapshot: Snapshot {

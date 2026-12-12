@@ -198,7 +198,11 @@ final class DeckViewController: UITableViewController {
             present(alert, animated: true)
             return
         }
-        let study = StudyViewController(library: library, title: name, session: StudySession(deck: deckID, cards: list))
+        let items = list.map { StudySession.Item(deck: deckID, card: $0) }
+        // 前回途中で閉じていれば、その続きから。
+        let session = store.session(name).flatMap { StudySession(items: items, resume: $0, now: Date()) }
+            ?? StudySession(items: items)
+        let study = StudyViewController(library: library, title: name, session: session)
         navigationController?.pushViewController(study, animated: true)
     }
 

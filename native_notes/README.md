@@ -129,3 +129,8 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 行には日付・覚えた枚数・今めくる枚数。タップで、まだ答えていない・学び直し中・復習の時期のカードだけをめくる（全部終わっていれば範囲を全部）。今のアプリの `testRangeCards`・`unfinished`・`testRangeStats` と同じ。
 - 家のサーバーの kv `testRanges`（`{束: {label, date, by, from, to, ranges, source, updated}}`）と同じ形で持ち、端末の中にも保存する。送る分は `pendingTestRangesKv()`（同期の段でつなぐ）。予定づくりもこの範囲を読む。
 - 新しいファイル: `Cards/CardTestRange.swift`、`Cards/TestRangeViewController.swift`、`Tests/CardTestRangeTests.swift`。`xcodegen generate` が要る。
+
+## 段3-6e: 続きから
+
+- めくっている途中で閉じても、次に同じ範囲を開くと続きから（「続きから・1 / 20」）。まだめくっていないカードの順番と、やり直し待ちのまちがえたカードを覚える。7日より前の続きは使わない。範囲のカードが変わっていても残っているカードだけで続け、新しいカードは後ろに足す。
+- 今のアプリと同じ kv `cardSession:{画面の名前}`（`{left, redo, missed, at}`、カードは「束|カードid」）。新しいほうを使い、終わったら時刻だけを送ってほかの端末でも消す。
