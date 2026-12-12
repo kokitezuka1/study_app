@@ -56,6 +56,8 @@ final class HomeSyncController {
     private(set) lazy var classQuestions = ClassQuestionSyncBridge(store: ClassQuestionStore.shared)
     /// 暗記の途中経過の kv `quiz:{キー}`。
     private(set) lazy var quizProgress = QuizProgressSyncBridge(store: QuizProgressStore.shared)
+    /// フォルダの AI 問題の kv `groupQuiz:{id}`。
+    private(set) lazy var groupQuizzes = GroupQuizSyncBridge(store: GroupQuizStore.shared)
     /// フォルダ（ノートの無いフォルダ・色・お気に入り）の kv `library:folders`。
     private(set) lazy var folders = FolderSyncBridge(
         directory: notesDirectory.appendingPathComponent("library", isDirectory: true), defaults: defaults)
@@ -142,6 +144,7 @@ final class HomeSyncController {
         // 参考書を登録・編集したら、すぐ送る。授業でわからなかったことも同じ。
         refBooks.store.onLocalSave = { [weak self] in self?.refBooksChanged() }
         classQuestions.store.onLocalSave = { [weak self] in self?.smallKvChanged() }
+        groupQuizzes.store.onLocalSave = { [weak self] in self?.smallKvChanged() }
         Task {
             await engine.setHandlers(
                 status: { snapshot in Task { @MainActor in controller.received(snapshot, from: engine) } },
@@ -156,6 +159,8 @@ final class HomeSyncController {
             await classQuestions.flush(to: engine)
             await quizProgress.attach(to: engine)
             await quizProgress.flush(to: engine)
+            await groupQuizzes.attach(to: engine)
+            await groupQuizzes.flush(to: engine)
             await folders.attach(to: engine)
             await folders.flush(to: engine)
             if let agenda { await agenda.attach(to: engine, api: api) }
@@ -171,7 +176,7 @@ final class HomeSyncController {
 
     /// kv の受け口を増やした版。前の版で受け口が無いまま読み飛ばした行（授業でわからなかったこと・予定・録音など）を
     /// 受け取り直すため、kv の受信の位置を1回だけ最初に戻す（届く値は各機能が新しいほうだけ使うので、二度届いても同じ）。
-    static let kvHandlersVersion = "2"
+    static let kvHandlersVersion = "3"
 
     static func redeliverKvIfNeeded(state: HomeSyncStateStore) {
         guard state.string("kvHandlersVersion") != kvHandlersVersion else { return }
@@ -297,6 +302,7 @@ final class HomeSyncController {
         await refBooks.flush(to: engine)
         await classQuestions.flush(to: engine)
         await quizProgress.flush(to: engine)
+        await groupQuizzes.flush(to: engine)
         await folders.flush(to: engine)
     }
 
@@ -310,7 +316,7 @@ final class HomeSyncController {
     func smallKvChanged() {
         guard let engine else { return }
         let pending = (cards?.hasPending ?? false) || refBooks.hasPending || classQuestions.hasPending
-            || quizProgress.hasPending || folders.hasPending
+            || quizProgress.hasPending || groupQuizzes.hasPending || folders.hasPending
         guard pending else { return }
         Task { await self.flushSmallKv(to: engine) }
     }

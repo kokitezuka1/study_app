@@ -65,6 +65,10 @@ final class LibraryActions {
                     title: favorite ? "お気に入りから外す" : "お気に入りに追加",
                     image: UIImage(systemName: favorite ? "star.slash" : "star")
                 ) { [weak self] _ in self?.library.setFolderFavorite(path, !favorite) },
+                // フォルダの苦手から AI 問題を作る・解く（AIStudy/GroupQuizViewController.swift）。
+                UIAction(title: "このフォルダのAI問題", image: UIImage(systemName: "sparkles")) { [weak self] _ in
+                    self?.showGroupQuiz(path)
+                },
             ]),
             UIMenu(options: .displayInline, children: [
                 UIAction(title: "この中に新しいフォルダ", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
@@ -84,6 +88,14 @@ final class LibraryActions {
                 },
             ]),
         ])
+    }
+
+    /// フォルダの AI 問題（今のアプリの「このフォルダの苦手からAI問題を作る」）。
+    func showGroupQuiz(_ path: String) {
+        let library = self.library
+        presenter?.present(GroupQuizViewController.make(
+            group: path, documents: { [weak library] in library?.documents ?? [] }, noteStore: library.store
+        ), animated: true)
     }
 
     /// ノートの長押しメニュー（情報・お気に入り・複製・移動・書き出し・ゴミ箱）。
