@@ -8,15 +8,20 @@ import Foundation
 /// - `doc` ノートの欄（題名・教科・フォルダ・ゴミ箱など）。まだ無かったノートは、戻すとゴミ箱へ入れる（消さない）。
 /// - `page` ページ1枚（無かったページは戻すと外す。あったページは、無ければ元の位置に入れ直す）
 /// - `pageOrder` ページの並び
-/// - `item` ページの中の部品1つ（`list` が textNotes / stickers）
+/// - `item` ページの中の部品1つ（`list` が textNotes / stickers / imageNotes / strokes）
 /// - `outline` アウトライン（しおり）全体
+/// - そのほか（ページの背景・部品の一覧・単語帳・目次・フォルダ・単語カード・予定・目標）は `SecretaryMoreSnapshots`。
 enum SecretarySnapshots {
+    /// `item` で扱える部品の一覧（ページの JSON のキー）。
+    static let itemLists: Set<String> = ["textNotes", "stickers", "imageNotes", "strokes"]
+
     static let docFieldNames = ["title", "subject", "group", "trashed", "pageTurn", "favorite", "rtl"]
 
     // MARK: 今の中身を取る
 
     @MainActor
-    static func capture(_ d: SecretaryObject, repo: SecretaryNoteRepository) throws -> SecretaryObject {
+    static func capture(_ d: SecretaryObject, repo: SecretaryNoteRepository,
+                        resources: SecretaryResources? = nil) throws -> SecretaryObject {
         let t = d["t"]?.string ?? ""
         var out = d
         func doc(_ key: String) -> StudyDocument? {
@@ -48,17 +53,22 @@ enum SecretarySnapshots {
             out["ids"] = .array((doc("note")?.pages ?? []).map { .string($0.id) })
         case "item":
             let list = d["list"]?.string ?? ""
-            guard list == "textNotes" || list == "stickers" else { throw SecretaryActionError("知らない部品の種類: \(list)") }
+            guard itemLists.contains(list) else { throw SecretaryActionError("知らない部品の種類: \(list)") }
             guard let document = doc("note"), let pageID = d["page"]?.string, let id = d["id"]?.string,
                   let page = document.pages.first(where: { $0.id == pageID }) else {
                 out["exists"] = .bool(false)
                 return out
             }
             let found: (Int, SecretaryJSON?)?
-            if list == "textNotes" {
+            switch list {
+            case "textNotes":
                 found = page.textNotes.firstIndex { $0.id == id }.map { ($0, SecretaryJSON.from(page.textNotes[$0])) }
-            } else {
+            case "stickers":
                 found = page.stickers.firstIndex { $0.id == id }.map { ($0, SecretaryJSON.from(page.stickers[$0])) }
+            case "imageNotes":
+                found = page.imageNotes.firstIndex { $0.id == id }.map { ($0, SecretaryJSON.from(page.imageNotes[$0])) }
+            default:
+                found = page.strokes.firstIndex { $0.id == id }.map { ($0, SecretaryJSON.from(page.strokes[$0])) }
             }
             guard let found, let json = found.1 else {
                 out["exists"] = .bool(false)
@@ -74,6 +84,9 @@ enum SecretarySnapshots {
                 ["id": .string(o.id), "page": .string(o.pageID), "title": .string(o.title)]
             })
         default:
+            if let more = try SecretaryMoreSnapshots.capture(d, repo: repo, resources: resources ?? SecretaryResources.current) {
+                return more
+            }
             throw SecretaryActionError("知らない控えの種類: \(t)")
         }
         return out
@@ -82,7 +95,8 @@ enum SecretarySnapshots {
     // MARK: 控えの中身に戻す
 
     @MainActor
-    static func apply(_ p: SecretaryObject, repo: SecretaryNoteRepository, now: Date) throws {
+    static func apply(_ p: SecretaryObject, repo: SecretaryNoteRepository, now: Date,
+                      resources: SecretaryResources? = nil) throws {
         let t = p["t"]?.string ?? ""
         let exists = p["exists"]?.bool == true
         func edit(_ key: String, _ change: (inout StudyDocument) throws -> Void) throws {
@@ -134,13 +148,20 @@ enum SecretarySnapshots {
                 guard let pageID = p["page"]?.string, let id = p["id"]?.string,
                       let pi = d.pages.firstIndex(where: { $0.id == pageID }) else { return }
                 let index = p["index"]?.number.map { Int($0) }
-                if list == "textNotes" {
+                switch list {
+                case "textNotes":
                     d.pages[pi].textNotes = restoreItem(d.pages[pi].textNotes, id: id, exists: exists, index: index,
                                                         json: p["json"], idOf: \.id)
-                } else if list == "stickers" {
+                case "stickers":
                     d.pages[pi].stickers = restoreItem(d.pages[pi].stickers, id: id, exists: exists, index: index,
                                                        json: p["json"], idOf: \.id)
-                } else {
+                case "imageNotes":
+                    d.pages[pi].imageNotes = restoreItem(d.pages[pi].imageNotes, id: id, exists: exists, index: index,
+                                                         json: p["json"], idOf: \.id)
+                case "strokes":
+                    d.pages[pi].strokes = restoreItem(d.pages[pi].strokes, id: id, exists: exists, index: index,
+                                                      json: p["json"], idOf: \.id)
+                default:
                     throw SecretaryActionError("知らない部品の種類: \(list)")
                 }
             }
@@ -152,6 +173,9 @@ enum SecretarySnapshots {
                 }
             }
         default:
+            if try SecretaryMoreSnapshots.apply(p, repo: repo, now: now, resources: resources ?? SecretaryResources.current) {
+                return
+            }
             throw SecretaryActionError("知らない控えの種類: \(t)")
         }
     }

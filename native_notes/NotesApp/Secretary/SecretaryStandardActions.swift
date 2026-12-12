@@ -624,11 +624,16 @@ enum SecretaryStandardActions {
             }
             let parts = (snap["parts"]?.array ?? []).compactMap(\.object)
             let what = snap["action"]?.string ?? ""
+            // まとめて実行の控えは、手順を後ろから戻す（order = reverse）。戻したことの控えは、前から当て直す。
+            let order = snap["order"]?.string
+            let applying = order == "reverse" ? Array(parts.reversed()) : parts
+            let redoOrder: String? = order.map { $0 == "reverse" ? "forward" : "reverse" }
             return SecretaryActionPlan(
                 capture: parts.compactMap { $0["_d"]?.object },
-                detail: what.isEmpty ? "控え（\(parts.count) 件）の内容に戻します" : "「\(what)」をやる前の内容に戻します（\(parts.count) 件）"
+                detail: what.isEmpty ? "控え（\(parts.count) 件）の内容に戻します" : "「\(what)」をやる前の内容に戻します（\(parts.count) 件）",
+                snapshotOrder: redoOrder
             ) {
-                for p in parts { try SecretarySnapshots.apply(p, repo: c.repo, now: c.now) }
+                for p in applying { try SecretarySnapshots.apply(p, repo: c.repo, now: c.now, resources: c.resources) }
                 return SecretaryActionOutcome("控え（\(token)）の内容に戻しました（\(parts.count) 件）")
             }
         }
