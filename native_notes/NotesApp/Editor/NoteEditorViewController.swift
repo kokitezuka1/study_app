@@ -1212,15 +1212,16 @@ extension NoteEditorViewController: PageListDelegate {
 
     /// 選んだページの背景をテンプレートに替える（紙の色と間隔は、前に選んだもの）。元のページには戻せる。
     private func applyTemplate(_ style: PageTemplateStyle, to pageIDs: [String]) {
-        var template = pageTemplate
-        template.style = style
+        var chosen = pageTemplate
+        chosen.style = style
+        let template = chosen
         let targets = document.pages.filter { pageIDs.contains($0.id) }
             .map { (id: $0.id, width: $0.imageWidth, height: $0.imageHeight) }
         guard !targets.isEmpty else { return }
         let directory = store.images.directory
         let pdf = pdfBackgrounds
         Task {
-            let keys = await Task.detached(priority: .userInitiated) { () -> [String: String] in
+            let keys = await Task.detached(priority: .userInitiated) { [template, targets, directory] () -> [String: String] in
                 var keys: [String: String] = [:]
                 for target in targets {
                     keys[target.id] = PageTemplateRenderer.write(template, width: target.width, height: target.height, into: directory)
