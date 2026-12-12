@@ -17,7 +17,8 @@ final class PDFPageBackgrounds: @unchecked Sendable {
     static let cacheLimitBytes = 160 * 1024 * 1024
 
     private let importer: PDFPageImporter
-    private let pageMap: [String: Int]
+    /// ページの id → PDF のページ番号。読み書きはメインスレッドだけ（ページの複製で増える）。
+    private var pageMap: [String: Int]
     private let queue = DispatchQueue(label: "notes.pdf.background", qos: .userInitiated)
     private let cache = NSCache<NSString, RenderedBackground>()
     private let lock = NSLock()
@@ -46,6 +47,12 @@ final class PDFPageBackgrounds: @unchecked Sendable {
     /// このページに PDF の背景があるか。
     func hasBackground(pageID: String) -> Bool {
         pageMap[pageID] != nil
+    }
+
+    /// 複製したページにも、元のページと同じ PDF の背景を敷く。
+    func addAlias(pageID: String, sameAs sourceID: String) {
+        guard let index = pageMap[sourceID] else { return }
+        pageMap[pageID] = index
     }
 
     /// 背景に使う PDF のページ番号。
@@ -142,5 +149,33 @@ enum PDFBackgroundResolution {
             width: Double(imageSize.width) * NotePageGeometry.pointsPerPixel,
             height: Double(imageSize.height) * NotePageGeometry.pointsPerPixel
         )
+    }
+}
+
+/// ページの id → PDF のページ番号の対応表のファイル（`pdf/<id>.pages.json`）。
+enum PDFPageMapFile {
+    static func read(_ url: URL) -> [String: Int] {
+        guard let data = try? Data(contentsOf: url),
+              let map = try? JSONDecoder().decode([String: Int].self, from: data)
+        else { return [:] }
+        return map
+    }
+
+    /// 複製したページを、元のページと同じ PDF のページに対応させて書く。
+    /// - Parameter copies: 複製したページの id → 元のページの id。
+    /// - Returns: 書き足した数。
+    @discardableResult
+    static func addAliases(_ copies: [String: String], at url: URL) -> Int {
+        var map = read(url)
+        guard !map.isEmpty else { return 0 }
+        var added = 0
+        for (newID, sourceID) in copies {
+            guard let index = map[sourceID] else { continue }
+            map[newID] = index
+            added += 1
+        }
+        guard added > 0, let data = try? JSONEncoder().encode(map) else { return 0 }
+        try? data.write(to: url, options: .atomic)
+        return added
     }
 }

@@ -1,0 +1,502 @@
+import UIKit
+
+/// ページ一覧（編集画面から出すシート）。プレビューやファイルの「ページを表示」と同じ、サムネイルの格子。
+///
+/// 今のアプリのページ一覧（page_sidebar.dart）と同じ働き:
+/// - 開いたとき、いまのページへスクロールする。タップでそのページへ移る
+/// - 長押しのメニュー: 前に追加・後ろに追加・複製・しおり・削除
+/// - ドラッグで並べ替え
+/// - 「選択」で複数のページを選んで、まとめて複製・削除
+/// - しおりの付いたページだけに絞る
+///
+/// ノートの中身は持たず、変更は delegate（編集画面）に頼む。編集画面は変えた後に `reload(_:)` を呼ぶ。
+@MainActor
+protocol PageListDelegate: AnyObject {
+    func pageList(_ list: PageListViewController, open index: Int)
+    func pageList(_ list: PageListViewController, insertBlankAt index: Int)
+    func pageList(_ list: PageListViewController, duplicate pageIDs: [String])
+    func pageList(_ list: PageListViewController, move pageID: String, to index: Int)
+    func pageList(_ list: PageListViewController, delete pageIDs: Set<String>)
+    func pageList(_ list: PageListViewController, toggleBookmark pageID: String)
+}
+
+@MainActor
+final class PageListViewController: UIViewController, UICollectionViewDelegate, UICollectionViewDragDelegate, UICollectionViewDropDelegate {
+    weak var delegate: PageListDelegate?
+
+    private var document: StudyDocument
+    private var currentIndex: Int
+    private let thumbnails: PageThumbnailRenderer
+    private var bookmarkedOnly = false
+    private var collectionView: UICollectionView!
+    private var dataSource: UICollectionViewDiffableDataSource<Int, String>!
+    private let filterControl = UISegmentedControl(items: ["すべて", "しおり"])
+    private var didScrollToCurrent = false
+
+    init(document: StudyDocument, currentIndex: Int, thumbnails: PageThumbnailRenderer) {
+        self.document = document
+        self.currentIndex = currentIndex
+        self.thumbnails = thumbnails
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) は使わない")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemGroupedBackground
+        title = "ページ"
+        configureCollectionView()
+        configureBars()
+        applySnapshot(animated: false)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard !didScrollToCurrent, collectionView.bounds.height > 0 else { return }
+        didScrollToCurrent = true
+        let id = document.pages.indices.contains(currentIndex) ? document.pages[currentIndex].id : nil
+        if let id, let path = dataSource.indexPath(for: id) {
+            collectionView.scrollToItem(at: path, at: .centeredVertically, animated: false)
+        }
+    }
+
+    // MARK: 中身を入れ替える（編集画面が変えた後）
+
+    func reload(_ document: StudyDocument, currentIndex: Int? = nil) {
+        self.document = document
+        if let currentIndex { self.currentIndex = currentIndex }
+        self.currentIndex = min(self.currentIndex, max(document.pages.count - 1, 0))
+        applySnapshot(animated: true)
+        // 中身が変わったページ（複製・回転など）の絵も描き直す。
+        var snapshot = dataSource.snapshot()
+        snapshot.reconfigureItems(snapshot.itemIdentifiers)
+        dataSource.apply(snapshot, animatingDifferences: false)
+        updateBars()
+    }
+
+    // MARK: 格子
+
+    private func configureCollectionView() {
+        collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: Self.layout())
+        collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        collectionView.backgroundColor = .clear
+        collectionView.delegate = self
+        collectionView.dragDelegate = self
+        collectionView.dropDelegate = self
+        collectionView.dragInteractionEnabled = true
+        collectionView.allowsMultipleSelectionDuringEditing = true
+        collectionView.accessibilityIdentifier = "pageGrid"
+        view.addSubview(collectionView)
+
+        let registration = UICollectionView.CellRegistration<PageThumbnailCell, String> { [weak self] cell, _, pageID in
+            guard let self, let index = self.document.pages.firstIndex(where: { $0.id == pageID }) else { return }
+            let page = self.document.pages[index]
+            cell.configure(
+                number: index + 1,
+                total: self.document.pages.count,
+                aspect: page.imageHeight > 0 ? page.imageWidth / page.imageHeight : 1 / 1.414,
+                isCurrent: index == self.currentIndex,
+                isBookmarked: self.document.isBookmarked(pageID: pageID)
+            )
+            cell.pageID = pageID
+            self.thumbnails.image(for: page, noteID: self.document.id) { [weak cell] image in
+                guard let cell, cell.pageID == pageID else { return }
+                cell.setImage(image)
+            }
+        }
+        dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { collectionView, indexPath, pageID in
+            collectionView.dequeueConfiguredReusableCell(using: registration, for: indexPath, item: pageID)
+        }
+    }
+
+    /// 幅に合わせて、1枚 150〜190 点ほどの列にする。
+    private static func layout() -> UICollectionViewLayout {
+        UICollectionViewCompositionalLayout { _, environment in
+            let width = environment.container.effectiveContentSize.width
+            let columns = max(2, Int((width - 32) / 170))
+            let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(240)))
+            let group = NSCollectionLayoutGroup.horizontal(
+                layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(240)),
+                repeatingSubitem: item,
+                count: columns
+            )
+            group.interItemSpacing = .fixed(16)
+            let section = NSCollectionLayoutSection(group: group)
+            section.interGroupSpacing = 20
+            section.contentInsets = .init(top: 16, leading: 20, bottom: 24, trailing: 20)
+            return section
+        }
+    }
+
+    private var shownPageIDs: [String] {
+        document.pages.filter { !bookmarkedOnly || document.isBookmarked(pageID: $0.id) }.map(\.id)
+    }
+
+    private func applySnapshot(animated: Bool) {
+        var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
+        snapshot.appendSections([0])
+        snapshot.appendItems(shownPageIDs)
+        dataSource.apply(snapshot, animatingDifferences: animated)
+        updateEmptyState()
+    }
+
+    private func updateEmptyState() {
+        if bookmarkedOnly && shownPageIDs.isEmpty {
+            var config = UIContentUnavailableConfiguration.empty()
+            config.image = UIImage(systemName: "bookmark")
+            config.text = "しおりはまだありません"
+            config.secondaryText = "ページを長押しして「しおりを付ける」を選ぶと、ここに出ます。"
+            contentUnavailableConfiguration = config
+        } else {
+            contentUnavailableConfiguration = nil
+        }
+    }
+
+    // MARK: バー
+
+    private func configureBars() {
+        filterControl.selectedSegmentIndex = 0
+        filterControl.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.bookmarkedOnly = self.filterControl.selectedSegmentIndex == 1
+            self.applySnapshot(animated: true)
+        }, for: .valueChanged)
+        filterControl.accessibilityIdentifier = "pageFilter"
+        navigationItem.titleView = filterControl
+        updateBars()
+    }
+
+    private func updateBars() {
+        if isEditing {
+            navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
+                self?.setEditing(false, animated: true)
+            })
+            let selected = selectedPageIDs
+            let duplicate = UIBarButtonItem(title: "複製", image: UIImage(systemName: "plus.square.on.square"), primaryAction: UIAction { [weak self] _ in
+                self?.duplicateSelected()
+            })
+            duplicate.isEnabled = !selected.isEmpty
+            let delete = UIBarButtonItem(title: "削除", image: UIImage(systemName: "trash"), primaryAction: UIAction { [weak self] _ in
+                self?.confirmDeleteSelected()
+            })
+            delete.tintColor = .systemRed
+            // 全部は消せない（ノートには1ページは残す）。
+            delete.isEnabled = !selected.isEmpty && selected.count < document.pages.count
+            delete.accessibilityIdentifier = "deleteSelectedPages"
+            navigationItem.rightBarButtonItems = [delete, duplicate]
+        } else {
+            let select = UIBarButtonItem(title: "選択", primaryAction: UIAction { [weak self] _ in
+                self?.setEditing(true, animated: true)
+            })
+            select.accessibilityIdentifier = "selectPages"
+            navigationItem.leftBarButtonItem = select
+            let done = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
+                self?.dismiss(animated: true)
+            })
+            navigationItem.rightBarButtonItems = [done]
+        }
+    }
+
+    override func setEditing(_ editing: Bool, animated: Bool) {
+        super.setEditing(editing, animated: animated)
+        collectionView.isEditing = editing
+        if !editing {
+            for path in collectionView.indexPathsForSelectedItems ?? [] {
+                collectionView.deselectItem(at: path, animated: animated)
+            }
+        }
+        updateBars()
+    }
+
+    private var selectedPageIDs: [String] {
+        let chosen = Set((collectionView.indexPathsForSelectedItems ?? []).compactMap { dataSource.itemIdentifier(for: $0) })
+        return document.pages.map(\.id).filter { chosen.contains($0) }
+    }
+
+    private func duplicateSelected() {
+        let ids = selectedPageIDs
+        setEditing(false, animated: true)
+        delegate?.pageList(self, duplicate: ids)
+    }
+
+    private func confirmDeleteSelected() {
+        let ids = Set(selectedPageIDs)
+        guard !ids.isEmpty else { return }
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "\(ids.count)ページを削除", style: .destructive) { [weak self] _ in
+            guard let self else { return }
+            self.setEditing(false, animated: true)
+            self.delegate?.pageList(self, delete: ids)
+        })
+        sheet.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        sheet.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItems?.first
+        present(sheet, animated: true)
+    }
+
+    // MARK: タップ・メニュー
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        if isEditing {
+            updateBars()
+            return
+        }
+        collectionView.deselectItem(at: indexPath, animated: false)
+        guard let id = dataSource.itemIdentifier(for: indexPath),
+              let index = document.pages.firstIndex(where: { $0.id == id }) else { return }
+        delegate?.pageList(self, open: index)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didDeselectItemAt indexPath: IndexPath) {
+        if isEditing { updateBars() }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
+        guard !isEditing, indexPaths.count == 1, let id = dataSource.itemIdentifier(for: indexPaths[0]),
+              let index = document.pages.firstIndex(where: { $0.id == id }) else { return nil }
+        return UIContextMenuConfiguration(identifier: id as NSString, previewProvider: nil) { [weak self] _ in
+            guard let self else { return nil }
+            let bookmarked = self.document.isBookmarked(pageID: id)
+            let add = UIMenu(options: .displayInline, children: [
+                UIAction(title: "前にページを追加", image: UIImage(systemName: "arrow.up.doc")) { [weak self] _ in
+                    guard let self else { return }
+                    self.delegate?.pageList(self, insertBlankAt: index)
+                },
+                UIAction(title: "後ろにページを追加", image: UIImage(systemName: "arrow.down.doc")) { [weak self] _ in
+                    guard let self else { return }
+                    self.delegate?.pageList(self, insertBlankAt: index + 1)
+                },
+                UIAction(title: "複製", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
+                    guard let self else { return }
+                    self.delegate?.pageList(self, duplicate: [id])
+                },
+            ])
+            let mark = UIAction(
+                title: bookmarked ? "しおりを外す" : "しおりを付ける",
+                image: UIImage(systemName: bookmarked ? "bookmark.slash" : "bookmark")
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.delegate?.pageList(self, toggleBookmark: id)
+            }
+            let delete = UIAction(title: "削除", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                guard let self else { return }
+                self.delegate?.pageList(self, delete: [id])
+            }
+            if self.document.pages.count <= 1 { delete.attributes = [.destructive, .disabled] }
+            return UIMenu(children: [add, mark, UIMenu(options: .displayInline, children: [delete])])
+        }
+    }
+
+    // MARK: 並べ替え（ドラッグ）
+
+    func collectionView(_ collectionView: UICollectionView, itemsForBeginning session: UIDragSession, at indexPath: IndexPath) -> [UIDragItem] {
+        // しおりで絞っている時・選んでいる時は並べ替えない（どこへ入るか分かりにくいため）。
+        guard !isEditing, !bookmarkedOnly, let id = dataSource.itemIdentifier(for: indexPath) else { return [] }
+        let item = UIDragItem(itemProvider: NSItemProvider())
+        item.localObject = id
+        return [item]
+    }
+
+    func collectionView(_ collectionView: UICollectionView, dropSessionDidUpdate session: UIDropSession, withDestinationIndexPath destinationIndexPath: IndexPath?) -> UICollectionViewDropProposal {
+        guard session.localDragSession != nil, !bookmarkedOnly else { return UICollectionViewDropProposal(operation: .forbidden) }
+        return UICollectionViewDropProposal(operation: .move, intent: .insertAtDestinationIndexPath)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, performDropWith coordinator: UICollectionViewDropCoordinator) {
+        guard let item = coordinator.items.first, let source = item.sourceIndexPath,
+              let id = item.dragItem.localObject as? String else { return }
+        let count = collectionView.numberOfItems(inSection: 0)
+        let destination = min(coordinator.destinationIndexPath?.item ?? count - 1, count - 1)
+        guard destination != source.item else { return }
+        // 先に見た目を動かし、それからノートを変える（編集画面が reload を呼ぶ）。
+        var snapshot = dataSource.snapshot()
+        let ids = snapshot.itemIdentifiers
+        if destination < ids.count, ids[destination] != id {
+            if destination > source.item {
+                snapshot.moveItem(id, afterItem: ids[destination])
+            } else {
+                snapshot.moveItem(id, beforeItem: ids[destination])
+            }
+            dataSource.apply(snapshot, animatingDifferences: false)
+        }
+        coordinator.drop(item.dragItem, toItemAt: IndexPath(item: destination, section: 0))
+        delegate?.pageList(self, move: id, to: destination)
+    }
+}
+
+// MARK: - 1枚のセル
+
+final class PageThumbnailCell: UICollectionViewCell {
+    var pageID: String?
+    private let frameView = UIView()
+    private let imageView = UIImageView()
+    private let numberLabel = UILabel()
+    private let bookmarkView = UIImageView(image: UIImage(systemName: "bookmark.fill"))
+    private let checkView = UIImageView()
+    private var aspectConstraint: NSLayoutConstraint?
+    private var isCurrentPage = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        frameView.backgroundColor = .white
+        frameView.layer.cornerRadius = 6
+        frameView.layer.cornerCurve = .continuous
+        frameView.layer.shadowColor = UIColor.black.cgColor
+        frameView.layer.shadowOpacity = 0.12
+        frameView.layer.shadowRadius = 4
+        frameView.layer.shadowOffset = CGSize(width: 0, height: 1)
+        frameView.translatesAutoresizingMaskIntoConstraints = false
+        imageView.contentMode = .scaleAspectFit
+        imageView.layer.cornerRadius = 6
+        imageView.layer.cornerCurve = .continuous
+        imageView.clipsToBounds = true
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        frameView.addSubview(imageView)
+
+        numberLabel.font = .preferredFont(forTextStyle: .footnote)
+        numberLabel.adjustsFontForContentSizeCategory = true
+        numberLabel.textAlignment = .center
+        numberLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        bookmarkView.tintColor = .systemRed
+        bookmarkView.preferredSymbolConfiguration = .init(pointSize: 15, weight: .semibold)
+        bookmarkView.translatesAutoresizingMaskIntoConstraints = false
+        frameView.addSubview(bookmarkView)
+
+        checkView.preferredSymbolConfiguration = .init(pointSize: 22, weight: .regular)
+        checkView.translatesAutoresizingMaskIntoConstraints = false
+        frameView.addSubview(checkView)
+
+        contentView.addSubview(frameView)
+        contentView.addSubview(numberLabel)
+        NSLayoutConstraint.activate([
+            frameView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 4),
+            frameView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 4),
+            frameView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -4),
+            imageView.topAnchor.constraint(equalTo: frameView.topAnchor),
+            imageView.bottomAnchor.constraint(equalTo: frameView.bottomAnchor),
+            imageView.leadingAnchor.constraint(equalTo: frameView.leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: frameView.trailingAnchor),
+            bookmarkView.topAnchor.constraint(equalTo: frameView.topAnchor, constant: -2),
+            bookmarkView.trailingAnchor.constraint(equalTo: frameView.trailingAnchor, constant: -8),
+            checkView.bottomAnchor.constraint(equalTo: frameView.bottomAnchor, constant: -6),
+            checkView.trailingAnchor.constraint(equalTo: frameView.trailingAnchor, constant: -6),
+            numberLabel.topAnchor.constraint(equalTo: frameView.bottomAnchor, constant: 6),
+            numberLabel.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            numberLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -2),
+        ])
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) は使わない")
+    }
+
+    func configure(number: Int, total: Int, aspect: Double, isCurrent: Bool, isBookmarked: Bool) {
+        aspectConstraint?.isActive = false
+        aspectConstraint = frameView.heightAnchor.constraint(equalTo: frameView.widthAnchor, multiplier: CGFloat(1 / max(aspect, 0.1)))
+        aspectConstraint?.priority = .defaultHigh
+        aspectConstraint?.isActive = true
+        isCurrentPage = isCurrent
+        numberLabel.text = "\(number)"
+        bookmarkView.isHidden = !isBookmarked
+        imageView.image = nil
+        accessibilityLabel = "ページ \(number) / \(total)" + (isBookmarked ? "、しおり" : "")
+        accessibilityIdentifier = "pageThumb\(number)"
+        updateLook()
+    }
+
+    func setImage(_ image: UIImage) {
+        imageView.image = image
+    }
+
+    override var isSelected: Bool {
+        didSet { updateLook() }
+    }
+
+    override func updateConfiguration(using state: UICellConfigurationState) {
+        super.updateConfiguration(using: state)
+        updateLook(editing: state.isEditing)
+    }
+
+    private func updateLook(editing: Bool? = nil) {
+        let isEditing = editing ?? (configurationState.isEditing)
+        // いまのページは、プレビューと同じく枠を色で囲み、番号を色付きの丸にする。
+        frameView.layer.borderWidth = isCurrentPage || isSelected ? 3 : 0
+        frameView.layer.borderColor = UIColor.tintColor.cgColor
+        numberLabel.textColor = isCurrentPage ? .tintColor : .secondaryLabel
+        numberLabel.font = isCurrentPage
+            ? UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .systemFont(ofSize: 13, weight: .semibold))
+            : .preferredFont(forTextStyle: .footnote)
+        checkView.isHidden = !isEditing
+        checkView.image = UIImage(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+        checkView.tintColor = isSelected ? .tintColor : .systemGray2
+        accessibilityTraits = isSelected ? [.button, .selected] : .button
+    }
+}
+
+// MARK: - ページのサムネイル
+
+/// ページ一覧の小さな絵を、裏の直列キューで描いて覚えておく。ノートを開いている間だけ使う。
+/// 鍵は「ページの id と中身」なので、中身が変われば描き直す。
+final class PageThumbnailRenderer: @unchecked Sendable {
+    static let pixelWidth: Double = 360
+
+    private let queue = DispatchQueue(label: "notes.page.thumbnail", qos: .userInitiated)
+    private let cache = NSCache<NSString, RenderedThumbnail>()
+    private let imageDirectory: URL
+    private let pdfURL: URL
+    private let pageMapURL: URL
+    /// 裏のキューの中だけで使う（PDFDocument は同時に複数のスレッドで使えない）。
+    private var importer: PDFPageImporter?
+    private var pageMap: [String: Int]?
+
+    init(imageDirectory: URL, pdfURL: URL, pageMapURL: URL) {
+        self.imageDirectory = imageDirectory
+        self.pdfURL = pdfURL
+        self.pageMapURL = pageMapURL
+        cache.countLimit = 300
+    }
+
+    /// 絵を返す（覚えていればすぐ、無ければ描いてから。どちらもメインスレッド）。
+    @MainActor
+    func image(for page: StudyPage, noteID: String, completion: @escaping @MainActor @Sendable (UIImage) -> Void) {
+        let key = Self.key(page) as NSString
+        if let cached = cache.object(forKey: key) {
+            completion(cached.image)
+            return
+        }
+        let keyText = Self.key(page)
+        queue.async { [self] in
+            let background = pdfBackground(page: page)
+            guard let image = NoteThumbnailRenderer.draw(page: page, background: background, imageDirectory: imageDirectory, pixelWidth: Self.pixelWidth) else { return }
+            let rendered = RenderedThumbnail(image: image)
+            cache.setObject(rendered, forKey: keyText as NSString)
+            Task { @MainActor in completion(rendered.image) }
+        }
+    }
+
+    private func pdfBackground(page: StudyPage) -> CGImage? {
+        // 対応表は毎回読み直す（ページの複製で増えるため。小さなファイル）。
+        pageMap = PDFPageMapFile.read(pageMapURL)
+        guard let index = pageMap?[page.id] else { return nil }
+        if importer == nil {
+            importer = try? PDFPageImporter(url: pdfURL)
+        }
+        guard let importer, let size = try? importer.pageSize(at: index), size.width > 0 else { return nil }
+        return try? importer.renderImage(pageAt: index, pixelsPerPoint: Self.pixelWidth / size.width)
+    }
+
+    /// 中身が同じなら同じ鍵になる（線・画像・付箋・テキストの JSON から作る）。
+    private static func key(_ page: StudyPage) -> String {
+        let encoder = NoteJSON.encoder()
+        encoder.outputFormatting = .sortedKeys
+        let data = (try? encoder.encode(page)) ?? Data()
+        var hasher = Hasher()
+        hasher.combine(data)
+        return "\(page.id)#\(data.count)#\(hasher.finalize())"
+    }
+}

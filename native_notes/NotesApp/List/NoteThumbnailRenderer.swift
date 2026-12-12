@@ -59,7 +59,7 @@ final class NoteThumbnailRenderer: @unchecked Sendable {
     }
 
     /// ページを幅 `pixelWidth` の画像にする（縦は、ページの縦横比のまま）。
-    static func draw(page: StudyPage, background: CGImage?, imageDirectory: URL) -> UIImage? {
+    static func draw(page: StudyPage, background: CGImage?, imageDirectory: URL, pixelWidth: Double = NoteThumbnailRenderer.pixelWidth) -> UIImage? {
         guard page.imageWidth > 0, page.imageHeight > 0 else { return nil }
         let scale = pixelWidth / page.imageWidth
         let size = CGSize(width: pixelWidth, height: (page.imageHeight * scale).rounded())

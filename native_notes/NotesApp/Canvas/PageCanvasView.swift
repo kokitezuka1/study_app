@@ -361,6 +361,11 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         layoutCanvas()
     }
 
+    /// 元に戻す履歴を消した後に呼ぶ（このページはもう元に戻す対象ではないので、見えなくなれば外してよい）。
+    func unpin() {
+        isPinned = false
+    }
+
     /// キャンバスを外す。元に戻す対象のページ、描いている最中のページは外さない。
     func detachCanvas() {
         guard !isPinned, !isUsingTool, let canvas else { return }

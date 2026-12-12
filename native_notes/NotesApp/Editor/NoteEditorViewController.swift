@@ -66,6 +66,17 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private var revealItem = UIBarButtonItem()
     private var undoItem = UIBarButtonItem()
     private var redoItem = UIBarButtonItem()
+    private var pageListItem = UIBarButtonItem()
+    /// スクロールの間だけ下に出す「3 / 12」。
+    private let pageNumberBadge = PageNumberBadge()
+    private var hidePageNumberTask: Task<Void, Never>?
+    /// ページ一覧（開いている間だけ）。
+    private weak var pageList: PageListViewController?
+    private lazy var pageThumbnails = PageThumbnailRenderer(
+        imageDirectory: store.images.directory,
+        pdfURL: store.pdfURL(noteID: document.id),
+        pageMapURL: store.pageMapURL(noteID: document.id)
+    )
 
     init(store: DocumentStore, document: StudyDocument) {
         self.store = store
@@ -92,6 +103,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             addPageView(for: page)
         }
         configureAddPageButton()
+        configurePageNumberBadge()
         view.addInteraction(UIPencilInteraction(delegate: self))
         NotificationCenter.default.addObserver(
             self,
@@ -199,6 +211,11 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             primaryAction: UIAction(title: "暗記マーカーを見せる・隠す") { [weak self] _ in self?.toggleStickersOnMostVisiblePage() }
         )
         revealItem.accessibilityIdentifier = "markerReveal"
+        pageListItem = UIBarButtonItem(
+            image: UIImage(systemName: "square.grid.2x2"),
+            primaryAction: UIAction(title: "ページ一覧") { [weak self] _ in self?.showPageList() }
+        )
+        pageListItem.accessibilityIdentifier = "pageList"
 
         let item = navigationItem
         item.style = .editor
@@ -210,6 +227,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             UIBarButtonItemGroup.movableGroup(customizationIdentifier: "ruler", items: [rulerItem]),
             UIBarButtonItemGroup.movableGroup(customizationIdentifier: "image", items: [imageItem]),
         ]
+        item.trailingItemGroups = [UIBarButtonItemGroup.fixedGroup(items: [pageListItem])]
         item.renameDelegate = self
         item.titleMenuProvider = { suggested in UIMenu(children: suggested) }
     }
@@ -354,6 +372,13 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     @discardableResult
     private func addPageView(for page: StudyPage) -> PageCanvasView {
+        let view = makePageView(for: page)
+        pageViews.append(view)
+        return view
+    }
+
+    /// ページの絵を作ってページの入れ物に載せる（並び pageViews には入れない）。
+    private func makePageView(for page: StudyPage) -> PageCanvasView {
         let view = PageCanvasView(
             pageID: page.id,
             imageSize: CGSize(width: page.imageWidth, height: page.imageHeight),
@@ -372,7 +397,6 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         // 画像を指で動かしているときは、ページの外側のスクロールを待たせる（画像の操作を優先する）。
         scrollView.panGestureRecognizer.require(toFail: view.moveGesture)
         pageContainer.addSubview(view)
-        pageViews.append(view)
         return view
     }
 
@@ -960,6 +984,9 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         updateVisiblePages()
         updateRevealButton()
+        if scrollView.isTracking || scrollView.isDecelerating {
+            showPageNumber()
+        }
     }
 
     /// 拡大が止まったら、その倍率を確定し、ページの枠を実際の大きさで並べ直す。
@@ -973,5 +1000,262 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         applyZoomLimits()
         relayoutPages()
         scrollView.contentOffset = visibleOffset
+    }
+}
+
+// MARK: - ページ一覧・ページの操作
+
+extension NoteEditorViewController: PageListDelegate {
+    /// 一番広く見えているページの位置。
+    private var currentPageIndex: Int {
+        guard let view = mostVisiblePage() else { return 0 }
+        return document.pages.firstIndex { $0.id == view.pageID } ?? 0
+    }
+
+    private func showPageList() {
+        endTextEditing()
+        syncAfterUndoOrRedo()
+        let list = PageListViewController(document: document, currentIndex: currentPageIndex, thumbnails: pageThumbnails)
+        list.delegate = self
+        let nav = UINavigationController(rootViewController: list)
+        nav.modalPresentationStyle = .pageSheet
+        if let sheet = nav.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+            sheet.prefersScrollingExpandsWhenScrolledToEdge = false
+        }
+        pageList = list
+        present(nav, animated: true)
+    }
+
+    /// そのページが画面の上に来るようにスクロールする。
+    func scrollToPage(at index: Int, animated: Bool) {
+        guard pageViews.indices.contains(index) else { return }
+        view.layoutIfNeeded()
+        let page = pageViews[index]
+        let top = page.frame.minY * scrollView.zoomScale - Self.sideInset * committedZoom
+        let maxY = max(scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom, -scrollView.adjustedContentInset.top)
+        let y = min(max(top - scrollView.adjustedContentInset.top, -scrollView.adjustedContentInset.top), maxY)
+        scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: y), animated: animated)
+        showPageNumber(index: index)
+    }
+
+    // MARK: PageListDelegate
+
+    func pageList(_ list: PageListViewController, open index: Int) {
+        list.dismiss(animated: true)
+        scrollToPage(at: index, animated: false)
+    }
+
+    func pageList(_ list: PageListViewController, insertBlankAt index: Int) {
+        changePages(actionName: "ページの追加") { document in
+            document.insertBlankPage(at: index)
+        }
+    }
+
+    func pageList(_ list: PageListViewController, duplicate pageIDs: [String]) {
+        endTextEditing()
+        syncAfterUndoOrRedo()
+        var changed = document
+        var copies: [String: String] = [:]
+        // 後ろから複製すると、前の位置がずれない（今のアプリと同じ）。
+        for id in pageIDs.reversed() {
+            guard let index = changed.pages.firstIndex(where: { $0.id == id }),
+                  let copy = changed.duplicatePage(at: index) else { continue }
+            copies[copy.id] = id
+        }
+        // 背景の対応を先に書いておく（一覧の絵が、PDF の背景つきで描かれるように）。
+        aliasPDFBackgrounds(copies)
+        changePages(actionName: "ページの複製") { document in
+            document = changed
+        }
+    }
+
+    func pageList(_ list: PageListViewController, move pageID: String, to index: Int) {
+        changePages(actionName: "ページの並べ替え") { document in
+            guard let from = document.pages.firstIndex(where: { $0.id == pageID }) else { return }
+            document.movePage(from: from, to: index)
+        }
+    }
+
+    func pageList(_ list: PageListViewController, delete pageIDs: Set<String>) {
+        changePages(actionName: "ページの削除") { document in
+            document.removePages(ids: pageIDs)
+        }
+    }
+
+    func pageList(_ list: PageListViewController, toggleBookmark pageID: String) {
+        // しおりは元に戻す履歴に入れない（今のアプリと同じ。もう一度押せば外れる）。
+        document.toggleBookmark(pageID: pageID)
+        documentDidChange()
+        pageList?.reload(document, currentIndex: currentPageIndex)
+    }
+
+    // MARK: ページの並びの変更（元に戻せる）
+
+    /// ページの並びを変える。前後の並びを覚えて、元に戻す・やり直すで入れ替える。
+    ///
+    /// PencilKit の線の履歴は、キャンバス（ページ）ごとに持つ。ページを消したり並べ直したりした後に
+    /// 消えたページの線を戻すと食い違うので、ここで線の履歴は消し、この変更だけを元に戻せるようにする。
+    private func changePages(actionName: String, _ change: (inout StudyDocument) -> Void) {
+        endTextEditing()
+        syncAfterUndoOrRedo()
+        let beforePages = document.pages
+        let beforeExtra = document.extra
+        var changed = document
+        change(&changed)
+        guard changed.pages != beforePages || changed.extra != beforeExtra else { return }
+        inkUndoManager.removeAllActions()
+        for page in pageViews { page.unpin() }
+        applyPages(changed.pages, extra: changed.extra, focus: nil)
+        registerPagesUndo(pages: beforePages, extra: beforeExtra, redoPages: changed.pages, redoExtra: changed.extra, actionName: actionName)
+        updateUndoButtons()
+    }
+
+    private func registerPagesUndo(pages: [StudyPage], extra: [String: FlutterJSON], redoPages: [StudyPage], redoExtra: [String: FlutterJSON], actionName: String) {
+        inkUndoManager.registerUndo(withTarget: self) { target in
+            target.endTextEditing()
+            target.syncAfterUndoOrRedo()
+            target.applyPages(pages, extra: extra, focus: nil)
+            target.registerPagesUndo(pages: redoPages, extra: redoExtra, redoPages: pages, redoExtra: extra, actionName: actionName)
+        }
+        inkUndoManager.setActionName(actionName)
+    }
+
+    /// ノートのページを入れ替え、ページの絵（PageCanvasView）を並びに合わせて作り直す。
+    /// 中身の変わっていないページは、今の絵をそのまま使う（描いている所やスクロールの位置を保つ）。
+    private func applyPages(_ pages: [StudyPage], extra: [String: FlutterJSON], focus: Int?) {
+        // 見ていたページの、画面の上からの位置（並べ直した後も同じ所に見せる）。
+        let anchor = mostVisiblePage()
+        let anchorID = anchor?.pageID
+        let anchorDelta = anchor.map { $0.frame.minY * scrollView.zoomScale - scrollView.contentOffset.y }
+        document.pages = pages
+        document.extra = extra
+        var existing = Dictionary(pageViews.map { ($0.pageID, $0) }, uniquingKeysWith: { first, _ in first })
+        var ordered: [PageCanvasView] = []
+        for page in pages {
+            // 中身が違う絵（元に戻した時など）は作り直す。古い絵は下でまとめて外す。
+            if let view = existing.removeValue(forKey: page.id), Self.view(view, matches: page) {
+                ordered.append(view)
+            } else {
+                ordered.append(makePageView(for: page))
+            }
+        }
+        // 前の並びにあった絵で、もう使わないもの（消したページ・作り直したページ）を外す。
+        for view in pageViews where !ordered.contains(where: { $0 === view }) {
+            remove(view)
+        }
+        pageViews = ordered
+        relayoutPages()
+        documentDidChange()
+        // 見ていたページが残っていれば、そこを見続ける。
+        if let focus {
+            scrollToPage(at: focus, animated: false)
+        } else if let anchorID, let anchorDelta, let view = pageViews.first(where: { $0.pageID == anchorID }) {
+            let top = -scrollView.adjustedContentInset.top
+            let bottom = max(scrollView.contentSize.height * scrollView.zoomScale - scrollView.bounds.height + scrollView.adjustedContentInset.bottom, top)
+            let y = min(max(view.frame.minY * scrollView.zoomScale - anchorDelta, top), bottom)
+            scrollView.contentOffset = CGPoint(x: scrollView.contentOffset.x, y: y)
+        }
+        updateRevealButton()
+        pageList?.reload(document, currentIndex: currentPageIndex)
+    }
+
+    private static func view(_ view: PageCanvasView, matches page: StudyPage) -> Bool {
+        view.strokes == page.strokes && view.imageNotes == page.imageNotes
+            && view.stickers == page.stickers && view.textNotes == page.textNotes
+            && view.imageSize == CGSize(width: page.imageWidth, height: page.imageHeight)
+    }
+
+    private func remove(_ view: PageCanvasView) {
+        // スクロールが待つ相手（画像を動かす操作）から外してから消す。
+        view.moveGesture.isEnabled = false
+        view.delegate = nil
+        view.removeFromSuperview()
+    }
+
+    /// PDF から作ったノートで複製したページにも、元のページと同じ PDF の背景を敷く。
+    private func aliasPDFBackgrounds(_ copies: [String: String]) {
+        guard !copies.isEmpty else { return }
+        PDFPageMapFile.addAliases(copies, at: store.pageMapURL(noteID: document.id))
+        guard let backgrounds = pdfBackgrounds else { return }
+        for (newID, sourceID) in copies {
+            backgrounds.addAlias(pageID: newID, sameAs: sourceID)
+        }
+        updateVisiblePages()
+    }
+
+    // MARK: ページ番号の表示（スクロールの間だけ）
+
+    private func configurePageNumberBadge() {
+        pageNumberBadge.translatesAutoresizingMaskIntoConstraints = false
+        pageNumberBadge.alpha = 0
+        view.addSubview(pageNumberBadge)
+        NSLayoutConstraint.activate([
+            pageNumberBadge.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            pageNumberBadge.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
+        ])
+    }
+
+    private func showPageNumber(index: Int? = nil) {
+        guard pageViews.count > 1 else { return }
+        pageNumberBadge.text = PageNumberText.of(index ?? currentPageIndex, total: pageViews.count)
+        if pageNumberBadge.alpha < 1 {
+            UIView.animate(withDuration: 0.15) { self.pageNumberBadge.alpha = 1 }
+        }
+        hidePageNumberTask?.cancel()
+        hidePageNumberTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled, let self else { return }
+            UIView.animate(withDuration: 0.3) { self.pageNumberBadge.alpha = 0 }
+        }
+    }
+}
+
+/// 「3 / 12」の小さなカプセル（写真やブックの、スクロール中のページ表示と同じ見せ方）。
+final class PageNumberBadge: UIView {
+    private let label = UILabel()
+    private let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
+
+    var text: String? {
+        get { label.text }
+        set {
+            label.text = newValue
+            accessibilityLabel = newValue.map { "ページ \($0)" }
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        blur.translatesAutoresizingMaskIntoConstraints = false
+        blur.clipsToBounds = true
+        addSubview(blur)
+        label.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .monospacedDigitSystemFont(ofSize: 15, weight: .semibold))
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = .label
+        label.translatesAutoresizingMaskIntoConstraints = false
+        blur.contentView.addSubview(label)
+        NSLayoutConstraint.activate([
+            blur.topAnchor.constraint(equalTo: topAnchor),
+            blur.bottomAnchor.constraint(equalTo: bottomAnchor),
+            blur.leadingAnchor.constraint(equalTo: leadingAnchor),
+            blur.trailingAnchor.constraint(equalTo: trailingAnchor),
+            label.topAnchor.constraint(equalTo: blur.contentView.topAnchor, constant: 7),
+            label.bottomAnchor.constraint(equalTo: blur.contentView.bottomAnchor, constant: -7),
+            label.leadingAnchor.constraint(equalTo: blur.contentView.leadingAnchor, constant: 14),
+            label.trailingAnchor.constraint(equalTo: blur.contentView.trailingAnchor, constant: -14),
+        ])
+        accessibilityIdentifier = "pageNumber"
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) は使わない")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        blur.layer.cornerRadius = bounds.height / 2
+        blur.layer.cornerCurve = .continuous
     }
 }
