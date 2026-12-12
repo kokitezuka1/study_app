@@ -54,7 +54,7 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
         open(item, compact: isCollapsed)
     }
 
-    /// アプリ全体の検索（サイドバーの上の虫めがねと同じ）。
+    /// アプリ全体の検索（一覧の検索の欄の右の印・「⋯ › 本文・手書きも検索」と同じ）。
     func presentGlobalSearch() {
         AppNavigation.presentGlobalSearch(from: self, store: library.store, cards: library.cards, navigation: currentNavigation)
     }
