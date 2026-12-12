@@ -161,3 +161,15 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 当たった所はページの上で黄色く光り、今見ている一致は橙色になる。
 - 今のアプリが家のサーバーに置いた文字の配置（`tlk` の blob）を読む口（`PageTextLayout(blob:)`）はあるが、取ってくるのは同期の段で作る。
 - テスト: `Tests/NoteSearchTests.swift`。
+
+## 段3: 履歴とロック
+
+- 履歴（`History/`）: ノート全体を「バージョン」として `Documents/notes/history/<ノート>/<バージョン>.json`（本体。ノートの保存と同じ形）と `.meta.json`（軽い記録。今のアプリと同じキー id・at・label・pages・imgs）に残す。一覧は軽い記録だけを読む。
+  - 決まりは今のアプリ（`lib/data/version_history.dart`）と同じ: 1冊に最大20件（古いものから消す）・開いて20秒後、書いていない時に1日1回の「自動保存」（書いている間は10秒ずつ、最大10回待つ）・「手動で保存」・復元の前に今の状態を「復元前」として残す。
+  - 復元はノートの中身（題名・ページ・知らない項目）を入れ替え、id・作った日・グループ・同期の設定は今のまま。保存する前に、ディスクのノートから「モデルに無い項目」を付け直す（`ExtraCarry`）。
+  - 画面: 角丸のリスト（日時・種類・ページ数・1ページ目の絵）、左へスワイプで削除、右上で今の状態を保存。行をタップでページを縦に並べて見る画面、右上「復元」で確かめてから戻す。
+- ロック（`Lock/`）: 今のアプリのノートごとのパスコードの代わりに、Face ID / Touch ID / 端末のパスコード（`LAContext` の `.deviceOwnerAuthentication`）。どのノートにかけたかは UserDefaults の `noteLocks`（今のアプリと同じ名前）に、この端末だけ。
+  - 決まりは今のアプリと同じ: アプリを起動するたびに、最初に開く時だけ求める（解除したら終えるまで開いたまま）。かけた直後は開いたまま。かける・外すときも持ち主か確かめる。端末にパスコードが無ければ使えない。
+  - 一覧から開く時は `NoteLockFlow.openIfAllowed`、編集画面の「…」に `NoteLockFlow.menuAction`。開いたまま再ロックした時の画面は `NoteLockViewController`。
+- Info.plist に `NSFaceIDUsageDescription` が要る。
+- 新しいファイル: `History/NoteHistoryStore.swift`、`History/NoteHistory.swift`、`History/NoteVersionRenderer.swift`、`History/NoteHistoryViewController.swift`、`History/NoteVersionPreviewViewController.swift`、`Lock/NoteLock.swift`、`Lock/NoteLockViewController.swift`、テスト `Tests/NoteHistoryTests.swift`・`Tests/NoteLockTests.swift`（`xcodegen generate` が要る）。
