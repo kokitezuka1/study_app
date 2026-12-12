@@ -150,7 +150,12 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             UIKeyCommand(title: "機能を探す", action: #selector(featureFinderKeyPressed), input: "k", modifierFlags: .command),
             UIKeyCommand(title: "囲んで質問", action: #selector(circleAskKeyPressed), input: "a", modifierFlags: [.command, .shift]),
             UIKeyCommand(title: "エージェントに頼む", action: #selector(agentKeyPressed), input: "j", modifierFlags: .command),
+            UIKeyCommand(title: "ライブラリに戻る", action: #selector(backToLibraryKeyPressed), input: "[", modifierFlags: .command),
         ]
+    }
+
+    @objc private func backToLibraryKeyPressed() {
+        navigationController?.popViewController(animated: true)
     }
 
     @objc private func searchKeyPressed() {
@@ -212,6 +217,11 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         setBackSwipeEnabled(false)
+        // 左上の戻るボタンは、フリーボードと同じく「＜」だけにして道具の場所を空ける。
+        if let stack = navigationController?.viewControllers, stack.count >= 2,
+           stack.last === self {
+            stack[stack.count - 2].navigationItem.backButtonDisplayMode = .minimal
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -229,11 +239,16 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         pencilPalette.dismiss(animated: false)
     }
 
-    /// 編集画面では、横ドラッグで一覧へ戻らないようにする（戻るのは左上のボタンだけ）。
-    /// 端からの戻るスワイプと、iPadOS 26 以降の画面全体の戻るジェスチャーの両方を止める。
+    /// 編集画面では、ページの上の横ドラッグで一覧へ戻らないようにする（iPadOS 26 以降の画面全体の戻るジェスチャーを止める）。
+    /// 画面の左端から指でなぞる戻るスワイプは残す。Apple Pencil の線では戻らないよう、端のスワイプは指だけにする。
     private func setBackSwipeEnabled(_ enabled: Bool) {
         guard let nav = navigationController else { return }
-        nav.interactivePopGestureRecognizer?.isEnabled = enabled
+        if let edge = nav.interactivePopGestureRecognizer {
+            edge.isEnabled = true
+            edge.allowedTouchTypes = enabled
+                ? [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+                : [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        }
         if #available(iOS 26.0, *) {
             nav.interactiveContentPopGestureRecognizer?.isEnabled = enabled
         }
@@ -366,6 +381,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         // 並びを変えたので、前の並べ替え（v1）は引き継がない。
         item.customizationIdentifier = "notes.editor.toolbar.v2"
         item.leadingItemGroups = [UIBarButtonItemGroup.fixedGroup(items: [undoItem, redoItem])]
+        // 左の道具を置いても、ライブラリへ戻る「＜」を消さない（置くと標準では消えてしまう）。
+        item.leftItemsSupplementBackButton = true
         item.centerItemGroups = [
             UIBarButtonItemGroup.fixedGroup(items: penItems + [eraserItem, lassoItem, textItem]),
             UIBarButtonItemGroup.fixedGroup(items: [markerItem, revealItem]),
