@@ -35,6 +35,10 @@ final class LibraryActions {
     var openNote: @MainActor (String) -> Void = { _ in }
     /// PDF で書き出す（一覧の画面だけが持つ）。
     var exportPDF: (@MainActor (String, UIView?) -> Void)?
+    /// 書き出しの設定（範囲・PNG・印刷・背景）を選んで書き出す（一覧の画面だけが持つ）。
+    var exportWithOptions: (@MainActor (String, UIView?) -> Void)?
+    /// 元データの zip で書き出す（一覧の画面だけが持つ）。
+    var exportRaw: (@MainActor (String, UIView?) -> Void)?
 
     init(library: LibraryController, presenter: UIViewController) {
         self.library = library
@@ -102,10 +106,26 @@ final class LibraryActions {
     func noteMenu(_ note: StudyDocument, sourceView: UIView?) -> UIMenu {
         let id = note.id
         var share: [UIMenuElement] = []
+        var exports: [UIMenuElement] = []
         if exportPDF != nil, !note.pages.isEmpty {
-            share.append(UIAction(title: "PDFで書き出す", image: UIImage(systemName: "square.and.arrow.up")) { [weak self, weak sourceView] _ in
+            exports.append(UIAction(title: "PDFで書き出す", image: UIImage(systemName: "doc.richtext")) { [weak self, weak sourceView] _ in
                 self?.exportPDF?(id, sourceView)
             })
+        }
+        if exportWithOptions != nil, !note.pages.isEmpty {
+            exports.append(UIAction(title: "書き出しの設定…", subtitle: "ページ範囲・PNG・印刷・背景",
+                                    image: UIImage(systemName: "slider.horizontal.3")) { [weak self, weak sourceView] _ in
+                self?.exportWithOptions?(id, sourceView)
+            })
+        }
+        if exportRaw != nil {
+            exports.append(UIAction(title: "元データ（zip）で書き出す", subtitle: "ほかの端末・前のアプリで読み込める",
+                                    image: UIImage(systemName: "archivebox")) { [weak self, weak sourceView] _ in
+                self?.exportRaw?(id, sourceView)
+            })
+        }
+        if !exports.isEmpty {
+            share.append(UIMenu(title: "書き出す", image: UIImage(systemName: "square.and.arrow.up"), children: exports))
         }
         // 今のアプリと同じ「この端末だけに保存」（sync）の切り替え。
         let localOnly = note.isLocalOnly

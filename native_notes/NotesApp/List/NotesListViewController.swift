@@ -53,6 +53,8 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         actions.openScope = { [weak self] scope in self?.open(scope) }
         actions.openNote = { [weak self] id in self?.openNote(id) }
         actions.exportPDF = { [weak self] id, anchor in self?.exportPDF(id: id, anchor: anchor) }
+        actions.exportWithOptions = { [weak self] id, anchor in self?.exportWithOptions(id: id, anchor: anchor) }
+        actions.exportRaw = { [weak self] id, anchor in self?.exportRaw(ids: [id], anchor: anchor, barItem: nil) }
         return actions
     }()
     private lazy var undoItem: UIBarButtonItem = {
@@ -76,17 +78,15 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         return item
     }()
 
-    /// 書き出しの途中（一度に1つだけ）。
-    private var exportJob: NotePDFExportJob?
-    private var exportAlert: UIAlertController?
-    /// 書き出しの共有シートを出す場所（セル）。
-    private var exportAnchor: UIView?
-    /// 書き出しの共有シートを出す場所（下のバーのボタン。セルより先に使う）。
-    private var exportBarItem: UIBarButtonItem?
-    /// まとめて書き出している途中（何冊目か・できたファイル）。
-    private var exportRun: PDFExportRun?
+    /// 書き出し（PDF・PNG・印刷・元データの zip）と、zip の読み込み（Library/NoteExportCoordinator.swift）。
+    private lazy var exporter = NoteExportCoordinator(presenter: self, store: store)
     /// 新規ノートの用紙の絵を作っている間（2冊できないように）。
     private var isCreatingNote = false
+    /// 「今日」の欄の中身（Library/TodayDashboard.swift）と、格子の上に出しているか。
+    private var todayDashboard = TodayDashboard()
+    private var layoutShowsTodayDashboard = false
+    /// 「今日」の欄を2×2で並べているか（幅が変わって変わったら描き直す）。
+    private var todayDashboardWasCompact: Bool?
     #if DEBUG
     private var didRunTestImport = false
     #endif
@@ -149,6 +149,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     override func viewDidLoad() {
         super.viewDidLoad()
         navigationController?.navigationBar.prefersLargeTitles = true
+        layoutShowsTodayDashboard = shouldShowTodayDashboard
         collectionView.setCollectionViewLayout(makeLayout(), animated: false)
         collectionView.backgroundColor = DotTheme.isOn ? DotTheme.background : .systemBackground
         collectionView.alwaysBounceVertical = true
@@ -181,6 +182,10 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         // ほかの端末・秘書がノートを変えたら読み直す。
         NotificationCenter.default.addObserver(self, selector: #selector(notesChangedElsewhere), name: .homeSyncNoteDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(notesChangedElsewhere), name: .secretaryDidEditNote, object: nil)
+        // 「今日」の欄: 予定・問題・目標・授業でわからなかったことが変わった時、日付が変わった時に数え直す。
+        for name in [Notification.Name.agendaDataChanged, ClassQuestionStore.didChange, UIApplication.significantTimeChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(todayDataDidChange), name: name, object: nil)
+        }
 
         for name in [Notification.Name.NSUndoManagerDidCloseUndoGroup, .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(undoStateDidChange), name: name, object: library.undoManager)
@@ -200,6 +205,17 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             applySnapshot(animated: false)
         }
         updateBarItems()
+        // 復習やカードをめくって戻った時も、数え直す。
+        refreshTodayDashboard()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // 幅が変わって「今日」の欄の並び（横に4つ・2×2）が変わったら、描き直す。
+        let compact = Self.todayDashboardIsCompact(width: collectionView.bounds.width)
+        if layoutShowsTodayDashboard, todayDashboardWasCompact != nil, todayDashboardWasCompact != compact {
+            refreshTodayDashboard()
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -248,6 +264,44 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         followFolderChanges()
         applySnapshot(animated: view.window != nil)
         updateBarItems()
+        refreshTodayDashboard()
+    }
+
+    @objc private func todayDataDidChange() {
+        refreshTodayDashboard()
+    }
+
+    // MARK: 今日の欄
+
+    /// 今「今日」の欄を出すべきか。
+    private var shouldShowTodayDashboard: Bool {
+        Self.showsTodayDashboard(
+            scope: scope,
+            searching: !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            hidden: TodayDashboardPreference.isHidden()
+        )
+    }
+
+    /// 出すか・隠すかが変わったら、格子の組み方を替える。
+    private func updateTodayDashboardVisibility() {
+        let show = shouldShowTodayDashboard
+        guard show != layoutShowsTodayDashboard else { return }
+        layoutShowsTodayDashboard = show
+        collectionView.setCollectionViewLayout(makeLayout(), animated: false)
+        refreshTodayDashboard()
+    }
+
+    /// 「今日」の欄を数え直し、出ていれば描き直す（高さが変わるので並べ直す）。
+    func refreshTodayDashboard() {
+        guard isViewLoaded, layoutShowsTodayDashboard else { return }
+        todayDashboard = collectTodayDashboard()
+        todayDashboardWasCompact = Self.todayDashboardIsCompact(width: collectionView.bounds.width)
+        let headers = collectionView.visibleSupplementaryViews(ofKind: TodayDashboardHeaderView.elementKind)
+        guard !headers.isEmpty else { return }
+        for case let header as TodayDashboardHeaderView in headers {
+            configureTodayDashboardView(header.dashboardView, with: todayDashboard)
+        }
+        collectionView.collectionViewLayout.invalidateLayout()
     }
 
     @objc private func themeDidChange() {
@@ -256,6 +310,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         applySnapshot(animated: false)
         collectionView.collectionViewLayout.invalidateLayout()
         refreshVisibleHeaders()
+        refreshTodayDashboard()
     }
 
     @objc private func notesChangedElsewhere() {
@@ -588,6 +643,9 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         var items: [UIMenuElement] = [
             UIAction(title: "新規ノート", subtitle: "用紙: \(PageTemplate.loadNewNote().summary)",
                      image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in self?.createNote() },
+            UIAction(title: "クイックノート", subtitle: "白紙ですぐ書く", image: UIImage(systemName: "bolt")) { [weak self] _ in
+                self?.createQuickNote()
+            },
             UIAction(title: "用紙を選んで新規ノート…", image: UIImage(systemName: "doc.badge.gearshape")) { [weak self] _ in
                 self?.presentPaperPicker()
             },
@@ -598,7 +656,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 self.actions.askNewFolder(parent: self.scope.folderForNewNotes)
             })
         }
-        items.append(UIAction(title: "読み込む（PDF・画像・ノート）", image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
+        items.append(UIAction(title: "読み込む（PDF・画像・ノート・zip）", image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
             self?.presentImporter()
         })
         return items
@@ -659,10 +717,36 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 },
             ]))
         }
+        if scope == .all {
+            // 「今日」の欄（予定・復習・未提出・目標）を出す・隠す。
+            let hidden = TodayDashboardPreference.isHidden()
+            elements.append(UIMenu(options: .displayInline, children: [
+                UIAction(title: "「今日」の欄を表示", image: UIImage(systemName: "sun.max"), state: hidden ? .off : .on) { [weak self] _ in
+                    TodayDashboardPreference.setHidden(!hidden)
+                    self?.updateTodayDashboardVisibility()
+                },
+            ]))
+        }
         if case .folder(let path) = scope {
             // 今のアプリのフォルダの中の「⋯」（フォルダの操作）。題名を押しても同じものが出る。
             elements.append(UIMenu(title: "フォルダの操作", image: UIImage(systemName: "folder.badge.gearshape"),
                                    children: actions.folderMenu(path).children))
+        }
+        if scope != .trash {
+            // 元データの zip（ほかの端末・前のアプリとのやりとり）。
+            let ids = library.notes(in: scope).map(\.id)
+            elements.append(UIMenu(title: "元データ（zip）", image: UIImage(systemName: "archivebox"), children: [
+                UIAction(title: scope == .all ? "すべてのノートを書き出す" : "ここのノートを書き出す",
+                         subtitle: ids.isEmpty ? nil : "\(ids.count)冊", image: UIImage(systemName: "square.and.arrow.up"),
+                         attributes: ids.isEmpty ? .disabled : []) { [weak self] _ in
+                    guard let self else { return }
+                    let more = self.navigationItem.rightBarButtonItems?.first { $0.accessibilityIdentifier == "libraryMoreButton" }
+                    self.exportRaw(ids: ids, anchor: nil, barItem: more ?? self.navigationItem.rightBarButtonItems?.first)
+                },
+                UIAction(title: "zip を読み込む…", image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
+                    self?.presentImporter()
+                },
+            ]))
         }
         var tools: [UIMenuElement] = []
         if AppServices.shared?.agenda != nil {
@@ -705,7 +789,17 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
 
     /// 上はフォルダ（横長のタイル）、下はノート（幅に合わせて列の数を変える格子、1枚 180〜240 点ほど）。
     private func makeLayout() -> UICollectionViewLayout {
-        UICollectionViewCompositionalLayout { [weak self] index, environment in
+        // 「すべて」の上に「今日」の欄（格子全体の見出し）。
+        let configuration = UICollectionViewCompositionalLayoutConfiguration()
+        if layoutShowsTodayDashboard {
+            let dashboard = NSCollectionLayoutBoundarySupplementaryItem(
+                layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(220)),
+                elementKind: TodayDashboardHeaderView.elementKind,
+                alignment: .top
+            )
+            configuration.boundarySupplementaryItems = [dashboard]
+        }
+        return UICollectionViewCompositionalLayout(sectionProvider: { [weak self] index, environment in
             guard let self else { return nil }
             let kind = self.dataSource?.sectionIdentifier(for: index)
             let width = environment.container.effectiveContentSize.width
@@ -750,7 +844,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 section.boundarySupplementaryItems = [header]
             }
             return section
-        }
+        }, configuration: configuration)
     }
 
     private func configureDataSource() {
@@ -775,8 +869,17 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 return collectionView.dequeueConfiguredReusableCell(using: folderRegistration, for: indexPath, item: path)
             }
         }
-        dataSource.supplementaryViewProvider = { collectionView, _, indexPath in
-            collectionView.dequeueConfiguredReusableSupplementary(using: headerRegistration, for: indexPath)
+        let dashboardRegistration = UICollectionView.SupplementaryRegistration<TodayDashboardHeaderView>(
+            elementKind: TodayDashboardHeaderView.elementKind
+        ) { [weak self] header, _, _ in
+            guard let self else { return }
+            self.configureTodayDashboardView(header.dashboardView, with: self.todayDashboard)
+        }
+        dataSource.supplementaryViewProvider = { collectionView, kind, indexPath in
+            if kind == TodayDashboardHeaderView.elementKind {
+                return collectionView.dequeueConfiguredReusableSupplementary(using: dashboardRegistration, for: indexPath)
+            }
+            return collectionView.dequeueConfiguredReusableSupplementary(using: headerRegistration, for: indexPath)
         }
     }
 
@@ -1002,6 +1105,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         guard text != searchText else { return }
         searchText = text
         applySnapshot(animated: false)
+        updateTodayDashboardVisibility()
     }
 
     // MARK: 選ぶ・開く
@@ -1168,11 +1272,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 for id in ids { self.library.duplicate(id: id) }
             },
             flexible,
-            button("PDFで書き出す", "square.and.arrow.up", enabled: exportable) { [weak self] item in
-                guard let self else { return }
-                // 共有シートはこのボタンから出すので、選ぶ状態のまま書き出す（ファイルアプリと同じ）。
-                self.exportPDFs(ids: self.selectedNoteIDs, anchor: nil, barItem: item)
-            },
+            selectionExportItem(exportable: exportable, hasNotes: !notes.isEmpty),
             flexible,
             button("削除", "trash") { [weak self] _ in
                 guard let self else { return }
@@ -1186,6 +1286,28 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 }
             },
         ]
+    }
+
+    /// 選んだノートの「書き出す」（PDF・元データの zip）。共有シートはこのボタンから出すので、
+    /// 選ぶ状態のまま書き出す（ファイルアプリと同じ）。
+    private func selectionExportItem(exportable: Bool, hasNotes: Bool) -> UIBarButtonItem {
+        let item = UIBarButtonItem(title: "書き出す", image: UIImage(systemName: "square.and.arrow.up"), primaryAction: nil, menu: nil)
+        item.menu = UIMenu(children: [
+            UIAction(title: "PDFで書き出す", image: UIImage(systemName: "doc.richtext"),
+                     attributes: exportable ? [] : .disabled) { [weak self, weak item] _ in
+                guard let self else { return }
+                self.exportPDFs(ids: self.selectedNoteIDs, anchor: nil, barItem: item)
+            },
+            UIAction(title: "元データ（zip）で書き出す", subtitle: "ほかの端末・前のアプリで読み込める",
+                     image: UIImage(systemName: "archivebox")) { [weak self, weak item] _ in
+                guard let self else { return }
+                self.exportRaw(ids: self.selectedNoteIDs, anchor: nil, barItem: item)
+            },
+        ])
+        item.isEnabled = hasNotes
+        item.accessibilityLabel = "書き出す"
+        item.accessibilityIdentifier = "librarySelectionExport"
+        return item
     }
 
     private func openNote(_ id: String) {
@@ -1339,6 +1461,12 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         }
     }
 
+    /// クイックノート（今のアプリと同じ）: 覚えた用紙に関わらず白紙で、今のフォルダにすぐ作って開く。
+    private func createQuickNote() {
+        guard !isCreatingNote else { return }
+        finishCreateNote(in: scope.folderForNewNotes, template: nil, imageKey: nil)
+    }
+
     private func finishCreateNote(in folder: String, template: PageTemplate?, imageKey: String?) {
         do {
             let document = try library.createNote(in: folder, template: template, imageKey: imageKey)
@@ -1362,7 +1490,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
 
     /// ファイルアプリから JSON（今のアプリのノート）・PDF・画像を選ぶ。
     private func presentImporter() {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.json, .pdf, .image])
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.json, .pdf, .image, .zip])
         picker.allowsMultipleSelection = true
         picker.delegate = self
         present(picker, animated: true)
@@ -1375,6 +1503,11 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     /// 読み込んだノートは、今のフォルダに入れる。
     private func importFiles(_ urls: [URL]) {
         let folder = scope.folderForNewNotes
+        let zips = urls.filter { $0.pathExtension.lowercased() == "zip" }
+        if !zips.isEmpty {
+            importArchives(zips, folder: folder)
+            return
+        }
         Task { @MainActor in
             do {
                 let document = try await NoteFileImporter.importFiles(urls, into: store)
@@ -1393,6 +1526,28 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         }
     }
 
+    /// 元データの zip を読み込む。1冊なら今のフォルダに入れて開き、何冊もなら zip の中のフォルダのまま並べる。
+    private func importArchives(_ urls: [URL], folder: String) {
+        Task { @MainActor in
+            do {
+                let documents = try await NoteExportCoordinator.importArchives(urls, into: store)
+                if documents.count == 1, let document = documents.first {
+                    if folder.isEmpty {
+                        library.reload()
+                    } else {
+                        library.placeImported(id: document.id, in: folder)
+                    }
+                    openNote(document.id)
+                } else {
+                    library.reload()
+                    showMessage("\(documents.count)冊のノートを読み込みました。")
+                }
+            } catch {
+                showMessage(NoteExportCoordinator.importErrorMessage(error))
+            }
+        }
+    }
+
     /// ノートを PDF に書き出す。進み具合を出し、キャンセルできる。終わったら共有シート。
     private func exportPDF(id: String, anchor: UIView?) {
         exportPDFs(ids: [id], anchor: anchor, barItem: nil)
@@ -1401,180 +1556,28 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     /// いくつかのノートを、1冊ずつ順に PDF に書き出す。全部できたら1つの共有シートで渡す。
     /// 進み具合（何冊目・何%）を出し、キャンセルできる。開けないノート・ページの無いノートは飛ばす。
     private func exportPDFs(ids: [String], anchor: UIView?, barItem: UIBarButtonItem?) {
-        guard exportJob == nil, exportRun == nil, !ids.isEmpty else { return }
-        // 同じ題名のノートがあっても、ファイル名が重ならないように、書き出しごとのフォルダに置く。
-        let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("pdf-export-\(UUID().uuidString)", isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        } catch {
-            showMessage("PDFを書き出せませんでした: \(error.localizedDescription)")
-            return
-        }
-        exportRun = PDFExportRun(ids: ids, folder: folder)
-        exportAnchor = anchor
-        exportBarItem = barItem
-
-        let alert = UIAlertController(title: "PDFを書き出しています", message: "0%", preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel) { [weak self] _ in
-            self?.exportRun?.cancelled = true
-            self?.exportJob?.cancel()
-        })
-        exportAlert = alert
-        // 出し終わってから始める（すぐ終わった時に、出している途中の表示を閉じようとしないように）。
-        present(alert, animated: true) { [weak self] in self?.exportNext() }
+        exporter.export(ids: ids, anchor: Self.exportAnchor(view: anchor, barItem: barItem))
     }
 
-    /// 次のノートの書き出しを始める。もう無ければ終える。
-    private func exportNext() {
-        guard var run = exportRun else { return }
-        while run.index < run.ids.count, !run.cancelled {
-            let id = run.ids[run.index]
-            if let job = startExport(id: id, run: &run) {
-                exportRun = run
-                exportJob = job
-                let total = run.ids.count
-                let number = run.index + 1
-                // 進み具合の表示（0.2秒ごと）。このノートの書き出しが終われば止まる。
-                Task { @MainActor [weak self] in
-                    while let self, self.exportJob === job {
-                        let percent = "\(Int(job.progress.fractionCompleted * 100))%"
-                        self.exportAlert?.message = total > 1 ? "\(number) / \(total)冊 ・ \(percent)" : percent
-                        try? await Task.sleep(nanoseconds: 200_000_000)
-                    }
-                }
-                return
-            }
-            run.index += 1
-        }
-        exportRun = run
-        finishExports()
+    /// 書き出しの設定（範囲・PNG・印刷・背景）を選んでから書き出す。
+    private func exportWithOptions(id: String, anchor: UIView?) {
+        exporter.presentOptions(noteID: id, anchor: .view(anchor))
     }
 
-    /// 1冊の書き出しを裏で始める（開けない・ページが無いノートは nil）。ファイル名は run の中で重ならないようにする。
-    private func startExport(id: String, run: inout PDFExportRun) -> NotePDFExportJob? {
-        guard let document = try? store.load(id: id), !document.pages.isEmpty else { return nil }
-        let name = LibraryOperations.uniqueTitle(Self.safeFileName(document.title), existing: run.usedNames)
-        run.usedNames.append(name)
-        let url = run.folder.appendingPathComponent(name + ".pdf")
-        try? FileManager.default.removeItem(at: url)
-
-        var layers = NotePDFLayers()
-        layers.images = NotePDFExporter.imageLayer(directory: store.images.directory)
-        layers.texts = TextNoteDrawing.layer
-        var backgrounds: [NoteBackground] = []
-        if let importer = try? PDFPageImporter(url: store.pdfURL(noteID: id)),
-           let pageMap = Self.pageMap(at: store.pageMapURL(noteID: id)) {
-            backgrounds.append(NotePDFExporter.pdfBackground(importer: importer, pageMap: pageMap))
-        }
-        backgrounds.append(NotePDFExporter.imageBackground(directory: store.images.directory))
-        let background = NotePDFExporter.firstBackground(backgrounds)
-
-        return NotePDFExporter.start(
-            document: document,
-            to: url,
-            layers: layers,
-            background: background
-        ) { [weak self] result in
-            Task { @MainActor in self?.exportFinished(result) }
-        }
+    /// 元データの zip にして渡す（1冊・選んだノート・本棚の全部）。
+    private func exportRaw(ids: [String], anchor: UIView?, barItem: UIBarButtonItem?) {
+        exporter.exportRaw(ids: ids, anchor: Self.exportAnchor(view: anchor, barItem: barItem))
     }
 
-    /// 1冊の書き出しが終わった。
-    private func exportFinished(_ result: Result<URL, Error>) {
-        exportJob = nil
-        guard var run = exportRun else { return }
-        switch result {
-        case .success(let url):
-            run.urls.append(url)
-        case .failure(let error):
-            if (error as? NotePDFExporter.ExportError) == .cancelled {
-                run.cancelled = true
-            } else {
-                run.failure = error
-            }
-        }
-        run.index += 1
-        exportRun = run
-        exportNext()
-    }
-
-    /// 全部終わった（やめた）。できたファイルを共有シートで渡す。
-    private func finishExports() {
-        let run = exportRun
-        exportRun = nil
-        let alert = exportAlert
-        exportAlert = nil
-        let handle = { [weak self] in
-            guard let self, let run else { return }
-            defer {
-                self.exportAnchor = nil
-                self.exportBarItem = nil
-            }
-            if run.cancelled {
-                try? FileManager.default.removeItem(at: run.folder)
-                return
-            }
-            guard !run.urls.isEmpty else {
-                if let failure = run.failure {
-                    self.showMessage("PDFを書き出せませんでした: \(failure.localizedDescription)")
-                } else {
-                    self.showMessage("書き出せるページがありませんでした。")
-                }
-                return
-            }
-            let activity = UIActivityViewController(activityItems: run.urls, applicationActivities: nil)
-            if let popover = activity.popoverPresentationController {
-                if let item = self.exportBarItem {
-                    popover.sourceItem = item
-                } else {
-                    let anchor = self.exportAnchor ?? self.view
-                    popover.sourceView = anchor
-                    popover.sourceRect = anchor?.bounds ?? .zero
-                }
-            }
-            self.present(activity, animated: true)
-        }
-        if let alert, alert.presentingViewController != nil {
-            alert.dismiss(animated: true, completion: handle)
-        } else {
-            handle()
-        }
-    }
-
-    private static func pageMap(at url: URL) -> [String: Int]? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode([String: Int].self, from: data)
-    }
-
-    /// ファイル名に使えない文字を置き換える。
-    private static func safeFileName(_ title: String) -> String {
-        let cleaned = title.components(separatedBy: CharacterSet(charactersIn: "/:\\?*\"<>|")).joined(separator: "-")
-        let trimmed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "ノート" : trimmed
+    /// 共有シートを出す場所（下のバーのボタンがあれば、セルより先に使う）。
+    private static func exportAnchor(view: UIView?, barItem: UIBarButtonItem?) -> NoteExportCoordinator.Anchor {
+        if let barItem { return .barItem(barItem) }
+        return .view(view)
     }
 
     private func showMessage(_ text: String) {
         let alert = UIAlertController(title: nil, message: text, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
         present(alert, animated: true)
-    }
-}
-
-/// まとめての PDF の書き出しの途中の様子。
-private struct PDFExportRun {
-    let ids: [String]
-    /// 書き出しごとのフォルダ（一時フォルダの中）。
-    let folder: URL
-    /// いま書いている（次に書く）ノートの番号。
-    var index = 0
-    var urls: [URL] = []
-    var usedNames: [String] = []
-    var failure: Error?
-    var cancelled = false
-
-    init(ids: [String], folder: URL) {
-        self.ids = ids
-        self.folder = folder
     }
 }
