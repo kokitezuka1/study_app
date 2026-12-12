@@ -279,3 +279,17 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 下の帯の読み取りボタン（`text.viewfinder`）で、まだ文字の無い写真・PDF・手書きのページを、ノート内検索と同じ `PageTextIndex`（端末の中だけ）で読む。読んだ文字は `Library/Caches/global-search-ocr.json` に覚え（ノートの JSON には書かない）、手書きを書き足すと読み直す。今のアプリの「テキストを取り込む」（家のサーバーの AI）は使わない。
 - 入口: `GlobalSearchViewController(store:cards:open:openCard:)`（ナビゲーションに積む）か `GlobalSearchViewController.makeNavigation(...)`（シート）。結果をタップすると `open(ノートの id, ページの番号)`。
 - 新しいファイル: `GlobalSearch/GlobalSearchModel.swift`（探す対象・並べ方・切り出し・最近の検索）、`GlobalSearch/GlobalSearchIndex.swift`（索引・読み取った文字の覚え）、`GlobalSearch/GlobalSearchOCRRunner.swift`、`GlobalSearch/GlobalSearchViewController.swift`、テスト `Tests/GlobalSearchTests.swift`（`xcodegen generate` が要る）。
+## 秘書の画面
+
+- 今のアプリの「秘書の画面」（`secretary_screen.dart`・`secretary_service.dart`・`secretary_actions.dart`・`secretary_snapshots.dart`・`secretary_dock.dart`）を移した。ファイルは `NotesApp/Secretary/` にまとめてある。
+- 会話: メッセージアプリのような吹き出し（自分は右の青、秘書は左の灰色、Claude Code とのやり取りは藍色）。日付の区切り、「送信済み・考え中…」「まだ届いていません」「秘書が返事をしていません（90秒）」、前の日を読み込む（7日まで）、長押しでコピー・もう一度送る。iPad のキーボードは Enter で送り、Shift+Enter で改行（日本語の変換中は送らない）。
+- 上の知らせ: サーバー未設定・秘書が止まっている（10分）・届いていない、claude.ai のログイン承認（5分以内・4桁のコード）、秘書からの依頼のカード、承認待ち（シートで OK / やめる。どちらも確かめてから）、朝・夜の報告、今日の声かけ（「元に戻す」つき）。下の切り替えで「秘書がやったこと」（日ごと。戻す依頼は確かめてから。3分待って結果を見る）。
+- 秘書に頼まれた命令（`secretary:appcmd:*`）: 読むだけの命令（ノートの一覧・中身・端末の一覧・画面を開く）はその場で動く。データを変える命令（ノートを作る・改名・移す・教科・ゴミ箱・戻す、ページの追加・複製・削除・並べ替え、テキストボックスの追加・修正・削除、アウトラインの追加・改名・削除、控えに戻す）は確認のカードになり、本人が「実行」を押すまで何も変えない。消す・ゴミ箱へ入れる・控えに戻すは、もう一度たずねる。「やめる」は秘書に「本人がやめました」と返す。
+- 実行の前に控え（`secretary:appsnap:<id>`）を取り、結果（`secretary:appres:<id>`）に `inverse`（`restore_snapshot`）を付ける。形は今のアプリと同じなので、どちらのアプリでも戻せる。この端末で実行したものは「秘書がやったこと」の上に出て、そこから戻せる（戻したことも、さらに戻せる）。秘書が作ったノートは、戻しても消さずにゴミ箱へ入れる（`trashed`）。
+- 命令は定義（名前・説明・引数の型・読むだけか）と実行のしかたを分けた表（`SecretaryActionRegistry`）。一覧は `secretary:appActions`（`version` は一覧の指紋）に書く。定義だけ・実行だけを差し替えられる。
+- 通り道は `SecretaryTransport`（読む・書く・頭で一覧）。今は家のサーバーの kv（同期と同じ表・同じ record id）を使う `HomeKVSecretaryTransport`。秘書を別のしくみへ移すときは、この約束を満たす型を作って `SecretaryEnvironment(makeTransport:)` に渡す。アプリが書くのは `secretary:chat:{日付}:user`・`secretary:decisions`・`secretary:appActions`・`secretary:appres:*`・`secretary:appsnap:*`・`secretary:presence:*` だけ。
+- サーバーの場所と合言葉は、秘書の画面のメニュー「秘書のサーバーの設定」で本人が入れる（既定は空。合言葉はキーチェーン）。空のままなら、端末の中の写しだけを見られる。送れなかった発言は端末にためて、つながったら送る。
+- 画面の右下に秘書ボタン（印・新しい声かけの1行・考え中の動き・ペンシルでは開かない）。設定で隠せる。
+- つなぎ方（外枠で）: `let env = SecretaryEnvironment.bootstrap(store: store)`、一覧や編集画面で `Secretary.installDock(in: vc, environment: env)`（または `Secretary.present(from: vc, environment: env)`）。命令 `open` は `env.openHandler = { args in ... }` で画面を開く。秘書がノートを書き換えたら `.secretaryDidEditNote`（`userInfo["id"]`）が来るので、開いている編集画面は読み直す。
+- まだ無いもの: 単語カード・予定・目標・PDF・目次・フォルダの命令、小さな秘書の窓、声での入力、長い命令の途中の知らせ。
+- 新しいファイル: `NotesApp/Secretary/*.swift`、`Tests/SecretaryTests.swift`。`xcodegen generate` が要る。
