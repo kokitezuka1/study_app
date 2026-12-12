@@ -36,6 +36,16 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private var markerColor = MarkerPalette.defaultColor
     /// Apple Pencil を握ったときのパレット（PencilPalette/）。
     private lazy var pencilPalette = PencilPaletteController(host: self)
+    /// 握ったときにフリーボードと同じ Apple標準の道具パレットを出す（PencilPalette/SystemToolPicker.swift）。
+    private lazy var systemPicker = SystemToolPickerBridge(host: self)
+    /// Apple Pencil のダブルタップ・スクイーズを受ける。Apple標準のパレットの間は、ダブルタップだけ受ける delegate に替える。
+    private var pencilInteraction: UIPencilInteraction?
+    private lazy var tapOnlyPencilDelegate = PencilTapOnlyDelegate { [weak self] interaction, tap in
+        guard let self else { return }
+        self.pencilPalette.handleTap(tap, in: interaction.view ?? self.view)
+    }
+    /// Apple標準のパレットの後ろの道具（ペンケースに無い種類。水彩・クレヨンなど）で描いている時のペン。
+    private var transientPen: PenSettings?
     /// 次に作るテキストボックスの見た目（ノートを開いている間だけ覚える）。
     private var textStyle = TextStyleSettings()
     /// 中身を見せている付箋（ノートを開き直すと隠れた状態に戻る。Dart の _revealedStickers と同じ）。
@@ -163,8 +173,16 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         }
         configureAddPageButton()
         configurePageNumberBadge()
-        view.addInteraction(UIPencilInteraction(delegate: self))
+        let pencilInteraction = UIPencilInteraction(delegate: self)
+        view.addInteraction(pencilInteraction)
+        self.pencilInteraction = pencilInteraction
         pencilPalette.attach(to: view)
+        NotificationCenter.default.addObserver(self, selector: #selector(pencilSettingsChanged),
+                                               name: PencilPaletteSettings.didChange, object: nil)
+        for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(inkUndoManagerDidUndoOrRedo),
+                                                   name: name, object: inkUndoManager)
+        }
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(undoManagerGroupClosed),
@@ -182,7 +200,14 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         super.viewDidAppear(animated)
         historyAutoSaver.start()
         AppServices.shared?.sync.noteOpened(document.id)
+        applyPencilMode()
     }
+
+    /// Apple標準の道具パレット（握ると出る）には、エディタが first responder である必要がある。
+    override var canBecomeFirstResponder: Bool { true }
+
+    /// 弧の「元に戻す・やり直す」やキーボードの ⌘Z が、ノートの線の履歴を使うように。
+    override var undoManager: UndoManager? { inkUndoManager }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
@@ -193,6 +218,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         super.viewWillDisappear(animated)
         endTextEditing()
         pencilPalette.dismiss(animated: false)
+        systemPicker.deactivate()
         store.flush()
         historyAutoSaver.cancel()
         setBackSwipeEnabled(true)
@@ -686,7 +712,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     private var currentTool: InkTool {
         switch toolKind {
-        case .pen: .pen(pens[activePen])
+        case .pen: .pen(transientPen ?? pens[activePen])
         case .eraser: .eraser
         case .lasso: .lasso
         case .marker: .marker(color: markerColor)
@@ -697,6 +723,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private func selectPen(_ index: Int) {
         guard pens.indices.contains(index) else { return }
         activePen = index
+        transientPen = nil
         toolKind = .pen
         refreshTool()
     }
@@ -806,7 +833,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             page.isRulerOn = isRulerOn
         }
         for (index, item) in penItems.enumerated() where pens.indices.contains(index) {
-            item.isSelected = toolKind == .pen && activePen == index
+            item.isSelected = toolKind == .pen && transientPen == nil && activePen == index
             item.tintColor = Self.toolbarTint(forInk: pens[index].color)
             item.image = UIImage(systemName: pens[index].type.symbolName)
             item.accessibilityLabel = pens[index].type.label
@@ -820,6 +847,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         rulerItem.accessibilityValue = isRulerOn ? "オン" : "オフ"
         updateRevealButton()
         pencilPalette.toolDidChange()
+        systemPicker.toolDidChange()
+        if toolKind != .text { systemPicker.reclaimFirstResponder() }
     }
 
     /// メニューの色見本（塗りつぶした丸。インクの色そのまま）。
@@ -1610,6 +1639,7 @@ extension NoteEditorViewController: NoteSearchDelegate {
 extension NoteEditorViewController: PenToolboxHost {
     func penToolboxPensDidChange(_ toolbox: PenToolbox, rebuildItems: Bool) {
         activePen = min(max(activePen, 0), max(pens.count - 1, 0))
+        systemPicker.pensDidChange()
         if rebuildItems || penItems.count != pens.count {
             rebuildPenItems()
         } else {
@@ -1623,12 +1653,14 @@ extension NoteEditorViewController: PenToolboxHost {
     func penToolbox(_ toolbox: PenToolbox, selectPenAt index: Int) {
         guard pens.indices.contains(index) else { return }
         activePen = index
+        transientPen = nil
         toolKind = .pen
         refreshTool()
     }
 
     func penToolboxEraserDidChange(_ toolbox: PenToolbox) {
         eraserItem.menu = penBox.eraserMenu()
+        systemPicker.pensDidChange()
         refreshTool()
     }
 
@@ -2017,7 +2049,10 @@ extension NoteEditorViewController: NoteAIHost {
 extension NoteEditorViewController: PencilPaletteHost {
     var pencilCurrentTool: PencilToolID {
         switch toolKind {
-        case .pen: pens.indices.contains(activePen) ? .pen(pens[activePen].id) : .eraser
+        case .pen:
+            if let transientPen { .pen(transientPen.id) }
+            else if pens.indices.contains(activePen) { .pen(pens[activePen].id) }
+            else { .eraser }
         case .eraser: .eraser
         case .lasso: .lasso
         case .marker: .marker
@@ -2152,4 +2187,67 @@ extension NoteEditorViewController: CircleAskHost {
                                     noteTitle: document.title, subject: document.subject, to: store)
         if result.ids.isEmpty { throw AIError.failed("同じ表のカードがもうあります") }
     }
+}
+
+// MARK: - Apple標準の道具パレット（握ったときのフリーボードと同じ弧。PencilPalette/SystemToolPicker.swift）
+extension NoteEditorViewController: SystemToolPickerHost {
+    /// 設定（握ったときの動き）と iPad の版に合わせて、Apple標準のパレットか自前のパレットかを決める。
+    fileprivate func applyPencilMode() {
+        let useSystem = SystemToolPickerBridge.isSupported && PencilPaletteSettings.load().squeeze == .freeform
+        if useSystem {
+            pencilInteraction?.delegate = tapOnlyPencilDelegate
+            pencilPalette.dismiss(animated: false)
+            if view.window != nil { systemPicker.activate() }
+        } else {
+            pencilInteraction?.delegate = self
+            systemPicker.deactivate()
+        }
+    }
+
+    @objc fileprivate func pencilSettingsChanged() { applyPencilMode() }
+
+    /// 弧やキーボードから元に戻した・やり直した時も、見えているページの線を読み直す。
+    @objc fileprivate func inkUndoManagerDidUndoOrRedo() { syncAfterUndoOrRedo() }
+
+    var systemPickerResponder: UIResponder { self }
+    var systemPickerPens: [PenSettings] { pens }
+    var systemPickerTransientPen: PenSettings? { transientPen }
+    var systemPickerEraser: EraserSettings { penBox.eraser }
+    var systemPickerPageWidth: Double { Double(mostVisiblePage()?.imageSize.width ?? StudyPage.blankWidth) }
+    var systemPickerRulerOn: Bool { isRulerOn }
+
+    func systemPickerSelectPen(id: String) {
+        if let index = penBox.index(ofPen: id) { selectPen(index) }
+    }
+
+    func systemPickerUse(transientPen pen: PenSettings) {
+        transientPen = pen
+        toolKind = .pen
+        refreshTool()
+    }
+
+    func systemPickerUpdatePen(id: String, color: Int, opacity: Double?, size: Double) {
+        guard let index = penBox.index(ofPen: id) else { return }
+        penBox.updatePen(at: index) { pen in
+            pen.color = color
+            if let opacity { pen.opacity = opacity }
+            pen.size = size
+        }
+    }
+
+    func systemPickerSelectEraser(type: EraserType?) {
+        if let type, type != penBox.eraser.type {
+            penBox.updateEraser { $0.type = type }
+        }
+        selectEraser()
+    }
+
+    func systemPickerSelectLasso() { selectLasso() }
+
+    func systemPickerSetRuler(_ on: Bool) {
+        guard isRulerOn != on else { return }
+        toggleRuler()
+    }
+
+    func systemPickerCircleAsk() { startCircleAsk() }
 }

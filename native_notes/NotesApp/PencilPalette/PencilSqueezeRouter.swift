@@ -48,6 +48,9 @@ enum PencilSystemAction: String, CaseIterable, Sendable {
 
 /// 「握ったときの動き」（アプリの設定）。
 enum PencilSqueezeSetting: String, CaseIterable, Sendable {
+    /// フリーボード・メモと同じ Apple標準の道具パレット（PencilKit の PKToolPicker。SystemToolPicker.swift）。
+    /// iPadOS 26 より前の iPad では「システムの設定に合わせる」と同じ動き。
+    case freeform
     case system
     case alwaysPalette
     case eraser
@@ -55,6 +58,7 @@ enum PencilSqueezeSetting: String, CaseIterable, Sendable {
 
     var label: String {
         switch self {
+        case .freeform: "フリーボードと同じ（Apple標準）"
         case .system: "システムの設定に合わせる"
         case .alwaysPalette: "いつもパレット"
         case .eraser: "消しゴムに切り替え"
@@ -88,12 +92,12 @@ struct PencilPaletteSettings: Equatable, Sendable {
     static let tapKey = "pencilTapAction"
     static let didChange = Notification.Name("PencilPaletteSettings.didChange")
 
-    var squeeze: PencilSqueezeSetting = .system
+    var squeeze: PencilSqueezeSetting = .freeform
     var tap: PencilTapSetting = .system
 
     static func load(from defaults: UserDefaults = .standard) -> PencilPaletteSettings {
         PencilPaletteSettings(
-            squeeze: defaults.string(forKey: squeezeKey).flatMap(PencilSqueezeSetting.init(rawValue:)) ?? .system,
+            squeeze: defaults.string(forKey: squeezeKey).flatMap(PencilSqueezeSetting.init(rawValue:)) ?? .freeform,
             tap: defaults.string(forKey: tapKey).flatMap(PencilTapSetting.init(rawValue:)) ?? .system
         )
     }
@@ -147,7 +151,7 @@ enum PencilSqueezeRouter {
         if state.isPaletteShown { return .dismissPalette }
         let action: PencilSystemAction
         switch setting {
-        case .system: action = system
+        case .freeform, .system: action = system
         case .alwaysPalette: action = .showContextualPalette
         case .eraser: action = .switchEraser
         case .previous: action = .switchPrevious

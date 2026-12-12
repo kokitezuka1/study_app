@@ -1,4 +1,5 @@
 import CoreGraphics
+import PencilKit
 import UIKit
 import XCTest
 @testable import PrintNoteNotes
@@ -100,11 +101,11 @@ final class PencilPaletteTests: XCTestCase {
         let suite = "PencilPaletteTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        XCTAssertEqual(PencilPaletteSettings.load(from: defaults), PencilPaletteSettings(squeeze: .system, tap: .system))
+        XCTAssertEqual(PencilPaletteSettings.load(from: defaults), PencilPaletteSettings(squeeze: .freeform, tap: .system))
         PencilPaletteSettings(squeeze: .eraser, tap: .palette).save(to: defaults)
         XCTAssertEqual(PencilPaletteSettings.load(from: defaults), PencilPaletteSettings(squeeze: .eraser, tap: .palette))
         defaults.set("知らない値", forKey: PencilPaletteSettings.squeezeKey)
-        XCTAssertEqual(PencilPaletteSettings.load(from: defaults).squeeze, .system)
+        XCTAssertEqual(PencilPaletteSettings.load(from: defaults).squeeze, .freeform)
     }
 
     // MARK: 道具の履歴・最近のペン
@@ -350,5 +351,28 @@ final class PencilPaletteControllerTests: XCTestCase {
         let shown = (0..<8).filter { palette.button(for: .pen("p\($0)")) != nil }
         XCTAssertEqual(shown.count, 5)
         XCTAssertTrue(shown.contains(7))
+    }
+
+    // MARK: Apple標準の道具パレット（フリーボードと同じ弧）
+
+    func testSystemPickerEraserTypeMapping() {
+        XCTAssertEqual(SystemToolPickerBridge.eraserType(.vector), .stroke)
+        XCTAssertEqual(SystemToolPickerBridge.eraserType(.fixedWidthBitmap), .precise)
+        XCTAssertEqual(SystemToolPickerBridge.eraserType(.bitmap), .standard)
+    }
+
+    func testWatercolorAndCrayonKeepTheirInk() {
+        XCTAssertEqual(PenType.watercolor.inkType, .watercolor)
+        XCTAssertEqual(PenType.crayon.inkType, .crayon)
+        for type in [PKInk.InkType.watercolor, .crayon] {
+            XCTAssertEqual(InkKind.inkType(kind: InkKind.strokeKind(for: type), isMarker: false), type)
+        }
+    }
+
+    func testFreeformIsTheDefaultSqueeze() {
+        XCTAssertEqual(PencilPaletteSettings().squeeze, .freeform)
+        // 使えない iPad では、システムの設定と同じ動き。
+        XCTAssertEqual(PencilSqueezeRouter.routeSqueeze(phase: .ended, system: .switchEraser, setting: .freeform, state: .init()),
+                       .selectEraser)
     }
 }

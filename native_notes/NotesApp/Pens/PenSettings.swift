@@ -9,6 +9,8 @@ import PencilKit
 /// ペンの種類（Dart の PenType のうち、線を書くもの）。保存の名前も Dart と同じ。
 enum PenType: String, Codable, CaseIterable, Sendable {
     case pen, ball, art, line, pencil, highlighter
+    /// 水彩・クレヨン（フリーボードのパレットと同じ道具。PencilKit の watercolor / crayon）。
+    case watercolor, crayon
 
     /// Dart の名前から。フローペン（flow）は普通のペンにまとめる（Dart と同じ）。線を書かない道具は nil。
     static func fromFlutterName(_ name: String?) -> PenType? {
@@ -24,6 +26,8 @@ enum PenType: String, Codable, CaseIterable, Sendable {
         case .line: "ラインペン"
         case .pencil: "鉛筆"
         case .highlighter: "蛍光ペン"
+        case .watercolor: "水彩"
+        case .crayon: "クレヨン"
         }
     }
 
@@ -36,6 +40,8 @@ enum PenType: String, Codable, CaseIterable, Sendable {
         case .line: "line.diagonal"
         case .pencil: "pencil"
         case .highlighter: "highlighter"
+        case .watercolor: "paintbrush"
+        case .crayon: "scribble.variable"
         }
     }
 
@@ -47,6 +53,8 @@ enum PenType: String, Codable, CaseIterable, Sendable {
         case .art: .fountainPen
         case .pencil: .pencil
         case .highlighter: .marker
+        case .watercolor: .watercolor
+        case .crayon: .crayon
         }
     }
 
@@ -63,6 +71,8 @@ enum PenType: String, Codable, CaseIterable, Sendable {
         case .line: 1.2
         case .pencil: 1.6
         case .highlighter: 8
+        case .watercolor: 6
+        case .crayon: 3
         }
     }
 
@@ -102,6 +112,8 @@ enum InkKind {
         case .pencil: "pencil"
         case .fountainPen: "brush"
         case .monoline: "ball"
+        case .watercolor: "watercolor"
+        case .crayon: "crayon"
         default: nil
         }
     }
@@ -113,6 +125,8 @@ enum InkKind {
         case "pencil": return .pencil
         case "brush": return .fountainPen
         case "ball": return .monoline
+        case "watercolor": return .watercolor
+        case "crayon": return .crayon
         default: return .pen
         }
     }

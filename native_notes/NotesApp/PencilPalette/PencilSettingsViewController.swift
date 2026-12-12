@@ -121,6 +121,9 @@ final class PencilSettingsViewController: UITableViewController {
 
     nonisolated static func squeezeDetail(_ option: PencilSqueezeSetting) -> String? {
         switch option {
+        case .freeform: SystemToolPickerBridge.isSupported
+            ? "フリーボード・メモと同じ道具の弧をペン先に出す"
+            : "iPadOS 26 から使えます（いまはシステムの設定と同じ動き）"
         case .system: "設定アプリの Apple Pencil の「スクイーズ」と同じ動き"
         case .alwaysPalette: "ペン先の近くに道具のパレットを出す"
         case .eraser: "今の道具と消しゴムを切り替える"
