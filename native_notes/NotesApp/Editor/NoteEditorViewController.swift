@@ -32,11 +32,13 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private var pens: [PenSettings]
     private var activePen = 0
     /// いまの道具の種類。ペンは activePen のペンを使う。
-    private enum ToolKind { case pen, eraser, lasso, marker }
+    private enum ToolKind { case pen, eraser, lasso, marker, text }
     private var toolKind: ToolKind = .pen
     private var isRulerOn = false
     /// 暗記マーカーの色（次に作る帯の色）。今のアプリと同じく、ノートを開いている間だけ覚える。
     private var markerColor = MarkerPalette.defaultColor
+    /// 次に作るテキストボックスの見た目（ノートを開いている間だけ覚える）。
+    private var textStyle = TextStyleSettings()
     /// 中身を見せている付箋（ノートを開き直すと隠れた状態に戻る。Dart の _revealedStickers と同じ）。
     private var revealedStickers: Set<String> = []
 
@@ -60,6 +62,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private var rulerItem = UIBarButtonItem()
     private var imageItem = UIBarButtonItem()
     private var markerItem = UIBarButtonItem()
+    private var textItem = UIBarButtonItem()
     private var revealItem = UIBarButtonItem()
     private var undoItem = UIBarButtonItem()
     private var redoItem = UIBarButtonItem()
@@ -107,6 +110,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        endTextEditing()
         store.flush()
         setBackSwipeEnabled(true)
     }
@@ -161,6 +165,12 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             primaryAction: UIAction(title: "投げ縄") { [weak self] _ in self?.selectLasso() }
         )
         lassoItem.accessibilityIdentifier = "lasso"
+        textItem = UIBarButtonItem(
+            image: UIImage(systemName: "textformat"),
+            primaryAction: UIAction(title: "テキスト") { [weak self] _ in self?.selectText() },
+            menu: textMenu()
+        )
+        textItem.accessibilityIdentifier = "text"
         rulerItem = UIBarButtonItem(
             image: UIImage(systemName: "ruler"),
             primaryAction: UIAction(title: "定規") { [weak self] _ in self?.toggleRuler() }
@@ -195,7 +205,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         item.customizationIdentifier = "notes.editor.toolbar.v1"
         item.leadingItemGroups = [UIBarButtonItemGroup.fixedGroup(items: [undoItem, redoItem])]
         item.centerItemGroups = [
-            UIBarButtonItemGroup.fixedGroup(items: penItems + [eraserItem, lassoItem]),
+            UIBarButtonItemGroup.fixedGroup(items: penItems + [eraserItem, lassoItem, textItem]),
             UIBarButtonItemGroup.fixedGroup(items: [markerItem, revealItem]),
             UIBarButtonItemGroup.movableGroup(customizationIdentifier: "ruler", items: [rulerItem]),
             UIBarButtonItemGroup.movableGroup(customizationIdentifier: "image", items: [imageItem]),
@@ -350,8 +360,10 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             strokes: page.strokes,
             tool: currentTool,
             imageNotes: page.imageNotes,
-            stickers: page.stickers
+            stickers: page.stickers,
+            textNotes: page.textNotes
         )
+        view.textStyle = textStyle
         view.setRevealedStickerIDs(revealedStickers)
         view.delegate = self
         view.acceptsFingerInk = Self.fingerInkForTesting
@@ -506,6 +518,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         case .eraser: .eraser
         case .lasso: .lasso
         case .marker: .marker(color: markerColor)
+        case .text: .text
         }
     }
 
@@ -528,6 +541,64 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private func selectMarker() {
         toolKind = .marker
         refreshTool()
+    }
+
+    private func selectText() {
+        toolKind = .text
+        refreshTool()
+    }
+
+    /// テキストの見た目を変える。選んでいる箱があればそれにも当てる。テキストの道具に切り替える。
+    private func updateTextStyle(_ change: (inout TextStyleSettings) -> Void) {
+        change(&textStyle)
+        for page in pageViews {
+            page.textStyle = textStyle
+            page.applyTextStyleToSelection(textStyle)
+        }
+        textItem.menu = textMenu()
+        if toolKind != .text {
+            toolKind = .text
+            refreshTool()
+        }
+    }
+
+    private func textMenu() -> UIMenu {
+        let style = textStyle
+        let sizes = TextStyleSettings.sizePresets.map { preset in
+            UIAction(title: preset.name, state: style.fontSize == preset.size ? .on : .off) { [weak self] _ in
+                self?.updateTextStyle { $0.fontSize = preset.size }
+            }
+        }
+        let colors = TextStyleSettings.colorPresets.map { preset in
+            UIAction(title: preset.name, image: Self.swatch(preset.argb), state: style.color == preset.argb ? .on : .off) { [weak self] _ in
+                self?.updateTextStyle { $0.color = preset.argb }
+            }
+        }
+        let aligns = TextStyleSettings.alignNames.indices.map { index in
+            UIAction(title: TextStyleSettings.alignNames[index], image: UIImage(systemName: TextStyleSettings.alignSymbols[index]),
+                     state: style.align == index ? .on : .off) { [weak self] _ in
+                self?.updateTextStyle { $0.align = index }
+            }
+        }
+        let boxes = TextStyleSettings.boxNames.indices.map { index in
+            UIAction(title: TextStyleSettings.boxNames[index], state: style.boxStyle == index ? .on : .off) { [weak self] _ in
+                self?.updateTextStyle { $0.boxStyle = index }
+            }
+        }
+        return UIMenu(title: "テキスト", children: [
+            UIMenu(title: "大きさ", image: UIImage(systemName: "textformat.size"), options: .displayInline, children: sizes),
+            UIMenu(title: "色", image: UIImage(systemName: "paintpalette"), children: colors),
+            UIAction(title: "太字", image: UIImage(systemName: "bold"), state: style.bold ? .on : .off) { [weak self] _ in
+                self?.updateTextStyle { $0.bold.toggle() }
+            },
+            UIMenu(title: "揃え", image: UIImage(systemName: "text.alignleft"), children: aligns),
+            UIMenu(title: "箱", image: UIImage(systemName: "square.dashed"), children: boxes),
+        ])
+    }
+
+    /// 打っているテキストを確定する（道具を変える・元に戻す・画面を閉じる前）。
+    private func endTextEditing() {
+        for page in pageViews { page.endTextEditing() }
     }
 
     /// 暗記マーカーの色を選ぶ（その色で、暗記マーカーの道具に切り替える）。
@@ -554,6 +625,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     /// 道具を全ページに伝え、ツールバーの色を今の道具に合わせる。
     private func refreshTool() {
+        if toolKind != .text { endTextEditing() }
         let tool = currentTool
         for page in pageViews {
             page.tool = tool
@@ -566,6 +638,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         eraserItem.isSelected = toolKind == .eraser
         lassoItem.isSelected = toolKind == .lasso
         markerItem.isSelected = toolKind == .marker
+        textItem.isSelected = toolKind == .text
         markerItem.tintColor = Self.toolbarTint(forInk: markerColor)
         rulerItem.isSelected = isRulerOn
         rulerItem.accessibilityValue = isRulerOn ? "オン" : "オフ"
@@ -694,12 +767,14 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     // MARK: 元に戻す・やり直す（PencilKit の履歴を、全ページで1つ共有する）
 
     private func undo() {
+        endTextEditing()
         guard inkUndoManager.canUndo else { return }
         inkUndoManager.undo()
         syncAfterUndoOrRedo()
     }
 
     private func redo() {
+        endTextEditing()
         guard inkUndoManager.canRedo else { return }
         inkUndoManager.redo()
         syncAfterUndoOrRedo()
@@ -744,6 +819,20 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         updateRevealButton()
     }
 
+    /// テキストボックスの変更を1つの操作として扱う（元に戻す・やり直すで、同じ仕組みで入れ替える）。
+    private func changeTextNotes(pageID: String, from before: [TextNote], to after: [TextNote]) {
+        guard let index = document.pages.firstIndex(where: { $0.id == pageID }) else { return }
+        document.pages[index].textNotes = after
+        if let view = pageViews.first(where: { $0.pageID == pageID }), view.textNotes != after {
+            view.setTextNotes(after)
+        }
+        inkUndoManager.registerUndo(withTarget: self) { target in
+            target.changeTextNotes(pageID: pageID, from: after, to: before)
+        }
+        inkUndoManager.setActionName("テキストの変更")
+        documentDidChange()
+    }
+
     // MARK: PageCanvasDelegate
 
     func pageCanvas(_ page: PageCanvasView, didChangeStrokes strokes: [Stroke]) {
@@ -758,10 +847,25 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     /// 画像を選んだら、ほかのページの選びを外す（選んでいるのは1つだけ）。
     func pageCanvasDidSelectImage(_ page: PageCanvasView) {
+        deselectOthers(than: page)
+    }
+
+    /// 選んでいるのは全ページで1つだけ。ほかのページの画像・付箋・テキストの選びを外す。
+    private func deselectOthers(than page: PageCanvasView) {
         for other in pageViews where other !== page {
             other.selectImage(nil)
             other.selectSticker(nil)
+            other.endTextEditing()
+            other.selectTextNote(nil)
         }
+    }
+
+    func pageCanvas(_ page: PageCanvasView, didChangeTextNotesFrom before: [TextNote]) {
+        changeTextNotes(pageID: page.pageID, from: before, to: page.textNotes)
+    }
+
+    func pageCanvasDidSelectTextNote(_ page: PageCanvasView) {
+        deselectOthers(than: page)
     }
 
     func pageCanvas(_ page: PageCanvasView, didChangeStickersFrom before: [MarkerSticker]) {
@@ -780,10 +884,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     /// 付箋を選んだら、ほかのページの選びを外す。
     func pageCanvasDidSelectSticker(_ page: PageCanvasView) {
-        for other in pageViews where other !== page {
-            other.selectImage(nil)
-            other.selectSticker(nil)
-        }
+        deselectOthers(than: page)
     }
 
     // MARK: 写真・ファイル・カメラの選択

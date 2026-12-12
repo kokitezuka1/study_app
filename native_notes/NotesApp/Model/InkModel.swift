@@ -45,7 +45,9 @@ struct StudyPage: Equatable, Identifiable, Sendable {
     var imageNotes: [ImageNote] = []
     /// 暗記マーカーの付箋（帯と四角形。後ろほど前面）。
     var stickers: [MarkerSticker] = []
-    /// この形に無い項目（今のアプリの textNotes・questions など）。読んだ値をそのまま書き戻す。
+    /// テキストボックス（後ろほど前面）。
+    var textNotes: [TextNote] = []
+    /// この形に無い項目（今のアプリの questions など）。読んだ値をそのまま書き戻す。
     var extra: [String: FlutterJSON] = [:]
 }
 
@@ -163,7 +165,7 @@ extension Stroke: Codable {
 }
 
 extension StudyPage: Codable {
-    private static let knownKeys: Set<String> = ["id", "img", "w", "h", "strokes", "imageNotes", "stickers"]
+    private static let knownKeys: Set<String> = ["id", "img", "w", "h", "strokes", "imageNotes", "stickers", "textNotes"]
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: DynamicJSONKey.self)
@@ -174,6 +176,7 @@ extension StudyPage: Codable {
         strokes = try c.decodeIfPresent([Stroke].self, forKey: DynamicJSONKey("strokes")) ?? []
         imageNotes = try c.decodeIfPresent([ImageNote].self, forKey: DynamicJSONKey("imageNotes")) ?? []
         stickers = try c.decodeIfPresent([MarkerSticker].self, forKey: DynamicJSONKey("stickers")) ?? []
+        textNotes = try c.decodeIfPresent([TextNote].self, forKey: DynamicJSONKey("textNotes")) ?? []
         extra = try ExtraJSON.decode(c, known: Self.knownKeys)
     }
 
@@ -184,9 +187,10 @@ extension StudyPage: Codable {
         try c.encode(imageWidth, forKey: DynamicJSONKey("w"))
         try c.encode(imageHeight, forKey: DynamicJSONKey("h"))
         try c.encode(strokes, forKey: DynamicJSONKey("strokes"))
-        // Dart の toJson と同じく、画像・付箋の一覧は空でも書く。
+        // Dart の toJson と同じく、画像・付箋・テキストの一覧は空でも書く。
         try c.encode(imageNotes, forKey: DynamicJSONKey("imageNotes"))
         try c.encode(stickers, forKey: DynamicJSONKey("stickers"))
+        try c.encode(textNotes, forKey: DynamicJSONKey("textNotes"))
         try ExtraJSON.encode(extra, into: &c, known: Self.knownKeys)
     }
 }

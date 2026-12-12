@@ -260,6 +260,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
 
         var layers = NotePDFLayers()
         layers.images = NotePDFExporter.imageLayer(directory: store.images.directory)
+        layers.texts = TextNoteDrawing.layer
         var background: NoteBackground?
         if let importer = try? PDFPageImporter(url: store.pdfURL(noteID: id)),
            let pageMap = Self.pageMap(at: store.pageMapURL(noteID: id)) {

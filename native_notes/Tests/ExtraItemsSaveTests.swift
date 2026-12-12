@@ -3,7 +3,7 @@ import Foundation
 import XCTest
 @testable import PrintNoteNotes
 
-/// 今のアプリのノートを開いて編集・保存しても、このアプリのモデルに無い項目（ink・textNotes・chat など）と、付箋（stickers）が残ること。
+/// 今のアプリのノートを開いて編集・保存しても、このアプリのモデルに無い項目（ink・chat など）と、付箋（stickers）・テキストボックス（textNotes）が残ること。
 /// 見本は Tests/Fixtures/flutter_note_sample.json（id は flutter1）。
 @MainActor
 final class ExtraItemsSaveTests: XCTestCase {
@@ -80,7 +80,10 @@ final class ExtraItemsSaveTests: XCTestCase {
         XCTAssertNotNil(reloaded.pages[0].strokes[0].extra["ink"])
         XCTAssertNil(reloaded.pages[0].strokes[1].extra["ink"])
         // stickers は暗記マーカーとしてモデルに持つので、extra には入らない(中身は下でファイルを見て確かめる)。
-        XCTAssertEqual(Set(reloaded.pages[0].extra.keys), ["textNotes", "questions", "boardExpansion", "inf", "board", "layers", "backgroundSpacingMm"])
+        // テキストボックス（textNotes）もモデルに持つので、extra には入らない。
+        XCTAssertEqual(Set(reloaded.pages[0].extra.keys), ["questions", "boardExpansion", "inf", "board", "layers", "backgroundSpacingMm"])
+        XCTAssertEqual(reloaded.pages[0].textNotes.map(\.id), ["t1"])
+        XCTAssertEqual(reloaded.pages[0].textNotes.first?.text, "メモ")
         XCTAssertEqual(reloaded.pages[0].stickers.map(\.id), ["st1"])
         XCTAssertEqual(Set(reloaded.extra.keys), ["chat", "reviews", "outline", "favorite", "rtl", "pageTurn"])
 

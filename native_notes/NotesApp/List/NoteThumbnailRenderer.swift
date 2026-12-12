@@ -4,7 +4,7 @@ import UIKit
 
 /// 一覧に出す、ノートの1ページ目の小さな絵（フリーボードのボードや、メモのギャラリー表示と同じ見せ方）。
 ///
-/// 白地 → PDF の背景 → 手書き → 画像 の順に描く（PDF の書き出しと同じ順・同じ描き方）。
+/// 白地 → PDF の背景 → 手書き → 画像 → テキスト の順に描く（PDF の書き出しと同じ順・同じ描き方）。
 /// 裏の直列キューで描き、出来たらメインスレッドで返す。ノートの id と更新日時で覚えておく。
 final class NoteThumbnailRenderer: @unchecked Sendable {
     /// 絵の幅（ピクセル）。一覧の1枚は 200 点前後なので、Retina で足りる大きさ。
@@ -25,7 +25,7 @@ final class NoteThumbnailRenderer: @unchecked Sendable {
 
     /// 覚えている絵があれば返す（ノートが変わっていれば nil）。
     func cached(for document: StudyDocument) -> UIImage? {
-        cache.object(forKey: Self.key(document))?.image
+        cache.object(forKey: Self.key(document) as NSString)?.image
     }
 
     /// 1ページ目を描く。出来たら completion（メインスレッド）。ページが無ければ呼ばない。
@@ -41,7 +41,7 @@ final class NoteThumbnailRenderer: @unchecked Sendable {
             let background = pdfBackground(noteID: noteID, page: page)
             guard let image = Self.draw(page: page, background: background, imageDirectory: imageDirectory) else { return }
             let rendered = RenderedThumbnail(image: image)
-            cache.setObject(rendered, forKey: key)
+            cache.setObject(rendered, forKey: key as NSString)
             Task { @MainActor in completion(rendered.image) }
         }
     }
@@ -78,12 +78,14 @@ final class NoteThumbnailRenderer: @unchecked Sendable {
             context.scaleBy(x: scale, y: scale)
             NotePDFExporter.drawInk(page.strokes, width: page.imageWidth, height: page.imageHeight, in: context)
             NotePDFExporter.imageLayer(directory: imageDirectory)(page, context)
+            TextNoteDrawing.layer(page, context)
             context.restoreGState()
         }
     }
 
-    private static func key(_ document: StudyDocument) -> NSString {
-        "\(document.id)@\(document.updatedAt.timeIntervalSinceReferenceDate)" as NSString
+    /// 覚えておく鍵。String で持ち、NSCache に渡す時だけ NSString にする（@Sendable の中へ NSString を持ち込まない）。
+    private static func key(_ document: StudyDocument) -> String {
+        "\(document.id)@\(document.updatedAt.timeIntervalSinceReferenceDate)"
     }
 }
 

@@ -15,6 +15,8 @@ enum InkTool: Equatable, Sendable {
     case lasso
     /// 暗記マーカー（ペンでなぞると、その色の帯の付箋になる。線は描かない）。
     case marker(color: Int)
+    /// テキスト（タップした所に箱を作って打つ。箱をタップすると打ち直す）。
+    case text
 }
 
 @MainActor
@@ -32,6 +34,10 @@ protocol PageCanvasDelegate: AnyObject {
     func pageCanvas(_ page: PageCanvasView, didToggleRevealOf stickerID: String)
     /// 付箋を選んだ時（ほかのページの選択は外してほしい）。
     func pageCanvasDidSelectSticker(_ page: PageCanvasView)
+    /// テキストボックスが変わった時（作った・打った・動かした・幅・見た目・消した）。before は変わる前。
+    func pageCanvas(_ page: PageCanvasView, didChangeTextNotesFrom before: [TextNote])
+    /// テキストボックスを選んだ・打ち始めた時（ほかのページの選択は外してほしい）。
+    func pageCanvasDidSelectTextNote(_ page: PageCanvasView)
 }
 
 /// PencilKit の描く面。元に戻す履歴は、ノート全体で1つの UndoManager を共有する
@@ -89,9 +95,24 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         didSet {
             canvas?.tool = makePKTool()
             // 暗記マーカーのときは、ペンシルをキャンバスに渡さない（帯は下の指とペンシルの動きで作る）。
-            canvas?.isUserInteractionEnabled = !isMarkerTool
+            canvas?.isUserInteractionEnabled = !isMarkerTool && !isTextTool
+            if !isTextTool { textLayer.endEditing() }
         }
     }
+    var isTextTool: Bool {
+        if case .text = tool { return true }
+        return false
+    }
+    /// 次に作るテキストボックスの見た目（editor が持つ値を受け取る）。
+    var textStyle = TextStyleSettings()
+    /// テキストボックスの層（線の上、付箋の下）。
+    let textLayer = TextNotesView()
+    var textNotes: [TextNote] { textLayer.notes }
+    /// テキストの道具で、タップ（指とペンシル）した所に箱を作る・打ち直す。
+    private(set) var textTapGesture: UITapGestureRecognizer!
+    private var plainTapGesture: UITapGestureRecognizer!
+    /// 指のドラッグがテキストボックスを動かしているか（画像ではなく）。
+    private var isDraggingText = false
     var isMarkerTool: Bool {
         if case .marker = tool { return true }
         return false
@@ -137,7 +158,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     /// 暗記マーカーでなぞっている途中の点（画像座標）。
     private var markerDraft: [CGPoint]?
     /// 長押しのメニューが何の操作か（画像か付箋か）。
-    private enum MenuTarget { case image, sticker }
+    private enum MenuTarget { case image, sticker, text }
     private var menuTarget: MenuTarget = .image
     /// 暗記マーカーのなぞり（ペンシルは線にならず、ここで帯になる）。
     private(set) var markerGesture: ImagePanGestureRecognizer!
@@ -175,7 +196,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         let startRect: CGRect
     }
 
-    init(pageID: String, imageSize: CGSize, strokes: [Stroke], tool: InkTool, imageNotes: [ImageNote] = [], stickers: [MarkerSticker] = []) {
+    init(pageID: String, imageSize: CGSize, strokes: [Stroke], tool: InkTool, imageNotes: [ImageNote] = [], stickers: [MarkerSticker] = [], textNotes: [TextNote] = []) {
         self.pageID = pageID
         self.imageSize = imageSize
         self.strokes = strokes
@@ -216,6 +237,18 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         markerDraftLayer.compositingFilter = "multiplyBlendMode"
         markerDraftLayer.strokeColor = UIColor.black.withAlphaComponent(0.45).cgColor
         stickerLayer.layer.addSublayer(markerDraftLayer)
+        addSubview(textLayer)
+        textLayer.setNotes(textNotes)
+        textLayer.onChange = { [weak self] before in
+            guard let self else { return }
+            self.delegate?.pageCanvas(self, didChangeTextNotesFrom: before)
+        }
+        textLayer.onSelect = { [weak self] in
+            guard let self else { return }
+            if self.selectedImageID != nil { self.selectImage(nil) }
+            if self.selectedStickerID != nil { self.selectSticker(nil) }
+            self.delegate?.pageCanvasDidSelectTextNote(self)
+        }
         addSubview(stickerLayer)
         selectionFrame.isUserInteractionEnabled = false
         selectionFrame.layer.borderColor = UIColor.systemBlue.cgColor
@@ -224,7 +257,14 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         addSubview(selectionFrame)
         syncImageViews()
 
-        addGestureRecognizer(makeGesture(UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))))
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        tap.delegate = self
+        plainTapGesture = tap
+        addGestureRecognizer(makeGesture(tap))
+        let textTap = UITapGestureRecognizer(target: self, action: #selector(handleTextTap(_:)))
+        textTap.delegate = self
+        textTapGesture = textTap
+        addGestureRecognizer(makeGesture(textTap, touches: [.direct, .pencil]))
         let pan = ImagePanGestureRecognizer(target: self, action: #selector(handleImagePan(_:)))
         pan.maximumNumberOfTouches = 1
         pan.delegate = self
@@ -239,6 +279,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         let press = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         press.minimumPressDuration = 0.5
         press.allowableMovement = 12
+        press.delegate = self
         addGestureRecognizer(makeGesture(press))
         let menu = UIEditMenuInteraction(delegate: self)
         addInteraction(menu)
@@ -263,6 +304,8 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         imageLayer.frame = bounds
         selectionFrame.frame = bounds
         stickerLayer.frame = bounds
+        textLayer.frame = bounds
+        textLayer.layout(scale: pointsPerImageUnit)
         layoutCanvas()
         layoutImages()
         layoutStickers()
@@ -310,9 +353,9 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         canvas.tool = makePKTool()
         canvas.isRulerActive = isRulerOn
         canvas.delegate = self
-        canvas.isUserInteractionEnabled = !isMarkerTool
-        // 線は画像の上、付箋の下（付箋は線の上に載る）。
-        insertSubview(canvas, belowSubview: stickerLayer)
+        canvas.isUserInteractionEnabled = !isMarkerTool && !isTextTool
+        // 線は画像の上、テキストと付箋の下（付箋は線の上に載る）。
+        insertSubview(canvas, belowSubview: textLayer)
         self.canvas = canvas
         bringSubviewToFront(selectionFrame)
         layoutCanvas()
@@ -368,8 +411,8 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
             return PKEraserTool(.vector)
         case .lasso:
             return PKLassoTool()
-        case .marker:
-            // 暗記マーカーのときはキャンバスが触れない（isUserInteractionEnabled = false）。道具は使われない。
+        case .marker, .text:
+            // 暗記マーカー・テキストのときはキャンバスが触れない（isUserInteractionEnabled = false）。道具は使われない。
             return PKLassoTool()
         }
     }
@@ -412,6 +455,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     func selectImage(_ id: String?) {
         guard selectedImageID != id else { return }
         selectedImageID = id
+        if id != nil, textLayer.selectedID != nil { textLayer.select(nil) }
         if id != nil, selectedStickerID != nil {
             selectedStickerID = nil
             layoutStickers()
@@ -594,6 +638,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         guard selectedStickerID != id else { return }
         selectedStickerID = id
         if id != nil { selectImage(nil) }
+        if id != nil, textLayer.selectedID != nil { textLayer.select(nil) }
         layoutStickers()
         if id != nil { delegate?.pageCanvasDidSelectSticker(self) }
     }
@@ -751,9 +796,57 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
             delegate?.pageCanvas(self, didToggleRevealOf: id)
             return
         }
+        // テキストは画像より上。選んである箱をもう一度タップすると打ち直す。
+        if let id = textLayer.noteID(at: point) {
+            if textLayer.selectedID == id {
+                textLayer.beginEditing(id)
+            } else {
+                textLayer.select(id)
+            }
+            return
+        }
+        if textLayer.isEditing { textLayer.endEditing() }
+        if textLayer.selectedID != nil { textLayer.select(nil) }
         let image = imageID(at: point)
         if image == nil, selectedStickerID != nil { selectSticker(nil) }
         selectImage(image)
+    }
+
+    /// テキストの道具でのタップ。打っている最中なら打ち終える。箱の上なら打ち直す。何も無い所なら新しい箱を作る。
+    @objc private func handleTextTap(_ gesture: UITapGestureRecognizer) {
+        guard gesture.state == .ended, isTextTool else { return }
+        let point = gesture.location(in: self)
+        if textLayer.isEditing {
+            textLayer.endEditing()
+            return
+        }
+        if let id = textLayer.noteID(at: point) {
+            textLayer.beginEditing(id)
+            return
+        }
+        let k = pointsPerImageUnit
+        guard k > 0 else { return }
+        textLayer.addAndEdit(at: CGPoint(x: point.x / k, y: point.y / k), pageSize: imageSize, style: textStyle)
+    }
+
+    // MARK: テキスト（editor から）
+
+    /// 全部差し替える（読み込み・元に戻す・やり直しで使う。知らせない）。
+    func setTextNotes(_ notes: [TextNote]) {
+        textLayer.setNotes(notes)
+    }
+
+    func selectTextNote(_ id: String?) {
+        textLayer.select(id)
+    }
+
+    func endTextEditing() {
+        textLayer.endEditing()
+    }
+
+    /// 選んでいる箱（打っている箱）に見た目を当てる。
+    func applyTextStyleToSelection(_ style: TextStyleSettings) {
+        textLayer.applyStyle(style)
     }
 
     @objc private func handleMarkerPan(_ gesture: ImagePanGestureRecognizer) {
@@ -783,6 +876,9 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         if let id = stickerID(at: point) {
             menuTarget = .sticker
             selectSticker(id)
+        } else if let id = textLayer.noteID(at: point) {
+            menuTarget = .text
+            textLayer.select(id)
         } else if let id = imageID(at: point) {
             menuTarget = .image
             selectImage(id)
@@ -794,6 +890,16 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
 
     @objc private func handleImagePan(_ gesture: ImagePanGestureRecognizer) {
         switch gesture.state {
+        case .began where textLayer.beginDrag(at: gesture.startLocation):
+            isDraggingText = true
+        case .changed where isDraggingText:
+            textLayer.updateDrag(translation: gesture.translation(in: self))
+        case .ended where isDraggingText:
+            isDraggingText = false
+            textLayer.endDrag(cancelled: false)
+        case .cancelled where isDraggingText, .failed where isDraggingText:
+            isDraggingText = false
+            textLayer.endDrag(cancelled: true)
         case .began:
             guard let mode = dragMode(at: gesture.startLocation),
                   let id = selectedImageID,
@@ -837,8 +943,10 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === markerGesture { return isMarkerTool }
+        if gestureRecognizer === textTapGesture { return isTextTool }
+        if gestureRecognizer === plainTapGesture { return !isTextTool }
         guard gestureRecognizer === moveGesture else { return true }
-        return dragMode(at: moveGesture.startLocation) != nil
+        return dragMode(at: moveGesture.startLocation) != nil || textLayer.dragMode(at: moveGesture.startLocation) != nil
     }
 
     // MARK: 長押しのメニュー（削除・前面・背面）
@@ -857,6 +965,9 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
                     self?.deleteSelectedSticker()
                 },
             ])
+        }
+        if menuTarget == .text {
+            return textMenu()
         }
         return UIMenu(children: [
             UIAction(title: "削除", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
@@ -888,4 +999,61 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
 
 extension PageCanvasView: @preconcurrency UIEditMenuInteractionDelegate {}
 
-extension PageCanvasView: @preconcurrency UIGestureRecognizerDelegate {}
+extension PageCanvasView: UIGestureRecognizerDelegate {
+    /// テキストを打っている欄の中の指・ペンシル（カーソルを動かす・文字を選ぶ）は、ページのジェスチャーに渡さない。
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let editor = textLayer.editor, !editor.isHidden, let view = touch.view else { return true }
+        return !view.isDescendant(of: editor)
+    }
+}
+
+// MARK: - テキストボックスの長押しメニュー
+
+extension PageCanvasView {
+    fileprivate func textMenu() -> UIMenu {
+        guard let note = textLayer.selectedNote else { return UIMenu(children: []) }
+        var style = TextStyleSettings(from: note)
+        let apply: (TextStyleSettings) -> Void = { [weak self] s in self?.textLayer.applyStyle(s) }
+        let sizes = TextStyleSettings.sizePresets.map { preset in
+            UIAction(title: preset.name, state: note.fontSize == preset.size ? .on : .off) { _ in
+                style.fontSize = preset.size
+                apply(style)
+            }
+        }
+        let colors = TextStyleSettings.colorPresets.map { preset in
+            UIAction(title: preset.name, image: NoteEditorViewController.swatch(preset.argb), state: note.color == preset.argb ? .on : .off) { _ in
+                style.color = preset.argb
+                apply(style)
+            }
+        }
+        let aligns = TextStyleSettings.alignNames.indices.map { index in
+            UIAction(title: TextStyleSettings.alignNames[index], image: UIImage(systemName: TextStyleSettings.alignSymbols[index]),
+                     state: note.align == index ? .on : .off) { _ in
+                style.align = index
+                apply(style)
+            }
+        }
+        let boxes = TextStyleSettings.boxNames.indices.map { index in
+            UIAction(title: TextStyleSettings.boxNames[index], state: note.boxStyle == index ? .on : .off) { _ in
+                style.boxStyle = index
+                apply(style)
+            }
+        }
+        return UIMenu(children: [
+            UIAction(title: "編集", image: UIImage(systemName: "character.cursor.ibeam")) { [weak self] _ in
+                self?.textLayer.beginEditing(note.id)
+            },
+            UIMenu(title: "大きさ", image: UIImage(systemName: "textformat.size"), children: sizes),
+            UIMenu(title: "色", image: UIImage(systemName: "paintpalette"), children: colors),
+            UIAction(title: "太字", image: UIImage(systemName: "bold"), state: note.bold ? .on : .off) { _ in
+                style.bold.toggle()
+                apply(style)
+            },
+            UIMenu(title: "揃え", image: UIImage(systemName: "text.alignleft"), children: aligns),
+            UIMenu(title: "箱", image: UIImage(systemName: "square.dashed"), children: boxes),
+            UIAction(title: "削除", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                self?.textLayer.deleteSelected()
+            },
+        ])
+    }
+}

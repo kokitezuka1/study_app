@@ -81,7 +81,7 @@ final class AppleDesignTests: XCTestCase {
         editor.loadViewIfNeeded()
         XCTAssertEqual(editor.navigationItem.style, .editor)
         let ids = editor.navigationItem.centerItemGroups.flatMap(\.barButtonItems).compactMap(\.accessibilityIdentifier)
-        XCTAssertEqual(ids, ["pen1", "pen2", "eraser", "lasso", "marker", "markerReveal", "ruler", "image"])
+        XCTAssertEqual(ids, ["pen1", "pen2", "eraser", "lasso", "text", "marker", "markerReveal", "ruler", "image"])
         let leading = editor.navigationItem.leadingItemGroups.flatMap(\.barButtonItems).compactMap(\.accessibilityIdentifier)
         XCTAssertEqual(leading, ["undo", "redo"])
         XCTAssertNotNil(editor.navigationItem.renameDelegate)
