@@ -299,11 +299,14 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 一覧は設定アプリのような角丸のリスト。何も打っていないときは分類ごと、打つと近い順（見出しの一致 → 見出しの一部 → 検索語 → 表の中身。カタカナ・ひらがな、空白の違いは見ない。今のアプリの `searchKobunEntries` と同じ点数）。右上のメニューで分類を絞る。
 - 項目の画面: 活用表・意味の表を画像ではなく文字で描く（ダークモード・文字の大きさに合う。列が多くて入らない幅は横にスクロール）。下のツールバーの「表を貼る」（今のアプリと同じ見た目の白地の表の画像）と「文字で貼る」（テキストボックス）。右上から文字・画像のコピーと共有。
 - 引く関数: `KobunDictionary.conjugation(of: "ず")`（接続・型・6つの活用形・補助活用）、`formsMatching("ぬる")`（どの助動詞の何形か）、`entry(named:)`、`search(_:category:)`。
-- 参考書: PDF を取り込んだノートを参考書に登録し、本のページ番号で選んだページ（見開きは左右の片方）を今のノートに貼る。ページ番号は Vision で端末の中で読み、本のページ ↔ PDF のページの対応表をつくる（読めないページは前後から推定、抜けたページは「なし」、見開きの左右の番号で右開きの本も見分ける）。半ページずつずらす・手で直す・予備の対応・見開きの中央の位置・対応表の一覧と修正。古典のノート（名前かフォルダに「古典」「古文」）だけで出す。
-- 参考書の保存は今のアプリの kv `refBooks`（`{"books": [...], "updated": ...}`。行は `[本, PDF, 側, 印]`）と同じ形で UserDefaults に置く。同期は `RefBookStore.kvValue` / `applyKv(_:)`（同期の段でつなぐ）。最後に使った本は端末ごと。低電力モードでは対応表づくりを止める。
+- 参考書: PDF を取り込んだノートを参考書に登録し、本のページ番号で選んだページ（見開きは左右の片方）を今のノートに貼る。ページ番号は Vision で端末の中で読み、本のページ ↔ PDF のページの対応表をつくる（読めないページは前後から推定、抜けたページは「なし」、見開きの左右の番号で右開きの本も見分ける）。半ページずつずらす・手で直す・予備の対応・見開きの中央の位置・対応表の一覧と修正。
+- 参考書の入口: 編集画面の「⋯ ＞ 古典」の「参考書（文法書）のページを貼る」「参考書の設定」。前は古典のノートだけだったが、どのノートでも出す。編集画面のツールバーに置くボタンは `KobunTools.refBookAction(document:presenter:store:isBusy:pasteImage:)`（`UIAction`）か `refBookBarButtonItem(...)` で作れる（古典のノートだけに置くなら `KobunTools.isClassical(document)` で見分ける）。
+- 文法の項目 ↔ 文法書のページ: 古典文法・漢文の句形の項目の画面の下のツールバーに「文法書のページ」（`book.pages`）。押すと参考書のシートが開き、貼るとその本と本のページを項目ごとに覚える（辞典の種類＋見出しで。UserDefaults `kobunRefBookLinks` の小さな JSON `{"kobun|む(ん)": {"book": 本の id, "page": 42}}`。`refBooks` の形は変えない）。次からはその本・そのページが入った状態で開く。項目の見出しの下に「文法書 p.42（本の名前）」を出し、タップで「p.42 を貼る」「ページ番号を変える…」「本を変える」（本が2冊以上のとき）「結びつきを外す」。一覧の行にも「文法書 p.42 ·」と出す。貼ると辞典のシートも閉じる（「表を貼る」と同じ）。
+- 参考書の保存は今のアプリの kv `refBooks`（`{"books": [...], "updated": ...}`。行は `[本, PDF, 側, 印]`）と同じ形で UserDefaults に置く。最後に使った本は端末ごと。低電力モードでは対応表づくりを止める。
+- 参考書の同期: `Sync/RefBookSyncBridge.swift` が家のサーバーの kv `refBooks` とつなぐ（`HomeSyncController` が起動時に受け口を付ける）。この端末で登録・編集・削除すると丸ごと送り（送り待ちの印 `refBooksUnsent`）、届いた値は `updated` がこちらより新しいときだけ使う（Dart の compareTo と同じ並び）。今のアプリが送った値は、数が Double でも、印の無い行・null の項目・本でない値が混ざっていても、今のアプリと同じ読み方で読む（`rtl` は true のときだけ）。
 - 学習ガイド: ノートの `studyGuides`（今のアプリが AI で作って保存したもの）を一覧で読み、Markdown（見出し・箇条書き・番号・引用・コード・表・太字など）を文字で組んで出す。削除もできる。AI で新しく作るのはまだ（AI の段で）。
-- 入口: `KobunTools.menu(...)`（古典文法・漢文の句形・参考書・学習ガイドのメニュー）、`KobunGrammarViewController.make(kind:handlers:)`、`RefBookPasteViewController.make(...)`、`StudyGuideListViewController.make(document:onDelete:)`。
-- テスト: `Tests/KobunTests.swift`（辞典・活用・検索・貼る形・学習ガイド）、`Tests/RefBookTests.swift`（ページ番号・対応表・場所・保存）。`xcodegen generate` が要る。
+- 入口: `KobunTools.menu(...)`（古典文法・漢文の句形・参考書・学習ガイドのメニュー）、`KobunTools.refBookAction(...)`、`KobunGrammarViewController.make(kind:handlers:)`（`KobunPasteHandlers.refBookSheet` で文法書のページのシートを渡す）、`RefBookPasteViewController.make(...)`（`initialBookID`・`initialPage`・`onPasted` で始める本とページ・貼った本とページ）、`StudyGuideListViewController.make(document:onDelete:)`。
+- テスト: `Tests/KobunTests.swift`（辞典・活用・検索・貼る形・学習ガイド）、`Tests/RefBookTests.swift`（ページ番号・対応表・場所・保存・今のアプリの値の読み込み・送る分・項目と文法書のページの結びつき）。新しいファイル `Kobun/RefBookLink.swift`・`Sync/RefBookSyncBridge.swift`。`xcodegen generate` が要る。
 ## 段4: 通知・朝の音声・Podcast・テーマ・共有シートからの取り込み
 - 設定の画面 `Settings/SettingsViewController`（`SettingsViewController.make()`）: 外観（テーマ）・通知・朝の学校連絡・自宅サーバー・省電力の様子を、設定アプリのような角丸のリストにまとめた。
 - 通知（`Notify/ReminderSchedule.swift`・`NotificationService.swift`）: 今のアプリと同じ決まり。毎日の「今日の復習」（既定 20:00・オフ。毎日くり返しの通知）と、学習マネージャーの予定（今日・明日・あさっての、これから始まる時間帯ごとに「N分前」。済んだ時間帯は出さない。時刻の無い最優先は 20:00 に1回。番号 100〜199）。起動しただけでは許可を求めず、オンにした時に求める。設定は `notification_settings`（同じキー）。予定は `AgendaNotificationSource` でつなぐ（学習マネージャーを移した担当が合わせる）。

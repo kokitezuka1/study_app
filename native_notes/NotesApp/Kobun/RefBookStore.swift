@@ -16,7 +16,8 @@ struct RefBookProgress: Equatable, Sendable {
 
 /// 登録した参考書の一覧。端末の中（UserDefaults）に今のアプリの kv `refBooks` と同じ形
 /// （{"books": [...], "updated": ISO8601}）で置く。最後に使った参考書は端末ごと。
-/// 家のサーバーとの同期は、`kvValue` を送り、届いた値を `applyKv` に渡す（同期の段でつなぐ）。
+/// 家のサーバーとの同期は `RefBookSyncBridge`（Sync/）: この端末で変えたら `hasUnsentKv` が立ち、
+/// `onLocalSave` で知らせる。届いた値は `applyKv` に渡す。
 @MainActor
 final class RefBookStore {
     static let shared = RefBookStore()
@@ -24,10 +25,14 @@ final class RefBookStore {
 
     static let key = "refBooks"
     static let lastKey = "refBookLast"
+    /// この端末で変えて、まだ家のサーバーへ渡していない印（端末ごと）。
+    static let unsentKey = "refBooksUnsent"
 
     private let defaults: UserDefaults
     /// 対応表をつくっている本（id）の進み具合。
     private(set) var progress: [String: RefBookProgress] = [:]
+    /// この端末で保存したときに呼ぶ（同期がつなぐ。サーバーから届いた値では呼ばない）。
+    var onLocalSave: (@MainActor () -> Void)?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -49,13 +54,37 @@ final class RefBookStore {
     }
 
     /// 家のサーバーから届いた値を、こちらより新しいときだけ使う（今のアプリの onKv と同じ）。nil は「消された」。
+    /// 時刻は Dart の compareTo と同じ並び（UTF-16）で比べる。届いた本は1冊ずつ読み直してから置く
+    /// （null などの UserDefaults に置けない値を落とし、読めない本は今のアプリと同じく飛ばす）。
     func applyKv(_ value: [String: Any]?) {
         let mine = kvValue?["updated"] as? String ?? ""
         let theirs = value?["updated"] as? String ?? ""
-        if value != nil && theirs.compare(mine) != .orderedDescending { return }
-        let next: [String: Any] = value ?? ["books": [Any](), "updated": theirs]
+        if value != nil && SyncJSON.compare(theirs, mine) <= 0 { return }
+        let list = value?["books"] as? [Any] ?? []
+        let books = list.compactMap { ($0 as? [String: Any]).map(RefBook.init(map:)) }
+        let next: [String: Any] = ["books": books.map(\.map), "updated": theirs]
         defaults.set(next, forKey: Self.key)
         NotificationCenter.default.post(name: Self.didChange, object: self)
+    }
+
+    /// 同期の JSON の値で届いたとき（オブジェクトでなければ「消された」と同じ）。
+    func applyKv(json value: JSONValue?) {
+        guard let value, case .object = value else {
+            applyKv(nil)
+            return
+        }
+        applyKv(RefBookJSON.foundation(value) as? [String: Any])
+    }
+
+    /// この端末で変えて、まだ送っていないか。
+    var hasUnsentKv: Bool { defaults.bool(forKey: Self.unsentKey) }
+
+    /// 送る値（同期の JSON）を取り出し、送った印を付ける。送る分が無ければ nil。
+    func takeUnsentKv() -> JSONValue? {
+        guard hasUnsentKv else { return nil }
+        defaults.removeObject(forKey: Self.unsentKey)
+        guard let value = kvValue else { return nil }
+        return RefBookJSON.json(value)
     }
 
     private func save(_ books: [RefBook]) {
@@ -64,7 +93,9 @@ final class RefBookStore {
             "updated": Self.utcTimestamp(Date()),
         ]
         defaults.set(value, forKey: Self.key)
+        defaults.set(true, forKey: Self.unsentKey)
         NotificationCenter.default.post(name: Self.didChange, object: self)
+        onLocalSave?()
     }
 
     /// Dart の DateTime.now().toUtc().toIso8601String() と同じ形（…Z、マイクロ秒6桁）。

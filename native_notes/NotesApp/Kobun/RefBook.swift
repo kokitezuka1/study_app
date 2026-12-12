@@ -286,7 +286,8 @@ struct RefBook: Equatable, Identifiable, Sendable {
         name = m["name"] as? String ?? ""
         noteId = m["noteId"] as? String ?? ""
         splitPercent = RefBookJSON.double(m["split"]) ?? 50
-        rtl = m["rtl"] as? Bool == true
+        // 今のアプリと同じく、true のときだけ右開き（1 などの数は右開きにしない）。
+        rtl = RefBookJSON.isTrue(m["rtl"])
         entries = (m["entries"] as? [Any] ?? []).compactMap { ($0 as? [Any]).flatMap(RefBookEntry.init(list:)) }
         anchors = (m["anchors"] as? [Any] ?? []).compactMap { ($0 as? [String: Any]).map(RefBookAnchor.init(map:)) }
     }
@@ -405,5 +406,37 @@ enum RefBookJSON {
         if let n = v as? Int { return Double(n) }
         if let n = v as? NSNumber { return n.doubleValue }
         return nil
+    }
+
+    /// Dart の `v == true`（真偽の true だけ。数の 1 は false）。
+    static func isTrue(_ v: Any?) -> Bool {
+        guard let n = v as? NSNumber else { return false }
+        return CFGetTypeID(n) == CFBooleanGetTypeID() && n.boolValue
+    }
+
+    /// 同期の JSON の値 → UserDefaults・JSONSerialization の値（整数の数は Int にする）。null は NSNull。
+    static func foundation(_ v: JSONValue) -> Any {
+        switch v {
+        case .null: return NSNull()
+        case .bool(let b): return b
+        case .number(let n):
+            if n.isFinite, n == n.rounded(), abs(n) < 9e15 { return Int(n) }
+            return n
+        case .string(let s): return s
+        case .array(let a): return a.map { foundation($0) }
+        case .object(let o): return o.mapValues { foundation($0) }
+        }
+    }
+
+    /// UserDefaults・JSONSerialization の値 → 同期の JSON の値。読めない値は null。
+    static func json(_ v: Any) -> JSONValue {
+        if let s = v as? String { return .string(s) }
+        if let n = v as? NSNumber {
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return .bool(n.boolValue) }
+            return .number(n.doubleValue)
+        }
+        if let a = v as? [Any] { return .array(a.map { json($0) }) }
+        if let o = v as? [String: Any] { return .object(o.mapValues { json($0) }) }
+        return .null
     }
 }

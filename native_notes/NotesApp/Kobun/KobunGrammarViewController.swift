@@ -1,18 +1,42 @@
 import UIKit
 
+/// 項目の画面から、文法書（参考書）のページを貼るシートを開くときの頼み。
+struct RefBookSheetRequest: Sendable {
+    /// 最初に選んでおく本（項目に結びついた本）。
+    var initialBookID: String?
+    /// 最初に入れておく本のページ番号。
+    var initialPage: Int?
+    /// 貼ったあとに、本の id と本のページ番号を知らせる。
+    var onPasted: (@MainActor @Sendable (String, Int) -> Void)?
+
+    init(initialBookID: String? = nil, initialPage: Int? = nil, onPasted: (@MainActor @Sendable (String, Int) -> Void)? = nil) {
+        self.initialBookID = initialBookID
+        self.initialPage = initialPage
+        self.onPasted = onPasted
+    }
+}
+
 /// 辞典から「ノートに貼る」ときの処理。どちらも nil なら、貼るボタンを出さない（コピー・共有だけ）。
 struct KobunPasteHandlers: Sendable {
     /// 表の画像を貼る（白地の PNG。縦横比は image.size のまま）。
     var pasteTable: (@MainActor @Sendable (KobunEntry, UIImage) -> Void)?
     /// 文字で貼る（あとから直せる）。entry.pasteText を使う。
     var pasteText: (@MainActor @Sendable (KobunEntry) -> Void)?
+    /// 文法書（参考書）のページを貼るシートを作る（今のノート・保存先は作る側が持つ）。
+    /// nil なら、項目の画面に「文法書のページ」のボタンを出さない。
+    var refBookSheet: (@MainActor @Sendable (RefBookSheetRequest) -> UIViewController)?
 
-    init(pasteTable: (@MainActor @Sendable (KobunEntry, UIImage) -> Void)? = nil, pasteText: (@MainActor @Sendable (KobunEntry) -> Void)? = nil) {
+    init(pasteTable: (@MainActor @Sendable (KobunEntry, UIImage) -> Void)? = nil,
+         pasteText: (@MainActor @Sendable (KobunEntry) -> Void)? = nil,
+         refBookSheet: (@MainActor @Sendable (RefBookSheetRequest) -> UIViewController)? = nil) {
         self.pasteTable = pasteTable
         self.pasteText = pasteText
+        self.refBookSheet = refBookSheet
     }
 
     var canPaste: Bool { pasteTable != nil || pasteText != nil }
+    /// 下のツールバーに出すものがあるか（貼る・文法書のページ）。
+    var hasToolbar: Bool { canPaste || refBookSheet != nil }
 }
 
 /// 古典文法・漢文の句形の辞典（検索できる一覧）。設定アプリのような角丸のリスト。
@@ -61,6 +85,12 @@ final class KobunGrammarViewController: UITableViewController, UISearchResultsUp
         tableView.keyboardDismissMode = .onDrag
         updateFilterButton()
         reload()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // 項目の画面で文法書のページを結びつけた・外したのを、一覧の行に出し直す。
+        tableView.reloadData()
     }
 
     private var query: String { searchController.searchBar.text ?? "" }
@@ -130,7 +160,10 @@ final class KobunGrammarViewController: UITableViewController, UISearchResultsUp
         var config = UIListContentConfiguration.subtitleCell()
         config.text = entry.title
         config.textProperties.font = .preferredFont(forTextStyle: .headline)
-        let preview = entry.preview
+        var preview = entry.preview
+        if let link = RefBookLinkStore.shared.link(kind: dictionary.kind, title: entry.title) {
+            preview = "文法書 p.\(link.page) · " + preview
+        }
         config.secondaryText = sections[indexPath.section].title == nil ? "\(entry.category) · \(preview)" : preview
         config.secondaryTextProperties.color = .secondaryLabel
         config.secondaryTextProperties.numberOfLines = 1
@@ -141,18 +174,30 @@ final class KobunGrammarViewController: UITableViewController, UISearchResultsUp
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         let entry = sections[indexPath.section].entries[indexPath.row]
-        navigationController?.pushViewController(KobunEntryViewController(entry: entry, handlers: handlers), animated: true)
+        navigationController?.pushViewController(KobunEntryViewController(entry: entry, handlers: handlers, kind: dictionary.kind), animated: true)
     }
 }
 
-/// 項目の中身。表は画像ではなく、画面の文字で描く。下のツールバーから「表を貼る」「文字で貼る」。
+/// 項目の中身。表は画像ではなく、画面の文字で描く。下のツールバーから「表を貼る」「文字で貼る」「文法書のページ」。
+/// 文法書のページを貼ると、その本とページを項目ごとに覚え、見出しの下に「文法書 p.42（本の名前）」と出す。
 final class KobunEntryViewController: UIViewController {
     let entry: KobunEntry
     private let handlers: KobunPasteHandlers
+    /// どの辞典の項目か（nil なら文法書のページを覚えない）。
+    private let kind: KobunDictionaryKind?
+    private let links: RefBookLinkStore
+    private let books: RefBookStore
 
-    init(entry: KobunEntry, handlers: KobunPasteHandlers = KobunPasteHandlers()) {
+    private let tagLabel = UILabel()
+    private let linkButton = UIButton(configuration: .tinted())
+
+    init(entry: KobunEntry, handlers: KobunPasteHandlers = KobunPasteHandlers(), kind: KobunDictionaryKind? = nil,
+         links: RefBookLinkStore = .shared, books: RefBookStore = .shared) {
         self.entry = entry
         self.handlers = handlers
+        self.kind = kind
+        self.links = links
+        self.books = books
         super.init(nibName: nil, bundle: nil)
         title = entry.title
     }
@@ -195,13 +240,24 @@ final class KobunEntryViewController: UIViewController {
         titleLabel.accessibilityTraits = .header
         stack.addArrangedSubview(titleLabel)
 
-        let tag = UILabel()
+        let tag = tagLabel
         tag.text = entry.category
         tag.font = .preferredFont(forTextStyle: .subheadline)
         tag.textColor = .tintColor
         tag.adjustsFontForContentSizeCategory = true
         stack.addArrangedSubview(tag)
         stack.setCustomSpacing(20, after: tag)
+
+        // 結びついた文法書のページ（タップで貼る・ページを変える・外す）。
+        linkButton.showsMenuAsPrimaryAction = true
+        linkButton.contentHorizontalAlignment = .leading
+        linkButton.configuration?.image = UIImage(systemName: "book.pages")
+        linkButton.configuration?.imagePadding = 8
+        linkButton.configuration?.cornerStyle = .medium
+        linkButton.configuration?.subtitle = "タップで貼る・ページを変える・外す"
+        linkButton.isHidden = true
+        stack.addArrangedSubview(linkButton)
+        stack.setCustomSpacing(20, after: linkButton)
 
         for table in entry.tables {
             let caption = UILabel()
@@ -228,6 +284,104 @@ final class KobunEntryViewController: UIViewController {
         }
 
         configureBars()
+        updateLink()
+        NotificationCenter.default.addObserver(self, selector: #selector(linksChanged), name: RefBookLinkStore.didChange, object: links)
+        NotificationCenter.default.addObserver(self, selector: #selector(linksChanged), name: RefBookStore.didChange, object: books)
+    }
+
+    // MARK: 文法書のページ
+
+    /// この項目に結びついた文法書のページ（辞典の種類が分からなければ nil）。
+    private var currentLink: RefBookLink? {
+        guard let kind else { return nil }
+        return links.link(kind: kind, title: entry.title)
+    }
+
+    @objc private func linksChanged() {
+        updateLink()
+    }
+
+    /// 見出しの下の「文法書 p.42（本の名前）」を出し直す。
+    private func updateLink() {
+        guard let link = currentLink else {
+            linkButton.isHidden = true
+            linkButton.menu = nil
+            stackOf(tagLabel)?.setCustomSpacing(20, after: tagLabel)
+            return
+        }
+        linkButton.isHidden = false
+        stackOf(tagLabel)?.setCustomSpacing(10, after: tagLabel)
+        let bookName = books.book(id: link.bookID)?.name
+        linkButton.configuration?.title = link.label(bookName: bookName)
+        linkButton.accessibilityLabel = link.label(bookName: bookName)
+
+        var children: [UIMenuElement] = []
+        if handlers.refBookSheet != nil {
+            children.append(UIAction(title: "p.\(link.page) を貼る", image: UIImage(systemName: "photo.badge.plus")) { [weak self] _ in
+                self?.openRefBook()
+            })
+        }
+        children.append(UIAction(title: "ページ番号を変える…", image: UIImage(systemName: "number")) { [weak self] _ in
+            self?.editLinkPage()
+        })
+        let all = books.books
+        if all.count > 1 {
+            let choices = all.map { b in
+                UIAction(title: b.name, state: b.id == link.bookID ? .on : .off) { [weak self] _ in
+                    guard let self, let kind = self.kind else { return }
+                    self.links.setLink(RefBookLink(bookID: b.id, page: link.page), kind: kind, title: self.entry.title)
+                }
+            }
+            children.append(UIMenu(title: "本を変える", image: UIImage(systemName: "books.vertical"), options: .singleSelection, children: choices))
+        }
+        children.append(UIMenu(options: .displayInline, children: [
+            UIAction(title: "結びつきを外す", image: UIImage(systemName: "link.badge.minus"), attributes: .destructive) { [weak self] _ in
+                guard let self, let kind = self.kind else { return }
+                self.links.setLink(nil, kind: kind, title: self.entry.title)
+            },
+        ]))
+        linkButton.menu = UIMenu(title: "文法書のページ", children: children)
+    }
+
+    private func stackOf(_ view: UIView) -> UIStackView? {
+        view.superview as? UIStackView
+    }
+
+    /// 結びついたページ番号を、貼らずに直す。
+    private func editLinkPage() {
+        guard let link = currentLink, kind != nil else { return }
+        let alert = UIAlertController(title: "文法書のページ", message: "「\(entry.title)」に結びつける本のページ番号", preferredStyle: .alert)
+        alert.addTextField { field in
+            field.keyboardType = .numberPad
+            field.placeholder = "本のページ番号"
+            field.text = "\(link.page)"
+        }
+        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        alert.addAction(UIAlertAction(title: "変える", style: .default) { [weak self, weak alert] _ in
+            guard let self, let kind = self.kind,
+                  let page = Int(alert?.textFields?.first?.text ?? ""), page >= 1 else { return }
+            self.links.setLink(RefBookLink(bookID: link.bookID, page: page), kind: kind, title: self.entry.title)
+        })
+        present(alert, animated: true)
+    }
+
+    /// 文法書（参考書）のページを貼るシートを、結びついた本とページから開く。
+    private func openRefBook() {
+        guard let makeSheet = handlers.refBookSheet else { return }
+        let link = currentLink
+        let onPasted: @MainActor @Sendable (String, Int) -> Void = { [weak self] bookID, page in
+            self?.refBookPasted(bookID: bookID, page: page)
+        }
+        let request = RefBookSheetRequest(initialBookID: link?.bookID, initialPage: link?.page, onPasted: onPasted)
+        present(makeSheet(request), animated: true)
+    }
+
+    /// 貼り終わった: 本とページをこの項目に覚え、辞典のシートも閉じて貼ったページを見せる（「表を貼る」と同じ）。
+    private func refBookPasted(bookID: String, page: Int) {
+        if let kind {
+            links.setLink(RefBookLink(bookID: bookID, page: page), kind: kind, title: entry.title)
+        }
+        dismiss(animated: true)
     }
 
     /// 表を角丸の板に載せる。列が多くて入らない幅なら、横にスクロールさせる。
@@ -283,8 +437,21 @@ final class KobunEntryViewController: UIViewController {
             menu: UIMenu(children: [copyText, copyImage, share])
         )
 
-        guard handlers.canPaste else { return }
-        var items: [UIBarButtonItem] = [.flexibleSpace()]
+        guard handlers.hasToolbar else { return }
+        var items: [UIBarButtonItem] = []
+        if handlers.refBookSheet != nil {
+            // 文字と印のボタン（どこを押せばよいか分かるように）。
+            var config = UIButton.Configuration.plain()
+            config.title = "文法書のページ"
+            config.image = UIImage(systemName: "book.pages")
+            config.imagePadding = 6
+            let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+                self?.openRefBook()
+            })
+            button.accessibilityHint = "文法書のページを貼ります。貼ったページはこの項目に結びつきます"
+            items.append(UIBarButtonItem(customView: button))
+        }
+        items.append(.flexibleSpace())
         if handlers.pasteText != nil {
             let text = UIBarButtonItem(title: "文字で貼る", image: UIImage(systemName: "textformat"), primaryAction: UIAction { [weak self] _ in
                 self?.pasteText()
@@ -303,7 +470,7 @@ final class KobunEntryViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        navigationController?.setToolbarHidden(!handlers.canPaste, animated: animated)
+        navigationController?.setToolbarHidden(!handlers.hasToolbar, animated: animated)
     }
 
     override func viewWillDisappear(_ animated: Bool) {

@@ -10,14 +10,18 @@ final class RefBookContext {
     let isBusy: (@MainActor @Sendable () -> Bool)?
     /// 選んだページの画像（PNG）と、「古文単語帳 p.12」のような名前。
     let onPaste: @MainActor @Sendable (Data, String) -> Void
+    /// 貼ったあとに、貼った本の id と本のページ番号を知らせる（文法の項目に結びつけるため）。
+    let onPasted: (@MainActor @Sendable (String, Int) -> Void)?
 
     init(store: RefBookStore, documents: [StudyDocument], sources: RefBookPageSources,
-         isBusy: (@MainActor @Sendable () -> Bool)?, onPaste: @escaping @MainActor @Sendable (Data, String) -> Void) {
+         isBusy: (@MainActor @Sendable () -> Bool)?, onPaste: @escaping @MainActor @Sendable (Data, String) -> Void,
+         onPasted: (@MainActor @Sendable (String, Int) -> Void)? = nil) {
         self.store = store
         self.documents = documents
         self.sources = sources
         self.isBusy = isBusy
         self.onPaste = onPaste
+        self.onPasted = onPasted
     }
 
     func document(of book: RefBook) -> StudyDocument? {
@@ -62,6 +66,9 @@ final class RefBookPasteViewController: UIViewController, UITextFieldDelegate {
     ///   - documents: 参考書にできるノート（取り込んだ PDF のノート。今のノートは除く）。
     ///   - sources: ノートのページの画像の取り出し方（ふつうは `.notes(store)`）。
     ///   - isBusy: ペンで書いている間 true（対応表づくりを待たせる）。
+    ///   - initialBookID: 最初に選んでおく本（登録に無ければ、最後に使った本）。
+    ///   - initialPage: 最初に入れておく本のページ番号。
+    ///   - onPasted: 貼ったあとに、本の id と本のページ番号を知らせる（文法の項目に結びつける）。
     ///   - onPaste: 選んだページの PNG と名前。編集画面の「画像を貼る」につなぐ。
     static func make(
         documents: [StudyDocument],
@@ -69,16 +76,21 @@ final class RefBookPasteViewController: UIViewController, UITextFieldDelegate {
         store: RefBookStore = .shared,
         openSettings: Bool = false,
         isBusy: (@MainActor @Sendable () -> Bool)? = nil,
+        initialBookID: String? = nil,
+        initialPage: Int? = nil,
+        onPasted: (@MainActor @Sendable (String, Int) -> Void)? = nil,
         onPaste: @escaping @MainActor @Sendable (Data, String) -> Void
     ) -> UIViewController {
-        let context = RefBookContext(store: store, documents: documents, sources: sources, isBusy: isBusy, onPaste: onPaste)
+        let context = RefBookContext(store: store, documents: documents, sources: sources, isBusy: isBusy,
+                                     onPaste: onPaste, onPasted: onPasted)
         let nav = UINavigationController()
+        let paste = RefBookPasteViewController(context: context, initialBookID: initialBookID, initialPage: initialPage)
         if store.books.isEmpty {
             nav.viewControllers = [RefBookEditViewController(context: context, book: nil, isFirst: true)]
         } else if openSettings {
-            nav.viewControllers = [RefBookPasteViewController(context: context), RefBookListViewController(context: context)]
+            nav.viewControllers = [paste, RefBookListViewController(context: context)]
         } else {
-            nav.viewControllers = [RefBookPasteViewController(context: context)]
+            nav.viewControllers = [paste]
         }
         if let sheet = nav.sheetPresentationController {
             sheet.detents = [.large()]
@@ -93,6 +105,8 @@ final class RefBookPasteViewController: UIViewController, UITextFieldDelegate {
     private var shiftedLocation: RefBookLocation?
     private var pasting = false
     private var previewKey: String?
+    /// 最初に入れておく本のページ番号（文法の項目で覚えたページ）。
+    private let initialPage: Int?
 
     private let bookButton = UIButton(configuration: .plain())
     private let noticeLabel = UILabel()
@@ -107,13 +121,18 @@ final class RefBookPasteViewController: UIViewController, UITextFieldDelegate {
     private let fixButton = UIButton(configuration: .plain())
     private let pasteButton = UIButton(configuration: .borderedProminent())
 
-    init(context: RefBookContext) {
+    init(context: RefBookContext, initialBookID: String? = nil, initialPage: Int? = nil) {
         self.context = context
+        self.initialPage = initialPage.flatMap { $0 >= 1 ? $0 : nil }
         super.init(nibName: nil, bundle: nil)
         title = "参考書のページを貼る"
         let books = context.store.books
         let last = context.store.lastUsedId
-        bookID = books.contains(where: { $0.id == last }) ? last : books.first?.id
+        if let initialBookID, books.contains(where: { $0.id == initialBookID }) {
+            bookID = initialBookID
+        } else {
+            bookID = books.contains(where: { $0.id == last }) ? last : books.first?.id
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
@@ -149,6 +168,7 @@ final class RefBookPasteViewController: UIViewController, UITextFieldDelegate {
             self?.shiftedLocation = nil
             self?.refresh()
         }, for: .editingChanged)
+        if let initialPage { pageField.text = "\(initialPage)" }
         let unit = UILabel()
         unit.text = "ページ  "
         unit.textColor = .secondaryLabel
@@ -383,8 +403,10 @@ final class RefBookPasteViewController: UIViewController, UITextFieldDelegate {
             }
             context.store.lastUsedId = book.id
             let label = "\(book.name) p.\(number)"
+            let pastedBookID = book.id
             dismiss(animated: true) { [context] in
                 context.onPaste(data, label)
+                context.onPasted?(pastedBookID, number)
             }
         }
     }

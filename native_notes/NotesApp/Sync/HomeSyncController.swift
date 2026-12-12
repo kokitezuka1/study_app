@@ -49,6 +49,8 @@ final class HomeSyncController {
     let pdfDirectory: URL?
     let stateFolder: URL
     let cards: CardSyncBridge?
+    /// 参考書の kv `refBooks`（端末の参考書の一覧と同じもの）。
+    private(set) lazy var refBooks = RefBookSyncBridge(store: .shared)
     private let defaults: UserDefaults
 
     private(set) var config: HomeSyncConfig
@@ -107,6 +109,9 @@ final class HomeSyncController {
         // アプリと同じだけ生きるので、強く持ってよい（古いエンジンは止めて手放す）。
         let controller = self
         let cards = self.cards
+        let refBooks = self.refBooks
+        // 参考書を登録・編集したら、すぐ送る。
+        refBooks.store.onLocalSave = { [weak self] in self?.refBooksChanged() }
         Task {
             await engine.setHandlers(
                 status: { snapshot in Task { @MainActor in controller.received(snapshot, from: engine) } },
@@ -115,6 +120,8 @@ final class HomeSyncController {
                 await cards.attach(to: engine)
                 await cards.flush(to: engine)
             }
+            await refBooks.attach(to: engine)
+            await refBooks.flush(to: engine)
             await engine.start()
         }
         startCardsLoop()
@@ -124,6 +131,7 @@ final class HomeSyncController {
     func stop() {
         cardsTask?.cancel()
         cardsTask = nil
+        refBooks.store.onLocalSave = nil
         if let engine {
             Task { await engine.stop() }
         }
@@ -192,6 +200,7 @@ final class HomeSyncController {
     func syncNow() async {
         guard let engine else { return }
         if let cards { await cards.flush(to: engine) }
+        await refBooks.flush(to: engine)
         await engine.syncNow()
         await engine.repairBlobs()
     }
@@ -200,6 +209,13 @@ final class HomeSyncController {
     func cardsChanged() {
         guard let engine, let cards, cards.hasPending else { return }
         Task { await cards.flush(to: engine) }
+    }
+
+    /// 参考書が変わった（RefBookStore が保存した）。送り待ちにする。
+    func refBooksChanged() {
+        guard let engine, refBooks.hasPending else { return }
+        let refBooks = self.refBooks
+        Task { await refBooks.flush(to: engine) }
     }
 
     /// 画像・文字の配置が手元に無いとき、サーバーから取ってくる（取れたら手元に書く）。
@@ -219,6 +235,7 @@ final class HomeSyncController {
         }
         Task { [weak self] in
             if let cards = self?.cards { await cards.flush(to: engine) }
+            if let refBooks = self?.refBooks { await refBooks.flush(to: engine) }
             await engine.setActive(false)
             self?.endBackgroundTask()
         }

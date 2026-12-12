@@ -1,4 +1,5 @@
 import CoreGraphics
+import UIKit
 import XCTest
 @testable import PrintNoteNotes
 
@@ -194,6 +195,195 @@ final class RefBookTests: XCTestCase {
         XCTAssertEqual(saved.entries.map(\.bookPage), [20, 21, 22, 50])
         XCTAssertEqual(saved.entries.first?.estimated, true)
         XCTAssertEqual(saved.entries.last?.manual, true)
+    }
+
+    // MARK: 今のアプリが家のサーバーに置いた値を、そのまま読む
+
+    /// 今のアプリ（Dart）が送った kv `refBooks` の形（数は JSON の Double で届く・null の項目・印の無い行）。
+    private func flutterKv(updated: String) -> JSONValue {
+        .object([
+            "books": .array([
+                .object([
+                    "id": .string("lz8k2"),
+                    "name": .string("古典文法書"),
+                    "noteId": .string("note-1"),
+                    "split": .number(48),
+                    "rtl": .bool(true),
+                    "entries": .array([
+                        .array([.number(1), .number(2), .number(1), .number(0)]),
+                        .array([.number(2), .number(2), .number(2), .number(1)]),
+                        .array([.number(3), .number(3), .number(1), .number(2)]),
+                        .array([.number(4), .number(3), .number(2)]),          // 印の無い行
+                        .array([.number(5), .null, .number(1), .number(0)]),  // 読めない行は飛ばす
+                    ]),
+                    "anchors": .array([.object(["book": .number(10), "pdf": .number(6)]),
+                                       .object(["book": .number(20), "pdf": .number(11), "side": .number(2)])]),
+                ]),
+                .object([
+                    "id": .string("b2"),
+                    "name": .string("単語帳"),
+                    "noteId": .string("note-2"),
+                    "rtl": .number(1),       // true ではないので右開きにしない（Dart の == true と同じ）
+                    "memo": .null,           // UserDefaults に置けない null が入っていても落ちない
+                ]),
+                .string("本ではない値"),       // Map でないものは飛ばす
+            ]),
+            "updated": .string(updated),
+        ])
+    }
+
+    func testApplyKvReadsFlutterValueUnchanged() throws {
+        let suite = "RefBookTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = RefBookStore(defaults: defaults)
+
+        store.applyKv(json: flutterKv(updated: "2026-12-01T10:00:00.123456Z"))
+        let books = store.books
+        XCTAssertEqual(books.map(\.id), ["lz8k2", "b2"])
+        let a = books[0]
+        XCTAssertEqual(a.name, "古典文法書")
+        XCTAssertEqual(a.noteId, "note-1")
+        XCTAssertEqual(a.splitPercent, 48)
+        XCTAssertTrue(a.rtl)
+        XCTAssertEqual(a.entries, [
+            RefBookEntry(1, 2, 1), RefBookEntry(2, 2, 2, estimated: true),
+            RefBookEntry(3, 3, 1, manual: true), RefBookEntry(4, 3, 2),
+        ])
+        XCTAssertEqual(a.anchors, [RefBookAnchor(10, 6, 0), RefBookAnchor(20, 11, 2)])
+        XCTAssertFalse(books[1].rtl)
+        XCTAssertEqual(books[1].splitPercent, 50)
+        XCTAssertEqual(store.kvValue?["updated"] as? String, "2026-12-01T10:00:00.123456Z")
+        XCTAssertFalse(store.hasUnsentKv, "届いた値は送り返さない")
+
+        // 書き戻すと、今のアプリと同じ形（行は [本, PDF, 側, 印]）。
+        let sent = RefBookJSON.json(try XCTUnwrap(store.kvValue))
+        let firstBook = try XCTUnwrap(SyncJSON.maps(sent["books"]).first)
+        XCTAssertEqual(firstBook["entries"], .array([
+            .array([.number(1), .number(2), .number(1), .number(0)]),
+            .array([.number(2), .number(2), .number(2), .number(1)]),
+            .array([.number(3), .number(3), .number(1), .number(2)]),
+            .array([.number(4), .number(3), .number(2), .number(0)]),
+        ]))
+        XCTAssertEqual(firstBook["rtl"], .bool(true))
+        XCTAssertEqual(firstBook["anchors"], .array([.object(["book": .number(10), "pdf": .number(6)]),
+                                                     .object(["book": .number(20), "pdf": .number(11), "side": .number(2)])]))
+
+        // 古い値・同じ時刻は使わない。消された（nil・オブジェクトでない）なら空にする。
+        store.applyKv(json: .object(["books": .array([]), "updated": .string("2026-11-30T00:00:00.000000Z")]))
+        XCTAssertEqual(store.books.count, 2)
+        store.applyKv(json: nil)
+        XCTAssertTrue(store.books.isEmpty)
+    }
+
+    func testLocalSaveMarksUnsentAndTakesJSON() throws {
+        let suite = "RefBookTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = RefBookStore(defaults: defaults)
+        var saves = 0
+        store.onLocalSave = { saves += 1 }
+
+        XCTAssertNil(store.takeUnsentKv())
+        store.upsert(RefBook(id: "a", name: "A", noteId: "n", splitPercent: 52.5, rtl: false,
+                             entries: [RefBookEntry(3, 1, 0, manual: true)]))
+        XCTAssertEqual(saves, 1)
+        XCTAssertTrue(store.hasUnsentKv)
+        let value = try XCTUnwrap(store.takeUnsentKv())
+        XCTAssertFalse(store.hasUnsentKv)
+        XCTAssertNil(store.takeUnsentKv(), "1度だけ送る")
+        let book = try XCTUnwrap(SyncJSON.maps(value["books"]).first)
+        XCTAssertEqual(book["split"], .number(52.5))
+        XCTAssertNil(book["rtl"], "右開きでなければ書かない（今のアプリと同じ）")
+        XCTAssertEqual(book["entries"], .array([.array([.number(3), .number(1), .number(0), .number(2)])]))
+        XCTAssertNotNil(SyncJSON.string(value["updated"]))
+
+        // 送った値を別の端末が受け取ると、同じ本になる。
+        let otherSuite = "RefBookTests-\(UUID().uuidString)"
+        let otherDefaults = try XCTUnwrap(UserDefaults(suiteName: otherSuite))
+        defer { otherDefaults.removePersistentDomain(forName: otherSuite) }
+        let other = RefBookStore(defaults: otherDefaults)
+        other.applyKv(json: value)
+        XCTAssertEqual(other.books, store.books)
+    }
+
+    func testJSONBridgeKeepsBoolsAndNumbersApart() {
+        XCTAssertEqual(RefBookJSON.json(true), .bool(true))
+        XCTAssertEqual(RefBookJSON.json(1), .number(1))
+        XCTAssertEqual(RefBookJSON.json(2.5), .number(2.5))
+        XCTAssertEqual(RefBookJSON.json(["a": [1, "x"] as [Any]] as [String: Any]), .object(["a": .array([.number(1), .string("x")])]))
+        XCTAssertEqual(RefBookJSON.foundation(.number(3)) as? Int, 3)
+        XCTAssertEqual(RefBookJSON.foundation(.number(3.5)) as? Double, 3.5)
+        XCTAssertTrue(RefBookJSON.foundation(.null) is NSNull)
+        XCTAssertTrue(RefBookJSON.isTrue(true))
+        XCTAssertFalse(RefBookJSON.isTrue(1))
+        XCTAssertFalse(RefBookJSON.isTrue("true"))
+        XCTAssertFalse(RefBookJSON.isTrue(nil))
+    }
+
+    func testSyncBridgeOnlyTakesExactKey() throws {
+        let suite = "RefBookTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = RefBookStore(defaults: defaults)
+        let bridge = RefBookSyncBridge(store: store)
+        XCTAssertEqual(RefBookSyncBridge.key, "refBooks")
+        bridge.receive(key: "Extra", value: flutterKv(updated: "2026-12-01T00:00:00.000000Z"))
+        XCTAssertTrue(store.books.isEmpty, "refBooksXxx は別のキー")
+        bridge.receive(key: "", value: flutterKv(updated: "2026-12-01T00:00:00.000000Z"))
+        XCTAssertEqual(store.books.count, 2)
+        XCTAssertFalse(bridge.hasPending)
+    }
+
+    // MARK: 文法の項目 ↔ 文法書のページ
+
+    func testLinkStoreRemembersPerEntry() throws {
+        let suite = "RefBookTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let links = RefBookLinkStore(defaults: defaults)
+
+        XCTAssertNil(links.link(kind: .kobun, title: "む(ん)"))
+        links.setLink(RefBookLink(bookID: "lz8k2", page: 42), kind: .kobun, title: "む(ん)")
+        links.setLink(RefBookLink(bookID: "kb", page: 7), kind: .kanbun, title: "む(ん)")
+        XCTAssertEqual(links.link(kind: .kobun, title: "む(ん)"), RefBookLink(bookID: "lz8k2", page: 42))
+        XCTAssertEqual(links.link(kind: .kanbun, title: "む(ん)")?.page, 7, "辞典が違えば別の項目")
+        XCTAssertNil(links.link(kind: .kobun, title: "べし"))
+
+        // 保存は小さな JSON（{"kobun|む(ん)": {"book": …, "page": …}}）。
+        let data = try XCTUnwrap(defaults.data(forKey: RefBookLinkStore.key))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: [String: Any]])
+        XCTAssertEqual(json["kobun|む(ん)"]?["book"] as? String, "lz8k2")
+        XCTAssertEqual(json["kobun|む(ん)"]?["page"] as? Int, 42)
+
+        // 変える・外す。0ページ以下や本の無い結びつきは外すのと同じ。
+        links.setLink(RefBookLink(bookID: "lz8k2", page: 43), kind: .kobun, title: "む(ん)")
+        XCTAssertEqual(links.link(kind: .kobun, title: "む(ん)")?.page, 43)
+        links.setLink(RefBookLink(bookID: "lz8k2", page: 0), kind: .kobun, title: "む(ん)")
+        XCTAssertNil(links.link(kind: .kobun, title: "む(ん)"))
+        links.setLink(nil, kind: .kanbun, title: "む(ん)")
+        XCTAssertTrue(links.all.isEmpty)
+        XCTAssertNil(defaults.data(forKey: RefBookLinkStore.key))
+
+        // 参考書の登録（kv refBooks）には触らない。
+        XCTAssertNil(defaults.object(forKey: RefBookStore.key))
+    }
+
+    func testPasteHandlersShowToolbarForRefBookOnly() {
+        XCTAssertFalse(KobunPasteHandlers().hasToolbar)
+        let refOnly = KobunPasteHandlers(refBookSheet: { _ in UIViewController() })
+        XCTAssertTrue(refOnly.hasToolbar)
+        XCTAssertFalse(refOnly.canPaste, "貼るボタン（表・文字）は出さない")
+        let request = RefBookSheetRequest(initialBookID: "b", initialPage: 42)
+        XCTAssertEqual(request.initialPage, 42)
+        XCTAssertNil(request.onPasted)
+    }
+
+    func testLinkLabel() {
+        let link = RefBookLink(bookID: "b", page: 42)
+        XCTAssertEqual(link.label(bookName: "古典文法書"), "文法書 p.42（古典文法書）")
+        XCTAssertEqual(link.label(bookName: nil), "文法書 p.42（登録が消えた本）")
+        XCTAssertEqual(RefBookLinkStore.entryKey(kind: .kanbun, title: "未"), "kanbun|未")
     }
 }
 
