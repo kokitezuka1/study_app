@@ -4,7 +4,7 @@ import Foundation
 // 目次を作る（ページの文字 → 見出しの候補 → AI で章にまとめる / AI が無い・失敗したら規則の結果）。
 // 今のアプリの toc_service.dart の TocService と同じ働き。
 //
-// AI の口（`TocAsk`）は外から渡す。このアプリにはまだ AI の口が無いので、渡さなければ規則の見出しだけで作る。
+// AI の口（`TocAsk`）は外から渡す（アプリの AI の設定を使う口は `TocAI.defaultAsk()`）。渡さなければ規則の見出しだけで作る。
 
 /// AI に「この依頼文を処理して、文章を返して」と頼む口。
 typealias TocAsk = @Sendable (String) async throws -> String

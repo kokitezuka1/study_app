@@ -6,10 +6,10 @@ import UIKit
 ///   ノートに当てて、編集画面へ渡す（`commit`）。目次の画面での直しは、その画面の「元に戻す」で戻せる。
 /// - ページの文字は、ノート内検索と同じ `PageTextIndex`（端末の中の読み取り）から使う。目次を開いた時、
 ///   まだ読んでいないページを読み、読み終えたら増えたページの分だけ目次に足す。
-/// - AI の口（`ask`）があれば章にまとめる。無ければ（今のこのアプリ）、規則の見出しだけで作る。
+/// - AI の口（`ask`、渡されなければ `TocAI.defaultAsk()`）があれば章にまとめる。AI の設定が無ければ、規則の見出しだけで作る。
 @MainActor
 final class TocController: TocPanelDelegate {
-    /// AI に頼む口。nil なら規則の見出しだけ。
+    /// AI に頼む口。nil ならアプリの AI の設定（`TocAI.defaultAsk()`）を使い、それも無ければ規則の見出しだけ。
     var ask: TocAsk?
 
     private let textIndex: PageTextIndex?
@@ -129,7 +129,8 @@ final class TocController: TocPanelDelegate {
             refresh()
             return
         }
-        guard let ask else {
+        // 外から口を渡されていなければ、アプリの AI の設定を使う（設定が無ければ規則の見出しだけ）。
+        guard let ask = ask ?? TocAI.defaultAsk() else {
             var updated = doc
             TocBuilder.apply(TocBuilder.generateWithRules(plan), plan: plan, to: &updated)
             lastError = nil

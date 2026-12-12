@@ -42,11 +42,13 @@ final class AIStudyViewController: UITableViewController {
         case generateWritten
         case writtenBatch(AIWrittenBatch)
         case generateCards
+        case generateGuide
+        case guide(StudyGuide)
         case recordQuestion
         case question(ClassQuestion)
     }
 
-    private enum Job: Hashable { case quiz, written, cards }
+    private enum Job: Hashable { case quiz, written, cards, guide }
 
     private struct Section {
         var title: String?
@@ -110,6 +112,11 @@ final class AIStudyViewController: UITableViewController {
                 rows: [.generateCards]
             ))
         }
+        list.append(Section(
+            title: "学習ガイド",
+            footer: "ページの写真と書き込みから、要点・用語・想定問答を Markdown でまとめます。",
+            rows: [.generateGuide] + StudyGuide.list(in: doc).sorted { $0.createdAt > $1.createdAt }.map { .guide($0) }
+        ))
         if let questions = context.classQuestions {
             let mine = questions.open.filter { $0.noteID == doc.id }
             list.append(Section(title: "授業でわからなかったこと",
@@ -172,6 +179,13 @@ final class AIStudyViewController: UITableViewController {
             cell.accessoryType = .disclosureIndicator
         case .generateCards:
             action("ページからカードを作る", symbol: "rectangle.on.rectangle.angled", job: .cards)
+        case .generateGuide:
+            action("学習ガイドを作る", symbol: "sparkles", job: .guide)
+        case .guide(let guide):
+            content.text = guide.headline
+            content.secondaryText = "\(guide.scopeLabel)・\(AIStudyStyle.dateText(guide.createdAt))"
+            content.image = UIImage(systemName: guide.scope == .document ? "doc.text" : "doc.plaintext")
+            cell.accessoryType = .disclosureIndicator
         case .recordQuestion:
             content.text = "わからなかったことを記録"
             content.image = UIImage(systemName: "questionmark.circle")
@@ -211,6 +225,8 @@ final class AIStudyViewController: UITableViewController {
         case .generateWritten: pickScope(title: "記述問題を作る", from: cell) { [weak self] pages, _ in self?.generateWritten(pages) }
         case .writtenBatch(let batch): openWritten(batch)
         case .generateCards: pickScope(title: "カードを作る", from: cell) { [weak self] pages, target in self?.generateCards(pages, target: target) }
+        case .generateGuide: pickGuideScope(from: cell)
+        case .guide(let guide): openGuide(guide)
         case .recordQuestion: recordQuestion()
         case .question: break
         }
@@ -226,6 +242,11 @@ final class AIStudyViewController: UITableViewController {
         case .writtenBatch(let batch):
             return UISwipeActionsConfiguration(actions: [deleteAction("\(batch.items.count)問の記述問題セットを削除しますか？") { [weak self] in
                 self?.context.updateDocument { AIStudyRecords.deleteWrittenBatch(id: batch.id, from: &$0) }
+                self?.reload()
+            }])
+        case .guide(let guide):
+            return UISwipeActionsConfiguration(actions: [deleteAction("この学習ガイドを削除しますか？") { [weak self] in
+                self?.context.updateDocument { $0 = StudyGuide.removing(guide.id, from: $0) }
                 self?.reload()
             }])
         case .question(let q):
@@ -373,6 +394,52 @@ final class AIStudyViewController: UITableViewController {
             onUndo: { result in AICardDeck.remove(result, from: store) }
         )
         navigationController?.pushViewController(list, animated: true)
+    }
+
+    // MARK: 学習ガイド
+
+    /// 「このページだけ」か「ノート全体」か（今のアプリの学習ガイドの範囲の選び方）。
+    private func pickGuideScope(from cell: UITableViewCell?) {
+        let doc = context.document()
+        guard !doc.pages.isEmpty, !running.contains(.guide) else { return }
+        let index = StudyGuidePrompts.clampedIndex(context.currentPageIndex(), count: doc.pages.count)
+        let sheet = UIAlertController(title: "学習ガイドを作る", message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "このページだけ（\(index + 1)ページ目）", style: .default) { [weak self] _ in
+            self?.generateGuide(scope: .page, pageIndex: index)
+        })
+        let count = min(doc.pages.count, AIStudyRequest.maxImages)
+        sheet.addAction(UIAlertAction(title: "ノート全体（全\(count)ページ）", style: .default) { [weak self] _ in
+            self?.generateGuide(scope: .document, pageIndex: index)
+        })
+        sheet.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        anchor(sheet, to: cell)
+        present(sheet, animated: true)
+    }
+
+    private func generateGuide(scope: StudyGuide.Scope, pageIndex: Int) {
+        guard !running.contains(.guide), ensureConfigured() else { return }
+        let doc = context.document()
+        let service = context.service
+        setRunning(.guide, true)
+        Task { [weak self] in
+            do {
+                let guide = try await service.generateStudyGuide(for: doc, scope: scope, pageIndex: pageIndex)
+                guard let self else { return }
+                self.setRunning(.guide, false)
+                self.context.updateDocument { $0 = StudyGuide.adding(guide, to: $0) }
+                self.reload()
+                self.offer("AIが\(guide.scopeLabel)の学習ガイドを作成し、保存しました", open: "読む") { [weak self] in
+                    self?.openGuide(guide)
+                }
+            } catch {
+                self?.setRunning(.guide, false)
+                self?.showError("学習ガイドを生成できませんでした", error)
+            }
+        }
+    }
+
+    private func openGuide(_ guide: StudyGuide) {
+        navigationController?.pushViewController(StudyGuideViewController(guide: guide), animated: true)
     }
 
     // MARK: 授業でわからなかったこと

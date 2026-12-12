@@ -3,6 +3,7 @@ import Foundation
 
 /// 録音の再生（一覧と詳しい画面がそれぞれ1つ持つ）。
 /// 終わりまで行ったら、止めて頭に戻す（今のアプリと同じ）。電話などが来たら止まる。
+/// 再生中はロック画面・コントロールセンターにも出て、そこから操作できる（RecordingNowPlaying）。
 @MainActor
 final class RecordingPlayer: NSObject {
     /// 再生・一時停止・位置が変わった（再生中は0.1秒ごと）。
@@ -20,7 +21,10 @@ final class RecordingPlayer: NSObject {
 
     /// 再生の速さ（0.75〜2）。
     var rate: Float = 1 {
-        didSet { player?.rate = rate }
+        didSet {
+            player?.rate = rate
+            if player != nil { RecordingNowPlaying.shared.update(self) }
+        }
     }
 
     override init() {
@@ -31,6 +35,7 @@ final class RecordingPlayer: NSObject {
             guard let self else { return }
             MainActor.assumeIsolated {
                 self.stopTicker()
+                if self.isLoaded { RecordingNowPlaying.shared.update(self) }
                 self.onChange?()
             }
         }
@@ -55,12 +60,14 @@ final class RecordingPlayer: NSObject {
         activateSession()
         player.rate = rate
         if player.play() { startTicker() }
+        RecordingNowPlaying.shared.update(self)
         onChange?()
     }
 
     func pause() {
         player?.pause()
         stopTicker()
+        if player != nil { RecordingNowPlaying.shared.update(self) }
         onChange?()
     }
 
@@ -71,6 +78,7 @@ final class RecordingPlayer: NSObject {
     func seek(to time: TimeInterval) {
         guard let player else { return }
         player.currentTime = PlaybackMath.clamp(time, duration: player.duration)
+        RecordingNowPlaying.shared.update(self)
         onChange?()
     }
 
@@ -92,6 +100,7 @@ final class RecordingPlayer: NSObject {
         loadedURL = nil
         stopTicker()
         releaseSession()
+        RecordingNowPlaying.shared.clear(self)
         onChange?()
     }
 
@@ -133,6 +142,7 @@ final class RecordingPlayer: NSObject {
         player?.pause()
         player?.currentTime = 0
         stopTicker()
+        if player != nil { RecordingNowPlaying.shared.update(self) }
         onChange?()
     }
 }
