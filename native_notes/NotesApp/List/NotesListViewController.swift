@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 @MainActor
 final class NotesListViewController: UICollectionViewController, UIDocumentPickerDelegate, UISearchResultsUpdating {
     private let store: DocumentStore
+    /// 単語帳（無ければ単語帳のボタンを出さない）。
+    private let cards: CardLibrary?
     private var notes: [StudyDocument] = []
     private var searchText = ""
     private lazy var thumbnails: NoteThumbnailRenderer = {
@@ -25,8 +27,9 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     private var didRunTestImport = false
     #endif
 
-    init(store: DocumentStore) {
+    init(store: DocumentStore, cards: CardLibrary? = nil) {
         self.store = store
+        self.cards = cards
         super.init(collectionViewLayout: Self.makeLayout())
     }
 
@@ -79,6 +82,15 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         importItem.accessibilityIdentifier = "importButton"
         importItem.accessibilityLabel = "読み込む"
         navigationItem.rightBarButtonItems = [newNote, importItem]
+        if cards != nil {
+            let decks = UIBarButtonItem(
+                image: UIImage(systemName: "rectangle.on.rectangle.angled"),
+                primaryAction: UIAction(title: "単語帳") { [weak self] _ in self?.openDecks() }
+            )
+            decks.accessibilityIdentifier = "decksButton"
+            decks.accessibilityLabel = "単語帳"
+            navigationItem.leftBarButtonItem = decks
+        }
 
         let search = UISearchController(searchResultsController: nil)
         search.searchResultsUpdater = self
@@ -91,6 +103,11 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         reload()
+    }
+
+    private func openDecks() {
+        guard let cards else { return }
+        navigationController?.pushViewController(DecksViewController(library: cards), animated: true)
     }
 
     override func viewDidAppear(_ animated: Bool) {

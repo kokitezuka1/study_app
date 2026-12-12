@@ -1,0 +1,200 @@
+import UIKit
+import UniformTypeIdentifiers
+
+/// 単語帳の一覧（設定アプリのような角丸のリスト）。教科ごとにまとめ、今日の復習の数を出す。
+/// 右上の読み込みから、学びのたねの decks.js（または家のサーバーの束の JSON）を入れる。
+@MainActor
+final class DecksViewController: UITableViewController, UIDocumentPickerDelegate {
+    private let library: CardLibrary
+    private var sections: [(subject: String, decks: [DeckInfo])] = []
+
+    init(library: CardLibrary) {
+        self.library = library
+        super.init(style: .insetGrouped)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "単語帳"
+        navigationItem.largeTitleDisplayMode = .always
+        let importItem = UIBarButtonItem(
+            image: UIImage(systemName: "square.and.arrow.down"),
+            primaryAction: UIAction(title: "単語帳を読み込む") { [weak self] _ in self?.presentImporter() }
+        )
+        importItem.accessibilityIdentifier = "importDecksButton"
+        importItem.accessibilityLabel = "単語帳を読み込む"
+        navigationItem.rightBarButtonItem = importItem
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "deck")
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        reload()
+    }
+
+    private func reload() {
+        var bySubject: [String: [DeckInfo]] = [:]
+        for deck in library.store.deckList { bySubject[deck.subject, default: []].append(deck) }
+        sections = bySubject.keys.sorted { a, b in
+            // 教科の無い束は最後。
+            if a.isEmpty != b.isEmpty { return !a.isEmpty }
+            return a < b
+        }.map { ($0, bySubject[$0] ?? []) }
+        tableView.reloadData()
+        updateEmptyState()
+    }
+
+    private func updateEmptyState() {
+        guard sections.isEmpty else {
+            contentUnavailableConfiguration = nil
+            return
+        }
+        var config = UIContentUnavailableConfiguration.empty()
+        config.image = UIImage(systemName: "rectangle.on.rectangle.angled")
+        config.text = "単語帳がありません"
+        config.secondaryText = "学びのたねの decks.js を読み込むと、同じカードで復習できます。覚え具合はカードごとに共有されます。"
+        var button = UIButton.Configuration.borderedProminent()
+        button.title = "読み込む"
+        config.button = button
+        config.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.presentImporter() }
+        contentUnavailableConfiguration = config
+    }
+
+    // MARK: 表
+
+    override func numberOfSections(in tableView: UITableView) -> Int { sections.count }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        sections[section].decks.count
+    }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        let s = sections[section].subject
+        return s.isEmpty ? "そのほか" : s
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "deck", for: indexPath)
+        let deck = sections[indexPath.section].decks[indexPath.row]
+        let stats = library.store.statsOf(deck.id)
+        var content = UIListContentConfiguration.subtitleCell()
+        content.text = deck.title
+        var detail = "\(deck.styleLabel) · \(deck.count)枚"
+        if stats.due > 0 { detail += " · 今日の復習 \(stats.due)" }
+        if stats.fresh > 0 { detail += " · 新しい \(stats.fresh)" }
+        content.secondaryText = detail
+        content.secondaryTextProperties.color = .secondaryLabel
+        cell.contentConfiguration = content
+        cell.accessoryType = .disclosureIndicator
+        cell.accessibilityIdentifier = "deck-\(deck.id)"
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        let deck = sections[indexPath.section].decks[indexPath.row]
+        navigationController?.pushViewController(DeckViewController(library: library, deckID: deck.id), animated: true)
+    }
+
+    override func tableView(
+        _ tableView: UITableView,
+        trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath
+    ) -> UISwipeActionsConfiguration? {
+        let deck = sections[indexPath.section].decks[indexPath.row]
+        let delete = UIContextualAction(style: .destructive, title: "削除") { [weak self] _, _, done in
+            self?.confirmDelete(deck)
+            done(false)
+        }
+        return UISwipeActionsConfiguration(actions: [delete])
+    }
+
+    private func confirmDelete(_ deck: DeckInfo) {
+        let alert = UIAlertController(
+            title: "「\(deck.title)」を削除しますか？",
+            message: "この iPad の中の単語帳だけを消します。覚え具合は残るので、読み込み直すと続きから使えます。",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        alert.addAction(UIAlertAction(title: "削除", style: .destructive) { [weak self] _ in
+            self?.library.store.removeDeck(deck.id)
+            self?.reload()
+        })
+        present(alert, animated: true)
+    }
+
+    // MARK: 読み込み
+
+    private func presentImporter() {
+        var types: [UTType] = [.javaScript, .json, .plainText]
+        if let js = UTType(filenameExtension: "js") { types.append(js) }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types)
+        picker.allowsMultipleSelection = true
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        importFiles(urls)
+    }
+
+    func importFiles(_ urls: [URL]) {
+        var added = 0
+        var skipped = 0
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+                skipped += 1
+                continue
+            }
+            let result = DeckFileImport.importText(text, into: library.store)
+            added += result.decks
+            skipped += result.skipped
+        }
+        reload()
+        if added == 0 {
+            showMessage("読み込める単語帳がありませんでした。学びのたねの decks.js を選んでください。")
+        } else if skipped > 0 {
+            showMessage("\(added)冊を読み込みました。\(skipped)個は形が違うので読み込めませんでした。")
+        }
+    }
+
+    private func showMessage(_ text: String) {
+        let alert = UIAlertController(title: nil, message: text, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
+    }
+}
+
+/// 単語帳のファイルの読み込み（画面から切り離して単体テストする）。
+enum DeckFileImport {
+    struct Result: Equatable, Sendable {
+        var decks = 0
+        var skipped = 0
+    }
+
+    /// decks.js（CARD_DECKS.push）か、束の JSON（1冊 {id, title, cards} か、その配列）を読む。
+    @MainActor
+    static func importText(_ text: String, into store: CardStore) -> Result {
+        if text.contains("CARD_DECKS") {
+            let r = store.importManabi(text)
+            return Result(decks: r.decks.count, skipped: r.skipped)
+        }
+        guard let value = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) else {
+            return Result(decks: 0, skipped: 1)
+        }
+        let list: [JSONValue] = value.arrayValue ?? [value]
+        var result = Result()
+        for item in list {
+            if let deck = ManabiDeckFormat.deck(from: item) {
+                store.setDeck(deck.info, cards: deck.cards)
+                result.decks += 1
+            } else {
+                result.skipped += 1
+            }
+        }
+        return result
+    }
+}

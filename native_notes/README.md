@@ -106,3 +106,13 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - `CardStore`: 束の入れ替え、kv の取り込み（`applyKv`）と送る分（`pendingProgressKv`）、答えの記録、今日の復習・苦手・新しいカードの選び方（今のアプリの `select` と同じ）、端末の中への保存、学びのたねの decks.js の読み込み・書き出し。画面はまだ無い（次の段）。
 - 学びのたね側の覚え具合の持ち方はまだ確かめていない（サイトの中身は暗号化されている）。カード id ごとの {"cards": {id: 覚え具合}} の形で渡せるようにしてある。
 - 新しいファイル: `Cards/FSRS.swift`、`Cards/CardModels.swift`、`Cards/CardProgress.swift`、`Cards/ManabiDeckFormat.swift`、`Cards/CardStore.swift`、`Tests/CardTests.swift`。`xcodegen generate` が要る。
+
+## 段3-6b: 単語帳の画面
+
+- ノート一覧の左上（`rectangle.on.rectangle.angled`）から単語帳へ。設定アプリのような角丸のリストで、教科ごとに束を並べ、今日の復習・新しいカードの数を出す。
+- 右上から学びのたねの `decks.js`（または束の JSON）を読み込む。1冊の画面の右上から、その束を学びのたねの `decks.js` の形で書き出せる（共有シート）。
+- 1冊の画面: 覚えた・今日の復習・苦手の数、今日の復習・新しいカード・苦手・全部、部分（ページ・まとまり）ごと。
+- めくる画面: 表を大きく、タップかスペースで答え（ポイント・訳・語源も）。4つの評価のボタンに次の間隔を出す。「もう一度」は全部めくってからやり直し。⌘Z で1つずつ取り消し（覚え具合も戻す）。キーボード: 1〜4、スペース、→ 正解、← もう一度、esc。終わると回数のまとめと、まちがえたカードだけもう一度。
+- 単語帳は `Documents/cards` に保存（変わって少ししてから。裏へ回る前にも書き切る）。端末名は `swift-` で始まる名前を1度だけ作る。
+- 新しいファイル: `Cards/StudySession.swift`、`Cards/CardLibrary.swift`、`Cards/DecksViewController.swift`、`Cards/DeckViewController.swift`、`Cards/StudyViewController.swift`、`Tests/StudySessionTests.swift`。`xcodegen generate` が要る。
+- まだ: 家のサーバーとの同期（段3の同期でまとめて）、クイズ（選択肢・書いて答える）、採点で×だった問題の取り込み。

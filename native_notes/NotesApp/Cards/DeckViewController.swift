@@ -1,0 +1,182 @@
+import UIKit
+
+/// 1冊の単語帳。今日の復習・新しいカード・苦手・全部と、部分（ページの範囲など）から選んでめくる。
+@MainActor
+final class DeckViewController: UITableViewController {
+    private enum Row {
+        case range(CardRange.By, title: String, symbol: String)
+        case part(DeckPart)
+    }
+
+    private let library: CardLibrary
+    private let deckID: String
+    private var sections: [(title: String?, rows: [Row])] = []
+
+    init(library: CardLibrary, deckID: String) {
+        self.library = library
+        self.deckID = deckID
+        super.init(style: .insetGrouped)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private var store: CardStore { library.store }
+    private var info: DeckInfo? { store.decks[deckID] }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        navigationItem.largeTitleDisplayMode = .never
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "row")
+        let share = UIBarButtonItem(
+            image: UIImage(systemName: "square.and.arrow.up"),
+            primaryAction: UIAction(title: "学びのたね用に書き出す") { [weak self] _ in self?.exportManabi() }
+        )
+        share.accessibilityLabel = "学びのたね用に書き出す"
+        navigationItem.rightBarButtonItem = share
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        reload()
+    }
+
+    private func reload() {
+        title = info?.title ?? "単語帳"
+        sections = [
+            (nil, [
+                .range(.due, title: "今日の復習", symbol: "clock.arrow.circlepath"),
+                .range(.new, title: "新しいカード", symbol: "sparkles"),
+                .range(.weak, title: "苦手", symbol: "exclamationmark.triangle"),
+                .range(.all, title: "全部", symbol: "rectangle.stack"),
+            ]),
+        ]
+        if let parts = info?.parts, !parts.isEmpty {
+            let heading = parts.first?.by == "page" ? "ページ" : "まとまり"
+            sections.append((heading, parts.map { Row.part($0) }))
+        }
+        tableView.reloadData()
+        updateHeader()
+    }
+
+    /// 上に、覚えた・今日の復習・苦手の数を大きく出す（設定アプリの見出しのような控えめな形）。
+    private func updateHeader() {
+        let stats = store.statsOf(deckID)
+        let stack = UIStackView()
+        stack.axis = .horizontal
+        stack.distribution = .fillEqually
+        stack.spacing = 12
+        for (value, label) in [(stats.learned, "覚えた"), (stats.due, "今日の復習"), (stats.weak, "苦手")] {
+            let number = UILabel()
+            number.font = .systemFont(ofSize: 28, weight: .semibold)
+            number.text = "\(value)"
+            number.textAlignment = .center
+            number.adjustsFontForContentSizeCategory = true
+            let caption = UILabel()
+            caption.font = .preferredFont(forTextStyle: .footnote)
+            caption.textColor = .secondaryLabel
+            caption.text = label
+            caption.textAlignment = .center
+            let column = UIStackView(arrangedSubviews: [number, caption])
+            column.axis = .vertical
+            column.spacing = 2
+            column.isAccessibilityElement = true
+            column.accessibilityLabel = "\(label) \(value)枚"
+            stack.addArrangedSubview(column)
+        }
+        let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 96))
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: header.layoutMarginsGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: header.layoutMarginsGuide.trailingAnchor),
+            stack.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+        ])
+        tableView.tableHeaderView = header
+    }
+
+    // MARK: 表
+
+    override func numberOfSections(in tableView: UITableView) -> Int { sections.count }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        sections[section].rows.count
+    }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        sections[section].title
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
+        var content = UIListContentConfiguration.valueCell()
+        let stats = store.statsOf(deckID)
+        switch sections[indexPath.section].rows[indexPath.row] {
+        case .range(let by, let title, let symbol):
+            content.text = title
+            content.image = UIImage(systemName: symbol)
+            switch by {
+            case .due: content.secondaryText = "\(stats.due)"
+            case .new: content.secondaryText = "\(stats.fresh)"
+            case .weak: content.secondaryText = "\(stats.weak)"
+            default: content.secondaryText = "\(store.cardsOf(deckID).count)"
+            }
+            cell.accessibilityIdentifier = "range-\(by.rawValue)"
+        case .part(let part):
+            content.text = part.label
+            content.secondaryText = "\(cards(of: part).count)"
+            cell.accessibilityIdentifier = "part-\(part.part)"
+        }
+        cell.contentConfiguration = content
+        cell.accessoryType = .disclosureIndicator
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        let list: [Flashcard]
+        let name: String
+        switch sections[indexPath.section].rows[indexPath.row] {
+        case .range(let by, _, _):
+            let range = CardRange(deck: deckID, by: by)
+            list = store.select(range)
+            name = range.describe(info)
+        case .part(let part):
+            if let n = Int(part.part) {
+                let range = CardRange(deck: deckID, by: .part, from: n, to: n)
+                list = store.select(range)
+            } else {
+                list = cards(of: part)
+            }
+            name = "\(info?.title ?? "") \(part.label)"
+        }
+        guard !list.isEmpty else {
+            let alert = UIAlertController(title: "めくるカードがありません", message: nil, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            present(alert, animated: true)
+            return
+        }
+        let study = StudyViewController(library: library, title: name, session: StudySession(deck: deckID, cards: list))
+        navigationController?.pushViewController(study, animated: true)
+    }
+
+    private func cards(of part: DeckPart) -> [Flashcard] {
+        store.cardsOf(deckID).filter { $0.part == part.part }
+    }
+
+    // MARK: 書き出し
+
+    /// 学びのたねの decks.js と同じ形で書き出す（この束だけ）。
+    private func exportManabi() {
+        let script = store.manabiScript(decks: [deckID])
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("decks-\(deckID).js")
+        do {
+            try Data(script.utf8).write(to: url, options: .atomic)
+        } catch {
+            return
+        }
+        let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        share.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItem
+        present(share, animated: true)
+    }
+}

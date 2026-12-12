@@ -21,6 +21,8 @@ final class CardStore {
     private var progress: [String: [String: DeviceCardProgress]] = [:]
     /// まだ保存・送信していない覚え具合の束。
     private(set) var dirtyProgress: Set<String> = []
+    /// 束（目次・カード）が変わり、まだファイルに書いていない。
+    private(set) var decksChanged = false
     var onChange: (() -> Void)?
 
     init(device: String) {
@@ -44,6 +46,7 @@ final class CardStore {
         let newCards = partNames.isEmpty ? given : given.filter { partNames.contains($0.part) }
         info.count = newCards.count
         decks[info.id] = info
+        decksChanged = true
         let order = Dictionary(info.parts.enumerated().map { ($0.element.part, $0.offset) }, uniquingKeysWith: { a, _ in a })
         // 部分の順に並べる（同じ部分の中は元の順）。
         cards[info.id] = newCards.enumerated().sorted { a, b in
@@ -57,6 +60,7 @@ final class CardStore {
     func removeDeck(_ id: String) {
         decks[id] = nil
         cards[id] = nil
+        decksChanged = true
         onChange?()
     }
 
@@ -89,6 +93,7 @@ final class CardStore {
             }
             for id in decks.keys where next[id] == nil { cards[id] = nil }
             decks = next
+            decksChanged = true
             for (id, info) in next {
                 // 目次の部分の順に並べ直す。
                 if let list = cards[id] { setDeck(info, cards: list) }
@@ -104,11 +109,11 @@ final class CardStore {
             for c in value?.objectValue?["cards"]?.arrayValue ?? [] {
                 if let card = Flashcard(json: c, fallbackPart: part) { list.append(card) }
             }
-            if var info = decks[deck] {
-                info.count = 0
+            if let info = decks[deck] {
                 setDeck(info, cards: list)
             } else {
                 cards[deck] = list
+                decksChanged = true
             }
             return true
         }
@@ -161,6 +166,16 @@ final class CardStore {
         dirtyProgress.insert(deck)
         onChange?()
         return next
+    }
+
+    /// 答えを取り消したとき、覚え具合を答える前に戻す。ほかの端末でも戻るように、
+    /// 時刻（touched）は今にする（今のアプリの restoreProgressBulk と同じ）。
+    func restore(_ deck: String, _ cardId: String, to before: CardProgress, now: Date = Date()) {
+        var p = before
+        p.touched = now.millis
+        progress[deck, default: [:]][device, default: DeviceCardProgress()].cards[cardId] = p
+        dirtyProgress.insert(deck)
+        onChange?()
     }
 
     /// 今日の復習に入るか（採点で×だったカードは、めくる前から入る）。
@@ -246,19 +261,29 @@ final class CardStore {
         let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         var files: [String: JSONValue] = [:]
-        files["decks"] = .object(decks.mapValues(\.serverJSON))
+        var keep: Set<String> = []
+        // 束のファイルは変わったときだけ書く（答えるたびに何千枚も書き直さない）。
+        let writeDecks = decksChanged || !fm.fileExists(atPath: folder.appendingPathComponent(Self.fileName(forKey: "decks")).path)
+        var deckKeys = ["decks"]
         for (id, info) in decks {
-            for part in info.parts {
-                let list = cardsOf(id).filter { $0.part == part.part }
-                files["deck:\(id):\(part.part)"] = .object(["cards": .array(list.map { $0.json(includePart: false) })])
+            for part in info.parts { deckKeys.append("deck:\(id):\(part.part)") }
+        }
+        if writeDecks {
+            files["decks"] = .object(decks.mapValues(\.serverJSON))
+            for (id, info) in decks {
+                for part in info.parts {
+                    let list = cardsOf(id).filter { $0.part == part.part }
+                    files["deck:\(id):\(part.part)"] = .object(["cards": .array(list.map { $0.json(includePart: false) })])
+                }
             }
+        } else {
+            keep.formUnion(deckKeys.map(Self.fileName(forKey:)))
         }
         for (deck, devices) in progress {
             for (dev, value) in devices { files["cardProgress:\(deck):\(dev)"] = value.json() }
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        var keep: Set<String> = []
         for (key, value) in files {
             let name = Self.fileName(forKey: key)
             keep.insert(name)
@@ -270,6 +295,7 @@ final class CardStore {
         where name.hasSuffix(".json") && !keep.contains(name) {
             try? fm.removeItem(at: folder.appendingPathComponent(name))
         }
+        decksChanged = false
     }
 
     /// save で書いたものを読む（目次を先に読む）。
@@ -288,6 +314,7 @@ final class CardStore {
         }
         for (key, value) in records { applyKv(key: key, value: value) }
         dirtyProgress.removeAll()
+        decksChanged = false
     }
 
     /// kv のキーを、ファイル名に使えない文字を避けた名前にする。
