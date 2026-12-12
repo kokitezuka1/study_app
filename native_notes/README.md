@@ -23,7 +23,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - `NotesApp/Model/NoteJSON.swift` … JSON の読み書き（日付は Dart の `toIso8601String` と合う形）。
 - `NotesApp/Model/DocumentStore.swift` … `Documents/notes/<id>.json` の保存。変更から0.5秒後にまとめて書き、JSON を作って書くのは裏のキュー。
 - `NotesApp/Canvas/InkBridge.swift` … `Stroke` と PencilKit の `PKStroke` / `PKDrawing` の相互変換。線の id は、色・太さ・点が同じ線に前の id を引き継がせる。
-- `NotesApp/Canvas/PageCanvasView.swift` … 1ページの枠。見えている間だけ `PKCanvasView`（`InkCanvasView`）を載せ、外れたら外す。元に戻す対象になったページは外さない。
+- `NotesApp/Canvas/PageCanvasView.swift` … 1ページの枠。見えている間だけ `PKCanvasView`（`InkCanvasView`）を載せ、外れたら外す。元に戻す対象になったページは外さない。手書きがぼやけないよう、キャンバスはページの画像座標を `inkScale` 倍した座標で描く（ページが画面に合うとき拡大率がほぼ1になる）。読み込むときに線へ拡大を掛け、保存するときに外して画像座標に戻す（線の id と「変わっていない」の判定はそのまま）。
 - `NotesApp/Editor/NoteEditorViewController.swift` … 編集画面（ツールバー、ページの縦並び、拡大縮小、見えているページの管理、全ページで1つの元に戻す履歴、Pencil のダブルタップ・スクイーズ）。
 - `NotesApp/List/NotesListViewController.swift` … ノートの一覧（新規・開く・名前の変更・削除）。
 - `Tests/` … 単体テスト（JSON の形、保存の0.5秒、PencilKit との往復）。
@@ -242,6 +242,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - カード・問題は単語帳・課題の側へ渡す（`NoteAIHost.aiAddCards`・`aiAddProblems`。つなぐまでは「まだつながっていません」と出す）。
 - 「翻訳」: 選んだ文章、またはページ（絵と端末で読んだ文字）を日本語・英語へ。日本語が多ければ英語へ訳す。
 - 「文字に変換」: 選んだ手書きを Vision（日本語・英語）で読み、線のあった所にテキストボックスとして置く。文字の大きさは行の数から決める（今のアプリの convertSelectionToText と同じ）。元に戻せる。
+- 返事の速さ（設定「AI」→「返事の速さ」。`AI/AIAnswerPreferences.swift`。既定は「速さを優先」）: 速さを優先では、9ページ以上のノートの最初の質問で見ているページのまわり8ページだけを送る（`NoteAIChatService.plan`。依頼文は「ページ5〜12の写真」のように本当のページ番号で言う）。「全体・まとめ・すべて」などの言葉や、範囲の外のページ番号（「18ページ」「p.18」）を書いた質問では範囲を広げて送り直す。続きの質問は絵を送らない。チャットを開いたらすぐ、送るページの絵を裏で描いておく（`prewarmPages`）。待つ間は「ページ3〜10を読み込んでいます…」→「考えています…」と出し、最初の文字が届いたら答えを書きながら見せる。囲んで質問は速さを優先のとき軽いモデル（`model: haiku`）で答える。「丁寧さを優先」は今までどおり全体（30ページまで）といつものモデル。
 - 横の枠「学習アシスタント」（`NoteAI.makeSidebar`）: チャットと、ほかの AI の画面（4択・記述・学習ガイドなど）をタブで並べる。
 - 編集画面とのつなぎ: 編集画面を `NoteAIHost` にして、`NoteAI.makeChat`・`makeRewrite`・`makePageTranslation`・`makeTranslation`・`convertHandwriting` を呼ぶ。`AIClient` は単語帳・クイズの AI と共有する。
 - 新しいファイル: `AI/AIClient.swift`、`AI/NoteAIChat.swift`、`AI/NoteAIEditor.swift`、`AI/HandwritingRecognition.swift`、`AI/AIFormatting.swift`、`AI/NoteAI.swift`、`AI/AIChatViewController.swift`、`AI/AIEditPreviewViewController.swift`、`AI/AITranslationViewController.swift`、`AI/AISettingsViewController.swift`、`AI/AISidebarViewController.swift`、テスト `Tests/NoteAITests.swift`（通信は偽物に差し替え、ネットにはつながない）。`xcodegen generate` が要る。
@@ -409,6 +410,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - AI のサーバーが設定されていなければ、画面の上に知らせと「AIの設定を開く」（今の AI の設定の画面）。
 - 選んだ物について聞く口 `CircleAsk.ask(pageID:rect:host:sourceRect:)` もある（囲む面を出さない）。PencilKit の投げ縄の標準メニューには自分の項目を足せない（iOS 18 に公開の口が無い）ので、投げ縄からは「長押し→AIに聞く→囲む」にした。テキストボックス・画像の長押しメニューにつなぐ時はこの口を使う。
 - 編集画面とのつなぎは `CircleAskHost`（点→ページの点、ページの大きさ、枠の絵、枠の中の文字、文脈、テキストボックスを貼る、カードを足す、出す画面）。
+- 送り先（設定「AI」→「囲んで質問の送り先」。既定は「ノートのAI」）: 「Siri（Apple Intelligence）」を選ぶと、囲み終えたら「Siri に聞く」の画面（`CircleAsk/CircleAskSiri.swift`）を出す。アプリから Siri に質問や絵を送る公開の口は無いので、(1) 囲んだところの絵（JPEG）と読んだ文字をクリップボードに入れ、(2) iOS 18.2 からは囲んだところを `CircledAreaEntity`（AppEntity＋Transferable。JPEG と文字を渡す）にして、`NSUserActivity.appEntityIdentifier` で「画面の内容」として Siri・Apple Intelligence に見せる（活動の種類 `com.kokitezuka.printnote.notes.circle-ask` を Info.plist の `NSUserActivityTypes` に入れた）。(3) 聞き方（Siri を呼ぶ→「これを説明して」→読めなければ貼り付け）と、「ノートのAIで聞く」への切り替えを出す。Siri が画面の内容を使うかどうか・答えの中身はアプリからは決められない。
 - 新しいファイル: `CircleAsk/CircleAsk.swift`（入口）、`CircleAsk/CircleAskModels.swift`（口・形・枠の計算・枠の中の文字）、`CircleAsk/CircleAskPrompt.swift`（依頼文・問い合わせ）、`CircleAsk/CircleAskImaging.swift`（描く・薄くする・Vision）、`CircleAsk/CircleAskOverlayView.swift`、`CircleAsk/CircleAskViewController.swift`、テスト `Tests/CircleAskTests.swift`（`xcodegen generate` が要る）。
 ## Apple Pencil Pro を握ったときのパレット（PencilPalette）
 

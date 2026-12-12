@@ -1901,6 +1901,15 @@ extension NoteEditorViewController {
         if NoteRecorder.shared.isRecording, let recordItem = recordingItems?.recordItem {
             groups.append(UIBarButtonItemGroup.fixedGroup(items: [recordItem]))
         }
+        // 古典のノートでは「文法書のページを貼る」をすぐ押せる所に置く（今のアプリのツールバーと同じ）。
+        if KobunTools.isClassical(document) {
+            let refBook = KobunTools.refBookBarButtonItem(
+                document: document, presenter: self, store: store,
+                pasteImage: { [weak self] data in self?.insertImage(data: data) }
+            )
+            refBook.accessibilityIdentifier = "refBook"
+            groups.append(UIBarButtonItemGroup.fixedGroup(items: [refBook]))
+        }
         groups.append(UIBarButtonItemGroup.fixedGroup(items: [searchItem, pageListItem, aiItem, moreItem]))
         navigationItem.trailingItemGroups = groups
     }

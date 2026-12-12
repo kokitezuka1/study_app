@@ -142,6 +142,14 @@ final class AIImageCache: @unchecked Sendable {
 
 // MARK: - ノートへの質問
 
+/// 答えを待つ間の段階（画面に出す一言を変える）。
+enum NoteAIChatPhase: Sendable {
+    /// ページの絵を用意している。
+    case readingPages
+    /// サーバーが考えている（最初の文字が届くまで）。
+    case thinking
+}
+
 /// ノートの中身について質問する（出典のページ番号つき）。
 struct NoteAIChatService: Sendable {
     /// 1回の依頼で送る画像の上限（サーバー側も40枚まで）。
@@ -159,10 +167,87 @@ struct NoteAIChatService: Sendable {
 
     /// 会話の鍵（ノートとページの組み合わせごと）。今のアプリと同じ形。
     nonisolated static func sessionKey(_ document: StudyDocument) -> String {
-        let pages = document.pages.prefix(maxImages)
+        sessionKey(document, pages: allPages(document.pages.count))
+    }
+
+    /// 送るページの範囲ごとの会話の鍵（全体なら上と同じ鍵）。
+    nonisolated static func sessionKey(_ document: StudyDocument, pages range: Range<Int>) -> String {
+        let pages = document.pages[clamped(range, count: document.pages.count)]
         // 画像の無いページ（白紙・PDF）でも区別できるよう、画像のキーが空ならページの id を使う。
         let keys = pages.map { $0.imageKey.isEmpty ? $0.id : $0.imageKey }
         return "doc:\(document.id):\(AIClient.sha1Short(keys.joined(separator: ",")))"
+    }
+
+    // MARK: 送るページ（速さを優先するときは、見ているページのまわりだけ）
+
+    /// 速さを優先するときに送るページ数。
+    static let fastWindow = 8
+
+    /// 全体（最初の30ページまで）。
+    nonisolated static func allPages(_ count: Int) -> Range<Int> {
+        0..<min(max(count, 0), maxImages)
+    }
+
+    nonisolated static func clamped(_ range: Range<Int>, count: Int) -> Range<Int> {
+        let lower = min(max(range.lowerBound, 0), count)
+        let upper = min(max(range.upperBound, lower), count)
+        return lower..<upper
+    }
+
+    /// index（0から）を中心にした、速さを優先するときの範囲。
+    nonisolated static func window(around index: Int, count: Int) -> Range<Int> {
+        guard count > 0 else { return 0..<0 }
+        let size = min(fastWindow, count)
+        let c = min(max(index, 0), count - 1)
+        let start = min(max(0, c - 2), count - size)
+        return start..<(start + size)
+    }
+
+    /// ノート全体について聞いているか（まとめ・全体・すべて など）。
+    nonisolated static func wantsWholeNote(_ question: String) -> Bool {
+        let words = ["全体", "全部", "ぜんぶ", "全ページ", "すべて", "全て", "まとめ", "要約", "総復習", "一覧", "どのページ", "どこに書"]
+        return words.contains { question.contains($0) }
+    }
+
+    /// 質問に書かれたページ番号（1から）。「3ページ」「3頁」「p.3」「P3」「3枚目」。
+    nonisolated static func mentionedPages(_ question: String) -> [Int] {
+        // 全角の数字だけを半角にする（カタカナは半角にしない）。
+        let text = String(String.UnicodeScalarView(question.unicodeScalars.map { scalar in
+            (0xFF10...0xFF19).contains(scalar.value) ? (Unicode.Scalar(scalar.value - 0xFF10 + 0x30) ?? scalar) : scalar
+        }))
+        let patterns = [#"(\d{1,3})\s*(?:ページ|頁|枚目|p\b)"#, #"[pP]\.?\s*(\d{1,3})"#]
+        var found: [Int] = []
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            let ns = text as NSString
+            for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) where match.numberOfRanges > 1 {
+                if let n = Int(ns.substring(with: match.range(at: 1))), n >= 1, !found.contains(n) { found.append(n) }
+            }
+        }
+        return found
+    }
+
+    /// 今回送るページの範囲と、会話を新しく始めるか。
+    /// - existing: この会話で前に送った範囲（まだ送っていなければ nil）。
+    /// - hasHistory: これまでの会話があるか（無ければ必ず新しく始める）。
+    nonisolated static func plan(question: String, pageCount: Int, current: Int, existing: Range<Int>?,
+                                 hasHistory: Bool, speed: AIAnswerSpeed) -> (pages: Range<Int>, fresh: Bool) {
+        let all = allPages(pageCount)
+        guard speed == .fast, pageCount > fastWindow else {
+            return (all, !hasHistory)
+        }
+        let mentioned = mentionedPages(question).map { $0 - 1 }.filter { $0 >= 0 && $0 < pageCount }
+        let base = existing ?? window(around: current, count: pageCount)
+        var wanted = base
+        if wantsWholeNote(question) || mentioned.count > 1 && mentioned.contains(where: { !base.contains($0) }) {
+            wanted = all
+        } else if let page = mentioned.first, !base.contains(page) {
+            // 前に送った範囲の外のページ: まとめて送れる幅なら広げ、無理ならそのページのまわりにする。
+            let lower = min(base.lowerBound, page), upper = max(base.upperBound, page + 1)
+            wanted = upper - lower <= maxImages ? lower..<upper : window(around: page, count: pageCount)
+        }
+        let changed = existing != nil && wanted != existing
+        return (wanted, !hasHistory || changed)
     }
 
     nonisolated static func firstPrompt(title: String, question: String) -> String {
@@ -170,6 +255,20 @@ struct NoteAIChatService: Sendable {
             + "2枚目がページ2、という順番)。この内容にもとづいて、生徒からの質問に日本語で答えてください。"
             + "答えの根拠になったページ番号を必ず文中に「(2ページ目より)」のように明記してください。"
             + "画像に写っていないことは推測で答えず、分からないと正直に答えてください。\n"
+            + "\(editRedirect)\n\n"
+            + "質問: \(question)"
+    }
+
+    /// 一部のページだけを送るときの依頼文（何ページ目かを正しく言えるように）。
+    nonisolated static func firstPrompt(title: String, question: String, pages: Range<Int>, pageCount: Int) -> String {
+        if pages.lowerBound == 0 && pages.upperBound >= min(pageCount, maxImages) {
+            return firstPrompt(title: title, question: question)
+        }
+        let a = pages.lowerBound + 1, b = pages.upperBound
+        return "添付画像は暗記プリント「\(title)」(全\(pageCount)ページ)のうち、ページ\(a)〜\(b)の写真です(1枚目がページ\(a)、"
+            + "2枚目がページ\(a + 1)、という順番)。この内容にもとづいて、生徒からの質問に日本語で答えてください。"
+            + "答えの根拠になったページ番号を必ず文中に「(\(a)ページ目より)」のように、ノートのページ番号で明記してください。"
+            + "画像に写っていないことは推測で答えず、ほかのページに書いてありそうなら、そのページ番号を書いて聞き直すよう伝えてください。\n"
             + "\(editRedirect)\n\n"
             + "質問: \(question)"
     }
@@ -184,11 +283,14 @@ struct NoteAIChatService: Sendable {
         history: [AIChatMessage],
         question: String,
         withImages: Bool,
-        images: [Data]
+        images: [Data],
+        pages: Range<Int>? = nil
     ) -> AIGenerateRequest {
-        var request = AIGenerateRequest(prompt: firstPrompt(title: document.title, question: question))
+        let range = pages ?? allPages(document.pages.count)
+        var request = AIGenerateRequest(prompt: firstPrompt(title: document.title, question: question,
+                                                            pages: range, pageCount: document.pages.count))
         request.followup = followupPrompt(question: question)
-        request.session = sessionKey(document)
+        request.session = sessionKey(document, pages: range)
         request.stream = true
         request.lean = true
         request.fresh = withImages
@@ -202,22 +304,32 @@ struct NoteAIChatService: Sendable {
 
     /// 質問して答えを受け取る。onPartial には書かれていく途中の答え（それまでの全文）を渡す（裏のスレッドから）。
     /// 答えが空なら nil。2問目からは画像を送らずに続きとして聞き、サーバーが覚えていなければ画像をつけて送り直す。
+    /// - pages: 送るページの範囲（nil なら全体＝最初の30ページ）。`plan` で決める。
+    /// - fresh: 会話を新しく始めるか（nil なら履歴が無いとき）。
+    /// - onPhase: 「ページを読み込んでいます」「考えています」の切り替わり（裏のスレッドから）。
     func ask(
         document: StudyDocument,
         history: [AIChatMessage],
         question: String,
+        pages range: Range<Int>? = nil,
+        fresh: Bool? = nil,
+        onPhase: (@Sendable (NoteAIChatPhase) -> Void)? = nil,
         onPartial: @escaping @Sendable (String) -> Void
     ) async throws -> String? {
         guard client.settings.hasAI else { throw AIError.notConfigured }
-        let pages = Array(document.pages.prefix(Self.maxImages))
+        let span = Self.clamped(range ?? Self.allPages(document.pages.count), count: document.pages.count)
+        let pages = Array(document.pages[span])
         func send(_ withImages: Bool) async throws -> String {
+            if withImages { onPhase?(.readingPages) }
             let images = withImages ? renderer.jpegs(for: pages) : []
-            let request = Self.request(document: document, history: history, question: question, withImages: withImages, images: images)
+            onPhase?(.thinking)
+            let request = Self.request(document: document, history: history, question: question,
+                                       withImages: withImages, images: images, pages: span)
             return try await client.generateStream(request, onDelta: onPartial)
         }
         let text: String
         do {
-            text = try await send(history.isEmpty)
+            text = try await send(fresh ?? history.isEmpty)
         } catch AIError.sessionExpired {
             text = try await send(true)
         }

@@ -153,9 +153,11 @@ enum CircleAskPrompt {
         question: String,
         images: [Data],
         session: String,
-        fresh: Bool
+        fresh: Bool,
+        model: AIGenerateRequest.Model? = nil
     ) -> AIGenerateRequest {
         var request = AIGenerateRequest(prompt: firstPrompt(material: material, question: question))
+        request.model = model
         request.followup = followupPrompt(question: question)
         request.session = session
         request.stream = true
@@ -220,13 +222,14 @@ struct CircleAskService: Sendable {
         images: [Data],
         session: String,
         firstTurn: Bool,
+        model: AIGenerateRequest.Model? = nil,
         onPartial: @escaping @Sendable (String) -> Void
     ) async throws -> String {
         guard client.settings.hasAI else { throw AIError.notConfigured }
         func send(_ fresh: Bool) async throws -> String {
             let request = CircleAskPrompt.request(
                 material: material, history: history, question: question,
-                images: images, session: session, fresh: fresh
+                images: images, session: session, fresh: fresh, model: model
             )
             return try await client.generateStream(request, onDelta: onPartial)
         }

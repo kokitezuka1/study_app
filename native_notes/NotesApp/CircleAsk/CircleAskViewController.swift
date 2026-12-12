@@ -345,6 +345,8 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
         reload()
 
         let session = sessionKey
+        // 速さを優先するときは軽いモデルで答える（囲んだ所の絵1枚と短い質問なので十分速く正確）。
+        let model: AIGenerateRequest.Model? = AIAnswerPreferences.load().speed == .fast ? .haiku : nil
         let client = makeClient()
         let service = CircleAskService(client: client)
         let (stream, continuation) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(1))
@@ -367,7 +369,7 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
             do {
                 let answer = try await service.ask(
                     material: material, history: history, question: text, images: images,
-                    session: session, firstTurn: firstTurn
+                    session: session, firstTurn: firstTurn, model: model
                 ) { value in
                     _ = continuation.yield(value)
                 }

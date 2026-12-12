@@ -9,6 +9,8 @@ final class AISettingsViewController: UITableViewController, UITextFieldDelegate
     }
 
     private var settings: AIServerSettings
+    /// 答え方の好み（選んだらすぐ保存する。サーバーの設定の「保存」とは別）。
+    private var answer: AIAnswerPreferences
     private let defaults: UserDefaults
     private let secrets: any AISecretStore
 
@@ -16,6 +18,7 @@ final class AISettingsViewController: UITableViewController, UITextFieldDelegate
         self.defaults = defaults
         self.secrets = secrets
         settings = AISettingsStore.load(defaults: defaults, secrets: secrets)
+        answer = AIAnswerPreferences.load(defaults: defaults)
         super.init(style: .insetGrouped)
     }
 
@@ -40,18 +43,33 @@ final class AISettingsViewController: UITableViewController, UITextFieldDelegate
         dismiss(animated: true)
     }
 
-    override func numberOfSections(in tableView: UITableView) -> Int { 3 }
+    /// 答え方の好みの段（サーバーの3段のあと）。
+    private static let routeSection = 3
+    private static let speedSection = 4
+
+    override func numberOfSections(in tableView: UITableView) -> Int { 5 }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        section == 0 ? 2 : 1
+        switch section {
+        case 0: 2
+        case Self.routeSection: CircleAskRoute.allCases.count
+        case Self.speedSection: AIAnswerSpeed.allCases.count
+        default: 1
+        }
     }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        ["サーバー", "合言葉", "ルート証明書（PEM）"][section]
+        ["サーバー", "合言葉", "ルート証明書（PEM）", "囲んで質問の送り先", "返事の速さ"][section]
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         switch section {
+        case Self.routeSection:
+            "Siri を選ぶと、囲んだところ（絵と読み取った文字）をコピーし、Siri に画面の内容として見せられるようにします。"
+                + "アプリから Siri に質問を送ることはできないので、Siri を呼んで「これを説明して」のように聞いてください。選ぶとすぐ反映します。"
+        case Self.speedSection:
+            "速さを優先にすると、ノートへの質問は見ているページのまわり（8ページまで）から答えます。"
+                + "「ノート全体」「まとめて」のように聞いたときや、範囲の外のページ番号を書いたときは全体を読ませます。"
         case 0: "AI 中継（/ai/generate）のアドレス。例: https://（自宅サーバーのアドレス）:（ポート）。予備のアドレスは、最初のアドレスにつながらないときに試します。"
         case 1: "AI 中継の合言葉。この端末のキーチェーンに保存します。"
         default: "サーバーが自己署名の証明書を使っていて、端末に証明書を入れていないときだけ貼り付けます。"
@@ -59,6 +77,9 @@ final class AISettingsViewController: UITableViewController, UITextFieldDelegate
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        if indexPath.section == Self.routeSection || indexPath.section == Self.speedSection {
+            return choiceCell(at: indexPath)
+        }
         let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
         cell.selectionStyle = .none
         if indexPath.section == 2 {
@@ -115,6 +136,46 @@ final class AISettingsViewController: UITableViewController, UITextFieldDelegate
             field.trailingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.trailingAnchor),
         ])
         return cell
+    }
+
+    /// 選ぶ行（チェックの付く行）。
+    private func choiceCell(at indexPath: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+        var config = UIListContentConfiguration.subtitleCell()
+        config.secondaryTextProperties.color = .secondaryLabel
+        let checked: Bool
+        if indexPath.section == Self.routeSection {
+            let route = CircleAskRoute.allCases[indexPath.row]
+            config.text = route.title
+            config.secondaryText = route.detail
+            config.image = UIImage(systemName: route == .siri ? "mic.circle" : "sparkles")
+            checked = answer.circleAskRoute == route
+        } else {
+            let speed = AIAnswerSpeed.allCases[indexPath.row]
+            config.text = speed.title
+            config.secondaryText = speed.detail
+            config.image = UIImage(systemName: speed == .fast ? "hare" : "tortoise")
+            checked = answer.speed == speed
+        }
+        cell.contentConfiguration = config
+        cell.accessoryType = checked ? .checkmark : .none
+        cell.accessibilityTraits = checked ? [.button, .selected] : [.button]
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
+        indexPath.section == Self.routeSection || indexPath.section == Self.speedSection
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        switch indexPath.section {
+        case Self.routeSection: answer.circleAskRoute = CircleAskRoute.allCases[indexPath.row]
+        case Self.speedSection: answer.speed = AIAnswerSpeed.allCases[indexPath.row]
+        default: return
+        }
+        AIAnswerPreferences.save(answer, defaults: defaults)
+        tableView.reloadSections(IndexSet(integer: indexPath.section), with: .none)
     }
 
     private func fieldChanged(_ field: UITextField) {

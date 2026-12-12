@@ -43,8 +43,19 @@ enum CircleAsk {
         guard let size = host.circleAskPageSize(pageID: pageID),
               let region = CircleAskGeometry.region(pageID: pageID, rect: rect, pageSize: size) else { return }
         let presenter = host.circleAskPresenter
+        let sourceView: UIView = presenter.view
+        if AIAnswerPreferences.load().circleAskRoute == .siri {
+            let siri = CircleAskSiriViewController(host: host, region: region)
+            siri.onUseNoteAI = { [weak host, weak sourceView] in
+                guard let host, let sourceView else { return }
+                let controller = CircleAskViewController(host: host, region: region)
+                present(controller, from: host.circleAskPresenter, sourceView: sourceView, sourceRect: sourceRect)
+            }
+            present(siri, from: presenter, sourceView: sourceView, sourceRect: sourceRect)
+            return
+        }
         let controller = CircleAskViewController(host: host, region: region)
-        present(controller, from: presenter, sourceView: presenter.view, sourceRect: sourceRect)
+        present(controller, from: presenter, sourceView: sourceView, sourceRect: sourceRect)
     }
 
     private static func loopFinished(_ points: [CGPoint], overlay: CircleAskOverlayView, host: CircleAskHost) {
@@ -54,15 +65,33 @@ enum CircleAsk {
             return
         }
         overlay.lock()
+        let sourceRect = overlay.loopBounds
+        if AIAnswerPreferences.load().circleAskRoute == .siri {
+            let siri = CircleAskSiriViewController(host: host, region: region)
+            siri.onFinish = { [weak overlay] in
+                overlay?.dismiss(animated: true)
+            }
+            siri.onUseNoteAI = { [weak overlay, weak host] in
+                guard let overlay, let host else { return }
+                presentNoteAI(region: region, overlay: overlay, host: host, sourceRect: sourceRect)
+            }
+            present(siri, from: host.circleAskPresenter, sourceView: overlay, sourceRect: sourceRect)
+            return
+        }
+        presentNoteAI(region: region, overlay: overlay, host: host, sourceRect: sourceRect)
+    }
+
+    /// ノートのAIの答えの画面を、囲みの面を指して出す（閉じたら面を外す）。
+    private static func presentNoteAI(region: CircleAskRegion, overlay: CircleAskOverlayView, host: CircleAskHost, sourceRect: CGRect) {
         let controller = CircleAskViewController(host: host, region: region)
         controller.onFinish = { [weak overlay] in
             overlay?.dismiss(animated: true)
         }
-        present(controller, from: host.circleAskPresenter, sourceView: overlay, sourceRect: overlay.loopBounds)
+        present(controller, from: host.circleAskPresenter, sourceView: overlay, sourceRect: sourceRect)
     }
 
     /// iPad は囲んだ所を指す吹き出し、狭い画面は下からのシート（吹き出しが自動でシートに変わる）。
-    private static func present(_ controller: CircleAskViewController, from presenter: UIViewController, sourceView: UIView, sourceRect: CGRect) {
+    private static func present(_ controller: UIViewController, from presenter: UIViewController, sourceView: UIView, sourceRect: CGRect) {
         let navigation = UINavigationController(rootViewController: controller)
         navigation.modalPresentationStyle = .popover
         if let popover = navigation.popoverPresentationController {

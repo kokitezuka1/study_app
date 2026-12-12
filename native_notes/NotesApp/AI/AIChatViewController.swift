@@ -64,6 +64,10 @@ final class AIChatViewController: UIViewController, UITableViewDataSource, UITab
     private var partial = ""
     private var errorText: String?
     private var rows: [Row] = []
+    /// この会話でノートの AI に送ったページの範囲（速さを優先するとき、見ているページのまわりだけ）。
+    private var chatPages: Range<Int>?
+    /// 答えを待つ間に出す一言（nil ならいつもの「考えています…」）。
+    private var waitingText: String?
 
     /// 「AIで書き換え」で開いたとき、そのページを中心に頼む（nil なら今見ているページ）。
     var focusPageIndex: Int?
@@ -138,11 +142,29 @@ final class AIChatViewController: UIViewController, UITableViewDataSource, UITab
         updatePlaceholder()
         reload(scroll: false)
         DispatchQueue.main.async { [weak self] in self?.scrollToBottom(animated: false) }
+        prewarmPages()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if initialDraft != nil { inputBar.focus() }
+    }
+
+    /// 開いたらすぐ、最初の質問で送りそうなページの絵を裏で用意しておく（質問してから描くと待ちが長くなる）。
+    private func prewarmPages() {
+        guard let host else { return }
+        let document = host.aiDocument
+        guard !document.pages.isEmpty else { return }
+        let current = min(max(focusPageIndex ?? host.aiCurrentPageIndex, 0), document.pages.count - 1)
+        let plan = NoteAIChatService.plan(
+            question: "", pageCount: document.pages.count, current: current, existing: chatPages,
+            hasHistory: false, speed: AIAnswerPreferences.load().speed
+        )
+        let pages = Array(document.pages[NoteAIChatService.clamped(plan.pages, count: document.pages.count)])
+        let renderer = host.aiImageRenderer
+        Task.detached(priority: .utility) {
+            _ = renderer.jpegs(for: pages)
+        }
     }
 
     // MARK: 表示
@@ -230,10 +252,25 @@ final class AIChatViewController: UIViewController, UITableViewDataSource, UITab
         sending = true
         partial = ""
         errorText = nil
-        reload()
 
         let document = host.aiDocument
+        let current = min(max(focusPageIndex ?? host.aiCurrentPageIndex, 0), max(document.pages.count - 1, 0))
+        let plan = NoteAIChatService.plan(
+            question: text, pageCount: document.pages.count, current: current, existing: chatPages,
+            hasHistory: !before.isEmpty, speed: AIAnswerPreferences.load().speed
+        )
+        chatPages = plan.pages
+        waitingText = plan.fresh ? Self.readingText(plan.pages, count: document.pages.count) : nil
+        reload()
+
         let service = NoteAIChatService(client: client, renderer: host.aiImageRenderer)
+        let readingText = waitingText
+        let phases = AsyncStream<NoteAIChatPhase>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let phaseConsumer = Task { [weak self] in
+            for await phase in phases.stream {
+                self?.showPhase(phase, reading: readingText)
+            }
+        }
         let (stream, continuation) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(1))
         let consumer = Task { [weak self] in
             for await value in stream {
@@ -242,17 +279,44 @@ final class AIChatViewController: UIViewController, UITableViewDataSource, UITab
         }
         Task { [weak self] in
             do {
-                let answer = try await service.ask(document: document, history: before, question: text) { value in
+                let answer = try await service.ask(
+                    document: document, history: before, question: text,
+                    pages: plan.pages, fresh: plan.fresh,
+                    onPhase: { phase in _ = phases.continuation.yield(phase) }
+                ) { value in
                     _ = continuation.yield(value)
                 }
+                phases.continuation.finish()
                 continuation.finish()
                 await consumer.value
+                await phaseConsumer.value
                 self?.finishAsk(answer: answer, question: text, before: before)
             } catch {
+                phases.continuation.finish()
                 continuation.finish()
                 await consumer.value
+                await phaseConsumer.value
                 self?.fail(error)
             }
+        }
+    }
+
+    /// 「ページ3〜10を読み込んでいます…」（全体なら「ノートを読み込んでいます…」）。
+    static func readingText(_ pages: Range<Int>, count: Int) -> String {
+        if pages.lowerBound == 0 && pages.upperBound >= min(count, NoteAIChatService.maxImages) {
+            return "ノートを読み込んでいます…"
+        }
+        return "ページ\(pages.lowerBound + 1)〜\(pages.upperBound)を読み込んでいます…"
+    }
+
+    /// 待っている間の一言を、段階に合わせて変える（最初の文字が届いたら答えに替わる）。
+    private func showPhase(_ phase: NoteAIChatPhase, reading: String?) {
+        guard sending, partial.isEmpty else { return }
+        let next: String? = phase == .readingPages ? reading : nil
+        guard next != waitingText else { return }
+        waitingText = next
+        if let row = rows.firstIndex(where: { if case .thinking = $0 { true } else { false } }) {
+            tableView.reloadRows(at: [IndexPath(row: row, section: 0)], with: .none)
         }
     }
 
@@ -470,6 +534,7 @@ final class AIChatViewController: UIViewController, UITableViewDataSource, UITab
             messages = []
             proposals = [:]
             errorText = nil
+            chatPages = nil
             host?.aiSaveChatHistory([])
             reload(scroll: false)
         })
@@ -519,7 +584,7 @@ final class AIChatViewController: UIViewController, UITableViewDataSource, UITab
         case .thinking:
             let cell = tableView.dequeueReusableCell(withIdentifier: "status", for: indexPath)
             var config = UIListContentConfiguration.cell()
-            config.text = mode == .edit ? "変更案を考えています…" : "考えています…"
+            config.text = mode == .edit ? "変更案を考えています…" : (waitingText ?? "考えています…")
             config.textProperties.color = .secondaryLabel
             config.textProperties.font = .preferredFont(forTextStyle: .footnote)
             cell.contentConfiguration = config
