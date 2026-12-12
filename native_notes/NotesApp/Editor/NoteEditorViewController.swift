@@ -32,9 +32,13 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private var pens: [PenSettings]
     private var activePen = 0
     /// いまの道具の種類。ペンは activePen のペンを使う。
-    private enum ToolKind { case pen, eraser, lasso }
+    private enum ToolKind { case pen, eraser, lasso, marker }
     private var toolKind: ToolKind = .pen
     private var isRulerOn = false
+    /// 暗記マーカーの色（次に作る帯の色）。今のアプリと同じく、ノートを開いている間だけ覚える。
+    private var markerColor = MarkerPalette.defaultColor
+    /// 中身を見せている付箋（ノートを開き直すと隠れた状態に戻る。Dart の _revealedStickers と同じ）。
+    private var revealedStickers: Set<String> = []
 
     private let toolbar = UIToolbar()
     private let scrollView = UIScrollView()
@@ -49,6 +53,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private var lassoItem = UIBarButtonItem()
     private var rulerItem = UIBarButtonItem()
     private var imageItem = UIBarButtonItem()
+    private var markerItem = UIBarButtonItem()
+    private var revealItem = UIBarButtonItem()
     private var undoItem = UIBarButtonItem()
     private var redoItem = UIBarButtonItem()
 
@@ -162,9 +168,20 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         redoItem.accessibilityIdentifier = "redo"
         imageItem = UIBarButtonItem(image: UIImage(systemName: "photo"), primaryAction: nil, menu: imageMenu())
         imageItem.accessibilityIdentifier = "image"
+        markerItem = UIBarButtonItem(
+            image: UIImage(systemName: "rectangle.fill"),
+            primaryAction: UIAction(title: "暗記マーカー") { [weak self] _ in self?.selectMarker() },
+            menu: markerMenu()
+        )
+        markerItem.accessibilityIdentifier = "marker"
+        revealItem = UIBarButtonItem(
+            image: UIImage(systemName: "eye.slash"),
+            primaryAction: UIAction(title: "暗記マーカーを見せる・隠す") { [weak self] _ in self?.toggleStickersOnMostVisiblePage() }
+        )
+        revealItem.accessibilityIdentifier = "markerReveal"
 
         toolbar.items = penItems + [
-            UIBarButtonItem.flexibleSpace(), eraserItem, lassoItem, rulerItem, imageItem,
+            UIBarButtonItem.flexibleSpace(), eraserItem, lassoItem, rulerItem, markerItem, revealItem, imageItem,
             UIBarButtonItem.flexibleSpace(), undoItem, redoItem,
         ]
 
@@ -263,8 +280,10 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             imageSize: CGSize(width: page.imageWidth, height: page.imageHeight),
             strokes: page.strokes,
             tool: currentTool,
-            imageNotes: page.imageNotes
+            imageNotes: page.imageNotes,
+            stickers: page.stickers
         )
+        view.setRevealedStickerIDs(revealedStickers)
         view.delegate = self
         view.acceptsFingerInk = Self.fingerInkForTesting
         view.imageStore = store.images
@@ -417,6 +436,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         case .pen: .pen(pens[activePen])
         case .eraser: .eraser
         case .lasso: .lasso
+        case .marker: .marker(color: markerColor)
         }
     }
 
@@ -434,6 +454,27 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private func selectLasso() {
         toolKind = .lasso
         refreshTool()
+    }
+
+    private func selectMarker() {
+        toolKind = .marker
+        refreshTool()
+    }
+
+    /// 暗記マーカーの色を選ぶ（その色で、暗記マーカーの道具に切り替える）。
+    private func selectMarkerColor(_ argb: Int) {
+        markerColor = argb
+        toolKind = .marker
+        markerItem.menu = markerMenu()
+        refreshTool()
+    }
+
+    private func markerMenu() -> UIMenu {
+        UIMenu(title: "暗記マーカー", children: MarkerPalette.colors.map { preset in
+            UIAction(title: preset.name, state: markerColor == preset.argb ? .on : .off) { [weak self] _ in
+                self?.selectMarkerColor(preset.argb)
+            }
+        })
     }
 
     /// 定規の入れ・切り。道具は変えない（ペンでも投げ縄でも使える）。
@@ -454,8 +495,52 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         }
         eraserItem.tintColor = toolKind == .eraser ? .systemBlue : .label
         lassoItem.tintColor = toolKind == .lasso ? .systemBlue : .label
+        markerItem.tintColor = toolKind == .marker ? .systemBlue : .label
         rulerItem.tintColor = isRulerOn ? .systemBlue : .label
         rulerItem.accessibilityValue = isRulerOn ? "オン" : "オフ"
+        updateRevealButton()
+    }
+
+    // MARK: 暗記マーカーの見せる・隠す（ページごと）
+
+    /// 画面に一番広く見えているページ（ボタンを押したとき、どのページの付箋かを決める）。
+    private func mostVisiblePage() -> PageCanvasView? {
+        let visible = pageContainer.convert(scrollView.bounds, from: scrollView)
+        func shownArea(_ page: PageCanvasView) -> CGFloat {
+            let shown = page.frame.intersection(visible)
+            return shown.isNull ? 0 : shown.width * shown.height
+        }
+        return pageViews.max(by: { shownArea($0) < shownArea($1) }) ?? pageViews.first
+    }
+
+    /// 見えているページの付箋を、隠れていれば全部見せ、見えていれば全部隠す（Dart の setStickersHidden と同じ）。
+    private func toggleStickersOnMostVisiblePage() {
+        guard let view = mostVisiblePage(),
+              let page = document.pages.first(where: { $0.id == view.pageID }) else { return }
+        let ids = page.stickers.map(\.id)
+        if ids.contains(where: { !revealedStickers.contains($0) }) {
+            revealedStickers.formUnion(ids)
+        } else {
+            revealedStickers.subtract(ids)
+        }
+        refreshStickerReveal()
+    }
+
+    /// 見せている集合を全ページに写し、ボタンの絵と使えるかを直す。
+    private func refreshStickerReveal() {
+        for page in pageViews {
+            page.setRevealedStickerIDs(revealedStickers)
+        }
+        updateRevealButton()
+    }
+
+    private func updateRevealButton() {
+        let page = mostVisiblePage().flatMap { view in document.pages.first { $0.id == view.pageID } }
+        let stickers = page?.stickers ?? []
+        let anyHidden = stickers.contains { !revealedStickers.contains($0.id) }
+        revealItem.image = UIImage(systemName: anyHidden ? "eye" : "eye.slash")
+        revealItem.isEnabled = !stickers.isEmpty
+        revealItem.accessibilityValue = stickers.isEmpty ? nil : (anyHidden ? "隠れている" : "見えている")
     }
 
     private func penMenu(_ index: Int) -> UIMenu {
@@ -538,6 +623,19 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         updateUndoButtons()
     }
 
+    /// 暗記マーカーの付箋の変更を1つの操作として扱う（元に戻す・やり直すで、同じ仕組みで入れ替える）。
+    private func changeStickers(pageID: String, from before: [MarkerSticker], to after: [MarkerSticker]) {
+        guard let index = document.pages.firstIndex(where: { $0.id == pageID }) else { return }
+        document.pages[index].stickers = after
+        pageViews.first { $0.pageID == pageID }?.setStickers(after)
+        inkUndoManager.registerUndo(withTarget: self) { target in
+            target.changeStickers(pageID: pageID, from: after, to: before)
+        }
+        inkUndoManager.setActionName("暗記マーカーの変更")
+        documentDidChange()
+        updateRevealButton()
+    }
+
     // MARK: PageCanvasDelegate
 
     func pageCanvas(_ page: PageCanvasView, didChangeStrokes strokes: [Stroke]) {
@@ -554,6 +652,29 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     func pageCanvasDidSelectImage(_ page: PageCanvasView) {
         for other in pageViews where other !== page {
             other.selectImage(nil)
+            other.selectSticker(nil)
+        }
+    }
+
+    func pageCanvas(_ page: PageCanvasView, didChangeStickersFrom before: [MarkerSticker]) {
+        changeStickers(pageID: page.pageID, from: before, to: page.stickers)
+    }
+
+    /// 付箋をタップしたら、その1枚だけ見せる・隠す（見せている集合は editor が持つ）。
+    func pageCanvas(_ page: PageCanvasView, didToggleRevealOf stickerID: String) {
+        if revealedStickers.contains(stickerID) {
+            revealedStickers.remove(stickerID)
+        } else {
+            revealedStickers.insert(stickerID)
+        }
+        refreshStickerReveal()
+    }
+
+    /// 付箋を選んだら、ほかのページの選びを外す。
+    func pageCanvasDidSelectSticker(_ page: PageCanvasView) {
+        for other in pageViews where other !== page {
+            other.selectImage(nil)
+            other.selectSticker(nil)
         }
     }
 
@@ -629,6 +750,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         updateVisiblePages()
+        updateRevealButton()
     }
 
     /// 拡大が止まったら、その倍率を確定し、ページの枠を実際の大きさで並べ直す。

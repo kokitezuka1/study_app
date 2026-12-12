@@ -184,6 +184,9 @@ final class ImageLayoutTests: XCTestCase {
         func pageCanvasDidSelectImage(_ page: PageCanvasView) {
             selections += 1
         }
+        func pageCanvas(_ page: PageCanvasView, didChangeStickersFrom before: [MarkerSticker]) {}
+        func pageCanvas(_ page: PageCanvasView, didToggleRevealOf stickerID: String) {}
+        func pageCanvasDidSelectSticker(_ page: PageCanvasView) {}
     }
 
     private let imageSize = CGSize(width: 1240, height: 1754)

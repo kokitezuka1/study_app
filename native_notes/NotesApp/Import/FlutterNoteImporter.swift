@@ -99,7 +99,7 @@ enum FlutterNoteImporter {
 }
 
 /// 元の JSON に、このアプリのモデルの内容を重ねる。
-/// - オブジェクト: モデルにあるキーだけ上書きし、無いキーは元の値を残す。
+/// - オブジェクト: モデルにあるキーだけ上書きし、無いキーは元の値を残す。元に無くて、モデルの空の配列は書かない。
 /// - 「id」を持つ要素だけの配列（pages・strokes）: モデルの並びに合わせ、同じ id の元の要素へ重ねる。
 ///   元にあってモデルに無い要素は消える（消された線・ページ）。新しい要素はそのまま入る。
 /// - 日付の文字列: 同じ時刻（1ms 未満の差）なら元の書き方を残す（Flutter の書き方を崩さない）。
@@ -112,6 +112,9 @@ enum FlutterJSONMerge {
             for (key, value) in new {
                 if let before = old[key] {
                     result[key] = merge(original: before, model: value)
+                } else if case .array(let items) = value, items.isEmpty {
+                    // 元の JSON に無い空の配列（モデルの既定値）は書き足さない。
+                    continue
                 } else {
                     result[key] = value
                 }
