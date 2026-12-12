@@ -71,8 +71,10 @@ final class ClassQuestionStore {
     /// まだ家のサーバーへ送っていない kv のキー（アプリを閉じても残す。端末ごと）。
     static let unsentKey = "classQuestionsUnsent"
 
-    /// アプリで1つの置き場（同期はこれにつなぐ）。
+    /// アプリで1つの置き場（予定の画面・ノートの AI の画面・同期で同じものを使う）。
     static let shared = ClassQuestionStore()
+    /// 記録・解決・取り込みで中身が変わった（object は変わった置き場）。
+    static let didChange = Notification.Name("PrintNoteClassQuestionsDidChange")
 
     private let defaults: UserDefaults
     private var all: [String: ClassQuestion] = [:]
@@ -161,5 +163,6 @@ final class ClassQuestionStore {
         if let data = try? JSONEncoder().encode(map) { defaults.set(data, forKey: Self.defaultsKey) }
         onChange?()
         if send { onLocalSave?() }
+        NotificationCenter.default.post(name: Self.didChange, object: self)
     }
 }

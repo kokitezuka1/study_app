@@ -28,6 +28,8 @@ final class AppServices {
         ExternalAccess.start()
         services.sync.start()
         NotificationService.shared.start()
+        // 予定が変わるたびに予定の通知を予約し直し、押したら予定を開く。
+        AgendaNotificationBridge.shared.start(hub: services.agenda)
         ThemeService.shared.start()
         PowerSaver.shared.start()
         PodcastService.shared.resume()

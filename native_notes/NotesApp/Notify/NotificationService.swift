@@ -40,7 +40,9 @@ final class NotificationService {
     private(set) var launchPayload: String?
 
     private let relay = NotificationTapRelay()
-    private var lastSignature = ""
+    /// 前に予約した予定の通知の指紋。初めは何とも一致しない値にして、起動して最初の1回は必ず予約し直す
+    /// （前の起動で予約したまま、済ませた・消した予定の通知が残らないように）。
+    private var lastSignature = "\u{0}"
     private var started = false
 
     init(defaults: UserDefaults = .standard) {
@@ -106,6 +108,8 @@ final class NotificationService {
         settings.minute = minute
         persist()
         if enabled { scheduleReminder() } else { cancelReminder() }
+        // 予定の通知に使える数（64件の上限の残り）が変わる。
+        syncAgenda()
         return true
     }
 
@@ -173,6 +177,7 @@ final class NotificationService {
                 now: now,
                 lead: settings.agendaLead,
                 calendar: ReminderSchedule.localCalendar(),
+                maxCount: ReminderSchedule.agendaBudget(dailyReminder: settings.enabled),
                 agendaFor: { source.agendaBlocks(forDate: $0) },
                 isChecked: { source.isChecked(date: $0, itemID: $1) }
             )

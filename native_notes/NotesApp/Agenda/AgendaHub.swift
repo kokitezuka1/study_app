@@ -18,15 +18,18 @@ final class AgendaHub {
     let documents: DocumentStore?
     /// カードの項目をめくるため（無ければカードのボタンを出さない）。
     let cards: CardLibrary?
+    /// 授業でわからなかったこと（kv `classQuestion:{id}`）。振り返りの項目を済ませると「わかった」にする。
+    let classQuestions: ClassQuestionStore
     private(set) var remote: AgendaRemote
 
     init(store: AgendaKVStore, remote: AgendaRemote = OfflineAgendaRemote(),
-         documents: DocumentStore? = nil, cards: CardLibrary? = nil,
+         documents: DocumentStore? = nil, cards: CardLibrary? = nil, classQuestions: ClassQuestionStore? = nil,
          now: @escaping () -> Date = Date.init, calendar: Calendar = .current) {
         self.store = store
         self.remote = remote
         self.documents = documents
         self.cards = cards
+        self.classQuestions = classQuestions ?? ClassQuestionStore.shared
         agenda = AgendaService(store: store, remote: remote, now: now, calendar: calendar)
         assignments = AssignmentService(store: store, remote: remote, now: now, calendar: calendar)
         sapuri = SapuriService(store: store, remote: remote, now: now, calendar: calendar)
@@ -82,6 +85,15 @@ final class AgendaHub {
         return nil
     }
 
+    /// 項目のチェックを付ける・外す。授業でわからなかったことの振り返りなら、わかった（解決）にもする
+    /// （今のアプリの _toggleItem と同じ）。
+    func toggleItem(_ date: String, _ item: AgendaItem) {
+        agenda.toggle(date, item.id)
+        if !item.classQuestion.isEmpty {
+            classQuestions.setResolved(item.classQuestion, agenda.isChecked(date, item.id), now: agenda.now())
+        }
+    }
+
     /// 朝のまとめ（今日の分）。
     func morningSummary() -> MorningSummary {
         let today = agenda.today
@@ -104,8 +116,10 @@ final class AgendaHub {
 
     /// 学習マネージャー（今日の予定）を載せたナビゲーション。シートやタブにそのまま使える。
     /// 上のバーから問題・受講予定表・目標の日へ進める。
-    func makeRootViewController(showsDoneButton: Bool = false) -> UINavigationController {
-        let vc = AgendaViewController(hub: self, showsDoneButton: showsDoneButton)
+    /// `date`・`focusBlock` は通知から開いたとき（その日のその時間帯まで送る）。
+    func makeRootViewController(showsDoneButton: Bool = false, date: String? = nil,
+                                focusBlock: String? = nil) -> UINavigationController {
+        let vc = AgendaViewController(hub: self, showsDoneButton: showsDoneButton, date: date, focusBlock: focusBlock)
         let nav = UINavigationController(rootViewController: vc)
         nav.navigationBar.prefersLargeTitles = true
         return nav
