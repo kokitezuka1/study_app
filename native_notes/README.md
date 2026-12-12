@@ -360,3 +360,22 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 本棚
   - サイドバー: すべて・お気に入り・未分類・ゴミ箱 ／ 単語帳・苦手・予定と課題 ／ 秘書 ／ フォルダ。上に設定と「すべてを検索」。
   - 一覧の上: 新規（長押しで新しいフォルダ・読み込む）と ⋯（機能を探す・選択・並べ替え）だけ。
+
+## エージェント（アプリの中で実際に操作する AI、duet/native-notes-agent）
+
+「このノートを整理して」「大事なところをカードにして」のように頼むと、AI が秘書の命令を道具として使い、ノート・ページ・テキスト・しおり（と、命令の表にあるカード・予定・フォルダなど）を実際に作ったり直したりする。今のチャットより広い権限で動くが、変えたものはすべて履歴から元に戻せる。
+
+- 入口: `NoteAgent.make(context:)`（シート）、`NoteAgent.makeHistory()`（変更の履歴）、`NoteAgent.makeSettings()`、`NoteAgent.undoLast()`（いちばん新しい依頼をまとめて戻す）。`AgentContext(noteID:pageIndex:selectedText:)` だけ渡せば、ほかの部品（秘書と同じノートの置き場所・命令の表・自宅サーバーの AI・履歴）はアプリの本物を使う。
+- 流れ（`AgentEngine`）: 依頼・いまの状況（今日・開いているノートとページ・選んだ文字・権限）・命令の一覧・決まった返事の形 `{"say":…,"actions":[{"name":…,"args":{…}}],"done":…}` を1つの依頼文にして AI に送る。読むだけの命令はすぐ実行して、結果（長ければ切る）を次の番で AI に渡す。1依頼で最大8回、1回の返事で最大6個の命令。止めるボタンで、考えている途中でも確認待ちでもすぐ止まる。
+- 命令の一覧は `SecretaryActionRegistry.standard()` から毎回読む（名前を決め打ちしない）。秘書の表に命令が増えれば、エージェントもそのまま使える。端末を選ぶ命令（`needsDevice`）と `restore_snapshot`・`devices_list` は渡さない。
+- 返事の読み取り（`AgentReplyParser`）: ```json のコードブロックの中でも、前後に文があっても、末尾のカンマが残っていても読む。読めなければ文をそのまま見せて、何も実行しない。
+- 任せる範囲（設定 `notes.agent.permissionMode`）:
+  - 読むだけ: 何も変えない（変える命令は断って、理由を AI に返す）。
+  - 1つずつ確認（既定）: 変える命令はすべて、会話の中の「実行 / やめる」を押してから。
+  - 任せる: ふつうの変更は自動。消す系（`destructive`）と、控えを取れない（戻せない）変更は確認する。
+  - 全部任せる: すべて自動。消す系・戻せない変更が入るときは、依頼ごとに1回だけ警告する。
+  - 「やめる」を押したら、その依頼はそこで止める（あとの命令は実行しない）。
+- 元に戻す（`AgentHistoryStore`）: 変える命令を実行する直前に、命令の計画の `capture` から `SecretarySnapshots.capture` で控えを取り、記録（依頼の id・命令・説明・時刻・控え）を Application Support/Agent/history.json に残す（最大300件、控えの合計40MBまで）。1つずつ「元に戻す」（戻す直前の中身を取っておくので「やり直す」もできる）、「この依頼をまとめて戻す」（新しい順に当てる）。秘書と同じ置き場所に書くので、開いている編集画面と一覧はファイルから読み直す。読む・書く直前に `DocumentStore.flushAndWait()` で編集画面の保存を書き切る。
+- 画面: `AgentViewController`（メッセージのような吹き出し、実行した命令は SF Symbol つきの小さな行で「何が変わったか → 結果」、確認は「実行 / やめる」の行、頼み方の候補、題名のメニューで任せる範囲と新しい会話、右上に履歴と設定）、`AgentHistoryViewController`（依頼ごとの区切り・スワイプと長押しで元に戻す / やり直す）、`AgentSettingsViewController`（任せる範囲・履歴・AI サーバー）。
+- 新しいファイル: `Agent/AgentModels.swift`、`Agent/AgentReplyParser.swift`、`Agent/AgentPrompt.swift`、`Agent/AgentHistory.swift`、`Agent/AgentEngine.swift`、`Agent/AgentViews.swift`、`Agent/AgentViewController.swift`、`Agent/AgentHistoryViewController.swift`、`Agent/AgentSettingsViewController.swift`、`Agent/NoteAgent.swift`、`Tests/AgentEngineTests.swift`。`xcodegen generate` が要る。
+- まだ: 編集画面・本棚への入口（つなぎ方はまとめの担当へ）、ページの絵を AI に見せること（今は文字だけ）、サーバー側の道具呼び出し（今は決まった JSON の形で命令を選ばせている）。
