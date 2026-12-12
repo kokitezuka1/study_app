@@ -50,7 +50,7 @@ extension JSONValue {
         .object(map.mapValues { .string($0) })
     }
 
-    subscript(key: String) -> JSONValue? { objectValue?[key] }
+    // subscript(key:) は Sync/SyncJSON.swift にある同じものを使う
 }
 
 // MARK: - 日付と時刻
