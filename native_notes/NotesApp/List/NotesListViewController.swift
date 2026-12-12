@@ -239,7 +239,8 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         return commands
     }
 
-    @objc private func newNoteCommand() { createNote() }
+    /// ⌘N とメニューバーの「新規ノート」（LibrarySplitViewController.createNoteFromMenu）。
+    @objc func newNoteCommand() { createNote() }
     @objc private func featureFinderCommand() { showFeatureFinder() }
     @objc private func newFolderCommand() { actions.askNewFolder(parent: scope.folderForNewNotes) }
 

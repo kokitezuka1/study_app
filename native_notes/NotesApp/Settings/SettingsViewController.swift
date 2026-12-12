@@ -44,7 +44,7 @@ final class SettingsViewController: UITableViewController {
             })
         }
         groups = makeGroups()
-        for name in [ThemeService.didChange, NotificationService.didChange, PowerSaver.didChange, ExternalAccessSettings.didChange, AgentSettings.didChange, PencilPaletteSettings.didChange] {
+        for name in [ThemeService.didChange, NotificationService.didChange, PowerSaver.didChange, ExternalAccessSettings.didChange, AgentSettings.didChange, PencilPaletteSettings.didChange, FingerDrawingSettings.didChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(somethingChanged), name: name, object: nil)
         }
     }
@@ -93,6 +93,11 @@ final class SettingsViewController: UITableViewController {
                 Row(title: "Apple Pencil", symbol: "applepencil", color: .systemGray,
                     value: { PencilPaletteSettings.load().squeeze.label },
                     action: { $0.navigationController?.pushViewController(PencilSettingsViewController(), animated: true) }),
+            ]),
+            Group(title: "書く", footer: "Apple Pencil の無い iPhone・Mac では、指（マウス・トラックパッド）で描きます。描く時は2本指（トラックパッド）でスクロールします。", rows: [
+                Row(title: FingerDrawingSettings.title(on: DevicePlatform.kind), symbol: "hand.draw.fill", color: .systemIndigo,
+                    value: { FingerDrawingSettings.load().label(on: DevicePlatform.kind) },
+                    action: { $0.chooseFingerDrawing() }),
             ]),
             Group(title: "電池", footer: "低電力モードで電源につながっていない間は、文字の読み取りなどの裏の重い処理を控えます。", rows: [
                 Row(title: "省電力", symbol: "battery.25percent", color: .systemGreen,
@@ -143,5 +148,24 @@ final class SettingsViewController: UITableViewController {
                 glyph.draw(at: origin)
             }
         }
+    }
+}
+
+// MARK: - 指で描く（Platform/CompactLayout.swift）
+
+extension SettingsViewController {
+    /// 自動・オン・オフを選ぶ（iPad でも吹き出しの置き場所が要らないよう、真ん中の選択肢にする）。
+    fileprivate func chooseFingerDrawing() {
+        let kind = DevicePlatform.kind
+        let current = FingerDrawingSettings.load()
+        let alert = UIAlertController(title: FingerDrawingSettings.title(on: kind), message: nil, preferredStyle: .alert)
+        for mode in FingerDrawingMode.allCases {
+            let title = mode.label(on: kind) + (mode == current ? " ✓" : "")
+            alert.addAction(UIAlertAction(title: title, style: .default) { _ in
+                FingerDrawingSettings.save(mode)
+            })
+        }
+        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        present(alert, animated: true)
     }
 }

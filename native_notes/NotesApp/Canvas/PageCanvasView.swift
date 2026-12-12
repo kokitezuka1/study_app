@@ -117,13 +117,14 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     var isRulerOn = false {
         didSet { canvas?.isRulerActive = isRulerOn }
     }
-    /// テスト用。指の動きも描く（DEBUG ビルドで起動引数 -UITestFingerInk のときだけ true にする）。
-    /// 暗記マーカーのなぞりも、指で受けるようにする。
+    /// 指（Mac ではマウス）の動きも描く。iPhone・Mac と「指で描く」の設定、UI テストの -UITestFingerInk で true にする。
+    /// 暗記マーカーのなぞりも、指で受けるようにする。載せているキャンバスにもすぐ当てる。
     var acceptsFingerInk = false {
         didSet {
             let types: [UITouch.TouchType] = acceptsFingerInk ? [.pencil, .direct] : [.pencil]
             markerGesture?.allowedTouchTypes = types.map { NSNumber(value: $0.rawValue) }
             shapeSnapper?.setAcceptsFinger(acceptsFingerInk)
+            canvas?.drawingPolicy = acceptsFingerInk ? .anyInput : .pencilOnly
         }
     }
     /// 消しゴムの種類と大きさ（editor が持つ値を受け取る）。

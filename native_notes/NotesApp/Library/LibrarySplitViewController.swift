@@ -4,7 +4,7 @@ import UIKit
 /// 狭い画面（Slide Over など）では、サイドバーの一覧から押して入る形になる。
 /// ノートを開いている間は、サイドバーを隠して紙を広く使う（戻ると元に戻す）。
 @MainActor
-final class LibrarySplitViewController: UISplitViewController, UINavigationControllerDelegate {
+final class LibrarySplitViewController: UISplitViewController, UINavigationControllerDelegate, UISplitViewControllerDelegate {
     let library: LibraryController
     private let sidebar: LibrarySidebarViewController
     private let compactSidebar: LibrarySidebarViewController
@@ -21,6 +21,8 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
     var onOpenNoteChange: (@MainActor (String?) -> Void)?
     /// 新しいウインドウでノートを開く（このウインドウの SwiftUI の openWindow。外枠が付ける）。
     var openNoteWindow: (@MainActor (String) -> Void)?
+    /// 幅が変わって画面を列の間で移している間（ノートを開いた時のサイドバーの出し入れをしない）。
+    private var isTransferringStacks = false
 
     convenience init(store: DocumentStore, cards: CardLibrary?) {
         self.init(library: LibraryController(store: store, cards: cards))
@@ -42,6 +44,8 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
         setViewController(compactNavigation, for: .compact)
         secondaryNavigation.delegate = self
         compactNavigation.delegate = self
+        // iPhone（大きい iPhone の横向き）・iPad の Slide Over で幅が変わった時、開いているノートを見える側へ移す。
+        delegate = self
 
         sidebar.onSelect = { [weak self] item in self?.open(item, compact: false) }
         compactSidebar.onSelect = { [weak self] item in self?.open(item, compact: true) }
@@ -157,6 +161,81 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
         }
     }
 
+    // MARK: メニューバー（Platform/AppMenuCommands.swift）
+
+    /// 「新規ノート」。見えている一覧があればそこ（今のフォルダ）に、無ければ「すべてのノート」に作る。
+    func createNoteFromMenu() {
+        guard presentedViewController == nil else { return }
+        let nav = currentNavigation
+        if let list = nav.topViewController as? NotesListViewController {
+            list.newNoteCommand()
+            return
+        }
+        if let list = nav.viewControllers.last(where: { $0 is NotesListViewController }) as? NotesListViewController {
+            nav.popToViewController(list, animated: false)
+            list.newNoteCommand()
+            return
+        }
+        let list = NotesListViewController(library: library, scope: .all)
+        let stack: [UIViewController] = isCollapsed ? [compactSidebar, list] : [list]
+        nav.setViewControllers(stack, animated: false)
+        list.newNoteCommand()
+    }
+
+    /// 「すべてを検索」。
+    func presentGlobalSearchFromMenu() {
+        guard presentedViewController == nil else { return }
+        presentGlobalSearch()
+    }
+
+    /// 「設定…」。
+    func presentSettingsFromMenu() {
+        guard presentedViewController == nil else { return }
+        AppNavigation.presentSettings(from: self)
+    }
+
+    // MARK: UISplitViewControllerDelegate（幅が変わった時。決まりは Platform/CompactLayout.swift の SplitStackTransfer）
+
+    func splitViewController(
+        _ svc: UISplitViewController,
+        topColumnForCollapsingToProposedTopColumn proposedTopColumn: UISplitViewController.Column
+    ) -> UISplitViewController.Column {
+        // 狭くなった: 右の列でノートを開いていれば、押して入る側（サイドバーの上）へ移す。
+        if let moved = SplitStackTransfer.stackToCollapse(
+            secondary: secondaryNavigation.viewControllers,
+            isEditor: { $0 is NoteEditorViewController }
+        ) {
+            isTransferringStacks = true
+            // 先に右の列から外す（1つの画面を2つのナビゲーションに同時に入れない）。
+            secondaryNavigation.setViewControllers([NotesListViewController(library: library, scope: .all)], animated: false)
+            compactNavigation.setViewControllers([compactSidebar as UIViewController] + moved, animated: false)
+            isTransferringStacks = false
+            sidebarHiddenForEditor = false
+        }
+        return proposedTopColumn
+    }
+
+    func splitViewController(
+        _ svc: UISplitViewController,
+        displayModeForExpandingToProposedDisplayMode proposedDisplayMode: UISplitViewController.DisplayMode
+    ) -> UISplitViewController.DisplayMode {
+        // 広くなった: 押して入る側でノートを開いていれば、右の列へ移し、サイドバーは隠して紙を広く使う。
+        let library = library
+        guard let moved = SplitStackTransfer.stackToExpand(
+            compact: compactNavigation.viewControllers,
+            root: compactSidebar as UIViewController,
+            isEditor: { $0 is NoteEditorViewController },
+            isList: { $0 is NotesListViewController },
+            makeList: { NotesListViewController(library: library, scope: .all) as UIViewController }
+        ) else { return proposedDisplayMode }
+        isTransferringStacks = true
+        compactNavigation.setViewControllers([compactSidebar], animated: false)
+        secondaryNavigation.setViewControllers(moved, animated: false)
+        isTransferringStacks = false
+        sidebarHiddenForEditor = true
+        return .secondaryOnly
+    }
+
     // MARK: UINavigationControllerDelegate
 
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
@@ -168,7 +247,7 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
         let isEditor = viewController is NoteEditorViewController
         // 編集画面では、左の端からのなぞりでサイドバーが出ないようにする（ペンの線を取られないため）。
         presentsWithGesture = !isEditor
-        guard navigationController === secondaryNavigation else { return }
+        guard navigationController === secondaryNavigation, !isTransferringStacks else { return }
         if isEditor {
             if displayMode == .oneBesideSecondary || displayMode == .oneOverSecondary {
                 sidebarHiddenForEditor = true

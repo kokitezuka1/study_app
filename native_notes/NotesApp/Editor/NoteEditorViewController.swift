@@ -54,6 +54,11 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private var transientPen: PenSettings?
     /// 次に作るテキストボックスの見た目（ノートを開いている間だけ覚える）。
     private var textStyle = TextStyleSettings()
+    /// 指（Mac ではマウス）でも描くか（iPhone・Mac と「指で描く」の設定。Platform/CompactLayout.swift）。
+    private var fingerDrawingOn = false
+    /// 狭い画面で下のツールバーに出しているペンの数（入らないペンは「⋯ › ペン」）と、その時の幅。
+    private var compactPenCount = 0
+    private var compactToolbarWidth: CGFloat = 0
     /// 中身を見せている付箋（ノートを開き直すと隠れた状態に戻る。Dart の _revealedStickers と同じ）。
     private var revealedStickers: Set<String> = []
 
@@ -180,6 +185,13 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         penBox.host = self
         configureToolbar()
         configureScrollView()
+        applyFingerDrawing()
+        // iPhone・Slide Over（狭い幅）では道具を下のツールバーへ、広くなったらバーへ戻す。
+        registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (editor: NoteEditorViewController, _: UITraitCollection) in
+            editor.applyBarLayout()
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(fingerDrawingSettingChanged),
+                                               name: FingerDrawingSettings.didChange, object: nil)
         for page in document.pages {
             addPageView(for: page)
         }
@@ -226,6 +238,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         setBackSwipeEnabled(false)
+        // 狭い画面では書く道具を下のツールバーに出す（広い画面では出さない）。
+        navigationController?.setToolbarHidden(!isCompactWidth, animated: animated)
         // 左上の戻るボタンは、フリーボードと同じく「＜」だけにして道具の場所を空ける。
         if let stack = navigationController?.viewControllers, stack.count >= 2,
            stack.last === self {
@@ -241,6 +255,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         store.flush()
         historyAutoSaver.cancel()
         setBackSwipeEnabled(true)
+        navigationController?.setToolbarHidden(true, animated: animated)
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
@@ -266,6 +281,10 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         relayoutPages()
+        // 狭い画面で幅が変わったら（回転など）、下のツールバーに入るペンの数を数え直す。
+        if isCompactWidth, abs(view.bounds.width - compactToolbarWidth) > 1 {
+            applyBarLayout()
+        }
     }
 
     /// 外側のスクロールビューの拡大の範囲。確定の拡大率を基準にした相対の値にする。
@@ -392,12 +411,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         item.leadingItemGroups = [UIBarButtonItemGroup.fixedGroup(items: [undoItem, redoItem])]
         // 左の道具を置いても、ライブラリへ戻る「＜」を消さない（置くと標準では消えてしまう）。
         item.leftItemsSupplementBackButton = true
-        item.centerItemGroups = [
-            UIBarButtonItemGroup.fixedGroup(items: penItems + [eraserItem, lassoItem, textItem]),
-            UIBarButtonItemGroup.fixedGroup(items: [markerItem, revealItem]),
-            UIBarButtonItemGroup.fixedGroup(items: [insertItem]),
-        ]
-        updateTrailingItems()
+        applyBarLayout()
         NotificationCenter.default.addObserver(self, selector: #selector(recorderStateChanged), name: NoteRecorder.stateDidChange, object: nil)
         item.renameDelegate = self
         // 題名のメニュー（Pages・Numbers と同じく、名前の変更の下に履歴とロック）。
@@ -595,7 +609,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         view.textStyle = textStyle
         view.setRevealedStickerIDs(revealedStickers)
         view.delegate = self
-        view.acceptsFingerInk = Self.fingerInkForTesting
+        view.acceptsFingerInk = fingerDrawingOn
         view.imageStore = store.images
         view.isRulerOn = isRulerOn
         view.eraserSettings = penBox.eraser
@@ -975,6 +989,10 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private func rebuildPenItems() {
         let old = penItems
         penItems = makePenItems()
+        if isCompactWidth {
+            applyBarLayout()
+            return
+        }
         var groups = navigationItem.centerItemGroups
         if let index = groups.firstIndex(where: { group in group.barButtonItems.contains { item in item === eraserItem || old.contains(item) } }) {
             groups[index] = UIBarButtonItemGroup.fixedGroup(items: penItems + [eraserItem, lassoItem, textItem])
@@ -1904,7 +1922,7 @@ extension NoteEditorViewController {
             pasteText: { [weak self] text in self?.pasteKobunText(text) },
             deleteStudyGuide: { [weak self] id in self?.deleteStudyGuide(id) }
         )
-        var elements: [UIMenuElement] = []
+        var elements: [UIMenuElement] = isCompactWidth ? compactMenuElements() : []
         if includeFinder {
             elements.append(UIMenu(options: .displayInline, children: [
                 UIAction(title: "機能を探す…", subtitle: "名前で探して、そのまま使う（⌘K）", image: UIImage(systemName: "magnifyingglass.circle")) { [weak self] _ in
@@ -1918,6 +1936,7 @@ extension NoteEditorViewController {
             UIMenu(title: "作る", options: .displayInline, children: make),
             UIMenu(options: .displayInline, children: [kobun]),
             UIMenu(options: .displayInline, children: [
+                fingerDrawingMenu(),
                 UIAction(title: "Apple Pencil の設定", image: UIImage(systemName: "applepencil")) { [weak self] _ in
                     self?.present(PencilSettingsViewController.make(), animated: true)
                 },
@@ -1966,7 +1985,12 @@ extension NoteEditorViewController {
             refBook.accessibilityIdentifier = "refBook"
             groups.append(UIBarButtonItemGroup.fixedGroup(items: [refBook]))
         }
-        groups.append(UIBarButtonItemGroup.fixedGroup(items: [searchItem, pageListItem, aiItem, moreItem]))
+        if isCompactWidth {
+            // 狭い画面: 検索・ページ・AI は「⋯」の上に入れる（compactMenuElements）。
+            groups.append(UIBarButtonItemGroup.fixedGroup(items: [moreItem]))
+        } else {
+            groups.append(UIBarButtonItemGroup.fixedGroup(items: [searchItem, pageListItem, aiItem, moreItem]))
+        }
         navigationItem.trailingItemGroups = groups
     }
 
@@ -2258,7 +2282,9 @@ extension NoteEditorViewController: CircleAskHost {
 extension NoteEditorViewController: SystemToolPickerHost {
     /// 設定（握ったときの動き）と iPad の版に合わせて、Apple標準のパレットか自前のパレットかを決める。
     fileprivate func applyPencilMode() {
+        // 握る Apple Pencil の無い iPhone・Mac では、Apple標準のパレットをつながない。
         let useSystem = SystemToolPickerBridge.isSupported && PencilPaletteSettings.load().squeeze == .freeform
+            && DevicePlatform.kind == .pad
         if useSystem {
             pencilInteraction?.delegate = tapOnlyPencilDelegate
             pencilPalette.dismiss(animated: false)
@@ -2362,4 +2388,93 @@ extension NoteEditorViewController {
         guard isViewLoaded else { return }
         endTextEditing()
     }
+}
+
+// MARK: - iPhone・Mac（狭い画面の道具・指で描く。決まりは Platform/CompactLayout.swift）
+
+extension NoteEditorViewController {
+    /// 横が狭いか（iPhone・Slide Over・狭い Split View）。
+    fileprivate var isCompactWidth: Bool { traitCollection.horizontalSizeClass == .compact }
+
+    /// 道具の並べ方を幅に合わせる。広い時は今までどおりナビゲーションバーの真ん中に、
+    /// 狭い時は書く道具を下のツールバーへ移し、右の検索・ページ・AI は「⋯」の上に入れる。
+    fileprivate func applyBarLayout() {
+        if isCompactWidth {
+            navigationItem.centerItemGroups = []
+            let tools = [eraserItem, lassoItem, textItem, markerItem, insertItem]
+            compactToolbarWidth = view.bounds.width
+            compactPenCount = EditorCompactToolbar.visiblePenCount(
+                totalPens: penItems.count, fixedTools: tools.count, width: view.bounds.width
+            )
+            let items = Array(penItems.prefix(compactPenCount)) + tools
+            setToolbarItems(EditorCompactToolbar.spaced(items) { UIBarButtonItem.flexibleSpace() }, animated: false)
+        } else {
+            compactPenCount = penItems.count
+            compactToolbarWidth = 0
+            setToolbarItems(nil, animated: false)
+            navigationItem.centerItemGroups = [
+                UIBarButtonItemGroup.fixedGroup(items: penItems + [eraserItem, lassoItem, textItem]),
+                UIBarButtonItemGroup.fixedGroup(items: [markerItem, revealItem]),
+                UIBarButtonItemGroup.fixedGroup(items: [insertItem]),
+            ]
+        }
+        updateTrailingItems()
+        if view.window != nil, navigationController?.topViewController === self {
+            navigationController?.setToolbarHidden(!isCompactWidth, animated: false)
+        }
+    }
+
+    /// 狭い画面で「⋯」の上に足すもの: バーに出しきれない検索・ページ・AI・見せる隠す・下に入らなかったペン。
+    fileprivate func compactMenuElements() -> [UIMenuElement] {
+        var tools: [UIMenuElement] = [
+            UIAction(title: "ノート内を検索", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
+                self?.showSearch()
+            },
+            UIMenu(title: "ページ", image: UIImage(systemName: "square.grid.2x2"), children: pageMenuElements()),
+            UIMenu(title: "AI", image: UIImage(systemName: "sparkles"), children: aiMenuElements()),
+            UIAction(title: "暗記マーカーを見せる・隠す", image: revealItem.image,
+                     attributes: revealItem.isEnabled ? [] : .disabled) { [weak self] _ in
+                self?.toggleStickersOnMostVisiblePage()
+            },
+        ]
+        if compactPenCount < pens.count {
+            let penActions: [UIMenuElement] = pens.indices.map { index in
+                UIAction(title: "ペン\(index + 1)", image: UIImage(systemName: pens[index].type.symbolName),
+                         state: toolKind == .pen && activePen == index ? .on : .off) { [weak self] _ in
+                    self?.selectPen(index)
+                }
+            }
+            tools.append(UIMenu(title: "ペン", image: UIImage(systemName: "pencil.tip"), children: penActions))
+        }
+        return [UIMenu(options: .displayInline, children: tools)]
+    }
+
+    /// 「⋯」の「指で描く」（Mac では「マウス・トラックパッドで描く」）。自動・オン・オフ。
+    fileprivate func fingerDrawingMenu() -> UIMenu {
+        let kind = DevicePlatform.kind
+        let current = FingerDrawingSettings.load()
+        let actions: [UIMenuElement] = FingerDrawingMode.allCases.map { mode in
+            UIAction(title: mode.label(on: kind), state: mode == current ? .on : .off) { _ in
+                FingerDrawingSettings.save(mode)
+            }
+        }
+        return UIMenu(title: FingerDrawingSettings.title(on: kind),
+                      image: UIImage(systemName: kind == .mac ? "computermouse" : "hand.draw"),
+                      children: actions)
+    }
+
+    /// 指（Mac ではマウス）で描くかを、ページとスクロールに当てる。
+    /// 描く時は、iPhone・iPad は指1本で描いて2本でスクロール、Mac はマウスで描いてトラックパッド・ホイールでスクロール。
+    fileprivate func applyFingerDrawing() {
+        let testing = Self.fingerInkForTesting
+        fingerDrawingOn = testing || FingerDrawingSettings.allowsFinger
+        let plan = InkScrollPlan.make(fingerDraws: fingerDrawingOn, kind: DevicePlatform.kind, testing: testing)
+        scrollView.isScrollEnabled = plan.isScrollEnabled
+        scrollView.panGestureRecognizer.allowedTouchTypes = plan.panTouchTypes.map { NSNumber(value: $0.rawValue) }
+        scrollView.panGestureRecognizer.minimumNumberOfTouches = plan.minimumTouches
+        for page in pageViews { page.acceptsFingerInk = fingerDrawingOn }
+        for page in retiredPageViews.values { page.acceptsFingerInk = fingerDrawingOn }
+    }
+
+    @objc fileprivate func fingerDrawingSettingChanged() { applyFingerDrawing() }
 }

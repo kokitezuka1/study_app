@@ -46,9 +46,9 @@ final class SystemToolPickerBridge: NSObject, PKToolPickerObserver {
     /// フリーボードの弧に並ぶ種類の順（ペンケースに無いものだけ、ペンの後ろに足す）。
     static let freeformInkOrder: [PenType] = [.pen, .ball, .pencil, .highlighter, .crayon, .art, .watercolor]
 
-    /// この iPad で使えるか（握ると出る形は iPadOS 26 から）。
+    /// この iPad で使えるか（握ると出る形は iPadOS 26 から。Mac Catalyst では使わない）。
     nonisolated static var isSupported: Bool {
-        #if compiler(>=6.2)
+        #if compiler(>=6.2) && !targetEnvironment(macCatalyst)
         if #available(iOS 26.0, *) { return true }
         #endif
         return false
@@ -95,7 +95,7 @@ final class SystemToolPickerBridge: NSObject, PKToolPickerObserver {
     func deactivate() {
         guard let picker else { return }
         picker.removeObserver(self)
-        #if compiler(>=6.2)
+        #if compiler(>=6.2) && !targetEnvironment(macCatalyst)
         if #available(iOS 26.0, *), let host {
             let state = host.systemPickerResponder.pencilKitResponderState
             if state.activeToolPicker === picker {
@@ -203,7 +203,7 @@ final class SystemToolPickerBridge: NSObject, PKToolPickerObserver {
         isSyncing = false
         picker.addObserver(self)
 
-        #if compiler(>=6.2)
+        #if compiler(>=6.2) && !targetEnvironment(macCatalyst)
         if #available(iOS 26.0, *) {
             let state = host.systemPickerResponder.pencilKitResponderState
             state.activeToolPicker = picker

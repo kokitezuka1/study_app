@@ -24,6 +24,8 @@ struct PrintNoteNotesApp: App {
         WindowGroup {
             NotesSceneView(store: store, cards: cards, requestedNoteID: nil)
         }
+        // メニューバー（Mac・iPad のキーボード）: 新規ノート・すべてを検索・設定（Platform/AppMenuCommands.swift）。
+        .commands { NotesMenuCommands() }
         .onChange(of: scenePhase) { _, phase in handleAppPhase(phase) }
 
         // 「新しいウインドウで開く」: そのノートを開いた本棚のウインドウ（値はノートの id。復元でも戻る）。
@@ -142,6 +144,7 @@ struct NotesRootView: UIViewControllerRepresentable {
         let store = store
         let split = LibrarySplitViewController(store: store, cards: cards)
         holder.split = split
+        AppMenuRouter.shared.register(split)
         NotesWindowRouter.shared.register(split)
         connect(split, context: context)
         // ショートカット・URL から「このノートを開いて」が来たら、いちばん前のウインドウで開く（printnote://open）。
