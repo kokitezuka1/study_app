@@ -177,6 +177,14 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     private var imageViews: [String: UIImageView] = [:]
     /// 選んだ画像の枠と角（線の上。触れない）。
     private let selectionFrame = UIView()
+    /// ノート内検索で当たった所の光（テキストボックスの上、付箋の下。触れない）。
+    private let searchView = UIView()
+    private let searchLayer = CAShapeLayer()
+    private let searchCurrentLayer = CAShapeLayer()
+    /// 光らせている枠（画像座標）。
+    private(set) var searchHighlights: [CGRect] = []
+    /// いま見ている一致（ほかより濃く出す）。
+    private(set) var currentSearchHighlight: CGRect?
 
     /// 指で画像を動かす（ページの外側のスクロールより先に扱う。editor 側で require(toFail:) を張る）。
     private(set) var moveGesture: ImagePanGestureRecognizer!
@@ -249,6 +257,15 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
             if self.selectedStickerID != nil { self.selectSticker(nil) }
             self.delegate?.pageCanvasDidSelectTextNote(self)
         }
+        searchView.isUserInteractionEnabled = false
+        searchView.accessibilityIdentifier = "searchHighlights"
+        for shape in [searchLayer, searchCurrentLayer] {
+            shape.compositingFilter = "multiplyBlendMode"
+            searchView.layer.addSublayer(shape)
+        }
+        searchLayer.fillColor = UIColor.systemYellow.withAlphaComponent(0.45).cgColor
+        searchCurrentLayer.fillColor = UIColor.systemOrange.withAlphaComponent(0.6).cgColor
+        addSubview(searchView)
         addSubview(stickerLayer)
         selectionFrame.isUserInteractionEnabled = false
         selectionFrame.layer.borderColor = UIColor.systemBlue.cgColor
@@ -304,11 +321,42 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         imageLayer.frame = bounds
         selectionFrame.frame = bounds
         stickerLayer.frame = bounds
+        searchView.frame = bounds
         textLayer.frame = bounds
         textLayer.layout(scale: pointsPerImageUnit)
         layoutCanvas()
         layoutImages()
         layoutStickers()
+        layoutSearchHighlights()
+    }
+
+    // MARK: ノート内検索の光
+
+    /// 当たった所を光らせる（画像座標の枠。空で消す）。`current` は今見ている一致。
+    func setSearchHighlights(_ rects: [CGRect], current: CGRect?) {
+        searchHighlights = rects
+        currentSearchHighlight = current
+        searchView.isAccessibilityElement = !rects.isEmpty
+        searchView.accessibilityLabel = rects.isEmpty ? nil : "検索で見つかった所 \(rects.count)か所"
+        layoutSearchHighlights()
+    }
+
+    private func layoutSearchHighlights() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        func path(_ rects: [CGRect]) -> CGPath {
+            let path = CGMutablePath()
+            for rect in rects {
+                let r = viewRect(for: rect).insetBy(dx: -2, dy: -1.5)
+                path.addRoundedRect(in: r, cornerWidth: min(4, r.width / 2), cornerHeight: min(4, r.height / 2))
+            }
+            return path
+        }
+        searchLayer.frame = searchView.bounds
+        searchCurrentLayer.frame = searchView.bounds
+        searchLayer.path = path(searchHighlights.filter { $0 != currentSearchHighlight })
+        searchCurrentLayer.path = path(currentSearchHighlight.map { [$0] } ?? [])
+        CATransaction.commit()
     }
 
     // MARK: PDF の背景

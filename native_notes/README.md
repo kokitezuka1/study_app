@@ -151,3 +151,13 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - ページ一覧の長押し「テンプレートを変更」で、今あるページの背景を替える。元の画像は `originalImageKey` に残し、「元のページに戻す」で戻せる（PDF から作ったページも戻せる）。
 - テンプレートは今のアプリと同じく PNG の画像として作り（同じ色・同じ線の間隔の計算）、`backgroundTemplate`・`backgroundSpacingMm` を書く。今のアプリでもそのまま開ける。
 - 新しいファイル: `Model/PageTemplate.swift`、`Tests/PageTemplateTests.swift`（`xcodegen generate` が要る）。
+
+## 段3-1c: ノート内検索
+
+- 編集画面の右上の虫めがね（⌘F）で開く。iPad は吹き出し（出したままノートをスクロールできる）、iPhone は下からのシート。
+- 印刷された文字・手書き・テキストボックス、今のアプリが保存した文字（`txt`・`handwrittenText`）をまとめて探す。全角・半角、大文字・小文字、空白の違いは見ない（今のアプリの `normalizeForSearch` と同じ）。
+- 「すべてのページ / このページ」、件数と「前 / 次の一致」（⌘G・⇧⌘G）、ページごとの結果（前後の文と件数）。
+- ページの文字は端末の中で読む（`Model/PageTextIndex.swift`）。PDF から作ったページは PDF の文字をそのまま使い、手書きだけ Vision で読む。写真のページは背景と手書きを1枚にして Vision で読む。読んだ分はノートを開いている間だけ覚える。
+- 当たった所はページの上で黄色く光り、今見ている一致は橙色になる。
+- 今のアプリが家のサーバーに置いた文字の配置（`tlk` の blob）を読む口（`PageTextLayout(blob:)`）はあるが、取ってくるのは同期の段で作る。
+- テスト: `Tests/NoteSearchTests.swift`。

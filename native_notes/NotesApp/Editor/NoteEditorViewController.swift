@@ -76,6 +76,20 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private var undoItem = UIBarButtonItem()
     private var redoItem = UIBarButtonItem()
     private var pageListItem = UIBarButtonItem()
+    private var searchItem = UIBarButtonItem()
+    /// ノート内検索の文字（閉じても覚えておき、次に開いた時に入れておく。Dart の ctrl.searchQuery と同じ）。
+    private var searchQuery = ""
+    /// 光らせているか（検索の画面を開いている間だけ）。
+    private var isShowingSearch = false
+    /// いま見ている一致（ページの id と画像座標の枠）。
+    private var currentSearchMatch: (pageID: String, rect: CGRect)?
+    private weak var searchPanel: NoteSearchViewController?
+    /// ページの文字の配置（ノート内検索で使う。読んだ分は、ノートを開いている間だけ覚える）。
+    private lazy var textIndex = PageTextIndex(
+        imageDirectory: store.images.directory,
+        pdfURL: store.pdfURL(noteID: document.id),
+        pageMapURL: store.pageMapURL(noteID: document.id)
+    )
     /// スクロールの間だけ下に出す「3 / 12」。
     private let pageNumberBadge = PageNumberBadge()
     private var hidePageNumberTask: Task<Void, Never>?
@@ -96,6 +110,14 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) は使わない")
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        [UIKeyCommand(title: "ノート内を検索", action: #selector(searchKeyPressed), input: "f", modifierFlags: .command)]
+    }
+
+    @objc private func searchKeyPressed() {
+        showSearch()
     }
 
     // MARK: 画面
@@ -225,6 +247,11 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             primaryAction: UIAction(title: "ページ一覧") { [weak self] _ in self?.showPageList() }
         )
         pageListItem.accessibilityIdentifier = "pageList"
+        searchItem = UIBarButtonItem(
+            image: UIImage(systemName: "magnifyingglass"),
+            primaryAction: UIAction(title: "ノート内を検索") { [weak self] _ in self?.showSearch() }
+        )
+        searchItem.accessibilityIdentifier = "noteSearch"
 
         let item = navigationItem
         item.style = .editor
@@ -236,7 +263,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             UIBarButtonItemGroup.movableGroup(customizationIdentifier: "ruler", items: [rulerItem]),
             UIBarButtonItemGroup.movableGroup(customizationIdentifier: "image", items: [imageItem]),
         ]
-        item.trailingItemGroups = [UIBarButtonItemGroup.fixedGroup(items: [pageListItem])]
+        item.trailingItemGroups = [UIBarButtonItemGroup.fixedGroup(items: [searchItem, pageListItem])]
         item.renameDelegate = self
         item.titleMenuProvider = { suggested in UIMenu(children: suggested) }
     }
@@ -860,6 +887,10 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         document.updatedAt = Date()
         store.scheduleSave(document)
         updateUndoButtons()
+        if isShowingSearch {
+            searchPanel?.refresh()
+            applySearchHighlights()
+        }
     }
 
     /// 暗記マーカーの付箋の変更を1つの操作として扱う（元に戻す・やり直すで、同じ仕組みで入れ替える）。
@@ -1405,5 +1436,93 @@ final class PageNumberBadge: UIView {
         super.layoutSubviews()
         blur.layer.cornerRadius = bounds.height / 2
         blur.layer.cornerCurve = .continuous
+    }
+}
+
+// MARK: - ノート内検索
+
+extension NoteEditorViewController: NoteSearchDelegate {
+    /// 検索の画面を出す（開いていれば、検索の欄に戻る）。
+    private func showSearch() {
+        if let searchPanel, searchPanel.presentingViewController != nil { return }
+        endTextEditing()
+        let panel = NoteSearchViewController(index: textIndex, query: searchQuery)
+        panel.delegate = self
+        panel.modalPresentationStyle = .popover
+        if let popover = panel.popoverPresentationController {
+            popover.sourceItem = searchItem
+            popover.delegate = panel
+            // 吹き出しを出したまま、ノートをスクロール・拡大できるようにする。
+            popover.passthroughViews = [scrollView]
+            // iPhone では下からのシートになる。半分の高さで、上のノートも見えるようにする。
+            let sheet = popover.adaptiveSheetPresentationController
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+            sheet.largestUndimmedDetentIdentifier = .medium
+        }
+        searchPanel = panel
+        isShowingSearch = true
+        present(panel, animated: true)
+        applySearchHighlights()
+    }
+
+    /// 全ページに、当たった所の光を付け直す。
+    private func applySearchHighlights() {
+        for view in pageViews {
+            guard isShowingSearch, !searchQuery.isEmpty,
+                  let page = document.pages.first(where: { $0.id == view.pageID }) else {
+                view.setSearchHighlights([], current: nil)
+                continue
+            }
+            let rects = NoteSearch.highlightRects(searchQuery, page: page, layout: textIndex.cached(page))
+            let current = currentSearchMatch.flatMap { $0.pageID == page.id && rects.contains($0.rect) ? $0.rect : nil }
+            view.setSearchHighlights(rects, current: current)
+        }
+    }
+
+    func noteSearchPages(_ search: NoteSearchViewController) -> [StudyPage] {
+        document.pages
+    }
+
+    func noteSearchCurrentPage(_ search: NoteSearchViewController) -> Int {
+        currentPageIndex
+    }
+
+    func noteSearch(_ search: NoteSearchViewController, didChangeQuery query: String) {
+        searchQuery = query
+        if let match = currentSearchMatch,
+           let page = document.pages.first(where: { $0.id == match.pageID }),
+           !NoteSearch.highlightRects(query, page: page, layout: textIndex.cached(page)).contains(match.rect) {
+            currentSearchMatch = nil
+        }
+        applySearchHighlights()
+    }
+
+    func noteSearch(_ search: NoteSearchViewController, show hit: NoteSearchHit, within: Int) {
+        guard let index = document.pages.firstIndex(where: { $0.id == hit.pageID }), pageViews.indices.contains(index) else { return }
+        let page = document.pages[index]
+        let rects = NoteSearch.highlightRects(searchQuery, page: page, layout: textIndex.cached(page))
+        // 文字の数え方と光の数が合わない（保存された文字だけに当たった）ときは、ページを開くだけにする。
+        guard rects.indices.contains(within) else {
+            currentSearchMatch = nil
+            applySearchHighlights()
+            scrollToPage(at: index, animated: true)
+            return
+        }
+        let rect = rects[within]
+        currentSearchMatch = (page.id, rect)
+        applySearchHighlights()
+        view.layoutIfNeeded()
+        let pageView = pageViews[index]
+        let target = pageView.convert(pageView.viewRect(for: rect), to: scrollView).insetBy(dx: -60, dy: -120)
+        scrollView.scrollRectToVisible(target, animated: true)
+        showPageNumber(index: index)
+    }
+
+    func noteSearchDidClose(_ search: NoteSearchViewController) {
+        searchQuery = search.query
+        isShowingSearch = false
+        currentSearchMatch = nil
+        applySearchHighlights()
     }
 }
