@@ -1,6 +1,6 @@
 import UIKit
 
-/// 設定（設定アプリのような角丸のリスト）。テーマ・通知・朝の学校連絡・自宅サーバー・省電力の様子をまとめる。
+/// 設定（設定アプリのような角丸のリスト）。テーマ・通知・朝の学校連絡・つなぐ先（家のサーバー）・省電力の様子をまとめる。
 @MainActor
 final class SettingsViewController: UITableViewController {
     private struct Row {
@@ -78,25 +78,10 @@ final class SettingsViewController: UITableViewController {
                     value: { nil },
                     action: { MorningAudioViewController.present(from: $0) }),
             ]),
-            Group(title: "接続", footer: "朝の音声とPodcastは、家のサーバーにつながっている時だけ使えます。同期・AI・秘書の接続先は、それぞれの画面で入れます。", rows: [
-                Row(title: "自宅サーバー", symbol: "server.rack", color: .systemGray,
-                    value: { NotifyServerSettings.load().cleanBaseURL.isEmpty ? "未設定" : "設定済み" },
-                    action: { $0.navigationController?.pushViewController(HomeServerSettingsViewController(), animated: true) }),
-                Row(title: "ノートの同期", symbol: "arrow.triangle.2.circlepath", color: .systemTeal,
-                    value: { nil },
-                    action: { vc in
-                        guard let sync = AppServices.shared?.sync else { return }
-                        vc.navigationController?.pushViewController(HomeSyncSettingsViewController(controller: sync), animated: true)
-                    }),
-                Row(title: "AI", symbol: "sparkles", color: .systemPurple,
-                    value: { nil },
-                    action: { $0.navigationController?.pushViewController(AISettingsViewController(), animated: true) }),
-                Row(title: "秘書", symbol: "person.crop.circle.badge.checkmark", color: .systemIndigo,
-                    value: { nil },
-                    action: { vc in
-                        guard let env = AppServices.shared?.secretary else { return }
-                        vc.navigationController?.pushViewController(SecretarySettingsViewController(environment: env), animated: true)
-                    }),
+            Group(title: "接続", footer: "同期・AI・秘書・朝の音声とPodcastがつなぐ家のサーバーを、ここ1か所で設定します。機能ごとの細かい設定も、この中にあります。", rows: [
+                Row(title: "つなぐ先", symbol: "server.rack", color: .systemGray,
+                    value: { ConnectionSettingsStore().load().shared.address.isEmpty ? "未設定" : "設定済み" },
+                    action: { $0.navigationController?.pushViewController(ConnectionsSettingsViewController(), animated: true) }),
             ]),
             Group(title: "電池", footer: "低電力モードで電源につながっていない間は、文字の読み取りなどの裏の重い処理を控えます。", rows: [
                 Row(title: "省電力", symbol: "battery.25percent", color: .systemGreen,
