@@ -287,7 +287,7 @@ final class RecordingDetailViewController: UIViewController, UITableViewDataSour
             } else {
                 emptyView.isHidden = true
                 transcriptTable.isHidden = false
-                currentSegment = TranscriptTiming.currentIndex(in: insight.segments, at: player.currentTime)
+                currentSegment = player.isLoaded ? TranscriptTiming.currentIndex(in: insight.segments, at: player.currentTime) : nil
                 transcriptTable.reloadData()
             }
         }
