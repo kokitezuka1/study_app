@@ -240,7 +240,7 @@ final class NoteViewController: UIViewController {
     }
     // 右から並ぶ。
     navigationItem.rightBarButtonItems = [
-      toolItems[.eraser]!, toolItems[.pen2]!, toolItems[.pen1]!,
+      toolItems[.eraser]!, toolItems[.marker]!, toolItems[.pen2]!, toolItems[.pen1]!,
       .fixedSpace(24), redoItem, undoItem,
     ]
     refreshToolItems()
@@ -264,13 +264,19 @@ final class NoteViewController: UIViewController {
         item.image = UIImage(systemName: selected ? "eraser.fill" : "eraser")
         item.accessibilityLabel = "消しゴム"
         item.menu = nil
-      case .pen1, .pen2:
-        let settings = tools.settings(for: tool) ?? PenSettings(color: 0xFF00_0000, widthFactor: 1)
-        let symbol = selected ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle"
+      case .pen1, .pen2, .marker:
+        let settings = tools.settings(for: tool) ?? ToolSelection().pen1
+        let symbol = tool == .marker
+          ? "highlighter"
+          : (selected ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
         item.image = UIImage(systemName: symbol)?
           .withTintColor(StrokeRenderer.uiColor(argb: settings.color), renderingMode: .alwaysOriginal)
-        item.accessibilityLabel = tool == .pen1 ? "ペン1" : "ペン2"
-        // 長押しで色と太さを選ぶ。
+        switch tool {
+        case .pen1: item.accessibilityLabel = "ペン1(\(settings.style.kind.title))"
+        case .pen2: item.accessibilityLabel = "ペン2(\(settings.style.kind.title))"
+        default: item.accessibilityLabel = "蛍光ペン"
+        }
+        // 長押しで種類・色・太さ・手ぶれ補正を選ぶ。
         item.menu = penMenu(for: tool, settings: settings)
       }
       item.isSelected = selected
@@ -278,16 +284,14 @@ final class NoteViewController: UIViewController {
   }
 
   private func penMenu(for tool: ToolKind, settings: PenSettings) -> UIMenu {
-    let colors = PenPalette.colors.map { entry in
+    let palette = tool == .marker ? PenPalette.markerColors : PenPalette.colors
+    let colors = palette.map { entry in
       UIAction(
         title: entry.name,
         image: Self.swatch(argb: entry.argb),
         state: settings.color == entry.argb ? .on : .off
       ) { [weak self] _ in
-        guard let self else { return }
-        self.tools.update(tool) { $0.color = entry.argb }
-        self.tools.select(tool)
-        self.toolsChanged()
+        self?.changePen(tool) { $0.color = entry.argb }
       }
     }
     let widths = PenPalette.widths.map { entry in
@@ -296,16 +300,39 @@ final class NoteViewController: UIViewController {
         image: Self.widthSample(factor: entry.factor),
         state: abs(settings.widthFactor - entry.factor) < 0.01 ? .on : .off
       ) { [weak self] _ in
-        guard let self else { return }
-        self.tools.update(tool) { $0.widthFactor = entry.factor }
-        self.tools.select(tool)
-        self.toolsChanged()
+        self?.changePen(tool) { $0.widthFactor = entry.factor }
       }
     }
-    return UIMenu(children: [
-      UIMenu(title: "色", options: .displayInline, children: colors),
-      UIMenu(title: "太さ", options: .displayInline, children: widths),
-    ])
+    let stabilizations = PenPalette.stabilizations.map { entry in
+      UIAction(
+        title: entry.name,
+        state: abs(settings.style.stabilization - entry.value) < 0.05 ? .on : .off
+      ) { [weak self] _ in
+        self?.changePen(tool) { $0.style.stabilization = entry.value }
+      }
+    }
+    var children: [UIMenuElement] = []
+    if tool != .marker {
+      let kinds = PenPalette.penKinds.map { kind in
+        UIAction(title: kind.title, state: settings.style.kind == kind ? .on : .off) { [weak self] _ in
+          guard let self else { return }
+          self.tools.setKind(kind, for: tool)
+          self.tools.select(tool)
+          self.toolsChanged()
+        }
+      }
+      children.append(UIMenu(title: "種類", options: .displayInline, children: kinds))
+    }
+    children.append(UIMenu(title: "色", options: .displayInline, children: colors))
+    children.append(UIMenu(title: "太さ", options: .displayInline, children: widths))
+    children.append(UIMenu(title: "手ぶれ補正", children: stabilizations))
+    return UIMenu(children: children)
+  }
+
+  private func changePen(_ tool: ToolKind, _ change: (inout PenSettings) -> Void) {
+    tools.update(tool, change)
+    tools.select(tool)
+    toolsChanged()
   }
 
   private static func swatch(argb: Int) -> UIImage {
@@ -350,18 +377,28 @@ extension NoteViewController: UIScrollViewDelegate {
 extension NoteViewController: PageViewDelegate {
   func pageViewCurrentTool(_ pageView: PageView) -> ToolKind { tools.current }
 
-  func pageViewPenStyle(_ pageView: PageView) -> (color: Int, width: Double) {
+  func pageViewLivePen(_ pageView: PageView) -> LivePen {
     let settings = tools.settings(for: tools.current) ?? tools.pen1
-    let pageWidth = editor.document.pages.indices.contains(pageView.pageIndex)
-      ? editor.document.pages[pageView.pageIndex].width : StudyPage.a4Width
-    return (settings.color, settings.strokeWidth(pageWidth: pageWidth))
+    return settings.livePen(pageWidth: pageWidth(pageView.pageIndex))
   }
 
-  func pageView(_ pageView: PageView, didFinishStrokeWith points: [CGPoint], pressures: [Double]) {
+  private func pageWidth(_ index: Int) -> Double {
+    editor.document.pages.indices.contains(index) ? editor.document.pages[index].width : StudyPage.a4Width
+  }
+
+  func pageView(
+    _ pageView: PageView, didFinishStrokeWith points: [CGPoint], pressures: [Double], spacing: Double
+  ) {
     let index = pageView.pageIndex
     guard editor.document.pages.indices.contains(index) else { return }
-    let style = pageViewPenStyle(pageView)
-    let stroke = Stroke(color: style.color, width: style.width, points: points, pressures: pressures)
+    let pen = pageViewLivePen(pageView)
+    // 今のアプリと同じく、書いた時点のペン設定を線に保存する(後から設定を変えても見た目は変わらない)。
+    let stroke = Stroke(
+      color: pen.color, width: pen.width, isMarker: pen.isMarker,
+      points: points.map { CGPoint(x: r2(Double($0.x)), y: r2(Double($0.y))) },
+      pressures: pressures.map(r2),
+      kind: pen.style.kind.strokeKind,
+      ink: pen.style.strokeStyle(spacing: spacing).json)
     editor.addStroke(stroke, toPage: index)
     refreshPage(index, dirty: StrokeGeometry.drawBounds(of: stroke))
     changed()
@@ -389,9 +426,7 @@ extension NoteViewController: PageViewDelegate {
   }
 
   func pageViewEraserRadius(_ pageView: PageView) -> Double {
-    let pageWidth = editor.document.pages.indices.contains(pageView.pageIndex)
-      ? editor.document.pages[pageView.pageIndex].width : StudyPage.a4Width
-    return ToolSelection.eraserRadius(pageWidth: pageWidth)
+    ToolSelection.eraserRadius(pageWidth: pageWidth(pageView.pageIndex))
   }
 }
 

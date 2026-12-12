@@ -33,6 +33,11 @@ final class NativeNotesUITests: XCTestCase {
     // 消しゴムで2本目をなぞる。
     app.navigationBars.buttons["eraserButton"].tap()
     draw(on: page, from: (0.40, 0.18), to: (0.45, 0.32))
+    // ペン2(万年筆)と蛍光ペンでも書く。
+    app.navigationBars.buttons["pen2Button"].tap()
+    draw(on: page, from: (0.15, 0.45), to: (0.85, 0.50))
+    app.navigationBars.buttons["markerButton"].tap()
+    draw(on: page, from: (0.15, 0.36), to: (0.80, 0.36))
     app.navigationBars.buttons["pen1Button"].tap()
 
     // ページを足す。

@@ -4,9 +4,10 @@ import UIKit
 @MainActor
 protocol PageViewDelegate: AnyObject {
   func pageViewCurrentTool(_ pageView: PageView) -> ToolKind
-  /// 今のペンの色(ARGB)と太さ(ページ座標)。
-  func pageViewPenStyle(_ pageView: PageView) -> (color: Int, width: Double)
-  func pageView(_ pageView: PageView, didFinishStrokeWith points: [CGPoint], pressures: [Double])
+  /// 今のペン(色・太さ・書き味)。
+  func pageViewLivePen(_ pageView: PageView) -> LivePen
+  /// 書き終えた。`spacing` は中心線の点の間隔(ページ座標)で、線の ink 設定に保存する。
+  func pageView(_ pageView: PageView, didFinishStrokeWith points: [CGPoint], pressures: [Double], spacing: Double)
   func pageViewDidBeginErasing(_ pageView: PageView)
   func pageView(_ pageView: PageView, eraseAt points: [CGPoint])
   func pageViewDidEndErasing(_ pageView: PageView)
@@ -16,7 +17,9 @@ protocol PageViewDelegate: AnyObject {
 
 /// 1ページの画面。
 /// - 書き終わった線は `StrokeTileLayer`(タイル単位・見えている所だけ・変わった所だけ描き直す)
-/// - 書いている途中の線は `CAShapeLayer`。coalesced touches で取りこぼさず、predicted touches で遅れを隠す。
+/// - 書いている途中の線は `CAShapeLayer`。今のアプリの InkOverlay.swift と同じく、
+///   coalesced touches を手ぶれ補正(InkStabilizer)に通し、筆圧インクの輪郭(inkOutline)を塗る。
+///   predicted touches は書き始めの直後は使わず、使うときも控えめに伸ばす。
 ///   書いている間は、書き終わった線を描き直さない。
 final class PageView: UIView {
   weak var delegate: PageViewDelegate?
@@ -34,13 +37,10 @@ final class PageView: UIView {
 
   // 書いている途中の線
   private let liveLayer = CAShapeLayer()
-  private var frozenLayers: [CAShapeLayer] = []
-  private var livePath = CGMutablePath()
-  private var liveSegmentCount = 0
-  private var livePoints: [CGPoint] = []
-  private var livePressures: [Double] = []
-  private var lastViewPoint: CGPoint = .zero
-  private var lastMid: CGPoint = .zero
+  private var stabilizer: InkStabilizer?
+  private var livePen: LivePen?
+  private var liveSpacing: Double = 1
+  private var predicted: [InkSample] = []
   private var activeTouch: UITouch?
   private var isErasing = false
 
@@ -51,12 +51,14 @@ final class PageView: UIView {
   private let eraserCursor = CAShapeLayer()
   private var renderZoom: CGFloat = 1
 
-  /// 1本の線を何区間ごとに固定レイヤーへ移すか(長い線でも毎回の描き直しを軽くする)。
-  private static let freezeEvery = 300
-  /// 予測点は書き始めの直後は使わない(線が先へ伸びて縮んで見えるのを防ぐ)。
-  private static let predictionMinPoints = 4
-  /// これより近い点は捨てる(ページ座標)。
-  private static let minPointDistance: CGFloat = 0.35
+  /// Apple Pencil の最大筆圧の半分を「強く押した」とみなす(今のアプリと同じ)。
+  private static let forceForFullPressure = 0.5
+  /// 予測点を使い始めるまでの入力点数(240Hz で約 30ms)。
+  private static let minSamplesBeforePrediction = 8
+  /// 予測点までの距離をどれだけ使うか。
+  private static let predictionDamping = 0.9
+  /// 使う予測点の数。
+  private static let maxPredictedPoints = 4
 
   init(pageSize: CGSize) {
     self.pageSize = pageSize
@@ -70,12 +72,11 @@ final class PageView: UIView {
 
     layer.addSublayer(tileLayer)
     for l in [liveLayer, eraserCursor] {
-      l.fillColor = nil
-      l.lineCap = .round
-      l.lineJoin = .round
       l.actions = ["path": NSNull(), "position": NSNull(), "bounds": NSNull(), "hidden": NSNull()]
       layer.addSublayer(l)
     }
+    liveLayer.fillRule = .nonZero
+    liveLayer.strokeColor = nil
     eraserCursor.strokeColor = UIColor.systemGray.cgColor
     eraserCursor.fillColor = UIColor.systemGray.withAlphaComponent(0.12).cgColor
     eraserCursor.lineWidth = 1
@@ -156,7 +157,6 @@ final class PageView: UIView {
     let shapeScale = displayScale * renderZoom
     liveLayer.contentsScale = shapeScale
     eraserCursor.contentsScale = shapeScale
-    for l in frozenLayers { l.contentsScale = shapeScale }
     for l in handoffLayers.values { l.contentsScale = shapeScale }
   }
 
@@ -170,6 +170,15 @@ final class PageView: UIView {
   private func toView(_ p: CGPoint) -> CGPoint {
     let s = pageScale
     return CGPoint(x: p.x * s, y: p.y * s)
+  }
+
+  /// ページ座標 1 あたりの、今の画面上の pt(拡大も含む)。
+  private var screenScale: Double {
+    guard window != nil else { return Double(pageScale * renderZoom) }
+    let a = convert(CGPoint.zero, to: nil)
+    let b = convert(CGPoint(x: 1, y: 0), to: nil)
+    let viewToScreen = hypot(b.x - a.x, b.y - a.y)
+    return Double(max(viewToScreen, 1e-6) * pageScale)
   }
 
   private func toView(_ r: CGRect) -> CGRect {
@@ -191,7 +200,7 @@ final class PageView: UIView {
     activeTouch = touch
     if delegate.pageViewCurrentTool(self).isPen {
       isErasing = false
-      beginLiveStroke()
+      beginLiveStroke(touch)
       consume(touch, event: event)
     } else {
       isErasing = true
@@ -242,100 +251,98 @@ final class PageView: UIView {
 
   // MARK: - 書いている途中の線
 
-  private func beginLiveStroke() {
-    let style = delegate?.pageViewPenStyle(self) ?? (color: 0xFF00_0000, width: 4)
-    livePoints.removeAll(keepingCapacity: true)
-    livePressures.removeAll(keepingCapacity: true)
-    livePath = CGMutablePath()
-    liveSegmentCount = 0
-    let color = StrokeRenderer.cgColor(argb: style.color)
-    let width = CGFloat(style.width) * pageScale
-    for l in [liveLayer] + frozenLayers {
-      l.strokeColor = color
-      l.lineWidth = width
-    }
+  private func beginLiveStroke(_ touch: UITouch) {
+    let pen = delegate?.pageViewLivePen(self)
+      ?? LivePen(color: 0xFF00_0000, width: 5.6, style: .defaults(.ball))
+    let scale = screenScale
+    // 画面上 0.75pt 間隔で点を並べ直し、手ぶれ補正の強さは画面上の長さで決める(今のアプリと同じ)。
+    liveSpacing = PenStyle.spacing(screenScale: scale)
+    stabilizer = InkStabilizer(spacing: liveSpacing, sigma: pen.style.stabilizerSigma(screenScale: scale))
+    livePen = pen
+    predicted = []
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    liveLayer.fillColor = StrokeRenderer.cgColor(argb: pen.color, alphaMultiplier: CGFloat(pen.style.opacity))
+    liveLayer.compositingFilter = pen.isMarker ? "multiplyBlendMode" : nil
     liveLayer.path = nil
+    CATransaction.commit()
   }
 
   /// coalesced touches を全部取り込み、predicted touches で先を少しだけ描く。
   private func consume(_ touch: UITouch, event: UIEvent?, final: Bool = false) {
-    let samples = event?.coalescedTouches(for: touch) ?? [touch]
-    for t in samples {
-      append(viewPoint: t.preciseLocation(in: self), pressure: pressure(of: t))
+    guard let stabilizer else { return }
+    for t in event?.coalescedTouches(for: touch) ?? [touch] {
+      stabilizer.add(sample(from: t))
     }
-    var predicted: [CGPoint] = []
-    if !final, livePoints.count >= Self.predictionMinPoints,
-       let p = event?.predictedTouches(for: touch)?.first {
-      // 予測は1点だけ、控えめに使う。
-      predicted = [p.preciseLocation(in: self)]
-    }
-    refreshLiveLayer(predictedViewPoints: predicted)
+    predicted = final ? [] : dampedPrediction(event?.predictedTouches(for: touch) ?? [])
+    if !final { refreshLiveLayer() }
+  }
+
+  private func sample(from t: UITouch) -> InkSample {
+    let p = toPage(t.preciseLocation(in: self))
+    let x = min(max(Double(p.x), 0), Double(pageSize.width))
+    let y = min(max(Double(p.y), 0), Double(pageSize.height))
+    return InkSample(x: x, y: y, p: pressure(of: t))
   }
 
   private func pressure(of t: UITouch) -> Double {
-    let maxForce = t.maximumPossibleForce
+    // 指で書くときは筆圧が無いので、まん中の値にする(今のアプリと同じ)。
+    guard t.type == .pencil else { return 0.5 }
+    let maxForce = Double(t.maximumPossibleForce)
     guard maxForce > 0 else { return 0.5 }
-    return Double(min(1, max(0, t.force / maxForce)))
+    return min(1, max(0, Double(t.force) / (maxForce * Self.forceForFullPressure)))
   }
 
-  private func append(viewPoint v: CGPoint, pressure: Double) {
-    let p = toPage(v)
-    if let last = livePoints.last {
-      let dx = p.x - last.x, dy = p.y - last.y
-      if dx * dx + dy * dy < Self.minPointDistance * Self.minPointDistance { return }
+  /// 書き始めの予測は当たりにくいので、ある程度描いてから使う。
+  private func dampedPrediction(_ touches: [UITouch]) -> [InkSample] {
+    guard let stabilizer, let last = stabilizer.raw.last,
+          stabilizer.raw.count >= Self.minSamplesBeforePrediction else { return [] }
+    return touches.prefix(Self.maxPredictedPoints).map { t in
+      let p = sample(from: t)
+      return InkSample(
+        x: last.x + (p.x - last.x) * Self.predictionDamping,
+        y: last.y + (p.y - last.y) * Self.predictionDamping,
+        p: last.p)
     }
-    livePoints.append(p)
-    livePressures.append(pressure)
-    // 表示用の道筋は、点が増えるたびに後ろへ足していく(全部を作り直さない)。
-    if livePoints.count == 1 {
-      livePath.move(to: v)
-      lastViewPoint = v
-      lastMid = v
-      return
+  }
+
+  private func outlineStyle(_ pen: LivePen) -> InkOutlineStyle {
+    pen.style.strokeStyle(spacing: liveSpacing).outline(width: pen.width)
+  }
+
+  /// 輪郭の多角形を、ビュー座標の塗りの道筋にする。
+  private func fillPath(_ polygons: [[InkPoint]]) -> CGPath {
+    let s = Double(pageScale)
+    let path = CGMutablePath()
+    for polygon in polygons where polygon.count > 2 {
+      path.move(to: CGPoint(x: polygon[0].x * s, y: polygon[0].y * s))
+      for q in polygon.dropFirst() { path.addLine(to: CGPoint(x: q.x * s, y: q.y * s)) }
+      path.closeSubpath()
     }
-    let mid = CGPoint(x: (lastViewPoint.x + v.x) / 2, y: (lastViewPoint.y + v.y) / 2)
-    livePath.addQuadCurve(to: mid, control: lastViewPoint)
-    lastViewPoint = v
-    lastMid = mid
-    liveSegmentCount += 1
-    if liveSegmentCount >= Self.freezeEvery { freezeLiveSegment() }
+    return path
   }
 
-  /// ここまでの道筋を固定のレイヤーに移し、続きは新しい道筋で描く。
-  private func freezeLiveSegment() {
-    let frozen = CAShapeLayer()
-    frozen.frame = bounds
-    frozen.path = livePath.copy()
-    frozen.fillColor = nil
-    frozen.strokeColor = liveLayer.strokeColor
-    frozen.lineWidth = liveLayer.lineWidth
-    frozen.lineCap = .round
-    frozen.lineJoin = .round
-    frozen.contentsScale = liveLayer.contentsScale
-    frozen.actions = ["path": NSNull()]
-    layer.insertSublayer(frozen, below: liveLayer)
-    frozenLayers.append(frozen)
-    livePath = CGMutablePath()
-    livePath.move(to: lastMid)
-    liveSegmentCount = 0
-  }
-
-  private func refreshLiveLayer(predictedViewPoints: [CGPoint]) {
-    guard !livePoints.isEmpty, let path = livePath.mutableCopy() else { return }
-    path.addLine(to: lastViewPoint)
-    for p in predictedViewPoints { path.addLine(to: p) }
+  private func refreshLiveLayer() {
+    guard let stabilizer, let pen = livePen else { return }
+    let centerline = stabilizer.centerline(predicted: predicted, finished: false)
+    let polygons = inkOutline(centerline, style: outlineStyle(pen), finished: false)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    liveLayer.path = path
+    liveLayer.path = fillPath(polygons)
     CATransaction.commit()
   }
 
   private func finishLiveStroke() {
-    let points = livePoints
-    let pressures = livePressures
-    if !points.isEmpty {
-      showHandoff(points: points)
-      delegate?.pageView(self, didFinishStrokeWith: points, pressures: pressures)
+    guard let stabilizer, let pen = livePen else { return clearLiveLayers() }
+    let centerline = stabilizer.centerline(finished: true)
+    if !centerline.isEmpty {
+      let polygons = inkOutline(centerline, style: outlineStyle(pen), finished: true)
+      showHandoff(path: fillPath(polygons), pen: pen)
+      delegate?.pageView(
+        self,
+        didFinishStrokeWith: centerline.map { CGPoint(x: $0.x, y: $0.y) },
+        pressures: centerline.map(\.p),
+        spacing: liveSpacing)
     }
     clearLiveLayers()
   }
@@ -348,26 +355,21 @@ final class PageView: UIView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     liveLayer.path = nil
-    for l in frozenLayers { l.removeFromSuperlayer() }
     CATransaction.commit()
-    frozenLayers.removeAll()
-    livePoints.removeAll(keepingCapacity: true)
-    livePressures.removeAll(keepingCapacity: true)
-    livePath = CGMutablePath()
-    liveSegmentCount = 0
+    stabilizer = nil
+    livePen = nil
+    predicted = []
   }
 
   /// タイルが描き終わるまでの短い間、書いた線をそのまま見せておく。
-  private func showHandoff(points: [CGPoint]) {
-    let s = pageScale
+  private func showHandoff(path: CGPath, pen: LivePen) {
     let l = CAShapeLayer()
     l.frame = bounds
-    l.path = StrokeRenderer.smoothPath(points, transform: CGAffineTransform(scaleX: s, y: s))
-    l.fillColor = nil
-    l.strokeColor = liveLayer.strokeColor
-    l.lineWidth = liveLayer.lineWidth
-    l.lineCap = .round
-    l.lineJoin = .round
+    l.path = path
+    l.fillRule = .nonZero
+    l.strokeColor = nil
+    l.fillColor = liveLayer.fillColor
+    l.compositingFilter = pen.isMarker ? "multiplyBlendMode" : nil
     l.contentsScale = liveLayer.contentsScale
     l.actions = ["path": NSNull(), "opacity": NSNull()]
     CATransaction.begin()
