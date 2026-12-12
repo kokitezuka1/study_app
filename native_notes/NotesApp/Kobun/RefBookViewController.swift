@@ -90,7 +90,7 @@ final class RefBookPasteViewController: UIViewController, UITextFieldDelegate {
     private let context: RefBookContext
     private var bookID: String?
     /// 手で半ページずらした場所（その本のページだけ。番号や本を変えたら捨てる）。
-    private var override: RefBookLocation?
+    private var shiftedLocation: RefBookLocation?
     private var pasting = false
     private var previewKey: String?
 
@@ -146,7 +146,7 @@ final class RefBookPasteViewController: UIViewController, UITextFieldDelegate {
         pageField.delegate = self
         pageField.clearButtonMode = .whileEditing
         pageField.addAction(UIAction { [weak self] _ in
-            self?.override = nil
+            self?.shiftedLocation = nil
             self?.refresh()
         }, for: .editingChanged)
         let unit = UILabel()
@@ -297,7 +297,7 @@ final class RefBookPasteViewController: UIViewController, UITextFieldDelegate {
         bookButton.menu = UIMenu(options: .singleSelection, children: books.map { b in
             UIAction(title: b.name, state: b.id == r.book.id ? .on : .off) { [weak self] _ in
                 self?.bookID = b.id
-                self?.override = nil
+                self?.shiftedLocation = nil
                 self?.refresh()
             }
         })
@@ -305,8 +305,8 @@ final class RefBookPasteViewController: UIViewController, UITextFieldDelegate {
         noticeLabel.text = notice
         noticeLabel.isHidden = notice == nil
 
-        let loc = override ?? r.auto
-        let changed = override != nil && override != r.auto
+        let loc = shiftedLocation ?? r.auto
+        let changed = shiftedLocation != nil && shiftedLocation != r.auto
         if let doc = r.doc, let loc, let number {
             mappingRow.isHidden = false
             let side = loc.side == 0 ? "" : "の\(RefBookLocation.sideLabel(loc.side))"
@@ -347,17 +347,17 @@ final class RefBookPasteViewController: UIViewController, UITextFieldDelegate {
     }
 
     private func shift(_ delta: Int) {
-        guard let r = resolve(), let loc = override ?? r.auto, let next = r.book.shifted(loc, by: delta, spreads: r.spreads) else { return }
-        override = next
+        guard let r = resolve(), let loc = shiftedLocation ?? r.auto, let next = r.book.shifted(loc, by: delta, spreads: r.spreads) else { return }
+        shiftedLocation = next
         refresh()
     }
 
     private func fixLocation() {
-        guard let r = resolve(), let number, let loc = override else { return }
+        guard let r = resolve(), let number, let loc = shiftedLocation else { return }
         var book = r.book
         book.entries = book.withManual(number, at: loc)
         context.store.upsert(book)
-        override = nil
+        shiftedLocation = nil
         refresh()
         let alert = UIAlertController(title: nil, message: "本の\(number)ページの場所を覚えました", preferredStyle: .alert)
         present(alert, animated: true)
@@ -367,7 +367,7 @@ final class RefBookPasteViewController: UIViewController, UITextFieldDelegate {
     }
 
     private func paste() {
-        guard !pasting, let r = resolve(), let doc = r.doc, let loc = override ?? r.auto, let number else { return }
+        guard !pasting, let r = resolve(), let doc = r.doc, let loc = shiftedLocation ?? r.auto, let number else { return }
         pasting = true
         refresh()
         let book = r.book
