@@ -201,10 +201,10 @@ final class HomeKVSecretaryTransport: SecretaryTransport, @unchecked Sendable {
 
 /// 秘書のサーバーの場所（端末の設定）と合言葉（キーチェーン）。どちらも既定は空。
 enum SecretaryConnectionSettings {
-    private static let urlKey = "secretary.serverURL"
+    static let urlKey = "secretary.serverURL"
     private static let deviceKey = "secretary.deviceID"
-    private static let keychainService = "com.kokitezuka.printnote.secretary"
-    private static let keychainAccount = "kvPassphrase"
+    static let keychainService = "com.kokitezuka.printnote.secretary"
+    static let keychainAccount = "kvPassphrase"
 
     static var serverURL: String {
         get { UserDefaults.standard.string(forKey: urlKey) ?? "" }

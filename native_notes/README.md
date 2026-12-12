@@ -360,3 +360,22 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 本棚
   - サイドバー: すべて・お気に入り・未分類・ゴミ箱 ／ 単語帳・苦手・予定と課題 ／ 秘書 ／ フォルダ。上に設定と「すべてを検索」。
   - 一覧の上: 新規（長押しで新しいフォルダ・読み込む）と ⋯（機能を探す・選択・並べ替え）だけ。
+
+## つなぐ先（家のサーバー）（`NotesApp/Settings/Connections/`）
+
+- 同期・AI・秘書・朝の音声/Podcast のアドレスと合言葉を、設定の「つなぐ先」1か所で入れる。上に家のサーバー（アドレス・予備・合言葉・AIの合言葉・ルート証明書）、下に機能ごとの様子（共通/個別・足りないもの・確かめた結果）。欄を離れたらすぐ保存し、同期と秘書はつなぎ直す（AI と朝の音声は使うたびに読む）。
+- 合言葉は2種類: 「合言葉」（`X-Printnote-Key`）は同期・秘書・朝の音声、「AIの合言葉」（`Bearer`）は AI・AIで学ぶ・翻訳・Podcast。どちらもキーチェーンだけに置き、画面では「•」。目のボタンを押した時だけ見える。記録には出さない。
+- 「共通の設定を使う」機能には、共通の値を**今までと同じ置き場所**へ配る（下の表）。だから通信の部分は何も変えていない。機能を開いて切ると「個別」になり、「個別の設定（詳細）」から今までの画面（`HomeSyncSettingsViewController`・`AISettingsViewController`・`SecretarySettingsViewController`・`HomeServerSettingsViewController`）で入れる。ほかの画面で共通の機能の値を書き換えたときは「ほかの画面で別の値が入っています」と出し、「共通の値にそろえる」で戻せる。
+- 初めて開いたとき: 今までの値から共通の設定を作る（アドレスは 朝の音声→同期→AI→秘書 の順で最初に入っているもの）。値が空か同じ機能は共通、違う値の機能は個別のまま触らない。共通にした機能の空いている欄だけ埋める。
+- 「接続を確かめる」: 同期は `HomeSyncController.testConnection`、AI は `AIClient` の送り口で中身の無い依頼（`{}`。400/405/422 は届いたとみなす）、秘書は kv を1行、朝の音声は kv を1行・Podcast は AI と同じ。✓/✕ と短い理由（合言葉が違う・置き場が無い・証明書・つながらない など）。
+- 置き場所（キーは変えていない。新しいキーは `connections.` で始まる）:
+
+| 機能 | アドレスなど（UserDefaults） | 合言葉（キーチェーン service / account） |
+| --- | --- | --- |
+| 同期 | `homeSync.addresses`・`homeSync.rootCertificate`（ほかに `homeSync.enabled`・`homeSync.prefetch`） | `com.kokitezuka.printnote.homesync` / `syncKey` |
+| AI（AIで学ぶ・翻訳も） | `notes.ai.baseURL`・`notes.ai.alternateURL`・`notes.ai.rootCertificatePEM` | `PrintNoteNotes.ai` / `aiToken` |
+| 秘書 | `secretary.serverURL`（ほかに `secretary.deviceID`） | `com.kokitezuka.printnote.secretary` / `kvPassphrase` |
+| 朝の音声・Podcast | `homeServer.baseUrl` | `com.kokitezuka.printnote.homeServer` / `syncKey`・`aiToken` |
+| 共通（新） | `connections.version`・`connections.shared.address`・`connections.shared.backupAddress`・`connections.shared.rootCertificatePEM`・`connections.mode.<sync/ai/secretary/homeServer>` | `com.kokitezuka.printnote.connections` / `sharedServerKey`・`sharedAIToken` |
+
+- 新しいファイル: `ConnectionModels.swift`（共通と個別の決まり）・`ConnectionSettingsStore.swift`（読み書き）・`ConnectionChecker.swift`（確かめ）・`ConnectionsSettingsViewController.swift`（画面）、テスト `Tests/ConnectionSettingsTests.swift`。設定の一番上の階層は「つなぐ先」1行にした。秘書の置き場所の名前（`SecretaryConnectionSettings.urlKey` など3つ）を private から外した。
