@@ -189,11 +189,21 @@ final class HomeSyncController {
     }
 
     /// ノートを消す前に呼ぶ（画像のキーを集めるため、ファイルを消す前に）。他の端末からも消える。
+    /// 「この端末だけに保存」のノートは、サーバーに無いので何もしない（今のアプリの deleteDocument と同じ。
+    /// ほかの端末に同じ id の同期するノートがあっても、消さない）。
     func noteWillDelete(_ noteID: String) {
         guard let engine else { return }
         let local = FileHomeSyncLocal(notesDirectory: notesDirectory, imagesDirectory: imagesDirectory)
-        let keys = local.document(noteID).map { Array(HomeSyncKeys.imageKeys($0)) } ?? []
+        let json = local.document(noteID)
+        if json?["sync"] == .bool(false) { return }
+        let keys = json.map { Array(HomeSyncKeys.imageKeys($0)) } ?? []
         Task { await engine.removeRemote(noteID, imageKeys: keys) }
+    }
+
+    /// 「この端末だけに保存」にした（ファイルは書いたあと）。家のサーバーとほかの端末から消す（画像は残す。今のアプリと同じ）。
+    func noteSyncTurnedOff(_ noteID: String) {
+        guard let engine else { return }
+        Task { await engine.removeRemote(noteID, imageKeys: []) }
     }
 
     /// 今すぐ送受信する。

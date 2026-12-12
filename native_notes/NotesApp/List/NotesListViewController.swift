@@ -7,7 +7,9 @@ import UniformTypeIdentifiers
 ///   フォルダの中では、題名を押すと上のフォルダへ移れるメニューとフォルダの操作が出る。
 /// - 新規作成（今のフォルダに入る）・開く・読み込み（JSON・PDF）・PDF への書き出し・題名とフォルダ名で探す・並べ替え・教科ごとに分ける。
 /// - 長押しのメニュー: 名前と教科・お気に入り・複製・フォルダに移動・書き出し・ゴミ箱。フォルダは名前・色・移動・削除。
-/// - ドラッグ: ノートやフォルダをフォルダ（格子の中・サイドバー）に落として移す。「選択」で複数をまとめて移す・ゴミ箱へ。
+/// - ドラッグ: ノートやフォルダをフォルダ（格子の中・サイドバー）に落として移す。
+/// - 「選択」（2本指でなぞっても始まる）: ノートとフォルダを選んで、まとめて移動・お気に入り・複製・PDFで書き出す・削除。
+/// - 新規ノートは覚えた用紙（白紙・罫線・方眼など）で作る。新規ボタンの長押しで用紙を選べる。
 /// - 移動・お気に入り・ゴミ箱・フォルダの操作は「元に戻す」で戻せる（左上のボタン・本体を振る）。
 @MainActor
 final class NotesListViewController: UICollectionViewController, UIDocumentPickerDelegate, UISearchResultsUpdating,
@@ -66,6 +68,12 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     private var exportAlert: UIAlertController?
     /// 書き出しの共有シートを出す場所（セル）。
     private var exportAnchor: UIView?
+    /// 書き出しの共有シートを出す場所（下のバーのボタン。セルより先に使う）。
+    private var exportBarItem: UIBarButtonItem?
+    /// まとめて書き出している途中（何冊目か・できたファイル）。
+    private var exportRun: PDFExportRun?
+    /// 新規ノートの用紙の絵を作っている間（2冊できないように）。
+    private var isCreatingNote = false
     #if DEBUG
     private var didRunTestImport = false
     #endif
@@ -341,8 +349,8 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 self?.setEditing(false, animated: true)
             })
             navigationItem.rightBarButtonItems = [done]
-            let visibleNotes = noteIDs(in: dataSource?.snapshot().itemIdentifiers ?? [])
-            let allSelected = !visibleNotes.isEmpty && selectedNoteIDs.count == visibleNotes.count
+            let all = dataSource?.snapshot().numberOfItems ?? 0
+            let allSelected = all > 0 && (collectionView.indexPathsForSelectedItems ?? []).count == all
             navigationItem.leftBarButtonItems = [UIBarButtonItem(
                 title: allSelected ? "すべて解除" : "すべて選択",
                 primaryAction: UIAction { [weak self] _ in self?.toggleSelectAll() }
@@ -457,7 +465,11 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     /// 「新規」の長押しの中身。
     private func newMenuElements() -> [UIMenuElement] {
         var items: [UIMenuElement] = [
-            UIAction(title: "新規ノート", image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in self?.createNote() },
+            UIAction(title: "新規ノート", subtitle: "用紙: \(PageTemplate.loadNewNote().summary)",
+                     image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in self?.createNote() },
+            UIAction(title: "用紙を選んで新規ノート…", image: UIImage(systemName: "doc.badge.gearshape")) { [weak self] _ in
+                self?.presentPaperPicker()
+            },
         ]
         if canHoldFolders {
             items.append(UIAction(title: "新しいフォルダ", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
@@ -504,7 +516,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     private func moreMenuElements(includeFinder: Bool = true) -> [UIMenuElement] {
         var top: [UIMenuElement] = [
             UIAction(title: "選択", image: UIImage(systemName: "checkmark.circle"),
-                     attributes: noteIDs(in: dataSource?.snapshot().itemIdentifiers ?? []).isEmpty ? .disabled : []) { [weak self] _ in
+                     attributes: (dataSource?.snapshot().numberOfItems ?? 0) == 0 ? .disabled : []) { [weak self] _ in
                 self?.setEditing(true, animated: true)
             },
         ]
@@ -675,7 +687,8 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             date: detail.joined(separator: " ・ "),
             pageAspect: Self.aspect(of: note),
             isFavorite: note.isFavorite,
-            daysLeft: scope == .trash ? LibraryOperations.trashDaysLeft(note) : nil
+            daysLeft: scope == .trash ? LibraryOperations.trashDaysLeft(note) : nil,
+            isLocalOnly: note.isLocalOnly
         )
         cell.setDotStyle(DotTheme.isOn, index: index, pages: note.pages.count)
         if let image = library.thumbnails.cached(for: note) {
@@ -718,20 +731,33 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 maintainsFixedSize: true
             )))
         }
-        accessories.append(.disclosureIndicator())
+        if isEditing {
+            // 選ぶ時は、ノートと同じく丸い印（右の矢印の代わり）。
+            accessories.append(.multiselect(displayed: .always, options: .init(tintColor: dot ? DotTheme.accent : nil)))
+        } else {
+            accessories.append(.disclosureIndicator())
+        }
         cell.accessories = accessories
         cell.accessibilityIdentifier = "folderCell"
+        let editing = isEditing
         cell.configurationUpdateHandler = { cell, state in
             var background = UIBackgroundConfiguration.listGroupedCell().updated(for: state)
             background.cornerRadius = dot ? 18 : 12
+            var stroke: UIColor? = dot ? DotTheme.hairline : nil
+            var strokeWidth: CGFloat = dot ? 0.5 : 0
             if state.cellDropState == .targeted {
                 background.backgroundColor = UIColor.tintColor.withAlphaComponent(0.25)
+            } else if state.isSelected && editing {
+                // 選んだフォルダ: ノートの絵と同じく、強調の色で縁どる。
+                background.backgroundColor = dot ? DotTheme.tileRaised : UIColor.tintColor.withAlphaComponent(0.12)
+                stroke = .tintColor
+                strokeWidth = 2
             } else if !state.isHighlighted && !state.isSelected {
                 background.backgroundColor = dot ? DotTheme.tile : .secondarySystemBackground
             }
-            if dot {
-                background.strokeColor = DotTheme.hairline
-                background.strokeWidth = 0.5
+            if let stroke {
+                background.strokeColor = stroke
+                background.strokeWidth = strokeWidth
             }
             cell.backgroundConfiguration = background
         }
@@ -850,14 +876,37 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         items.compactMap { if case .note(let id) = $0 { return id } else { return nil } }
     }
 
+    private var selectedItems: [Item] {
+        // 画面の並び順（選んだ順ではなく）にそろえる。
+        (collectionView.indexPathsForSelectedItems ?? []).sorted().compactMap { dataSource.itemIdentifier(for: $0) }
+    }
+
     private var selectedNoteIDs: [String] {
-        noteIDs(in: (collectionView.indexPathsForSelectedItems ?? []).compactMap { dataSource.itemIdentifier(for: $0) })
+        noteIDs(in: selectedItems)
+    }
+
+    /// 選んでいるフォルダとノート。
+    private var selection: LibrarySelection {
+        let items = selectedItems
+        let folders = items.compactMap { item -> String? in
+            if case .folder(let path) = item { return path } else { return nil }
+        }
+        return LibrarySelection(folders: folders, notes: noteIDs(in: items))
     }
 
     override func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
-        guard isEditing else { return true }
-        if case .note? = dataSource.itemIdentifier(for: indexPath) { return true }
-        return false
+        // 選ぶ時は、ノートもフォルダも選べる（ファイルアプリと同じ）。
+        true
+    }
+
+    // 2本指でなぞると、選ぶ状態になって続けて選べる（写真・ファイル・メモと同じ）。
+
+    override func collectionView(_ collectionView: UICollectionView, shouldBeginMultipleSelectionInteractionAt indexPath: IndexPath) -> Bool {
+        true
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, didBeginMultipleSelectionInteractionAt indexPath: IndexPath) {
+        if !isEditing { setEditing(true, animated: true) }
     }
 
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
@@ -894,16 +943,24 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         for cell in collectionView.visibleCells {
             (cell as? NoteGridCell)?.isSelectionMode = editing
         }
+        // フォルダの右の印（矢印と選ぶ丸）と、選んだ時の縁を付け替える。
+        if let dataSource {
+            var snapshot = dataSource.snapshot()
+            let folders = snapshot.itemIdentifiers.filter { if case .folder = $0 { return true } else { return false } }
+            if !folders.isEmpty {
+                snapshot.reconfigureItems(folders)
+                dataSource.apply(snapshot, animatingDifferences: false)
+            }
+        }
         navigationController?.setToolbarHidden(!editing, animated: animated)
         updateBarItems()
     }
 
     private func toggleSelectAll() {
         let items = dataSource.snapshot().itemIdentifiers
-        let notes = noteIDs(in: items)
-        let selectAll = selectedNoteIDs.count < notes.count
+        let selectAll = (collectionView.indexPathsForSelectedItems ?? []).count < items.count
         for item in items {
-            guard case .note = item, let indexPath = dataSource.indexPath(for: item) else { continue }
+            guard let indexPath = dataSource.indexPath(for: item) else { continue }
             if selectAll {
                 collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
             } else {
@@ -913,26 +970,32 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         updateBarItems()
     }
 
-    /// 選んでいる数と、下のバーのボタン（移動・お気に入り・複製・ゴミ箱、ゴミ箱では元に戻す・削除）。
+    /// 選んでいる数と、下のバーのボタン（移動・お気に入り・複製・PDF・削除、ゴミ箱では元に戻す・削除）。
+    /// フォルダも選べる。複製と PDF はノートにだけ効く（フォルダだけを選んでいる時は押せない）。
     private func updateSelectionUI() {
-        let ids = selectedNoteIDs
-        title = ids.isEmpty ? "選択" : "\(ids.count)冊を選択"
-        let enabled = !ids.isEmpty
-        func button(_ title: String, _ image: String, _ action: @escaping @MainActor () -> Void) -> UIBarButtonItem {
-            let item = UIBarButtonItem(title: title, image: UIImage(systemName: image), primaryAction: UIAction(title: title) { _ in action() })
-            item.isEnabled = enabled
+        let picked = selection
+        title = picked.title
+        let enabled = !picked.isEmpty
+        func button(_ title: String, _ image: String, enabled only: Bool? = nil, _ action: @escaping @MainActor (UIBarButtonItem) -> Void) -> UIBarButtonItem {
+            let item = UIBarButtonItem(title: title, image: UIImage(systemName: image), primaryAction: nil)
+            item.primaryAction = UIAction(title: title, image: UIImage(systemName: image)) { [weak item] _ in
+                guard let item else { return }
+                action(item)
+            }
+            item.isEnabled = only ?? enabled
+            item.accessibilityLabel = title
             return item
         }
         let flexible = UIBarButtonItem.flexibleSpace()
         if scope == .trash {
-            let delete = button("削除", "trash") { [weak self] in
+            let delete = button("削除", "trash") { [weak self] _ in
                 guard let self else { return }
                 self.actions.confirmDeletePermanently(self.selectedNoteIDs)
                 self.setEditing(false, animated: true)
             }
             delete.tintColor = .systemRed
             toolbarItems = [
-                button("元に戻す", "arrow.uturn.backward") { [weak self] in
+                button("元に戻す", "arrow.uturn.backward") { [weak self] _ in
                     guard let self else { return }
                     self.library.restore(noteIDs: self.selectedNoteIDs)
                     self.setEditing(false, animated: true)
@@ -940,36 +1003,55 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 flexible,
                 delete,
             ]
-        } else {
-            let allFavorite = !ids.isEmpty && ids.allSatisfy { library.document(id: $0)?.isFavorite ?? false }
-            toolbarItems = [
-                button("移動", "folder") { [weak self] in
-                    guard let self else { return }
-                    let ids = self.selectedNoteIDs
-                    self.setEditing(false, animated: true)
-                    self.actions.pickFolderForNotes(ids)
-                },
-                flexible,
-                button(allFavorite ? "お気に入りから外す" : "お気に入り", allFavorite ? "star.slash" : "star") { [weak self] in
-                    guard let self else { return }
-                    self.library.setFavorite(noteIDs: self.selectedNoteIDs, !allFavorite)
-                    self.setEditing(false, animated: true)
-                },
-                flexible,
-                button("複製", "plus.square.on.square") { [weak self] in
-                    guard let self else { return }
-                    let ids = self.selectedNoteIDs
-                    self.setEditing(false, animated: true)
-                    for id in ids { self.library.duplicate(id: id) }
-                },
-                flexible,
-                button("ゴミ箱", "trash") { [weak self] in
-                    guard let self else { return }
-                    self.library.moveToTrash(noteIDs: self.selectedNoteIDs)
-                    self.setEditing(false, animated: true)
-                },
-            ]
+            return
         }
+        let notes = picked.notes.compactMap { library.document(id: $0) }
+        let allFavorite = enabled
+            && notes.allSatisfy(\.isFavorite)
+            && picked.folders.allSatisfy { library.tree.isFavorite($0) }
+        let exportable = notes.contains { !$0.pages.isEmpty }
+        toolbarItems = [
+            button("移動", "folder") { [weak self] _ in
+                guard let self else { return }
+                let picked = self.selection
+                self.setEditing(false, animated: true)
+                self.actions.pickDestination(for: picked)
+            },
+            flexible,
+            button(allFavorite ? "お気に入りから外す" : "お気に入り", allFavorite ? "star.slash" : "star") { [weak self] _ in
+                guard let self else { return }
+                let picked = self.selection
+                // ノートとフォルダを同じ操作の中で変えるので、「元に戻す」は1回で両方戻る。
+                if !picked.notes.isEmpty { self.library.setFavorite(noteIDs: picked.notes, !allFavorite) }
+                if !picked.folders.isEmpty { self.library.setFoldersFavorite(picked.folders, !allFavorite) }
+                self.setEditing(false, animated: true)
+            },
+            flexible,
+            button("複製", "plus.square.on.square", enabled: !notes.isEmpty) { [weak self] _ in
+                guard let self else { return }
+                let ids = self.selectedNoteIDs
+                self.setEditing(false, animated: true)
+                for id in ids { self.library.duplicate(id: id) }
+            },
+            flexible,
+            button("PDFで書き出す", "square.and.arrow.up", enabled: exportable) { [weak self] item in
+                guard let self else { return }
+                // 共有シートはこのボタンから出すので、選ぶ状態のまま書き出す（ファイルアプリと同じ）。
+                self.exportPDFs(ids: self.selectedNoteIDs, anchor: nil, barItem: item)
+            },
+            flexible,
+            button("削除", "trash") { [weak self] _ in
+                guard let self else { return }
+                let picked = self.selection
+                if picked.folders.isEmpty {
+                    self.library.moveToTrash(noteIDs: picked.notes)
+                    self.setEditing(false, animated: true)
+                } else {
+                    // フォルダがある時は確かめてから（やめたら選んだまま）。
+                    self.actions.deleteSelection(picked) { [weak self] in self?.setEditing(false, animated: true) }
+                }
+            },
+        ]
     }
 
     private func openNote(_ id: String) {
@@ -1098,9 +1180,34 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
 
     // MARK: 作る・読み込む・書き出す
 
-    private func createNote() {
+    /// 新しいノートを作って開く。用紙は template（無ければ覚えた新規ノートの用紙）。
+    /// 罫線・方眼・色つきの紙は、1ページ目の背景の絵を裏で作ってから作る（編集画面の「ページを追加」と同じ）。
+    private func createNote(template chosen: PageTemplate? = nil) {
+        guard !isCreatingNote else { return }
+        let template = chosen ?? PageTemplate.loadNewNote()
+        let folder = scope.folderForNewNotes
+        guard template.needsImage else {
+            finishCreateNote(in: folder, template: nil, imageKey: nil)
+            return
+        }
+        isCreatingNote = true
+        let directory = store.images.directory
+        let width = StudyPage.blankWidth
+        let height = StudyPage.blankHeight
+        Task { @MainActor [weak self] in
+            let key = await Task.detached(priority: .userInitiated) {
+                PageTemplateRenderer.write(template, width: width, height: height, into: directory)
+            }.value
+            guard let self else { return }
+            self.isCreatingNote = false
+            // 絵を作れなかった時は、白紙で作る。
+            self.finishCreateNote(in: folder, template: key == nil ? nil : template, imageKey: key)
+        }
+    }
+
+    private func finishCreateNote(in folder: String, template: PageTemplate?, imageKey: String?) {
         do {
-            let document = try library.createNote(in: scope.folderForNewNotes)
+            let document = try library.createNote(in: folder, template: template, imageKey: imageKey)
             needsReloadOnAppear = true
             navigationController?.pushViewController(
                 NoteEditorViewController(store: store, document: document),
@@ -1109,6 +1216,14 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         } catch {
             showMessage("ノートを作れませんでした: \(error.localizedDescription)")
         }
+    }
+
+    /// 用紙を選ぶシートを出し、選んだ用紙で新しいノートを作る（選んだ用紙は次からの既定になる）。
+    private func presentPaperPicker() {
+        let sheet = NewNotePaperViewController.makeSheet(initial: PageTemplate.loadNewNote()) { [weak self] template in
+            self?.createNote(template: template)
+        }
+        present(sheet, animated: true)
     }
 
     /// ファイルアプリから JSON（今のアプリのノート）・PDF・画像を選ぶ。
@@ -1146,16 +1261,68 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
 
     /// ノートを PDF に書き出す。進み具合を出し、キャンセルできる。終わったら共有シート。
     private func exportPDF(id: String, anchor: UIView?) {
-        guard exportJob == nil else { return }
-        let document: StudyDocument
+        exportPDFs(ids: [id], anchor: anchor, barItem: nil)
+    }
+
+    /// いくつかのノートを、1冊ずつ順に PDF に書き出す。全部できたら1つの共有シートで渡す。
+    /// 進み具合（何冊目・何%）を出し、キャンセルできる。開けないノート・ページの無いノートは飛ばす。
+    private func exportPDFs(ids: [String], anchor: UIView?, barItem: UIBarButtonItem?) {
+        guard exportJob == nil, exportRun == nil, !ids.isEmpty else { return }
+        // 同じ題名のノートがあっても、ファイル名が重ならないように、書き出しごとのフォルダに置く。
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pdf-export-\(UUID().uuidString)", isDirectory: true)
         do {
-            document = try store.load(id: id)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         } catch {
-            showMessage("ノートを開けませんでした。")
+            showMessage("PDFを書き出せませんでした: \(error.localizedDescription)")
             return
         }
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent(Self.safeFileName(document.title) + ".pdf")
+        exportRun = PDFExportRun(ids: ids, folder: folder)
+        exportAnchor = anchor
+        exportBarItem = barItem
+
+        let alert = UIAlertController(title: "PDFを書き出しています", message: "0%", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel) { [weak self] _ in
+            self?.exportRun?.cancelled = true
+            self?.exportJob?.cancel()
+        })
+        exportAlert = alert
+        // 出し終わってから始める（すぐ終わった時に、出している途中の表示を閉じようとしないように）。
+        present(alert, animated: true) { [weak self] in self?.exportNext() }
+    }
+
+    /// 次のノートの書き出しを始める。もう無ければ終える。
+    private func exportNext() {
+        guard var run = exportRun else { return }
+        while run.index < run.ids.count, !run.cancelled {
+            let id = run.ids[run.index]
+            if let job = startExport(id: id, run: &run) {
+                exportRun = run
+                exportJob = job
+                let total = run.ids.count
+                let number = run.index + 1
+                // 進み具合の表示（0.2秒ごと）。このノートの書き出しが終われば止まる。
+                Task { @MainActor [weak self] in
+                    while let self, self.exportJob === job {
+                        let percent = "\(Int(job.progress.fractionCompleted * 100))%"
+                        self.exportAlert?.message = total > 1 ? "\(number) / \(total)冊 ・ \(percent)" : percent
+                        try? await Task.sleep(nanoseconds: 200_000_000)
+                    }
+                }
+                return
+            }
+            run.index += 1
+        }
+        exportRun = run
+        finishExports()
+    }
+
+    /// 1冊の書き出しを裏で始める（開けない・ページが無いノートは nil）。ファイル名は run の中で重ならないようにする。
+    private func startExport(id: String, run: inout PDFExportRun) -> NotePDFExportJob? {
+        guard let document = try? store.load(id: id), !document.pages.isEmpty else { return nil }
+        let name = LibraryOperations.uniqueTitle(Self.safeFileName(document.title), existing: run.usedNames)
+        run.usedNames.append(name)
+        let url = run.folder.appendingPathComponent(name + ".pdf")
         try? FileManager.default.removeItem(at: url)
 
         var layers = NotePDFLayers()
@@ -1169,50 +1336,70 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         backgrounds.append(NotePDFExporter.imageBackground(directory: store.images.directory))
         let background = NotePDFExporter.firstBackground(backgrounds)
 
-        let alert = UIAlertController(title: "PDFを書き出しています", message: "0%", preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel) { [weak self] _ in
-            self?.exportJob?.cancel()
-        })
-        present(alert, animated: true)
-        exportAlert = alert
-        exportAnchor = anchor
-
-        let job = NotePDFExporter.start(
+        return NotePDFExporter.start(
             document: document,
             to: url,
             layers: layers,
             background: background
         ) { [weak self] result in
-            Task { @MainActor in self?.finishExport(result) }
-        }
-        exportJob = job
-
-        // 進み具合の表示（0.2秒ごと）。書き出しが終われば止まる。
-        Task { @MainActor [weak self] in
-            while let self, self.exportJob === job {
-                self.exportAlert?.message = "\(Int(job.progress.fractionCompleted * 100))%"
-                try? await Task.sleep(nanoseconds: 200_000_000)
-            }
+            Task { @MainActor in self?.exportFinished(result) }
         }
     }
 
-    private func finishExport(_ result: Result<URL, Error>) {
+    /// 1冊の書き出しが終わった。
+    private func exportFinished(_ result: Result<URL, Error>) {
+        exportJob = nil
+        guard var run = exportRun else { return }
+        switch result {
+        case .success(let url):
+            run.urls.append(url)
+        case .failure(let error):
+            if (error as? NotePDFExporter.ExportError) == .cancelled {
+                run.cancelled = true
+            } else {
+                run.failure = error
+            }
+        }
+        run.index += 1
+        exportRun = run
+        exportNext()
+    }
+
+    /// 全部終わった（やめた）。できたファイルを共有シートで渡す。
+    private func finishExports() {
+        let run = exportRun
+        exportRun = nil
         let alert = exportAlert
         exportAlert = nil
-        exportJob = nil
         let handle = { [weak self] in
-            guard let self else { return }
-            switch result {
-            case .success(let url):
-                let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-                let anchor = self.exportAnchor ?? self.view
-                activity.popoverPresentationController?.sourceView = anchor
-                activity.popoverPresentationController?.sourceRect = anchor?.bounds ?? .zero
-                self.present(activity, animated: true)
-            case .failure(let error):
-                if (error as? NotePDFExporter.ExportError) == .cancelled { return }
-                self.showMessage("PDFを書き出せませんでした: \(error.localizedDescription)")
+            guard let self, let run else { return }
+            defer {
+                self.exportAnchor = nil
+                self.exportBarItem = nil
             }
+            if run.cancelled {
+                try? FileManager.default.removeItem(at: run.folder)
+                return
+            }
+            guard !run.urls.isEmpty else {
+                if let failure = run.failure {
+                    self.showMessage("PDFを書き出せませんでした: \(failure.localizedDescription)")
+                } else {
+                    self.showMessage("書き出せるページがありませんでした。")
+                }
+                return
+            }
+            let activity = UIActivityViewController(activityItems: run.urls, applicationActivities: nil)
+            if let popover = activity.popoverPresentationController {
+                if let item = self.exportBarItem {
+                    popover.sourceItem = item
+                } else {
+                    let anchor = self.exportAnchor ?? self.view
+                    popover.sourceView = anchor
+                    popover.sourceRect = anchor?.bounds ?? .zero
+                }
+            }
+            self.present(activity, animated: true)
         }
         if let alert, alert.presentingViewController != nil {
             alert.dismiss(animated: true, completion: handle)
@@ -1237,5 +1424,23 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         let alert = UIAlertController(title: nil, message: text, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
         present(alert, animated: true)
+    }
+}
+
+/// まとめての PDF の書き出しの途中の様子。
+private struct PDFExportRun {
+    let ids: [String]
+    /// 書き出しごとのフォルダ（一時フォルダの中）。
+    let folder: URL
+    /// いま書いている（次に書く）ノートの番号。
+    var index = 0
+    var urls: [URL] = []
+    var usedNames: [String] = []
+    var failure: Error?
+    var cancelled = false
+
+    init(ids: [String], folder: URL) {
+        self.ids = ids
+        self.folder = folder
     }
 }

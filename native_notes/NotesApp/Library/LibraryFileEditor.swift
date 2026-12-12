@@ -46,6 +46,15 @@ enum LibraryFileEditor {
         }
     }
 
+    /// 同期の ON/OFF（今のアプリの `sync`。false が「この端末だけに保存」）。
+    /// 今のアプリの setDocumentSync と同じく、更新日時も今にする（同期に戻した時、消した印より新しくなるように）。
+    nonisolated static func setSync(_ enabled: Bool, now: Date, at url: URL) throws {
+        try editTopLevel(at: url) { object in
+            object["sync"] = enabled
+            object["updated"] = NoteJSON.formatUTC(now)
+        }
+    }
+
     /// ノートが使う画像のキー（ページの背景と、貼った画像）。
     nonisolated static func referencedImageKeys(_ document: StudyDocument) -> [String] {
         var keys: [String] = []

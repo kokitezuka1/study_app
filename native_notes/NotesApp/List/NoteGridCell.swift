@@ -2,6 +2,7 @@ import UIKit
 
 /// 一覧の1枚。上にページの絵（角を丸め、薄い影で浮かせる）、下に題名と、教科・更新日時・ページ数。
 /// お気に入りは右上の星、ゴミ箱では右上に「あと N日」。選ぶ時は右下に丸い印（写真・ファイルと同じ）。
+/// 「この端末だけに保存」のノートは左上に雲に斜線の印（今のアプリと同じ）。
 /// 文字はシステムの文字の型（Dynamic Type）に合わせる。ドットのテーマ（黒）の時は、黒いタイルに番号とページ数（点の数字）。
 final class NoteGridCell: UICollectionViewCell {
     static let reuseID = "noteCell"
@@ -19,6 +20,8 @@ final class NoteGridCell: UICollectionViewCell {
     private let titleLabel = UILabel()
     private let dateLabel = UILabel()
     private let favoriteBadge = UIImageView()
+    /// この端末だけに保存（同期しない）の印。
+    private let localBadge = UIImageView()
     private let daysBadge = UILabel()
     private let daysBackground = UIView()
     private let checkmark = UIImageView()
@@ -79,6 +82,18 @@ final class NoteGridCell: UICollectionViewCell {
         favoriteBadge.accessibilityLabel = "お気に入り"
         favoriteBadge.isAccessibilityElement = true
 
+        localBadge.translatesAutoresizingMaskIntoConstraints = false
+        localBadge.image = UIImage(systemName: "icloud.slash.fill")
+        localBadge.contentMode = .center
+        localBadge.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        localBadge.tintColor = .white
+        localBadge.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        localBadge.layer.cornerRadius = 11
+        localBadge.clipsToBounds = true
+        localBadge.isHidden = true
+        localBadge.accessibilityLabel = "この端末だけに保存"
+        localBadge.isAccessibilityElement = true
+
         daysBackground.translatesAutoresizingMaskIntoConstraints = false
         daysBackground.backgroundColor = UIColor.black.withAlphaComponent(0.6)
         daysBackground.layer.cornerRadius = 9
@@ -106,6 +121,7 @@ final class NoteGridCell: UICollectionViewCell {
 
         paper.addSubview(thumbnail)
         paper.addSubview(favoriteBadge)
+        paper.addSubview(localBadge)
         daysBackground.addSubview(daysBadge)
         paper.addSubview(daysBackground)
         paper.addSubview(checkmark)
@@ -151,6 +167,10 @@ final class NoteGridCell: UICollectionViewCell {
             thumbnail.bottomAnchor.constraint(equalTo: paper.bottomAnchor),
             favoriteBadge.topAnchor.constraint(equalTo: paper.topAnchor, constant: 8),
             favoriteBadge.trailingAnchor.constraint(equalTo: paper.trailingAnchor, constant: -8),
+            localBadge.topAnchor.constraint(equalTo: paper.topAnchor, constant: 8),
+            localBadge.leadingAnchor.constraint(equalTo: paper.leadingAnchor, constant: 8),
+            localBadge.widthAnchor.constraint(equalToConstant: 22),
+            localBadge.heightAnchor.constraint(equalToConstant: 22),
             daysBackground.topAnchor.constraint(equalTo: paper.topAnchor, constant: 8),
             daysBackground.trailingAnchor.constraint(equalTo: paper.trailingAnchor, constant: -8),
             daysBadge.topAnchor.constraint(equalTo: daysBackground.topAnchor, constant: 3),
@@ -176,11 +196,14 @@ final class NoteGridCell: UICollectionViewCell {
     /// - Parameters:
     ///   - date: 題名の下の小さな行（教科・更新日時・ページ数など）。
     ///   - daysLeft: ゴミ箱のとき、完全に消えるまでの日数（それ以外は nil）。
-    func configure(title: String, date: String, pageAspect: CGFloat, isFavorite: Bool = false, daysLeft: Int? = nil) {
+    ///   - isLocalOnly: この端末だけに保存（同期しない）ノート。
+    func configure(title: String, date: String, pageAspect: CGFloat, isFavorite: Bool = false, daysLeft: Int? = nil,
+                   isLocalOnly: Bool = false) {
         titleLabel.text = title
         dateLabel.text = date
         thumbnail.image = nil
         favoriteBadge.isHidden = !isFavorite || daysLeft != nil
+        localBadge.isHidden = !isLocalOnly
         if let daysLeft {
             daysBadge.text = "あと\(daysLeft)日"
             daysBackground.isHidden = false
@@ -225,6 +248,9 @@ final class NoteGridCell: UICollectionViewCell {
         thumbnail.layer.cornerRadius = radius
         paper.layer.shadowOpacity = on ? 0 : 0.14
         favoriteBadge.tintColor = on ? DotTheme.accent : .systemYellow
+        // ドット: 印は白い点の色のまま、黒い丸に載せる。
+        localBadge.tintColor = on ? DotTheme.dotNeutral : .white
+        localBadge.backgroundColor = on ? DotTheme.tile.withAlphaComponent(0.85) : UIColor.black.withAlphaComponent(0.45)
         setNeedsUpdateConfiguration()
         setNeedsLayout()
     }
