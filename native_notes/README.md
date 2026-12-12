@@ -270,7 +270,13 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - データは今のアプリと同じ kv のキーと形: `agenda:{日付}`、`agendaChecks:`・`agendaUnchecks:`・`agendaHidden:`・`agendaUnhidden:{日付}`（新しい時刻のほうが勝つ）、`diaryStatus`、`assignmentsCache`、`sapuri:schedule`、`sapuri:selfReport`、`studyGoals`、`goalCoach`、`brief:{日付}`、`briefChange:{日付}`、`briefChangeDismissed:{日付}`、`reviewDone`。端末の中は `Documents/agenda/kv.json` に保存する。
 - 家のサーバーとのやりとりは `AgendaRemote`（初めは `OfflineAgendaRemote`）。同期の段で `AgendaHub.connect(remote:)` と `AgendaHub.receiveKV(key:value:)` をつなぐ。端末のカレンダーは使わない（今のアプリも使っていない）ので、Info.plist に足すキーはない。
 - 入口は `AgendaHub.makeDefault(documents:cards:)` で作り、`hub.makeRootViewController(showsDoneButton: true)` を出す。
-- まだ無いもの: 予定の通知、授業の振り返り、問題の PDF の取り込み・提出・答えの書き足し、ウィジェット。
+- まだ無いもの: 問題の PDF の取り込み・提出・答えの書き足し、ウィジェット。
+- 予定の通知（`Agenda/AgendaNotifications.swift`）: 今のアプリと同じ決まり（`ReminderSchedule.agendaPlans`。今日・明日・あさっての、これから始まる時間帯ごとに「N分前」、時刻の無い最優先は 20:00 に1回、済んだ・削除した項目は出さない）。`AgendaHub` が `AgendaNotificationSource` になり、`AgendaNotificationBridge` が予定が変わるたび（`agendaDataChanged`、0.3秒まとめる）と前面に戻ったときに予約し直す。iOS は通知を64件までしか覚えないので、予定の通知は早い順に 64 件（毎日の復習がオンなら 63 件）まで。起動して最初の1回は必ず予約し直す（前の起動の古い通知を消す）。設定は今までどおり `notification_settings`（agenda・agendaLead・agendaAsked）。
+  - 許可は、予定の画面を初めて開いたときに一度だけ「予定を通知しますか？」と聞き、「通知する」を選んだときに求める（今のアプリの `_askNotifyOnce`）。右上のベルで「時間ちょうど・5分前・10分前・通知しない」。オンのとき「進み具合」の下に「次の通知 12/13 07:00 ・ …」。
+  - 通知を押すと、その日（今日・明日）の予定をその時間帯まで送って開く（目印 `agenda:日付:時間帯ID`）。起動直後は画面ができるまで待つ。
+  - 今のアプリと同じく、通知するのは予定の時間帯だけ（問題の締切そのものは通知しない。予定に入った問題は時間帯の通知に入る）。
+- 授業の振り返り（今のアプリの `class_questions.dart`・`_questionsCard`・`_toggleItem`）: 予定の画面に「授業でわからなかったこと」（まだ解決していないもの・「記録する」・「わかった」のボタンと左スワイプ・タップでノートのそのページを開く）。記録の形は kv `classQuestion:{id}`（id・text・subject・date・note_id・page・resolved・at）、置き場は AIStudy の `ClassQuestionStore.shared`（ノートの AI の画面と同じもの）。家のサーバーの予定づくりがこれを振り返りの項目（`class_question`）にし、その項目を完了にすると「わかった」に、外すと未解決に戻す（`AgendaHub.toggleItem`）。振り返りの項目の「振り返る」で、記録したノートのそのページを開く。今のアプリにも時間割は無く、授業が終わった時に自分から聞く仕組みは無い（同じにした）。`classQuestion:*` の同期はまだつないでいない（送る分は `ClassQuestionStore.pendingKv()`）。
+- テスト: `Tests/AgendaNotifyTests.swift`（上限・押したときの行き先・学習マネージャーからの予定・振り返りの解決・記録の形）。`xcodegen generate` が要る。
 - 新しいファイル: `Agenda/` の下（`AgendaSupport`・`AgendaModels`・`AgendaService`・`Assignments`・`Sapuri`・`StudyGoals`・`Brief`・`AgendaHub`・`AgendaCells`・`AgendaViewController`・`AssignmentsViewController`・`SapuriViewController`・`GoalsViewController`）、`Tests/AgendaTests.swift`。`xcodegen generate` が要る。
 ## アプリ全体の検索
 - 今のアプリの「ノートを検索」（`search_screen.dart`）を移した。ノートの題名・教科・フォルダ・しおりの題、ページの文字（今のアプリが読み取った `txt`・手書きの `handwrittenText`・テキストボックス、この端末で読み取った文字）、単語帳のカード（表・答え・ポイント・訳・選択肢）をまとめて探す。ごみ箱（`trashed`）のノートは探さない。
@@ -312,7 +318,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - テスト: `Tests/KobunTests.swift`（辞典・活用・検索・貼る形・学習ガイド）、`Tests/RefBookTests.swift`（ページ番号・対応表・場所・保存・今のアプリの値の読み込み・送る分・項目と文法書のページの結びつき）。新しいファイル `Kobun/RefBookLink.swift`・`Sync/RefBookSyncBridge.swift`。`xcodegen generate` が要る。
 ## 段4: 通知・朝の音声・Podcast・テーマ・共有シートからの取り込み
 - 設定の画面 `Settings/SettingsViewController`（`SettingsViewController.make()`）: 外観（テーマ）・通知・朝の学校連絡・自宅サーバー・省電力の様子を、設定アプリのような角丸のリストにまとめた。
-- 通知（`Notify/ReminderSchedule.swift`・`NotificationService.swift`）: 今のアプリと同じ決まり。毎日の「今日の復習」（既定 20:00・オフ。毎日くり返しの通知）と、学習マネージャーの予定（今日・明日・あさっての、これから始まる時間帯ごとに「N分前」。済んだ時間帯は出さない。時刻の無い最優先は 20:00 に1回。番号 100〜199）。起動しただけでは許可を求めず、オンにした時に求める。設定は `notification_settings`（同じキー）。予定は `AgendaNotificationSource` でつなぐ（学習マネージャーを移した担当が合わせる）。
+- 通知（`Notify/ReminderSchedule.swift`・`NotificationService.swift`）: 今のアプリと同じ決まり。毎日の「今日の復習」（既定 20:00・オフ。毎日くり返しの通知）と、学習マネージャーの予定（今日・明日・あさっての、これから始まる時間帯ごとに「N分前」。済んだ時間帯は出さない。時刻の無い最優先は 20:00 に1回。番号 100〜199）。起動しただけでは許可を求めず、オンにした時に求める。設定は `notification_settings`（同じキー）。予定は `AgendaNotificationSource`（`AgendaHub` がなる。段4-1 の「予定の通知」）。
 - 朝の学校連絡（`MorningAudio.swift`・`MorningAudioViewController.swift`）: 家のサーバーの kv `morningAudio` と blobs から取る。直近7日分を選べる・15秒戻る・30秒進む・×1.0/1.25/1.5・前回の位置から（残り10秒未満なら頭から）。端末に7日分まで。朝の提案（4時〜正午・「あとで」は3回まで・「聞く」「今日はいい」はその日覚える）は `MorningAudioPrompt.presentIfNeeded(from:)`。再生は AVAudioPlayer（話し声の再生・消音スイッチでも鳴る）。
 - Podcast（`PodcastService.swift`・`PodcastViewController.swift`）: 形式・長さ・範囲（全ページ30枚まで／今のページ）・話してほしいことを選び、`/ai/podcast` へ送る。8秒ごとに進み具合を聞き、できたら `PodcastAudioSink` に渡す（録音の一覧が無い間は Application Support/podcasts/<ノートid>/ に置く）。閉じても次に開いた時に続きを待つ（`podcastJobs`）。
 - 自宅サーバー（`NotifyServer.swift`・`Settings/HomeServerSettingsViewController.swift`）: URL・AI の合言葉・同期の合言葉は本人が入れる（既定は空）。URL は端末の設定、合言葉はキーチェーン。

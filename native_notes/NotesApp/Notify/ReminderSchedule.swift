@@ -117,6 +117,13 @@ enum ReminderSchedule {
     static let agendaIdCount = 100
     /// 予定の通知の「何分前」の選択肢。
     static let leadChoices = [0, 5, 10, 15, 30]
+    /// iOS が覚えておく、まだ出していない通知の数の上限（これを超えた分は黙って捨てられる）。
+    static let pendingLimit = 64
+
+    /// 予定の通知に使える数。毎日の復習の通知がオンならその1つを残し、上限を超えないようにする。
+    static func agendaBudget(dailyReminder: Bool) -> Int {
+        max(0, min(agendaIdCount, pendingLimit - (dailyReminder ? 1 : 0)))
+    }
 
     static func agendaIdentifier(_ number: Int) -> String { "agenda-\(number)" }
 
@@ -172,10 +179,12 @@ enum ReminderSchedule {
 
     /// 予定の通知を決める。`agendaFor` は日付「YYYY-MM-DD」の予定（無ければ nil）、
     /// `isChecked` はその日のその項目が済んでいるか。結果は時刻の早い順。
+    /// `maxCount` を超える分は、時刻の遅いものから捨てる（iOS の 64 件の上限に収めるため）。
     static func agendaPlans(
         now: Date,
         lead: Int,
         calendar: Calendar,
+        maxCount: Int = agendaIdCount,
         agendaFor: (String) -> [AgendaAlertBlock]?,
         isChecked: (String, String) -> Bool
     ) -> [AgendaAlertPlan] {
@@ -219,15 +228,44 @@ enum ReminderSchedule {
             }
         }
         // 同じ時刻どうしは元の順（安定な並べ替え）。
-        return plans.enumerated()
+        let sorted = plans.enumerated()
             .sorted { $0.element.fireDate == $1.element.fireDate ? $0.offset < $1.offset : $0.element.fireDate < $1.element.fireDate }
             .map(\.element)
+        return Array(sorted.prefix(max(0, maxCount)))
+    }
+
+    /// 予定の上に出す「次の通知 12/13 07:30 ・ 07:30 朝」（今日なら日付を付けない）。
+    static func nextAlertText(date: Date, title: String, now: Date, calendar: Calendar) -> String {
+        let p = calendar.dateComponents([.month, .day, .hour, .minute], from: date)
+        let day = calendar.isDate(date, inSameDayAs: now) ? "" : "\(p.month ?? 0)/\(p.day ?? 0) "
+        return "次の通知 \(day)" + String(format: "%02d:%02d", p.hour ?? 0, p.minute ?? 0) + " ・ \(title)"
     }
 
     /// 予約し直すかを決める指紋（前と同じなら予約し直さない）。
     static func signature(_ plans: [AgendaAlertPlan]) -> String {
         plans.map { "\($0.number)|\($0.fireDate.timeIntervalSince1970)|\($0.title)|\($0.body)|\($0.payload)" }
             .joined(separator: ";")
+    }
+}
+
+/// 予定の通知を押したときの行き先（目印「agenda:日付:時間帯ID」。今のアプリの _openAgendaFromPayload と同じ読み方）。
+struct AgendaNotificationTarget: Equatable, Sendable {
+    /// 日付（YYYY-MM-DD）。無ければ今日。
+    var date: String?
+    /// 時間帯の id。空ならいま・次の時間帯。
+    var block: String
+
+    init(date: String?, block: String) {
+        self.date = date
+        self.block = block
+    }
+
+    /// 予定の通知でなければ nil（毎日の復習の「review」など）。
+    init?(payload: String) {
+        guard payload.hasPrefix("agenda") else { return nil }
+        let parts = payload.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        date = parts.count > 1 && !parts[1].isEmpty ? parts[1] : nil
+        block = parts.count > 2 ? parts[2...].joined(separator: ":") : ""
     }
 }
 

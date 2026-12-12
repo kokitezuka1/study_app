@@ -1815,7 +1815,7 @@ extension NoteEditorViewController {
             },
             currentPageIndex: { [unowned self] in self.currentPageIndex },
             cardStore: AppServices.shared?.cards.store,
-            classQuestions: ClassQuestionStore(),
+            classQuestions: ClassQuestionStore.shared,
             openSettings: { [weak self] in self?.present(NoteAI.makeSettings(), animated: true) }
         )
         present(AIStudyViewController.make(context: context), animated: true)

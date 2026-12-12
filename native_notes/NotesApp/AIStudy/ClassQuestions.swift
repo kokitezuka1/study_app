@@ -67,6 +67,10 @@ struct ClassQuestion: Equatable, Identifiable, Sendable {
 @MainActor
 final class ClassQuestionStore {
     static let defaultsKey = "classQuestions"
+    /// アプリで1つ（予定の画面・ノートの AI の画面で同じものを使う）。
+    static let shared = ClassQuestionStore()
+    /// 記録・解決・取り込みで中身が変わった（object は変わった置き場）。
+    static let didChange = Notification.Name("PrintNoteClassQuestionsDidChange")
 
     private let defaults: UserDefaults
     private var all: [String: ClassQuestion] = [:]
@@ -142,5 +146,6 @@ final class ClassQuestionStore {
         let map = JSONValue.object(all.mapValues(\.json))
         if let data = try? JSONEncoder().encode(map) { defaults.set(data, forKey: Self.defaultsKey) }
         onChange?()
+        NotificationCenter.default.post(name: Self.didChange, object: self)
     }
 }

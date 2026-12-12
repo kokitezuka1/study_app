@@ -51,6 +51,9 @@ final class AgendaViewController: UITableViewController {
         case dated(date: String, title: String, sub: String)
         case sapuri(SapuriPending)
         case sapuriAllVerified
+        /// 授業でわからなかったこと（まだ解決していないもの）と、記録する行。
+        case question(ClassQuestion)
+        case recordQuestion
     }
 
     private struct Section {
@@ -92,6 +95,11 @@ final class AgendaViewController: UITableViewController {
 
         NotificationCenter.default.addObserver(self, selector: #selector(dataChanged),
                                                name: .agendaDataChanged, object: nil)
+        // 通知のオン・オフ、次の通知、授業でわからなかったことが変わったら出し直す。
+        NotificationCenter.default.addObserver(self, selector: #selector(dataChanged),
+                                               name: NotificationService.didChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(dataChanged),
+                                               name: ClassQuestionStore.didChange, object: nil)
         updateBarItems()
         rebuild()
         refresh()
@@ -107,6 +115,7 @@ final class AgendaViewController: UITableViewController {
         super.viewDidAppear(animated)
         becomeFirstResponder()
         scrollToFocusBlockOnce()
+        AgendaNotifyUI.askOnce(from: self)
     }
 
     override var canBecomeFirstResponder: Bool { true }
@@ -139,7 +148,7 @@ final class AgendaViewController: UITableViewController {
             ]),
         ])
         let more = UIBarButtonItem(title: "その他", image: UIImage(systemName: "ellipsis.circle"), menu: menu)
-        navigationItem.rightBarButtonItems = [more, regenerate]
+        navigationItem.rightBarButtonItems = [more, regenerate, AgendaNotifyUI.barButtonItem(presenter: self)]
         if showsDoneButton {
             navigationItem.leftBarButtonItem = UIBarButtonItem(
                 systemItem: .done, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) }
@@ -202,6 +211,7 @@ final class AgendaViewController: UITableViewController {
 
         guard let agenda else {
             out.append(Section(rows: [.empty]))
+            out.append(questionSection())
             out += sapuriSections()
             return out
         }
@@ -234,6 +244,7 @@ final class AgendaViewController: UITableViewController {
             if !agenda.request.isEmpty { line += " ・ 要望: \(agenda.request)" }
             footer.append(line)
         }
+        if let next = AgendaNotifyUI.nextAlertLine(now: service.now()) { footer.append(next) }
         out.append(Section(header: "進み具合", footer: footer.isEmpty ? nil : footer.joined(separator: "\n"), rows: progressRows))
 
         // まとまり
@@ -274,6 +285,7 @@ final class AgendaViewController: UITableViewController {
             ].compactMap { $0 }.joined(separator: " ／ ")
             out.append(Section(header: "日記から", headerSymbol: "book", footer: sources.isEmpty ? nil : sources, rows: rows))
         }
+        out.append(questionSection())
 
         if !agenda.deadlines.isEmpty {
             out.append(Section(header: "近い提出・テスト", rows: agenda.deadlines.map {
@@ -287,6 +299,17 @@ final class AgendaViewController: UITableViewController {
         }
         out += sapuriSections()
         return out
+    }
+
+    /// 授業でわからなかったこと: まだ解決していないものと、記録する行（今のアプリの _questionsCard）。
+    private func questionSection() -> Section {
+        let open = hub.classQuestions.open
+        return Section(
+            header: "授業でわからなかったこと", headerDetail: open.isEmpty ? nil : "\(open.count)件",
+            headerSymbol: "questionmark.circle.fill", headerTint: .systemOrange,
+            footer: "記録すると、次の日の予定で振り返りのタスクになります。",
+            rows: open.map { Row.question($0) } + [Row.recordQuestion]
+        )
     }
 
     private func sapuriSections() -> [Section] {
@@ -476,6 +499,23 @@ final class AgendaViewController: UITableViewController {
             config.secondaryTextProperties.color = isToday ? .tintColor : .secondaryLabel
         case .sapuriAllVerified:
             config.text = "今週の講義は、すべてスタサプで確認できました。"
+        case .question(let q):
+            config.image = UIImage(systemName: "questionmark.circle")
+            config.imageProperties.tintColor = .systemOrange
+            config.text = q.text
+            var sub: [String] = []
+            if !q.subject.isEmpty { sub.append(q.subject) }
+            if q.date.count >= 10 { sub.append(AgendaTime.monthDay(q.date)) }
+            if !q.noteID.isEmpty { sub.append("ノート" + (q.page.map { " \($0 + 1)ページ" } ?? "") + "を開く") }
+            config.secondaryText = sub.isEmpty ? nil : sub.joined(separator: " ・ ")
+            cell.accessoryView = smallButton("わかった") { [weak self] in self?.hub.classQuestions.setResolved(q.id, true) }
+            if !q.noteID.isEmpty { cell.selectionStyle = .default }
+        case .recordQuestion:
+            config = UIListContentConfiguration.cell()
+            config.image = UIImage(systemName: "plus.circle.fill")
+            config.text = "記録する"
+            config.textProperties.color = .tintColor
+            cell.selectionStyle = .default
         default:
             break
         }
@@ -502,8 +542,11 @@ final class AgendaViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
         if item(at: indexPath) != nil { return true }
-        if case .change = sections[indexPath.section].rows[indexPath.row] { return true }
-        return false
+        switch sections[indexPath.section].rows[indexPath.row] {
+        case .change, .recordQuestion: return true
+        case .question(let q): return !q.noteID.isEmpty
+        default: return false
+        }
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
@@ -517,6 +560,10 @@ final class AgendaViewController: UITableViewController {
             alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
             alert.popoverPresentationController?.sourceView = tableView.cellForRow(at: indexPath)
             present(alert, animated: true)
+        } else if case .recordQuestion = sections[indexPath.section].rows[indexPath.row] {
+            recordQuestion()
+        } else if case .question(let q) = sections[indexPath.section].rows[indexPath.row] {
+            openQuestion(q)
         }
     }
 
@@ -551,6 +598,15 @@ final class AgendaViewController: UITableViewController {
             }
             return UISwipeActionsConfiguration(actions: [close])
         }
+        if case .question(let q) = sections[indexPath.section].rows[indexPath.row] {
+            let resolve = UIContextualAction(style: .normal, title: "わかった") { [weak self] _, _, done in
+                self?.hub.classQuestions.setResolved(q.id, true)
+                done(true)
+            }
+            resolve.image = UIImage(systemName: "checkmark")
+            resolve.backgroundColor = .systemGreen
+            return UISwipeActionsConfiguration(actions: [resolve])
+        }
         return nil
     }
 
@@ -580,7 +636,7 @@ final class AgendaViewController: UITableViewController {
     // MARK: 操作
 
     private func toggle(_ item: AgendaItem) {
-        service.toggle(date, item.id)
+        hub.toggleItem(date, item)
         UISelectionFeedbackGenerator().selectionChanged()
     }
 
@@ -618,8 +674,15 @@ final class AgendaViewController: UITableViewController {
         var open: @MainActor @Sendable () -> Void
     }
 
-    /// 項目の「開く」先（カード・問題・ノート）。授業の振り返りはまだ無い。
+    /// 項目の「開く」先（授業の振り返り・カード・問題・ノート）。
     private func target(for item: AgendaItem) -> Target? {
+        // 授業でわからなかったことの振り返り: 記録したノートのそのページを開く。
+        if !item.classQuestion.isEmpty, let q = hub.classQuestions.byID(item.classQuestion), !q.noteID.isEmpty,
+           hub.documents?.exists(id: q.noteID) == true {
+            return Target(label: "振り返る", short: "振り返る", symbol: "arrow.turn.up.left", tint: .systemOrange) { [weak self] in
+                self?.openQuestion(q)
+            }
+        }
         if let range = item.cards, hub.cards != nil {
             return Target(label: "カードで覚える", short: "カード", symbol: "rectangle.stack.fill", tint: .systemIndigo) { [weak self] in
                 self?.openCards(item, range)
@@ -637,6 +700,21 @@ final class AgendaViewController: UITableViewController {
             }
         }
         return nil
+    }
+
+    /// 授業でわからなかったことを記録したノートの、そのページを開く。
+    private func openQuestion(_ q: ClassQuestion) {
+        guard !q.noteID.isEmpty else { return }
+        guard let store = hub.documents, store.exists(id: q.noteID) else {
+            message("ノートがこの端末にありません")
+            return
+        }
+        AppNavigation.openNote(id: q.noteID, store: store, in: navigationController, pageIndex: q.page)
+    }
+
+    /// 授業でわからなかったことを記録する（ノートを付けずに）。
+    private func recordQuestion() {
+        present(ClassQuestionSheetViewController.make(store: hub.classQuestions), animated: true)
     }
 
     private func openNote(_ id: String) {
