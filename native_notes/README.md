@@ -161,3 +161,14 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 当たった所はページの上で黄色く光り、今見ている一致は橙色になる。
 - 今のアプリが家のサーバーに置いた文字の配置（`tlk` の blob）を読む口（`PageTextLayout(blob:)`）はあるが、取ってくるのは同期の段で作る。
 - テスト: `Tests/NoteSearchTests.swift`。
+
+## アプリ全体の検索
+- 今のアプリの「ノートを検索」（`search_screen.dart`）を移した。ノートの題名・教科・フォルダ・しおりの題、ページの文字（今のアプリが読み取った `txt`・手書きの `handwrittenText`・テキストボックス、この端末で読み取った文字）、単語帳のカード（表・答え・ポイント・訳・選択肢）をまとめて探す。ごみ箱（`trashed`）のノートは探さない。
+- 文字のそろえ方はノート内検索と同じ（全角・半角、大文字・小文字、空白の違いを見ない）。
+- 並べ方: ノートごとのまとまりで、ノートの行（題名・教科）→ 一致したしおり → 一致したページ（ページ順）。ページは3つまで出し「ほかに N 件を表示」で全部。ノートの順は、題名が検索語で始まる → 題名に含む → 教科・フォルダ・しおり → 本文だけ、同じ段の中は新しく更新された順（今のアプリの一覧の順）。カードは表が同じ → 表が検索語で始まる → 表に含む → 答えなどに含む。
+- 切り出しは今のアプリと同じ「当たった所の前20字・後ろ40字、空白は1つに」。当たった語は太字。
+- 画面は Apple の検索と同じ形: UISearchController（スコープ「すべて・題名・本文・単語帳」）、何も打っていない時は「最近の検索」（10件、スワイプで削除・消去）、見つからない時はシステムの表示。下の帯（メールアプリと同じ）に件数。
+- 索引は裏のキューで `Documents/notes/*.json` を読み、更新日時が変わったファイルだけ読み直す。打ってから0.15秒待って裏で探し、古い問い合わせの結果は捨てる。
+- 下の帯の読み取りボタン（`text.viewfinder`）で、まだ文字の無い写真・PDF・手書きのページを、ノート内検索と同じ `PageTextIndex`（端末の中だけ）で読む。読んだ文字は `Library/Caches/global-search-ocr.json` に覚え（ノートの JSON には書かない）、手書きを書き足すと読み直す。今のアプリの「テキストを取り込む」（家のサーバーの AI）は使わない。
+- 入口: `GlobalSearchViewController(store:cards:open:openCard:)`（ナビゲーションに積む）か `GlobalSearchViewController.makeNavigation(...)`（シート）。結果をタップすると `open(ノートの id, ページの番号)`。
+- 新しいファイル: `GlobalSearch/GlobalSearchModel.swift`（探す対象・並べ方・切り出し・最近の検索）、`GlobalSearch/GlobalSearchIndex.swift`（索引・読み取った文字の覚え）、`GlobalSearch/GlobalSearchOCRRunner.swift`、`GlobalSearch/GlobalSearchViewController.swift`、テスト `Tests/GlobalSearchTests.swift`（`xcodegen generate` が要る）。
