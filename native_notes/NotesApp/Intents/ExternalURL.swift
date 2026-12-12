@@ -94,14 +94,21 @@ enum ExternalURL {
         return url
     }
 
+    /// 問い合わせの項目の名前・値として安全な形に逃がす（`&` `=` `+` `?` `#` も逃がす）。
+    nonisolated static func encodeQueryComponent(_ s: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=+?#")
+        return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+    }
+
     /// 返し先に、結果を問い合わせの項目として足す（もとの項目は残す）。
     nonisolated static func appending(_ items: [(String, String)], to base: URL) -> URL? {
         guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
-        var list = components.queryItems ?? []
-        for (name, value) in items { list.append(URLQueryItem(name: name, value: value)) }
-        components.queryItems = list
-        // `+` は受け手によって空白と読まれるので、きちんと逃がす。
-        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        var list = components.percentEncodedQueryItems ?? []
+        for (name, value) in items {
+            list.append(URLQueryItem(name: encodeQueryComponent(name), value: encodeQueryComponent(value)))
+        }
+        components.percentEncodedQueryItems = list
         return components.url
     }
 
@@ -119,26 +126,27 @@ enum ExternalURL {
 
     /// ノートを開くリンク・命令のリンクを作る（設定の画面の例・書き出し用）。
     nonisolated static func openLink(note: String, page: Int? = nil) -> URL? {
-        var c = URLComponents()
-        c.scheme = scheme
-        c.host = "open"
-        var items = [URLQueryItem(name: "note", value: note)]
-        if let page { items.append(URLQueryItem(name: "page", value: String(page))) }
-        c.queryItems = items
-        return c.url
+        var items: [(String, String)] = [("note", note)]
+        if let page { items.append(("page", String(page))) }
+        return link("open", items)
     }
 
     nonisolated static func actionLink(name: String, args: SecretaryObject = [:], success: String? = nil) -> URL? {
+        var items: [(String, String)] = [("name", name)]
+        if !args.isEmpty {
+            items.append(("args", String(decoding: SecretaryJSON.object(args).canonicalData, as: UTF8.self)))
+        }
+        if let success { items.append(("x-success", success)) }
+        return link("action", items)
+    }
+
+    private nonisolated static func link(_ command: String, _ items: [(String, String)]) -> URL? {
         var c = URLComponents()
         c.scheme = scheme
-        c.host = "action"
-        var items = [URLQueryItem(name: "name", value: name)]
-        if !args.isEmpty {
-            items.append(URLQueryItem(name: "args", value: String(decoding: SecretaryJSON.object(args).canonicalData, as: UTF8.self)))
+        c.host = command
+        c.percentEncodedQueryItems = items.map {
+            URLQueryItem(name: encodeQueryComponent($0.0), value: encodeQueryComponent($0.1))
         }
-        if let success { items.append(URLQueryItem(name: "x-success", value: success)) }
-        c.queryItems = items
-        c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return c.url
     }
 
