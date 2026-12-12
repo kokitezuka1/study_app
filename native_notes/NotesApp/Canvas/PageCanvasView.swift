@@ -469,7 +469,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     /// キャンバスの絵 → 画像の座標の絵（読み込んだままの線は transform が元の単位行列に戻り、点も変わらない）。
     func imageDrawing(_ drawing: PKDrawing) -> PKDrawing {
         guard inkScale != 1 else { return drawing }
-        return PKDrawing(strokes: drawing.strokes.map(imageStroke))
+        return PKDrawing(strokes: drawing.strokes.map { imageStroke($0) })
     }
 
     /// キャンバスの線1本 → 画像の座標の線。
