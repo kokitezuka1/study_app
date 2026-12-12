@@ -7,6 +7,10 @@ import UniformTypeIdentifiers
 final class DecksViewController: UITableViewController, UIDocumentPickerDelegate {
     private let library: CardLibrary
     private var sections: [(subject: String, decks: [DeckInfo])] = []
+    /// ノートの保存先（あれば「苦手の記録」にノートの付箋・AI 問題も入る）。ノート一覧がつなぐ。
+    var noteStore: DocumentStore?
+    /// 苦手の記録からノートを開く（ページの id があればそのページへ）。ノート一覧がつなぐ。
+    var onOpenNote: ((_ noteID: String, _ pageID: String?) -> Void)?
 
     init(library: CardLibrary) {
         self.library = library
@@ -26,7 +30,13 @@ final class DecksViewController: UITableViewController, UIDocumentPickerDelegate
         )
         importItem.accessibilityIdentifier = "importDecksButton"
         importItem.accessibilityLabel = "単語帳を読み込む"
-        navigationItem.rightBarButtonItem = importItem
+        let weakItem = UIBarButtonItem(
+            image: UIImage(systemName: "chart.bar.xaxis"),
+            primaryAction: UIAction(title: "苦手の記録") { [weak self] _ in self?.openWeakPoints() }
+        )
+        weakItem.accessibilityIdentifier = "weakPointsButton"
+        weakItem.accessibilityLabel = "苦手の記録"
+        navigationItem.rightBarButtonItems = [importItem, weakItem]
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "deck")
     }
 
@@ -122,6 +132,14 @@ final class DecksViewController: UITableViewController, UIDocumentPickerDelegate
             self?.reload()
         })
         present(alert, animated: true)
+    }
+
+    // MARK: 苦手の記録
+
+    func openWeakPoints() {
+        let dashboard = WeakPointDashboardViewController(library: library, notes: noteStore)
+        dashboard.onOpenNote = onOpenNote
+        navigationController?.pushViewController(dashboard, animated: true)
     }
 
     // MARK: 読み込み

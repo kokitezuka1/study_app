@@ -30,11 +30,17 @@ final class DeckViewController: UITableViewController {
         super.viewDidLoad()
         navigationItem.largeTitleDisplayMode = .never
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "row")
-        let share = UIBarButtonItem(
-            image: UIImage(systemName: "square.and.arrow.up"),
-            primaryAction: UIAction(title: "学びのたね用に書き出す") { [weak self] _ in self?.exportManabi() }
-        )
-        share.accessibilityLabel = "学びのたね用に書き出す"
+        let weakExport = UIAction(title: "苦手なカードを書き出す", image: UIImage(systemName: "exclamationmark.triangle")) { [weak self] _ in
+            self?.exportWeakCards()
+        }
+        weakExport.subtitle = "類似問題を作ってもらうプロンプト"
+        let share = UIBarButtonItem(image: UIImage(systemName: "square.and.arrow.up"), menu: UIMenu(children: [
+            UIAction(title: "学びのたね用に書き出す", image: UIImage(systemName: "doc.text")) { [weak self] _ in
+                self?.exportManabi()
+            },
+            weakExport,
+        ]))
+        share.accessibilityLabel = "書き出す"
         navigationItem.rightBarButtonItem = share
     }
 
@@ -223,6 +229,24 @@ final class DeckViewController: UITableViewController {
     }
 
     // MARK: 書き出し
+
+    /// この束の苦手なカードを、類似問題を作ってもらうプロンプトにする（苦手の記録の書き出しと同じ形）。
+    private func exportWeakCards() {
+        let data = DeckWeakData.all(from: store).filter { $0.info.id == deckID }
+        let cards = WeakPointReport.build(notes: [], decks: data).items
+        let temp = FileManager.default.temporaryDirectory
+        guard !cards.isEmpty,
+              let export = try? WeakPointExporter.export(
+                  title: info?.title ?? "単語帳", subject: info?.subject ?? "", pages: [], cards: cards,
+                  imageDirectory: temp, pdfDirectory: temp, base: temp.appendingPathComponent("苦手の記録", isDirectory: true)
+              ) else {
+            let alert = UIAlertController(title: "苦手なカードはありません", message: "「もう一度」を2回以上押して、まだ定着していないカードが苦手として数えられます。", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            present(alert, animated: true)
+            return
+        }
+        present(WeakPointExportViewController.make(export: export), animated: true)
+    }
 
     /// 学びのたねの decks.js と同じ形で書き出す（この束だけ）。
     private func exportManabi() {
