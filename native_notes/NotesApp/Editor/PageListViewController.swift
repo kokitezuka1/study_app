@@ -18,6 +18,8 @@ protocol PageListDelegate: AnyObject {
     func pageList(_ list: PageListViewController, move pageID: String, to index: Int)
     func pageList(_ list: PageListViewController, delete pageIDs: Set<String>)
     func pageList(_ list: PageListViewController, toggleBookmark pageID: String)
+    func pageList(_ list: PageListViewController, applyTemplate style: PageTemplateStyle, to pageIDs: [String])
+    func pageList(_ list: PageListViewController, restoreOriginal pageID: String)
 }
 
 @MainActor
@@ -285,7 +287,23 @@ final class PageListViewController: UIViewController, UICollectionViewDelegate, 
                 self.delegate?.pageList(self, delete: [id])
             }
             if self.document.pages.count <= 1 { delete.attributes = [.destructive, .disabled] }
-            return UIMenu(children: [add, mark, UIMenu(options: .displayInline, children: [delete])])
+            let page = self.document.pages[index]
+            var background: [UIMenuElement] = PageTemplateStyle.allCases.map { style in
+                UIAction(title: style.label, image: UIImage(systemName: style.symbolName), state: page.templateStyle == style ? .on : .off) { [weak self] _ in
+                    guard let self else { return }
+                    self.delegate?.pageList(self, applyTemplate: style, to: [id])
+                }
+            }
+            if page.originalImageKey != nil {
+                background.append(UIMenu(options: .displayInline, children: [
+                    UIAction(title: "元のページに戻す", image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
+                        guard let self else { return }
+                        self.delegate?.pageList(self, restoreOriginal: id)
+                    },
+                ]))
+            }
+            let template = UIMenu(title: "テンプレートを変更", image: UIImage(systemName: "doc.richtext"), children: background)
+            return UIMenu(children: [add, UIMenu(options: .displayInline, children: [mark, template]), UIMenu(options: .displayInline, children: [delete])])
         }
     }
 
@@ -472,6 +490,7 @@ final class PageThumbnailRenderer: @unchecked Sendable {
         let keyText = Self.key(page)
         queue.async { [self] in
             let background = pdfBackground(page: page)
+                ?? PageBackgroundImage.load(page, directory: imageDirectory, maxPixel: Int(Self.pixelWidth * 1.5))
             guard let image = NoteThumbnailRenderer.draw(page: page, background: background, imageDirectory: imageDirectory, pixelWidth: Self.pixelWidth) else { return }
             let rendered = RenderedThumbnail(image: image)
             cache.setObject(rendered, forKey: keyText as NSString)
@@ -481,6 +500,7 @@ final class PageThumbnailRenderer: @unchecked Sendable {
 
     private func pdfBackground(page: StudyPage) -> CGImage? {
         // 対応表は毎回読み直す（ページの複製で増えるため。小さなファイル）。
+        guard !page.usesTemplate else { return nil }
         pageMap = PDFPageMapFile.read(pageMapURL)
         guard let index = pageMap?[page.id] else { return nil }
         if importer == nil {

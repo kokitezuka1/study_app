@@ -179,3 +179,39 @@ enum PDFPageMapFile {
         return added
     }
 }
+
+/// 編集画面でページの下に敷く、ページの背景画像（今のアプリのプリントの写真・テンプレート。ページの `img`）。
+/// 見えているページの分だけ裏で読み、覚えておく。PDF の背景のあるページには使わない。
+final class PageImageBackgrounds: @unchecked Sendable {
+    static let cacheLimitBytes = 120 * 1024 * 1024
+    /// 背景の画像だと分かるよう、細かさの代わりに入れる値（PDF の段と重ならない）。
+    static let marker: Double = -1
+
+    private let directory: URL
+    private let queue = DispatchQueue(label: "notes.image.background", qos: .userInitiated)
+    private let cache = NSCache<NSString, RenderedBackground>()
+
+    init(directory: URL) {
+        self.directory = directory
+        cache.totalCostLimit = Self.cacheLimitBytes
+    }
+
+    /// 背景を返す（覚えていればすぐ、無ければ読んでから。どちらもメインスレッド）。読めなければ呼ばない。
+    @MainActor
+    func load(_ page: StudyPage, completion: @escaping @MainActor @Sendable (RenderedBackground) -> Void) {
+        let key = page.imageKey
+        guard !key.isEmpty else { return }
+        if let cached = cache.object(forKey: key as NSString) {
+            completion(cached)
+            return
+        }
+        let directory = directory
+        let maxPixel = Int(min(max(page.imageWidth, page.imageHeight), 4096))
+        queue.async { [self] in
+            guard let image = PageBackgroundImage.load(page, directory: directory, maxPixel: max(maxPixel, 320)) else { return }
+            let rendered = RenderedBackground(image: image, pixelsPerPoint: Self.marker)
+            cache.setObject(rendered, forKey: key as NSString, cost: image.width * image.height * 4)
+            Task { @MainActor in completion(rendered) }
+        }
+    }
+}

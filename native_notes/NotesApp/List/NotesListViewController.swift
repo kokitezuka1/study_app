@@ -278,11 +278,13 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         var layers = NotePDFLayers()
         layers.images = NotePDFExporter.imageLayer(directory: store.images.directory)
         layers.texts = TextNoteDrawing.layer
-        var background: NoteBackground?
+        var backgrounds: [NoteBackground] = []
         if let importer = try? PDFPageImporter(url: store.pdfURL(noteID: id)),
            let pageMap = Self.pageMap(at: store.pageMapURL(noteID: id)) {
-            background = NotePDFExporter.pdfBackground(importer: importer, pageMap: pageMap)
+            backgrounds.append(NotePDFExporter.pdfBackground(importer: importer, pageMap: pageMap))
         }
+        backgrounds.append(NotePDFExporter.imageBackground(directory: store.images.directory))
+        let background = NotePDFExporter.firstBackground(backgrounds)
 
         let alert = UIAlertController(title: "PDFを書き出しています", message: "0%", preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel) { [weak self] _ in

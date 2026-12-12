@@ -39,6 +39,7 @@ final class NoteThumbnailRenderer: @unchecked Sendable {
         let noteID = document.id
         queue.async { [self] in
             let background = pdfBackground(noteID: noteID, page: page)
+                ?? PageBackgroundImage.load(page, directory: imageDirectory, maxPixel: Int(Self.pixelWidth * 1.5))
             guard let image = Self.draw(page: page, background: background, imageDirectory: imageDirectory) else { return }
             let rendered = RenderedThumbnail(image: image)
             cache.setObject(rendered, forKey: key as NSString)
@@ -48,7 +49,8 @@ final class NoteThumbnailRenderer: @unchecked Sendable {
 
     /// PDF から作ったページなら、その PDF のページを小さく描く。
     private func pdfBackground(noteID: String, page: StudyPage) -> CGImage? {
-        guard let data = try? Data(contentsOf: pageMapURL(noteID)),
+        guard !page.usesTemplate,
+              let data = try? Data(contentsOf: pageMapURL(noteID)),
               let map = try? JSONDecoder().decode([String: Int].self, from: data),
               let index = map[page.id],
               let importer = try? PDFPageImporter(url: pdfURL(noteID)),

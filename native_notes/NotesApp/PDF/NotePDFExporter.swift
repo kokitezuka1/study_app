@@ -169,11 +169,27 @@ enum NotePDFExporter {
         }
     }
 
+    /// ページの背景画像（今のアプリのプリントの写真・テンプレート。ページの `img`）。
+    static func imageBackground(directory: URL) -> NoteBackground {
+        { page in PageBackgroundImage.load(page, directory: directory) }
+    }
+
+    /// 先の背景が無いページだけ、次の背景を使う（PDF → ページの画像の順）。
+    static func firstBackground(_ backgrounds: [NoteBackground]) -> NoteBackground {
+        { page in
+            for background in backgrounds {
+                if let image = background(page) { return image }
+            }
+            return nil
+        }
+    }
+
     /// PDF の背景。`pageMap` は「ページの id → PDF のページ番号」。該当しないページは白地のまま。
     /// 書き出しの裏のキューでだけ呼ばれる（PDFPageImporter は1つの書き出しだけが使う）。
     static func pdfBackground(importer: PDFPageImporter, pageMap: [String: Int]) -> NoteBackground {
         { page in
-            guard let index = pageMap[page.id] else { return nil }
+            // テンプレートに替えたページは、ページの画像（テンプレート）のほうを使う。
+            guard !page.usesTemplate, let index = pageMap[page.id] else { return nil }
             return try? importer.renderImage(pageAt: index, pixelsPerPoint: Double(inkScale))
         }
     }

@@ -46,6 +46,11 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private let pageContainer = UIView()
     private let addPageButton = UIButton(type: .system)
     private var pageViews: [PageCanvasView] = []
+    /// ページの並びから外した絵（消したページなど）。元に戻すで同じページが戻ったら、この絵を使い直す
+    /// （PencilKit の線の元に戻す履歴は、絵の中のキャンバスごとに持つため）。
+    private var retiredPageViews: [String: PageCanvasView] = [:]
+    /// 新しいページのテンプレート（前に選んだもの）。
+    private var pageTemplate = PageTemplate.load()
     /// 確定している拡大率（ページの枠を実際の大きさで並べている倍率）。
     /// 拡大中は外側のスクロールビューの zoomScale で見せ、止まったらここに取り込んで並べ直す。
     private var committedZoom: CGFloat = 1
@@ -54,6 +59,10 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         pdfURL: store.pdfURL(noteID: document.id),
         pageMapURL: store.pageMapURL(noteID: document.id)
     )
+    /// ページの背景画像（プリントの写真・テンプレート）。
+    private lazy var imageBackgrounds = PageImageBackgrounds(directory: store.images.directory)
+    /// いま敷いている（敷こうとしている）背景画像（ページの id → 画像のキー）。
+    private var shownImageBackgrounds: [String: String] = [:]
     /// いま背景に欲しい細かさ（ページの id → PDF の1点あたりのピクセル数）。描き上がった画像はこれと同じ時だけ敷く。
     private var wantedBackgrounds: [String: Double] = [:]
     private var penItems: [UIBarButtonItem] = []
@@ -273,6 +282,9 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         addPageButton.configuration = config
         addPageButton.accessibilityIdentifier = "addPageButton"
         addPageButton.addAction(UIAction { [weak self] _ in self?.addPage() }, for: .touchUpInside)
+        // 長押しで、新しいページのテンプレート（罫線・方眼など）を選ぶ。
+        addPageButton.menu = pageTemplateMenu()
+        addPageButton.showsMenuAsPrimaryAction = false
         pageContainer.addSubview(addPageButton)
     }
 
@@ -331,6 +343,28 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             }
         }
         updatePDFBackgrounds(visible: visible)
+        updateImageBackgrounds(visible: visible)
+    }
+
+    /// 見えているページ（上下に1画面ぶんの余裕）に、ページの背景画像を敷く。外れたページの背景は外す（メモリのため）。
+    /// PDF の背景のあるページは、PDF のほうを使う。
+    private func updateImageBackgrounds(visible: CGRect) {
+        let pdf = pdfBackgrounds
+        for (view, page) in zip(pageViews, document.pages) where view.pageID == page.id {
+            if pdf?.hasBackground(pageID: page.id) == true, !page.usesTemplate { continue }
+            let pageID = page.id
+            let wanted = view.frame.intersects(visible) ? page.imageKey : ""
+            guard shownImageBackgrounds[pageID, default: ""] != wanted else { continue }
+            shownImageBackgrounds[pageID] = wanted
+            if wanted.isEmpty {
+                view.setBackground(nil)
+                continue
+            }
+            imageBackgrounds.load(page) { [weak self, weak view] rendered in
+                guard let self, let view, self.shownImageBackgrounds[pageID] == wanted else { return }
+                view.setBackground(rendered)
+            }
+        }
     }
 
     /// 見えているページ（上下に1画面ぶんの余裕）に PDF の背景を敷き、外れたページの背景は外す（メモリのため）。
@@ -343,7 +377,9 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         let isZooming = abs(scrollView.zoomScale - 1) > 0.0001
         let scale = traitCollection.displayScale > 0 ? Double(traitCollection.displayScale) : 2
         var wanted: [String: Double] = [:]
-        for page in pageViews where backgrounds.hasBackground(pageID: page.pageID) {
+        // テンプレートに替えたページは、PDF ではなくページの画像（テンプレート）を敷く。
+        let templated = Set(document.pages.filter(\.usesTemplate).map(\.id))
+        for page in pageViews where backgrounds.hasBackground(pageID: page.pageID) && !templated.contains(page.pageID) {
             guard page.frame.intersects(visible) else {
                 page.setBackground(nil)
                 continue
@@ -379,6 +415,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     /// ページの絵を作ってページの入れ物に載せる（並び pageViews には入れない）。
     private func makePageView(for page: StudyPage) -> PageCanvasView {
+        // 新しい絵には、まだ背景画像を敷いていない。
+        shownImageBackgrounds[page.id] = nil
         let view = PageCanvasView(
             pageID: page.id,
             imageSize: CGSize(width: page.imageWidth, height: page.imageHeight),
@@ -400,15 +438,9 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         return view
     }
 
+    /// 最後に、前に選んだテンプレートのページを足して、そこへ移る（元に戻せる）。
     private func addPage() {
-        let page = StudyPage.blank()
-        document.pages.append(page)
-        let view = addPageView(for: page)
-        relayoutPages()
-        documentDidChange()
-        // 拡大されているので、スクロールビューの座標（拡大後）に直してから見せる。
-        let rect = scrollView.convert(view.bounds, from: view)
-        scrollView.scrollRectToVisible(rect, animated: true)
+        insertTemplatePage(at: document.pages.count, scroll: true)
     }
 
     // MARK: 画像（貼る・選ぶ・元に戻す）
@@ -1048,9 +1080,108 @@ extension NoteEditorViewController: PageListDelegate {
     }
 
     func pageList(_ list: PageListViewController, insertBlankAt index: Int) {
-        changePages(actionName: "ページの追加") { document in
-            document.insertBlankPage(at: index)
+        insertTemplatePage(at: index, scroll: false)
+    }
+
+    func pageList(_ list: PageListViewController, applyTemplate style: PageTemplateStyle, to pageIDs: [String]) {
+        applyTemplate(style, to: pageIDs)
+    }
+
+    func pageList(_ list: PageListViewController, restoreOriginal pageID: String) {
+        changePages(actionName: "元のページに戻す") { document in
+            guard let index = document.pages.firstIndex(where: { $0.id == pageID }) else { return }
+            document.pages[index].restoreOriginalBackground()
         }
+    }
+
+    // MARK: テンプレート（罫線・方眼など）
+
+    /// テンプレートのページを `index` に入れる。画像は裏で作る。`scroll` なら、そのページへ移る。
+    private func insertTemplatePage(at index: Int, template: PageTemplate? = nil, scroll: Bool) {
+        let template = template ?? pageTemplate
+        let at = min(max(index, 0), document.pages.count)
+        let neighbor = at > 0 ? document.pages[at - 1] : document.pages.first
+        let width = neighbor?.imageWidth ?? StudyPage.blankWidth
+        let height = neighbor?.imageHeight ?? StudyPage.blankHeight
+        guard template.needsImage else {
+            changePages(actionName: "ページの追加", focus: scroll ? at : nil) { document in
+                document.insertPage(at: at, template: template, imageKey: nil)
+            }
+            return
+        }
+        let directory = store.images.directory
+        Task {
+            let key = await Task.detached(priority: .userInitiated) {
+                PageTemplateRenderer.write(template, width: width, height: height, into: directory)
+            }.value
+            changePages(actionName: "ページの追加", focus: scroll ? at : nil) { document in
+                document.insertPage(at: at, template: template, imageKey: key)
+            }
+        }
+    }
+
+    /// 選んだページの背景をテンプレートに替える（紙の色と間隔は、前に選んだもの）。元のページには戻せる。
+    private func applyTemplate(_ style: PageTemplateStyle, to pageIDs: [String]) {
+        var template = pageTemplate
+        template.style = style
+        let targets = document.pages.filter { pageIDs.contains($0.id) }
+            .map { (id: $0.id, width: $0.imageWidth, height: $0.imageHeight) }
+        guard !targets.isEmpty else { return }
+        let directory = store.images.directory
+        let pdf = pdfBackgrounds
+        Task {
+            let keys = await Task.detached(priority: .userInitiated) { () -> [String: String] in
+                var keys: [String: String] = [:]
+                for target in targets {
+                    keys[target.id] = PageTemplateRenderer.write(template, width: target.width, height: target.height, into: directory)
+                }
+                return keys
+            }.value
+            changePages(actionName: "テンプレートの変更") { document in
+                for (id, key) in keys {
+                    guard let index = document.pages.firstIndex(where: { $0.id == id }) else { continue }
+                    document.pages[index].applyTemplate(template, imageKey: key, hasPDFBackground: pdf?.hasBackground(pageID: id) == true)
+                }
+            }
+        }
+    }
+
+    /// 「ページを追加」の長押しのメニュー。種類を選ぶとそのページを足す。紙の色と間隔は選んでおくだけ。
+    private func pageTemplateMenu() -> UIMenu {
+        UIMenu(title: "新しいページ", children: pageTemplateMenuElements())
+    }
+
+    /// テンプレートを変えたら、メニューの印を付け直して覚える。
+    private func setPageTemplate(_ change: (inout PageTemplate) -> Void) {
+        change(&pageTemplate)
+        pageTemplate.save()
+        addPageButton.menu = pageTemplateMenu()
+    }
+
+    private func pageTemplateMenuElements() -> [UIMenuElement] {
+        let current = pageTemplate
+        let styles = PageTemplateStyle.allCases.map { style in
+            UIAction(title: style.label, image: UIImage(systemName: style.symbolName), state: style == current.style ? .on : .off) { [weak self] _ in
+                guard let self else { return }
+                self.setPageTemplate { $0.style = style }
+                self.addPage()
+            }
+        }
+        let papers = PagePaper.allCases.map { paper in
+            UIAction(title: paper.label, image: Self.swatch(paper.background), attributes: .keepsMenuPresented, state: paper == current.paper ? .on : .off) { [weak self] _ in
+                self?.setPageTemplate { $0.paper = paper }
+            }
+        }
+        let spacings = PageTemplate.spacingChoices.map { choice in
+            UIAction(title: "\(choice.label)（\(Int(choice.mm))mm）", attributes: .keepsMenuPresented, state: choice.mm == current.spacingMm ? .on : .off) { [weak self] _ in
+                self?.setPageTemplate { $0.spacingMm = choice.mm }
+            }
+        }
+        return [
+            UIMenu(title: "種類を選んで追加", options: .displayInline, children: styles),
+            UIMenu(title: "紙の色", image: UIImage(systemName: "paintpalette"), options: .singleSelection, children: papers),
+            UIMenu(title: "線の間隔", image: UIImage(systemName: "ruler"), options: .singleSelection, children: spacings),
+        ]
     }
 
     func pageList(_ list: PageListViewController, duplicate pageIDs: [String]) {
@@ -1095,9 +1226,9 @@ extension NoteEditorViewController: PageListDelegate {
 
     /// ページの並びを変える。前後の並びを覚えて、元に戻す・やり直すで入れ替える。
     ///
-    /// PencilKit の線の履歴は、キャンバス（ページ）ごとに持つ。ページを消したり並べ直したりした後に
-    /// 消えたページの線を戻すと食い違うので、ここで線の履歴は消し、この変更だけを元に戻せるようにする。
-    private func changePages(actionName: String, _ change: (inout StudyDocument) -> Void) {
+    /// PencilKit の線の履歴は、キャンバス（ページの絵）ごとに持つ。消したページの絵は捨てずに取っておき、
+    /// 元に戻すで同じページが戻ったら同じ絵を使うので、線の元に戻す履歴もそのまま続く。
+    private func changePages(actionName: String, focus: Int? = nil, _ change: (inout StudyDocument) -> Void) {
         endTextEditing()
         syncAfterUndoOrRedo()
         let beforePages = document.pages
@@ -1105,9 +1236,7 @@ extension NoteEditorViewController: PageListDelegate {
         var changed = document
         change(&changed)
         guard changed.pages != beforePages || changed.extra != beforeExtra else { return }
-        inkUndoManager.removeAllActions()
-        for page in pageViews { page.unpin() }
-        applyPages(changed.pages, extra: changed.extra, focus: nil)
+        applyPages(changed.pages, extra: changed.extra, focus: focus)
         registerPagesUndo(pages: beforePages, extra: beforeExtra, redoPages: changed.pages, redoExtra: changed.extra, actionName: actionName)
         updateUndoButtons()
     }
@@ -1134,16 +1263,18 @@ extension NoteEditorViewController: PageListDelegate {
         var existing = Dictionary(pageViews.map { ($0.pageID, $0) }, uniquingKeysWith: { first, _ in first })
         var ordered: [PageCanvasView] = []
         for page in pages {
-            // 中身が違う絵（元に戻した時など）は作り直す。古い絵は下でまとめて外す。
-            if let view = existing.removeValue(forKey: page.id), Self.view(view, matches: page) {
+            // 今の絵か、取っておいた絵を使う。中身が違えば作り直す（古い絵は下でまとめて外す）。
+            let candidate = existing.removeValue(forKey: page.id) ?? retiredPageViews.removeValue(forKey: page.id)
+            if let view = candidate, Self.view(view, matches: page) {
+                if view.superview == nil { revive(view) }
                 ordered.append(view)
             } else {
                 ordered.append(makePageView(for: page))
             }
         }
-        // 前の並びにあった絵で、もう使わないもの（消したページ・作り直したページ）を外す。
+        // 前の並びにあった絵で、もう使わないもの（消したページ・作り直したページ）を外して取っておく。
         for view in pageViews where !ordered.contains(where: { $0 === view }) {
-            remove(view)
+            retire(view)
         }
         pageViews = ordered
         relayoutPages()
@@ -1167,11 +1298,28 @@ extension NoteEditorViewController: PageListDelegate {
             && view.imageSize == CGSize(width: page.imageWidth, height: page.imageHeight)
     }
 
-    private func remove(_ view: PageCanvasView) {
-        // スクロールが待つ相手（画像を動かす操作）から外してから消す。
+    /// 絵を並びから外して取っておく。スクロールが待つ相手（画像を動かす操作）も止める。
+    private func retire(_ view: PageCanvasView) {
         view.moveGesture.isEnabled = false
         view.delegate = nil
         view.removeFromSuperview()
+        retiredPageViews[view.pageID] = view
+        // 取っておくのは最近の分だけ（メモリのため）。
+        if retiredPageViews.count > 40, let oldest = retiredPageViews.keys.first(where: { $0 != view.pageID }) {
+            retiredPageViews.removeValue(forKey: oldest)
+        }
+    }
+
+    /// 取っておいた絵を、また並びに入れる。道具などは今の設定に合わせる。
+    private func revive(_ view: PageCanvasView) {
+        pageContainer.addSubview(view)
+        view.delegate = self
+        view.moveGesture.isEnabled = true
+        view.tool = currentTool
+        view.isRulerOn = isRulerOn
+        view.textStyle = textStyle
+        view.setRevealedStickerIDs(revealedStickers)
+        shownImageBackgrounds[view.pageID] = nil
     }
 
     /// PDF から作ったノートで複製したページにも、元のページと同じ PDF の背景を敷く。
