@@ -174,3 +174,11 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 書き出す時、形の変わらない線は前の線をそのまま使う（`k`・今のアプリの `ink` などの項目を落とさない）。
 - まだ: 図形を出したまま動かして大きさ・向きを変える操作、投げ縄の設定（PencilKit の投げ縄には形・選ぶものの設定が無い）、消去フィルタ、Pencil を握った時の弧のパレット、筆圧の感度・先端・安定性の数値（PencilKit が決める）。
 - 新しいファイル: `Pens/PenSettings.swift`・`Pens/PenStore.swift`・`Pens/PenToolbox.swift`・`Pens/PenSettingsViewController.swift`・`Pens/StrokeShapeRecognizer.swift`・`Pens/StrokeSnapper.swift`、テスト `Tests/StrokeShapeRecognizerTests.swift`・`Tests/PenSettingsStoreTests.swift`（`xcodegen generate` が要る）。
+## 段3-1c: 目次（自動の章・しおり・ページへ移動）
+- 今のアプリの目次（`toc_rules.dart`・`toc_service.dart`・`toc_panel.dart`・`go_to_page_dialog.dart`）と同じ規則。編集画面から出す角丸のリストに「目次」（章・節。節は字下げ、右に「p.3–5」の範囲）と「しおり」の2つのまとまり。いまの章は色と太字で示し、開くとそこへスクロールする。上の検索で章・しおりを絞る。
+- タップでそのページへ。左へのスワイプで名前の変更・削除。長押しで「名前を変更・このページで章を分ける・下の章とまとめる・この章を消す」（しおりは名前の変更・削除）。下のツールバーに「元に戻す」と「Nページをしおりに登録」。左上のメニューに「ページへ移動…」（⌥⌘G）と「目次を作り直す」。章もしおりも無い時はシステムの「何もない」表示。並べ替えは無い（今のアプリと同じ。ページの並びで決まる）。
+- 見出しの候補は今のアプリと同じ規則: 第N章/編/部/講/課/回・第N節、Chapter/Unit/Lesson/Part/Module/Week N、Section N、「1-2」「Ⅱ」「1.」「(1)」で始まる行、ページの上の方の大きい文字の行、ほかより大きいテキストボックスの1行。1ページ3つまで。毎ページ出るヘッダ・フッタは外す。
+- 文字は、保存された `txt`・`hd`・`handwrittenText`・テキストボックスと、ノート内検索と同じ端末の中の読み取り（`PageTextIndex`）から使う。目次を開いた時にまだ読んでいないページを読み、読み終えたら増えたページの分だけ足す（作り直さない）。
+- AI で章にまとめる口（`TocAsk`）は用意したが、このアプリにはまだ AI の口が無いので、今は規則の見出しだけで作る（今のアプリで AI が使えない時と同じ）。
+- 保存は今のアプリと同じ `toc`（`{id, title, lv, page, sum, src}`）と `tocMeta`（`basedOn`・`at`・`dismissed`）。本人が直した・足した章（`src: user`）は作り直しでも残り、消した章は作り直しでも戻らない。
+- 新しいファイル: `TOC/TocModel.swift`（形・いまの章・範囲・直す操作）、`TOC/TocRules.swift`（見出しの規則）、`TOC/TocBuilder.swift`（作る・混ぜる・AI の依頼文と返事）、`TOC/TocPanelViewController.swift`（画面）、`TOC/TocController.swift`（編集画面とのつなぎ）、`TOC/GoToPagePrompt.swift`（ページへ移動）、`Tests/TocTests.swift`。`xcodegen generate` が要る。
