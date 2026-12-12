@@ -9,7 +9,7 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
 |---|---|
 | `secretary:appActions` | 命令の一覧（カタログ）。`{version, updated, actions: [{name, description, args, readOnly, needsDevice, destructive}]}` |
 | `secretary:appcmd:<id>` | 秘書が書く命令。`{action, args, at, expires?, device?}` |
-| `secretary:appres:<id>` | アプリが書く結果。`{state: running/done/failed, ok, summary, data?, inverse?, error?, device, at}` |
+| `secretary:appres:<id>` | アプリが書く結果。`{state: running/done/failed, ok, summary, data?, inverse?, error?, progress?, device, at}`（`progress` は長い命令の途中の知らせ。下の「途中の知らせ」） |
 | `secretary:appsnap:<token>` | 戻すための控え。`{token, cmd, action, at, device, parts: [...], order?}` |
 | `secretary:presence:<端末>` | 端末の様子（前面か・最後に動いた時刻） |
 
@@ -20,9 +20,16 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
   - `SecretaryMoreActions`（ノート・フォルダ・ページ・中身・目次・単語帳）
   - `SecretaryCardActions`（単語カード）
   - `SecretaryAgendaActions`（予定・目標）
+  - `SecretaryPDFTocActions`（PDF の取り込み・目次を直す）
   - `SecretaryBatchAction`（まとめて実行）
-- ノートのほかに触るもの（フォルダ・カード・予定・目標・録音・画像と PDF の置き場所）は `SecretaryResources` で渡す。アプリでは `AppServices` から作り、テストではメモリだけのものを `SecretaryActionCenter.resources`（または `SecretaryResources.override`）に入れる。無いものを使う命令は「この端末ではまだ使えません」で断る。
+- ノートのほかに触るもの（フォルダ・カード・予定・目標・録音・画像と PDF の置き場所・サーバーのファイル置き場 blobs を読む口）は `SecretaryResources` で渡す。アプリでは `AppServices` から作り、テストではメモリだけのものを `SecretaryActionCenter.resources`（または `SecretaryResources.override`）に入れる。無いものを使う命令は「この端末ではまだ使えません」で断る。
 - 新しく作るものの id は `<命令id>-<連番>`（`SecretaryActionContext.newID()`）。同じ命令を2回実行しても同じ id になるので、2回目は「すでに…してあります」で何もしない。
+
+### 途中の知らせ（長い命令）
+
+- データを変える命令を実行している間、秘書の画面の上に「「PDF からノートを作る」を実行中: PDF を読んでいます（25/300）」のような帯を出す。
+- 同じ知らせを、結果のキーに `{state: "running", ok: false, progress: {message, done?, total?}}` として、3秒に1回まで書く。終わると、いつもの結果（done / failed）で上書きする（終わったあとに running で上書きすることはない）。
+- 命令の中からは `SecretaryActionContext.progress(_:done:total:)` で知らせる。PDF の命令はページを読む間（25ページごと）、まとめて実行は手順ごと（「手順 2/5: …」）に知らせる。
 
 ## 2. 確認
 
@@ -60,6 +67,7 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
 | `testRange` | 次のテストの範囲 | `deck` |
 | `goal` | 目標1つ | `id` |
 | `agendaItem` | 予定の項目の印（できた・隠した） | `date`, `item` |
+| `pagesAdded` | 命令が足したページ（id が `<prefix>-p<番号>`）。戻すと足したページだけ外し、戻したことを戻すと元の位置に入れ直す（ページが1枚も残らないときは外さない） | `note`, `prefix` |
 
 - 控えの1つずつには、取った時の記述が `_d` に入る（戻したことを戻すときに使う）。
 - 控えに `order: "reverse"` があると、後ろから当てる（まとめて実行の控え）。戻したことの控えは `forward` になる。
@@ -184,6 +192,22 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
 | `goal_edit` | 変える | `id`*, `title`, `date`, `pinned` | 目標の名前・日付・ウィジェット表示を直す（指定した項目だけ） |
 | `goal_delete` | 消す | `id`* | 目標を消す（控えがあるので戻せる） |
 
+### PDF・目次を直す
+| 命令 | 種類 | 引数（* は必須） | 説明 |
+|---|---|---|---|
+| `pdf_import` | 変える | `blob`, `data`, `title`*, `folder`, `subject` | PDF からノートを新しく作る（「ファイル」からの取り込みと同じ。文字の層・しおりの目次つき。数百ページは数分かかる） |
+| `pdf_append` | 変える | `note`*, `blob`, `data`, `at` | 既存のノートの最後（または `at` ページ目）に、PDF のページを足す（今のページ・書き込みは触らない。戻すと足したページだけ外す） |
+| `toc_generate` | 消す | `note`*, `regenerate` | 目次をページの見出しから作り直す（本人が直した章・PDF のしおりは残る。AI は使わない） |
+| `toc_add` | 変える | `note`*, `page`*, `title`*, `level` | 指定のページから新しい章（level 1）か節（level 2）を始める（本人が足した章になる） |
+| `toc_delete` | 消す | `note`*, `id`* | 目次の章を外す（自動で作った章は、作り直しでも戻さない） |
+| `toc_merge` | 消す | `note`*, `id`* | 目次の章と、すぐ下の章をまとめる（下の章を外す） |
+
+- PDF は `blob`（家のサーバーの blobs に置いた PDF のキー。実行の時に取ってくる）か `data`（base64。`data:application/pdf;base64,` の前置きも可。8MBまで）のどちらか1つで渡す。blob は300MB・2000ページまで。
+- 取り込んだページの id は `<命令id>-p<番号>`（今のアプリと同じ）。`pdf_import` のノートの id は `<命令id>-1`。背景は「ファイル」からの取り込みと同じく、ノートの PDF（`pdf/<ノートid>.pdf`）とページの対応表で敷く。`pdf_append` は前からある PDF の後ろにつなぐので、前のページの背景はずれない（開いている編集画面は、開き直すと足したページの背景が出る）。
+- PDF の文字の層はページの文字（`txt`、1ページ3000字・1冊100万字まで）と見出しの候補に、しおり（章・節まで）は目次（`src: pdf`）に入る。
+- 結果の `data`: `pdf_import` は `{id, pages, toc, folder}`、`pdf_append` は `{note, added, firstPage, pageIds, toc}`、`toc_generate` は `{count, usedAi: false, analyzedPages}`、`toc_add` は `{id, page}`。
+- 戻すと、`pdf_import` のノートはゴミ箱へ、`pdf_append` は足したページと目次だけを外す。PDF のファイルは消さない。
+
 ### まとめて実行
 | 命令 | 種類 | 引数（* は必須） | 説明 |
 |---|---|---|---|
@@ -193,6 +217,8 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
 
 - `page_set_template` の `paper` は今のアプリと同じ用紙の種類（blank / horizontalLines / verticalLines / grid / dotGrid）。紙の色は Swift だけの `paperColor`（white / yellow / dark）。
 - `card_add` の `note`・`page` は Swift だけ。カードの `note_id`・`page_id` に入る（ノートへ戻るため）。
-- Swift だけの命令: `notes_search`・`page_read`・`note_outline_read`・`note_export_text`・`subjects_list`・`cards_list`・`recordings_list`・`note_merge`・`folder_move`・`page_reset_background`・`page_clear_ink`・`ink_delete`・`image_add`・`image_move`・`image_delete`・`sticker_set`・`sticker_delete`・`text_style`・`deck_delete`・`cards_add_many`・`card_move`・`batch`。
+- Swift だけの命令: `toc_add`・`toc_delete`・`toc_merge`・`notes_search`・`page_read`・`note_outline_read`・`note_export_text`・`subjects_list`・`cards_list`・`recordings_list`・`note_merge`・`folder_move`・`page_reset_background`・`page_clear_ink`・`ink_delete`・`image_add`・`image_move`・`image_delete`・`sticker_set`・`sticker_delete`・`text_style`・`deck_delete`・`cards_add_many`・`card_move`・`batch`。
 - 予定の項目を足す・書き換える命令は無い（予定は家のサーバーが作る）。印（できた・隠す）だけを変える。
-- 入れていない: ページの回転（ページに回転の値が無い）、ノートのタグ・色（モデルに無い）、目次の作り直し（`toc_generate`。AI が要る）、設定・スタサプ・英語の演習・前もって保存の命令（この段の外）。
+- `toc_generate` は見出しの規則だけで作る（今のアプリは AI で章にまとめる。結果の `usedAi` はいつも false）。
+- `pdf_import`・`pdf_append` の `data`（base64 で直接渡す）は Swift だけ。今のアプリは `blob` だけ。
+- 入れていない: ページの回転（ページに回転の値が無い）、ノートのタグ・色（モデルに無い）、設定・スタサプ・英語の演習・前もって保存の命令（この段の外）。

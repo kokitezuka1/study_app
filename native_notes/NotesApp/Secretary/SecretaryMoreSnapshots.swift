@@ -10,6 +10,7 @@ import Foundation
 /// - `deckIndex` 束の目次の1行 / `deckPart` 束の1部分のカード / `deck` 束まるごと（目次とカード）
 /// - `card` カード1枚 / `progress` カードの覚え具合（id が無ければ束のすべて）/ `testRange` 次のテストの範囲
 /// - `goal` 目標1つ / `agendaItem` 予定の項目の印（できた・隠した）
+/// - `pagesAdded` 命令（prefix）が足したページ（id が `<prefix>-p<番号>`）。PDF のページを足す命令で使う（今のアプリと同じ形）
 enum SecretaryMoreSnapshots {
     private static func page(_ doc: StudyDocument?, _ id: String?) -> (index: Int, page: StudyPage)? {
         guard let doc, let id, let i = doc.pages.firstIndex(where: { $0.id == id }) else { return nil }
@@ -160,6 +161,17 @@ enum SecretaryMoreSnapshots {
             let date = d["date"]?.string ?? "", item = d["item"]?.string ?? ""
             out["checked"] = .bool(agenda.isChecked(date, item))
             out["hidden"] = .bool(agenda.isHidden(date, item))
+        case "pagesAdded":
+            // 今ある「足したページ」とその位置（戻したことを戻すとき、元の位置に入れ直すため）。
+            let prefix = d["prefix"]?.string ?? ""
+            var pages: [SecretaryJSON] = []
+            if let document = doc("note"), !prefix.isEmpty {
+                for (i, p) in document.pages.enumerated() where SecretaryPDFTocActions.isAddedPage(p.id, prefix: prefix) {
+                    guard let json = SecretaryJSON.from(p) else { continue }
+                    pages.append(.object(["index": .number(Double(i)), "json": json]))
+                }
+            }
+            out["pages"] = .array(pages)
         default:
             return nil
         }
@@ -332,6 +344,26 @@ enum SecretaryMoreSnapshots {
             let hidden = p["hidden"]?.bool == true
             if agenda.isHidden(date, item) != hidden {
                 if hidden { agenda.hide(date, item) } else { agenda.unhide(date, item) }
+            }
+        case "pagesAdded":
+            let prefix = p["prefix"]?.string ?? ""
+            guard !prefix.isEmpty else { return true }
+            var keep: [String: (index: Int, page: StudyPage)] = [:]
+            for e in p["pages"]?.array ?? [] {
+                guard let page = e["json"]?.decoded(StudyPage.self) else { continue }
+                keep[page.id] = (e["index"]?.number.map { Int($0) } ?? Int.max, page)
+            }
+            try edit("note") { d in
+                // 足したページのうち、控えに無いものだけを外す（ほかのページ・書き込みには触らない）。
+                let remaining = d.pages.filter { !SecretaryPDFTocActions.isAddedPage($0.id, prefix: prefix) || keep[$0.id] != nil }
+                // ページが1枚も残らないときは外さない（ノートは1ページ以上）。
+                if !remaining.isEmpty { d.pages = remaining }
+                // 控えにあって今は無いページ（戻したことを戻す）は、元の位置に入れ直す。
+                let present = Set(d.pages.map(\.id))
+                let missing = keep.values.filter { !present.contains($0.page.id) }.sorted { $0.index < $1.index }
+                for m in missing {
+                    d.pages.insert(m.page, at: min(max(m.index, 0), d.pages.count))
+                }
             }
         default:
             return false

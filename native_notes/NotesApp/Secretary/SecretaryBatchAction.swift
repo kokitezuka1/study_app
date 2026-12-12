@@ -71,7 +71,10 @@ enum SecretaryBatchAction {
 
     @MainActor
     static func subContext(_ c: SecretaryActionContext, _ step: Int) -> SecretaryActionContext {
-        SecretaryActionContext(repo: c.repo, cmdID: "\(c.cmdID)-s\(step + 1)", now: c.now, center: c.center, resources: c.resources)
+        let sub = SecretaryActionContext(repo: c.repo, cmdID: "\(c.cmdID)-s\(step + 1)", now: c.now, center: c.center,
+                                         resources: c.resources, progressKey: c.progressKey)
+        sub.onProgress = c.onProgress
+        return sub
     }
 
     @MainActor
@@ -126,6 +129,7 @@ enum SecretaryBatchAction {
         }
 
         for s in list {
+            c.progress("手順 \(s.index + 1)/\(list.count): \(s.definition.confirmTitle ?? s.name)", done: s.index, total: list.count)
             let sub = subContext(c, s.index)
             let p: SecretaryActionPlan
             do {
@@ -178,6 +182,7 @@ enum SecretaryBatchAction {
     static func runWithoutSnapshot(_ c: SecretaryActionContext, _ list: [Step]) async throws -> SecretaryActionOutcome {
         var results: [SecretaryJSON] = []
         for s in list {
+            c.progress("手順 \(s.index + 1)/\(list.count): \(s.definition.confirmTitle ?? s.name)", done: s.index, total: list.count)
             do {
                 let outcome = try await s.handler(subContext(c, s.index), s.args).run()
                 var row: SecretaryObject = ["step": .number(Double(s.index + 1)), "action": .string(s.name), "ok": true,

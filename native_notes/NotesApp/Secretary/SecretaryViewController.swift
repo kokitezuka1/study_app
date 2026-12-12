@@ -33,6 +33,11 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
     private let textView = SecretaryInputTextView()
     private let placeholder = UILabel()
     private let sendButton = UIButton(type: .system)
+    /// 声で入力（端末の中で文字にして、入力欄に入れる。送るのは本人）。
+    private let micButton = UIButton(type: .system)
+    private let dictation = SecretaryDictation()
+    /// 声で入力を始めた時に、入力欄にあった文字（認識した文字はこの後ろに続ける）。
+    private var dictationBase = ""
     private var textHeight: NSLayoutConstraint!
 
     private var days = 1
@@ -87,6 +92,8 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
         super.viewDidDisappear(animated)
         visible = false
         service.stopWatching()
+        dictation.cancel()
+        updateMic()
     }
 
     private func configureNavigationItems() {
@@ -185,6 +192,17 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
         sendButton.isEnabled = false
         inputBar.contentView.addSubview(sendButton)
 
+        micButton.translatesAutoresizingMaskIntoConstraints = false
+        micButton.addAction(UIAction { [weak self] _ in self?.toggleDictation() }, for: .primaryActionTriggered)
+        inputBar.contentView.addSubview(micButton)
+        dictation.onText = { [weak self] text in
+            guard let self else { return }
+            self.textView.text = self.dictationBase + text
+            self.textViewDidChange(self.textView)
+        }
+        dictation.onStop = { [weak self] in self?.updateMic() }
+        updateMic()
+
         textHeight = textView.heightAnchor.constraint(equalToConstant: 36)
         NSLayoutConstraint.activate([
             hairline.topAnchor.constraint(equalTo: inputBar.contentView.topAnchor),
@@ -193,7 +211,11 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
             hairline.heightAnchor.constraint(equalToConstant: 1 / max(1, view.traitCollection.displayScale)),
             field.topAnchor.constraint(equalTo: inputBar.contentView.topAnchor, constant: 8),
             field.bottomAnchor.constraint(equalTo: inputBar.contentView.bottomAnchor, constant: -8),
-            field.leadingAnchor.constraint(equalTo: inputBar.contentView.layoutMarginsGuide.leadingAnchor),
+            micButton.leadingAnchor.constraint(equalTo: inputBar.contentView.layoutMarginsGuide.leadingAnchor),
+            micButton.bottomAnchor.constraint(equalTo: field.bottomAnchor, constant: -2),
+            micButton.widthAnchor.constraint(equalToConstant: 36),
+            micButton.heightAnchor.constraint(equalToConstant: 36),
+            field.leadingAnchor.constraint(equalTo: micButton.trailingAnchor, constant: 6),
             field.trailingAnchor.constraint(equalTo: sendButton.leadingAnchor, constant: -8),
             sendButton.trailingAnchor.constraint(equalTo: inputBar.contentView.layoutMarginsGuide.trailingAnchor),
             sendButton.bottomAnchor.constraint(equalTo: field.bottomAnchor, constant: -2),
@@ -310,6 +332,11 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
                 onRun: { [weak self] in self?.run(card) },
                 onDecline: { [weak self] in self?.decline(card) }
             ))
+        }
+        // 実行中の命令（PDF の取り込みなど、長い命令の途中の知らせ）。
+        for job in environment.actions?.running ?? [] {
+            topStack.addArrangedSubview(SecretaryBannerView(
+                symbol: "hourglass", text: "「\(job.title)」を実行中: \(job.label)", color: .systemIndigo))
         }
         let approvals = service.pendingApprovals().filter { !$0.isConnectorLogin }
         if !approvals.isEmpty {
@@ -428,11 +455,44 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
     private func send() {
         let text = textView.text ?? ""
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        // 聞いている途中で送ったら、聞くのをやめる（あとから届いた文字で入力欄が埋まらないように）。
+        if dictation.isListening {
+            dictation.cancel()
+            updateMic()
+        }
         textView.text = ""
         textViewDidChange(textView)
         stickToBottom = true
         let device = deviceName
         Task { await service.send(text, device: device) }
+    }
+
+    // MARK: 声で入力
+
+    private func toggleDictation() {
+        if dictation.isListening {
+            dictation.stop()
+            updateMic()
+            return
+        }
+        dictationBase = textView.text ?? ""
+        Task {
+            do {
+                try await dictation.start()
+            } catch {
+                showMessage(title: "声で入力できません", message: error.localizedDescription)
+            }
+            updateMic()
+        }
+    }
+
+    private func updateMic() {
+        let on = dictation.isListening
+        micButton.setImage(UIImage(systemName: on ? "mic.fill" : "mic",
+                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .medium)), for: .normal)
+        micButton.tintColor = on ? .systemRed : .secondaryLabel
+        micButton.accessibilityLabel = on ? "声の入力を止める" : "声で入力"
+        placeholder.text = on ? "聞いています…" : "秘書にメッセージ"
     }
 
     private func loadEarlier() {
@@ -619,7 +679,7 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
                 }
             }
         }
-        guard SecretaryActionCardView.destructive.contains(card.name) else {
+        guard SecretaryActionCardView.isDestructive(card) else {
             go()
             return
         }
