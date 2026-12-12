@@ -194,8 +194,11 @@ final class NoteRecorder: NSObject {
 
     private func startTicker() {
         stopTicker()
-        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
-            guard let self else { return }
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] timer in
+            guard let self else {
+                timer.invalidate()
+                return
+            }
             MainActor.assumeIsolated { self.tick() }
         }
         RunLoop.main.add(timer, forMode: .common)

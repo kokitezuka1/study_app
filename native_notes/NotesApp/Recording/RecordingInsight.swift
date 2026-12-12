@@ -175,7 +175,7 @@ enum TranscriptTiming {
     }
 
     /// 再生位置（秒）が、どのまとまりの中か（Dart の詳しい画面の「今の行」と同じ判定）。
-    /// まとまりは、次のまとまりの始まりまで（次が無い・前に戻る時は、終わり＋1秒まで）。
+    /// まとまりは次のまとまりの始まりまで（最後のまとまりは終わりまで）。それが始まりより前なら、終わり＋1秒まで。
     static func currentIndex(in segments: [TranscriptSegment], at position: TimeInterval) -> Int? {
         let ms = Int((position * 1000).rounded(.down))
         for (i, s) in segments.enumerated() {

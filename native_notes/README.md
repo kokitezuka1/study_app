@@ -161,3 +161,17 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 当たった所はページの上で黄色く光り、今見ている一致は橙色になる。
 - 今のアプリが家のサーバーに置いた文字の配置（`tlk` の blob）を読む口（`PageTextLayout(blob:)`）はあるが、取ってくるのは同期の段で作る。
 - テスト: `Tests/NoteSearchTests.swift`。
+
+## 段3-7: 録音
+
+- 編集画面のツールバーに2つのボタン（`Recording/RecordingToolbarItems.swift`）。マイクで録音を始め、録音中は赤い停止ボタンと経過時間（このノートの録音のとき）。波形で録音の一覧を吹き出しで出す（iPhone は下からのシート）。
+- 録音はアプリ全体で1つ。別のノートを開いても、裏に回っても続く。今のアプリと同じ AAC・22.05kHz・モノラル・64kbps の m4a。電話などで止まったら一時停止にし、終われば続ける（システムが続けてよいと言った時）。自分で一時停止・再開もできる（止まっていた時間は長さに入れない）。
+- 一覧（`RecordingsViewController`）: ボイスメモのように下に大きな赤いボタンと、録音中は経過時間・音の大きさの波形・一時停止。行を押すと再生して行が広がり、位置のスライダー・15秒戻る/進む・録音したページを開く・書き出す・削除。左へスワイプで削除・名前の変更、長押しのメニューも同じ。
+- 詳しい画面（`RecordingDetailViewController`）: スライダー・15秒戻る/進む・速さ（0.75〜2倍）、「要約」「文字起こし」。文字起こしの行を押すとその時刻から再生し、再生中の行に色が付いて流れる。コピー・ノートに加える（編集画面が口をつないだ時）・名前の変更・書き出す・削除。
+- 文字起こしは端末の中（`SFSpeechRecognizer`、日本語、句読点つき）。録音を止めると自動で始める（今のアプリと同じ設定キー `recordingAutoInsights`、既定はオン）。文の区切りと時刻の割り振りは今のアプリの `splitIntoSentences` と同じ。iOS 26 の SpeechAnalyzer の方式はまだ移していない。
+- 要約（家のサーバーの Claude）は作らない。同期で届いた要約は見せる。
+- 保存は今のアプリと同じ形: 音声は `Documents/recordings/<ノートの id>_<ミリ秒>.m4a`、一覧は `recordings/note_recordings.json`（Hive の箱 `note_recordings` と同じ `{ノート: [{id, doc, file, at, ms, page, title}]}`）、文字起こしは `recordings/recording_insights.json`（`{録音: {segments: [{s, e, t}], summary, transcribedAt, summarizedAt}}`）。知らない項目は読んだまま書き戻す。
+- 名前の変更は `title` に書く（今のアプリでは Podcast の名前に使うキー。今のアプリで開くと「Podcast」と出る）。
+- 同期の口: `RecordingStore` の `onSaved`・`onUpdated`・`onDeleted`・`fetchRemote`・`onInsightStored`・`onInsightDeleted`・`putRemote`・`removeRemote`・`putRemoteInsight`（家のサーバーの kv `recording:{id}`・`recordingInsight:{id}`、blob `recordings/<ファイル名>`）。つなぐのは同期の段。
+- Info.plist に要るもの: `NSMicrophoneUsageDescription`、`NSSpeechRecognitionUsageDescription`、`UIBackgroundModes` に `audio`。
+- 新しいファイル: `Recording/` の `NoteRecording.swift`・`RecordingInsight.swift`・`RecordingTiming.swift`・`RecordingStore.swift`・`NoteRecorder.swift`・`RecordingPlayer.swift`・`RecordingTranscriber.swift`・`RecordingInsights.swift`・`RecordingActions.swift`・`RecordingControlPanel.swift`・`RecordingCell.swift`・`RecordingsViewController.swift`・`RecordingDetailViewController.swift`・`RecordingToolbarItems.swift`、テスト `Tests/RecordingTests.swift`（`xcodegen generate` が要る）。
