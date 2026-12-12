@@ -27,6 +27,8 @@ final class NoteSearchViewController: UIViewController, UISearchBarDelegate, UIT
     /// 全体で何番目の一致を見ているか（まだ選んでいなければ nil）。
     private(set) var current: Int?
     private var isIndexing = false
+    /// この画面が頼んだ読み取り（閉じる時はこの分だけ止め、目次やノートのAIが頼んだ分は読み続ける）。
+    private var indexRuns: [PageTextIndex.Run] = []
 
     private let searchBar = UISearchBar()
     private let counterLabel = UILabel()
@@ -131,7 +133,7 @@ final class NoteSearchViewController: UIViewController, UISearchBarDelegate, UIT
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if isBeingDismissed || presentingViewController == nil {
-            index.cancel()
+            stopIndexing()
         }
     }
 
@@ -144,7 +146,7 @@ final class NoteSearchViewController: UIViewController, UISearchBarDelegate, UIT
         progressView.progress = 0
         progressLabel.text = "文字を読み取っています"
         progressRow.isHidden = false
-        index.index(pages, progress: { [weak self] done, total in
+        let run = index.index(pages, progress: { [weak self] done, total in
             guard let self else { return }
             self.progressView.setProgress(Float(done) / Float(max(total, 1)), animated: true)
             self.progressLabel.text = "文字を読み取っています \(done) / \(total)"
@@ -156,6 +158,12 @@ final class NoteSearchViewController: UIViewController, UISearchBarDelegate, UIT
             self.progressRow.isHidden = true
             self.refresh()
         })
+        indexRuns.append(run)
+    }
+
+    private func stopIndexing() {
+        for run in indexRuns { index.cancel(run) }
+        indexRuns.removeAll()
     }
 
     // MARK: 検索
@@ -231,7 +239,7 @@ final class NoteSearchViewController: UIViewController, UISearchBarDelegate, UIT
     }
 
     private func close() {
-        index.cancel()
+        stopIndexing()
         dismiss(animated: true)
         delegate?.noteSearchDidClose(self)
     }
@@ -308,7 +316,7 @@ final class NoteSearchViewController: UIViewController, UISearchBarDelegate, UIT
     // MARK: 吹き出し・シートを外側のタップで閉じた
 
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        index.cancel()
+        stopIndexing()
         delegate?.noteSearchDidClose(self)
     }
 
