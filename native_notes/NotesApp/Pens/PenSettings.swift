@@ -109,7 +109,7 @@ enum InkKind {
     /// 保存の線 → PencilKit のインク。
     nonisolated static func inkType(kind: String?, isMarker: Bool) -> PKInk.InkType {
         if isMarker { return .marker }
-        switch kind {
+        switch kind ?? "" {
         case "pencil": return .pencil
         case "brush": return .fountainPen
         case "ball": return .monoline
