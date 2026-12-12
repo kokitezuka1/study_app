@@ -12,7 +12,7 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
     private let compactNavigation: UINavigationController
     /// ノートを開くために隠したサイドバー（戻ったら出す）。
     private var sidebarHiddenForEditor = false
-    /// 右に出している、一覧の場所ではない行（単語帳・苦手）。シートを閉じた後の選び直しに使う。
+    /// 右に出している、一覧の場所ではない行（今日の復習・単語帳・苦手）。シートを閉じた後の選び直しに使う。
     private var shownDestination: LibrarySidebarViewController.Item?
 
     convenience init(store: DocumentStore, cards: CardLibrary?) {
@@ -65,6 +65,8 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
         switch item {
         case .scope(let scope):
             controllers = NotesListViewController.stack(for: scope, library: library)
+        case .todayReview:
+            controllers = [TodayReviewViewController(library: library.cards, notes: library.store)]
         case .decks:
             guard let cards = library.cards else { return }
             controllers = [AppNavigation.makeDecks(cards: cards, store: library.store)]
@@ -95,14 +97,14 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
             return
         }
         switch item {
-        case .decks, .weakPoints: shownDestination = item
+        case .todayReview, .decks, .weakPoints: shownDestination = item
         default: shownDestination = nil
         }
         if compact {
             compactNavigation.setViewControllers([compactSidebar] + controllers, animated: true)
         } else {
             secondaryNavigation.setViewControllers(controllers, animated: false)
-            if item == .decks || item == .weakPoints { sidebar.select(item) }
+            if item == .todayReview || item == .decks || item == .weakPoints { sidebar.select(item) }
         }
     }
 

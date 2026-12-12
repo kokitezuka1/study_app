@@ -40,7 +40,7 @@ final class AIQuizViewController: UIViewController, UIPageViewControllerDataSour
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemGroupedBackground
+        view.backgroundColor = AIStudyStyle.background
         navigationItem.largeTitleDisplayMode = .never
 
         addChild(pager)
@@ -292,7 +292,7 @@ final class AIQuizCardViewController: UIViewController {
         }
         explanation.text = item.explanation.isEmpty ? "解説はありません" : item.explanation
         UIView.animate(withDuration: 0.25) { self.explanation.isHidden = false }
-        let correct = i == item.correctIndex
+        let correct = AIQuizPractice.isCorrect(item, choice: i)
         UINotificationFeedbackGenerator().notificationOccurred(correct ? .success : .error)
         UIAccessibility.post(notification: .announcement, argument: correct ? "正解" : "不正解。正解は\(item.correctAnswer)")
         onAnswer?(correct)
@@ -323,7 +323,7 @@ final class AIFlashcardCardViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        face.backgroundColor = .secondarySystemGroupedBackground
+        face.backgroundColor = AIStudyStyle.cardBackground
         face.layer.cornerRadius = 20
         face.layer.cornerCurve = .continuous
         face.isAccessibilityElement = true

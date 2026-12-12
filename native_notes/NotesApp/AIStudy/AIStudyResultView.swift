@@ -10,7 +10,7 @@ final class AIStudyResultView: UIView {
 
     init(total: Int, wrongLabels: [String]) {
         super.init(frame: .zero)
-        backgroundColor = .systemGroupedBackground
+        backgroundColor = AIStudyStyle.background
         let correct = total - wrongLabels.count
         let perfect = wrongLabels.isEmpty
 
@@ -105,9 +105,20 @@ final class AIStudyResultView: UIView {
 /// 問題の画面で使う、角丸のカードの背景（グループの表と同じ色）。
 @MainActor
 enum AIStudyStyle {
+    /// 画面の地（ドットのテーマなら黒に近い地）。
+    @MainActor static var background: UIColor {
+        DotTheme.isOn ? DotTheme.background : .systemGroupedBackground
+    }
+
+    /// カードの面（ドットのテーマならタイルの面）。
+    @MainActor static var cardBackground: UIColor {
+        DotTheme.isOn ? DotTheme.tile : .secondarySystemGroupedBackground
+    }
+
+    @MainActor
     static func card(_ content: UIView, padding: CGFloat = 20) -> UIView {
         let box = UIView()
-        box.backgroundColor = .secondarySystemGroupedBackground
+        box.backgroundColor = cardBackground
         box.layer.cornerRadius = 16
         box.layer.cornerCurve = .continuous
         content.translatesAutoresizingMaskIntoConstraints = false

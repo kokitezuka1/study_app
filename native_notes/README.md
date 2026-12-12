@@ -340,7 +340,15 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - キーボードで答える（`TypedAnswerViewController`、今のアプリの `typed_answer_screen.dart`）: 題ごとの入力欄（自動修正なし）、英作文・和文英訳の語数、書きかけを `typedDraft:<id>` に残す、空欄の確認、提出。問題の中身と提出は呼ぶ側が渡す（「問題」の段でつなぐ）。
 - 新しいファイル: `Cards/WeakPoints.swift`、`Cards/WeakPointCharts.swift`、`Cards/WeakPointDashboardViewController.swift`、`Cards/WeakPointExport.swift`、`Cards/QuizProgress.swift`、`Cards/StickerQuizViewController.swift`、`Cards/NoteVocabulary.swift`、`Cards/VocabularyViewController.swift`、`Cards/TypedAnswerViewController.swift`、`Tests/WeakPointTests.swift`、`Tests/QuizProgressTests.swift`。`xcodegen generate` が要る。
 - ゴミ箱・消したノート: 付箋・AI 問題・暗記の記録は集めない（ゴミ箱かどうかは本棚と同じ `isTrashed`）。ノートの AI のカードの束（`chat-<ノートid>`）も、元のノートがゴミ箱にある・もう無い時は一覧・数・単語帳別に出さない（`WeakSourceFilter`）。開く前にファイルの印を見直し、出ている間に本棚・同期・秘書でノートが変われば読み直す。消されたノートには暗記の答えを書かない（よみがえらないように）。テストは `Tests/WeakPointTrashTests.swift`。
-- まだ: 編集画面からの暗記・単語帳の入口（つなぎ方は下の通り、編集画面の担当がつなぐ）、AI 問題を解く画面、教科横断の「今日の復習」の暗記、家のサーバーとの同期。
+- まだ: 家のサーバーとの同期。
+
+## 段3-6g: 学習の入口（AI 問題を解く・今日の復習）
+
+- 編集画面の「⋯ › 覚える」: ノートの単語帳・暗記マーカーをめくる・苦手だけめくる・**AI問題を解く**・苦手を書き出す（「機能を探す」⌘K にも自動で載る）。
+- AI問題を解く（`AIStudy/AIQuizPracticeViewController.swift`）: このノートの `aiQuizzes` を「全部・まちがえた問題だけ（苦手の度合いの順）・まだ解いていない問題」かセットごとに、4択クイズかフラッシュカードで解く（今のアプリの openAiStudy）。記述問題（`aiWritten`）のセットは AI が添削する。答えは今のアプリと同じ ok・ng・lw・at に書くので、苦手の記録と次の問題づくりにそのまま出る。問題が無ければ「AIで学ぶ」から作る。選び方・採点・記録は `AIStudy/AIQuizPractice.swift`。
+- 今日の復習（`Cards/TodayReviewViewController.swift`、サイドバーの「学習」の先頭）: 全部のノートの期限の来た暗記マーカー（期限の無いものが先・まちがえた数の多い順、次に期限の古い順、30問。今のアプリの `_dueTargets`）と、全部の単語帳の今日の復習（`CardStore.select(.due)`。消した・ゴミ箱のノートの AI の束は入れない）を1つの画面に。教科別の数から、その教科の分だけも始められる。暗記マーカーは最後まで答えると今日は済み（`TodayReviewDoneStore`、日付が変わると戻る）、途中で閉じたら今日のうちは続きから（`QuizProgress.keyForToday`）。今日の分が無ければ次の復習の日を出す。組み立ては `Cards/TodayReview.swift`。
+- 見た目: どちらも角丸のリスト。ドット（黒）では黒の地・タイルの面・「01 ・」の見出し・点の数字。4択・記述の画面もドットではタイルの面にした（`AIStudyStyle.background`・`cardBackground`）。
+- 新しいファイル: `AIStudy/AIQuizPractice.swift`・`AIStudy/AIQuizPracticeViewController.swift`・`Cards/TodayReview.swift`・`Cards/TodayReviewViewController.swift`、テスト `Tests/StudyEntryTests.swift`。`xcodegen generate` が要る。
 
 ## まとめのブランチ（duet/native-notes-all）
 
@@ -349,7 +357,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 起動: `AppServices`（NotesApp/AppServices.swift）が予定・秘書・同期を1つずつ作り、通知・テーマ・省電力・Podcast の待ちを始める。裏へ回る時・戻った時の処理もここ。
 - 一番上の画面: `LibrarySplitViewController`（左にサイドバー、右にノートの格子）。
 - 一覧のバー（左）: すべてを検索・学習マネージャー・秘書・設定。
-- 編集画面のバー（右）: 録音・AI（押すと質問、長押しで書き換え・AIで学ぶ・翻訳・設定）・ノート内検索・目次・ページ一覧・「…」（ノートの単語帳・暗記マーカーをめくる・苦手だけ・苦手を書き出す・Podcast・古典・ページへ移動）。
+- 編集画面のバー（右）: 録音・AI（押すと質問、長押しで書き換え・AIで学ぶ・翻訳・設定）・ノート内検索・目次・ページ一覧・「…」（ノートの単語帳・暗記マーカーをめくる・苦手だけ・AI問題を解く・苦手を書き出す・Podcast・古典・ページへ移動）。
 - 題名のメニュー: 名前の変更の下に「履歴に保存」「履歴から復元…」「ロック」。
 - ロックしたノートは、一覧・検索・苦手の記録のどこから開いても Face ID などで確かめる（List/AppNavigation.swift）。
 - ノートを完全に消す時は、同期・録音・履歴・ロックの後片付けをしてから消す（`AppServices.noteWillDelete`）。
@@ -372,9 +380,9 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
   - AI（長押し）: AIに質問 ／ 囲んで質問（⌘⇧A）／ エージェントに頼む（⌘J）／ 書き換え・学ぶ・翻訳 ／ エージェントの履歴・変更を戻す・AIの設定。AI はここに集める。
   - 投げ縄（長押し）: AIに聞く（囲んで質問）。
   - Apple Pencil を握る: ペン先の横にパレット（ペン・消しゴム・投げ縄・暗記マーカー・テキスト・囲んで質問・戻す）。
-  - ⋯: 機能を探す ／ 覚える（単語帳・暗記マーカーをめくる・苦手だけ・苦手を書き出す）／ 録音 ／ 作る（Podcast）／ 古典 ／ Apple Pencil の設定。
+  - ⋯: 機能を探す ／ 覚える（単語帳・暗記マーカーをめくる・苦手だけ・AI問題を解く・苦手を書き出す）／ 録音 ／ 作る（Podcast）／ 古典 ／ Apple Pencil の設定。
 - 本棚
-  - サイドバー: すべて・お気に入り・未分類・ゴミ箱 ／ 単語帳・苦手・予定と課題 ／ エージェント・秘書 ／ フォルダ。上に設定と「すべてを検索」。
+  - サイドバー: すべて・お気に入り・未分類・ゴミ箱 ／ 今日の復習・単語帳・苦手・予定と課題 ／ エージェント・秘書 ／ フォルダ。上に設定と「すべてを検索」。
   - 一覧の上: 新規（長押しで新しいフォルダ・読み込む）と ⋯（機能を探す・選択・並べ替え）だけ。
 - 設定: つなぐ先（家のサーバーは1画面）／ 外からの操作（ショートカット・URL）／ エージェント（任せる範囲）／ Apple Pencil。
 

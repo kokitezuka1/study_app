@@ -477,6 +477,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         entries += FeatureFinder.entries(from: moreMenuElements(includeFinder: false), place: ["⋯"])
         let split = splitViewController as? LibrarySplitViewController
         let sidebar: [(String, String, LibrarySidebarViewController.Item)] = [
+            ("今日の復習", "sun.max", .todayReview),
             ("単語帳", "rectangle.on.rectangle.angled", .decks),
             ("苦手", "exclamationmark.triangle", .weakPoints),
             ("予定と課題", "checklist", .agenda),

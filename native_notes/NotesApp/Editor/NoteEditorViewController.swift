@@ -1802,6 +1802,18 @@ extension NoteEditorViewController {
     private func showAIStudy() {
         endTextEditing()
         syncAfterUndoOrRedo()
+        present(AIStudyViewController.make(context: makeAIStudyContext()), animated: true)
+    }
+
+    /// このノートの AI 問題（`aiQuizzes`・`aiWritten`）を解く。
+    private func showAIQuizzes() {
+        endTextEditing()
+        syncAfterUndoOrRedo()
+        present(AIQuizPracticeViewController.make(context: makeAIStudyContext()), animated: true)
+    }
+
+    /// AI の学習の画面にこのノートを渡す口。
+    private func makeAIStudyContext() -> AIStudyContext {
         let transport = HomeServerAIStudyTransport {
             let settings = AISettingsStore.load()
             return AIStudyServerConfig(baseURL: settings.baseURL, token: settings.token)
@@ -1823,15 +1835,17 @@ extension NoteEditorViewController {
             classQuestions: ClassQuestionStore.shared,
             openSettings: { [weak self] in self?.present(NoteAI.makeSettings(), animated: true) }
         )
-        present(AIStudyViewController.make(context: context), animated: true)
+        return context
     }
 
     // MARK: その他のメニュー
 
     /// 「⋯」の中身。見出しはいつも同じ順（機能を探す ／ 覚える ／ 録音 ／ 作る ／ 古典）。
+    /// 覚える: ノートの単語帳・暗記マーカーをめくる・苦手だけ・AI問題を解く・苦手を書き出す。
     private func moreMenuElements(includeFinder: Bool = true) -> [UIMenuElement] {
         let pageID = mostVisiblePage()?.pageID
         let hasStickers = document.pages.contains { !$0.stickers.isEmpty }
+        let aiQuizCount = AIQuizPractice.allItems(AIStudyRecords.quizBatches(document)).count
         let memorize: [UIMenuElement] = [
             UIAction(title: "ノートの単語帳", image: UIImage(systemName: "character.book.closed")) { [weak self] _ in
                 guard let self else { return }
@@ -1847,6 +1861,8 @@ extension NoteEditorViewController {
                      attributes: hasStickers ? [] : .disabled) { [weak self] _ in self?.startStickerQuiz(weakOnly: false) },
             UIAction(title: "苦手だけめくる", image: UIImage(systemName: "exclamationmark.triangle"),
                      attributes: hasStickers ? [] : .disabled) { [weak self] _ in self?.startStickerQuiz(weakOnly: true) },
+            UIAction(title: "AI問題を解く", subtitle: aiQuizCount > 0 ? "\(aiQuizCount)問" : "AIで問題を作る",
+                     image: UIImage(systemName: "checklist")) { [weak self] _ in self?.showAIQuizzes() },
             UIAction(title: "苦手を書き出す", image: UIImage(systemName: "square.and.arrow.up.on.square")) { [weak self] _ in
                 self?.exportWeakPoints()
             },
