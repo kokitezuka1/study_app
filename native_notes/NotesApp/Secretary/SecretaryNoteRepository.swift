@@ -25,16 +25,25 @@ final class DocumentStoreSecretaryRepository: SecretaryNoteRepository {
         self.store = store
     }
 
-    func allNotes() -> [StudyDocument] { store.listNotes() }
+    /// 読む前に、編集画面のまだ書いていない保存を書く（古い中身に秘書の変更を重ねて、本人の変更を消さないため）。
+    func allNotes() -> [StudyDocument] {
+        store.flushAndWait()
+        return store.listNotes()
+    }
 
     func note(id: String) -> StudyDocument? {
+        store.flushAndWait()
         guard store.exists(id: id) else { return nil }
         return try? store.load(id: id)
     }
 
+    /// 秘書は、ノートを丸ごと読んで（知らない項目も extra に入る）直してから書くので、前の版の項目を付け直さずに
+    /// そのまま書く。付け直すと、消した項目（ゴミ箱の印・テンプレートの印など）が前の版から戻ってしまうため。
     func save(_ document: StudyDocument) throws {
-        store.scheduleSave(document)
+        // ほかのノートの、まだ書いていない保存を先に書く（予定の保存は1冊分しか持てないので、上書きしない）。
         store.flushAndWait()
+        let data = try NoteJSON.encoder().encode(document)
+        try data.write(to: store.directory.appendingPathComponent("\(document.id).json"), options: .atomic)
         NotificationCenter.default.post(name: .secretaryDidEditNote, object: nil, userInfo: ["id": document.id])
     }
 }

@@ -10,7 +10,15 @@ import Foundation
 /// 命令を実行できなかった理由（日本語1行）。
 struct SecretaryActionError: Error, Equatable, LocalizedError {
     var message: String
-    init(_ message: String) { self.message = message }
+    /// 途中まで変えてから止まったとき（まとめて実行の途中の失敗など）、戻すための控えの token。
+    var snapshotToken: String?
+    /// 失敗の結果に添える中身（どの手順で止まったかなど）。
+    var data: SecretaryObject?
+    init(_ message: String, snapshotToken: String? = nil, data: SecretaryObject? = nil) {
+        self.message = message
+        self.snapshotToken = snapshotToken
+        self.data = data
+    }
     var errorDescription: String? { message }
 }
 
@@ -18,10 +26,13 @@ struct SecretaryActionError: Error, Equatable, LocalizedError {
 struct SecretaryActionOutcome: Sendable, Equatable {
     var summary: String
     var data: SecretaryObject?
+    /// 命令が自分で控えを書いたとき（まとめて実行）の token。受け口はこれを「戻す命令」にする。
+    var snapshotToken: String?
 
-    init(_ summary: String, data: SecretaryObject? = nil) {
+    init(_ summary: String, data: SecretaryObject? = nil, snapshotToken: String? = nil) {
         self.summary = summary
         self.data = data
+        self.snapshotToken = snapshotToken
     }
 }
 
@@ -32,11 +43,15 @@ struct SecretaryActionPlan {
     var capture: [SecretaryObject]
     /// 確認のカードに出す、何が変わるかの説明（日本語）。
     var detail: String
+    /// 控えの当て方（nil は書いた順。"reverse" は逆順＝手順を後ろから戻す、"forward" は書いた順と明示）。
+    var snapshotOrder: String?
     var run: @MainActor () async throws -> SecretaryActionOutcome
 
-    init(capture: [SecretaryObject] = [], detail: String = "", run: @escaping @MainActor () async throws -> SecretaryActionOutcome) {
+    init(capture: [SecretaryObject] = [], detail: String = "", snapshotOrder: String? = nil,
+         run: @escaping @MainActor () async throws -> SecretaryActionOutcome) {
         self.capture = capture
         self.detail = detail
+        self.snapshotOrder = snapshotOrder
         self.run = run
     }
 
@@ -68,6 +83,12 @@ struct SecretaryArgSpec: Equatable, Sendable {
     }
     static func any(_ d: String, required: Bool = false) -> SecretaryArgSpec {
         SecretaryArgSpec(type: "any", description: d, required: required)
+    }
+    static func array(_ d: String, required: Bool = false) -> SecretaryArgSpec {
+        SecretaryArgSpec(type: "array", description: d, required: required)
+    }
+    static func object(_ d: String, required: Bool = false) -> SecretaryArgSpec {
+        SecretaryArgSpec(type: "object", description: d, required: required)
     }
 
     var json: SecretaryJSON {
@@ -146,13 +167,17 @@ final class SecretaryActionContext {
     let cmdID: String
     let now: Date
     let center: SecretaryActionCenter?
+    /// ノートのほかに触るもの（フォルダ・単語カード・予定・画像の置き場所など）。
+    let resources: SecretaryResources
     private var serial = 0
 
-    init(repo: SecretaryNoteRepository, cmdID: String, now: Date, center: SecretaryActionCenter?) {
+    init(repo: SecretaryNoteRepository, cmdID: String, now: Date, center: SecretaryActionCenter?,
+         resources: SecretaryResources? = nil) {
         self.repo = repo
         self.cmdID = cmdID
         self.now = now
         self.center = center
+        self.resources = resources ?? center?.resources ?? SecretaryResources.current
     }
 
     /// 新しく作るものの id（`<命令id>-<連番>`）。同じ命令を2回実行しても同じ id になる。
@@ -201,7 +226,24 @@ struct SecretaryActionRegistry {
     /// このアプリで動く命令の表。
     @MainActor
     static func standard() -> SecretaryActionRegistry {
-        SecretaryActionRegistry(definitions: SecretaryStandardActions.definitions, handlers: SecretaryStandardActions.handlers())
+        var registry = SecretaryActionRegistry(definitions: SecretaryStandardActions.definitions,
+                                               handlers: SecretaryStandardActions.handlers())
+        registry.add(SecretaryReadActions.definitions, SecretaryReadActions.handlers())
+        registry.add(SecretaryMoreActions.definitions, SecretaryMoreActions.handlers())
+        registry.add(SecretaryCardActions.definitions, SecretaryCardActions.handlers())
+        registry.add(SecretaryAgendaActions.definitions, SecretaryAgendaActions.handlers())
+        // まとめて実行は、ほかの命令がそろってから足す（中で使う表を持つため）。
+        SecretaryBatchAction.install(into: &registry)
+        return registry
+    }
+
+    /// 命令を足す（同じ名前があれば置き換える）。
+    mutating func add(_ defs: [SecretaryActionDefinition], _ table: [String: SecretaryActionHandler]) {
+        for def in defs {
+            definitions.removeAll { $0.name == def.name }
+            definitions.append(def)
+        }
+        for (name, handler) in table { handlers[name] = handler }
     }
 }
 

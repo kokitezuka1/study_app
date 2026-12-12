@@ -67,6 +67,8 @@ final class SecretaryActionCenter {
     var pollInterval: TimeInterval = 15
     /// 画面を開く口（アプリの外枠が付ける）。開けなければ例外を投げる。
     var openHandler: (@MainActor (SecretaryObject) throws -> Void)?
+    /// ノートのほかに触るもの（フォルダ・単語カード・予定など）。nil ならアプリのもの（`SecretaryResources.current`）。
+    var resources: SecretaryResources?
 
     /// 確認を待っている命令（古い順）。
     private(set) var pending: [SecretaryPendingAction] = []
@@ -219,9 +221,11 @@ final class SecretaryActionCenter {
         try? await transport.writeKv(Self.resPrefix + id, .object(res))
     }
 
-    private func fail(_ id: String, _ summary: String, error: String? = nil, inverse: String? = nil) async {
+    private func fail(_ id: String, _ summary: String, error: String? = nil, inverse: String? = nil,
+                      data: SecretaryObject? = nil) async {
         var body: SecretaryObject = ["state": "failed", "ok": false, "summary": .string(summary), "error": .string(error ?? summary)]
         if let inverse { body["inverse"] = Self.inverse(inverse) }
+        if let data { body["data"] = .object(Self.fit(data)) }
         await writeResult(id, body)
     }
 
@@ -235,8 +239,11 @@ final class SecretaryActionCenter {
     }
 
     private func context(_ id: String) -> SecretaryActionContext {
-        SecretaryActionContext(repo: repo, cmdID: id, now: clock(), center: self)
+        SecretaryActionContext(repo: repo, cmdID: id, now: clock(), center: self, resources: currentResources)
     }
+
+    /// 今使う「ノートのほかに触るもの」。
+    var currentResources: SecretaryResources { resources ?? SecretaryResources.current }
 
     private func process(_ id: String, _ cmd: SecretaryObject) async {
         guard !id.isEmpty, !inflight.contains(id), !pending.contains(where: { $0.id == id }) else { return }
@@ -307,11 +314,16 @@ final class SecretaryActionCenter {
         do {
             var inverse: SecretaryJSON?
             if !def.readOnly && !plan.capture.isEmpty {
-                let t = try await writeSnapshot(token: id, action: def.name, capture: plan.capture)
+                let t = try await writeSnapshot(token: id, action: def.name, capture: plan.capture, order: plan.snapshotOrder)
                 token = t
                 inverse = Self.inverse(t)
             }
             let outcome = try await plan.run()
+            // 命令が自分で控えを書いた（まとめて実行）。
+            if inverse == nil, let own = outcome.snapshotToken {
+                token = own
+                inverse = Self.inverse(own)
+            }
             var body: SecretaryObject = ["state": "done", "ok": true, "summary": .string(outcome.summary)]
             if let data = outcome.data { body["data"] = .object(Self.fit(data)) }
             if let inverse { body["inverse"] = inverse }
@@ -322,7 +334,13 @@ final class SecretaryActionCenter {
             }
             return true
         } catch let e as SecretaryActionError {
-            await fail(id, e.message, inverse: token)
+            let undoToken = token ?? e.snapshotToken
+            await fail(id, e.message, inverse: undoToken, data: e.data)
+            // 途中まで変えてから止まったものも、この端末の記録から戻せるようにする。
+            if !def.readOnly, let undoToken {
+                record(SecretaryActionRecord(id: id, name: def.name, title: def.confirmTitle ?? def.description,
+                                             summary: e.message, at: clock(), inverseToken: undoToken))
+            }
         } catch {
             await fail(id, "\(def.name) でエラーが起きました", error: "\(error)", inverse: token)
         }
@@ -408,7 +426,8 @@ final class SecretaryActionCenter {
         let localID = "local-\(transport.device)-\(Int64(clock().timeIntervalSince1970 * 1000))-\(localSerial)"
         do {
             let plan = try await handler(context(localID), ["token": .string(token)])
-            let newToken = try await writeSnapshot(token: localID, action: def.name, capture: plan.capture)
+            let newToken = try await writeSnapshot(token: localID, action: def.name, capture: plan.capture,
+                                                   order: plan.snapshotOrder)
             let outcome = try await plan.run()
             let originalTitle = history.first(where: { $0.id == recordID })?.title ?? ""
             if let j = history.firstIndex(where: { $0.id == recordID }) { history[j].undone = true }
@@ -424,17 +443,25 @@ final class SecretaryActionCenter {
 
     // MARK: 控え
 
-    private func writeSnapshot(token: String, action: String, capture: [SecretaryObject]) async throws -> String {
+    private func writeSnapshot(token: String, action: String, capture: [SecretaryObject], order: String? = nil) async throws -> String {
+        let resources = currentResources
         var parts: [SecretaryJSON] = []
         for d in capture {
-            var part = try SecretarySnapshots.capture(d, repo: repo)
+            var part = try SecretarySnapshots.capture(d, repo: repo, resources: resources)
             part["_d"] = .object(d)
             parts.append(.object(part))
         }
-        let snap: SecretaryObject = [
+        return try await storeSnapshot(token: token, action: action, parts: parts, order: order)
+    }
+
+    /// 取り終えた控え（`_d` 付きの部分の並び）を書く。まとめて実行は、手順ごとに足しながら書き直す。
+    @discardableResult
+    func storeSnapshot(token: String, action: String, parts: [SecretaryJSON], order: String? = nil) async throws -> String {
+        var snap: SecretaryObject = [
             "token": .string(token), "cmd": .string(token), "action": .string(action),
             "at": .string(SecretaryTime.jstISO(clock())), "device": .string(transport.device), "parts": .array(parts),
         ]
+        if let order { snap["order"] = .string(order) }
         if SecretaryJSON.object(snap).byteCount > Self.maxSnapshotBytes {
             throw SecretaryActionError("触るものが大きすぎて、戻すための控えを取れないので実行しません")
         }
