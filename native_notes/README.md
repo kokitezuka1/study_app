@@ -258,3 +258,14 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 授業でわからなかったこと: 記録のシートと置き場（kv `classQuestion:{id}` と同じ形、新しいほうを使う）。同期はまだつないでいない（送る分は `pendingKv()`）。
 - 新しいファイル: `AIStudy/*.swift`、`Tests/AIStudyTests.swift`。`xcodegen generate` が要る。
 - まだ: グループ（複数のノート）をまたぐ4択（`groupQuizIntro` だけある）、学習ガイド・目次・翻訳・質問チャット（ai-chat の担当）。
+## 段4-1: 予定・問題・受講予定表・目標の日・朝のまとめ
+
+- 学習マネージャーの「今日の予定」を、リマインダーのような一覧で出す（`AgendaViewController`）。上に「今日 / 明日」。朝のまとめ・いまやること・進み具合（輪）・時間帯ごとのまとまり・日記から・近い提出とテスト・今週の受講（スタサプ）。
+- 丸のタップか右スワイプで完了、左スワイプで削除（数秒「取り消す」が出る）。長押しのメニュー・詳細シート。項目からカード（範囲のカードをめくる。全部済んだら完了）・問題・ノートを開ける。
+- 「作り直す」は要望欄つき（閉じても下書きを残す）。家のサーバーで作るので、つながっていないときは理由を出す。
+- 右上のメニューから「問題」（やること・採点待ち・採点済み）、「受講予定表」（1週ずつ。講義ごとに自己申告の丸）、「目標の日」（追加・編集・ピン・削除と取り消し、家庭教師のメモ）。
+- データは今のアプリと同じ kv のキーと形: `agenda:{日付}`、`agendaChecks:`・`agendaUnchecks:`・`agendaHidden:`・`agendaUnhidden:{日付}`（新しい時刻のほうが勝つ）、`diaryStatus`、`assignmentsCache`、`sapuri:schedule`、`sapuri:selfReport`、`studyGoals`、`goalCoach`、`brief:{日付}`、`briefChange:{日付}`、`briefChangeDismissed:{日付}`、`reviewDone`。端末の中は `Documents/agenda/kv.json` に保存する。
+- 家のサーバーとのやりとりは `AgendaRemote`（初めは `OfflineAgendaRemote`）。同期の段で `AgendaHub.connect(remote:)` と `AgendaHub.receiveKV(key:value:)` をつなぐ。端末のカレンダーは使わない（今のアプリも使っていない）ので、Info.plist に足すキーはない。
+- 入口は `AgendaHub.makeDefault(documents:cards:)` で作り、`hub.makeRootViewController(showsDoneButton: true)` を出す。
+- まだ無いもの: 予定の通知、授業の振り返り、問題の PDF の取り込み・提出・答えの書き足し、ウィジェット。
+- 新しいファイル: `Agenda/` の下（`AgendaSupport`・`AgendaModels`・`AgendaService`・`Assignments`・`Sapuri`・`StudyGoals`・`Brief`・`AgendaHub`・`AgendaCells`・`AgendaViewController`・`AssignmentsViewController`・`SapuriViewController`・`GoalsViewController`）、`Tests/AgendaTests.swift`。`xcodegen generate` が要る。
