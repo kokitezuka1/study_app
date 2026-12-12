@@ -97,3 +97,12 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 保存は Dart の `textNotes` と同じキー（id・rect・text・color・fs・rot・b・i・u・st・ff・al・bs・bc・ed）。既定値の項目は書かない。知らない項目・回転・斜体・下線・取り消し線・フォント名は読んだ値をそのまま書き戻す（回転の操作はまだ無い）。
 - PDF の書き出しと一覧のサムネイルにも描く（手書き・画像の上）。
 - 新しいファイル: `Model/TextNote.swift`（形・見た目・位置の計算）、`Canvas/TextNoteDrawing.swift`（描き方）、`Canvas/TextNotesView.swift`（箱の層と入力欄）、`Tests/TextNoteTests.swift`。ファイルが増えたので `xcodegen generate` が要る。
+
+## 段3-6a: 単語帳・クイズのカードの形（学びのたねと共有）
+
+- カードと束の形を、今のアプリ（`lib/data/flashcards.dart`）と学びのたねの `decks.js`（`window.CARD_DECKS.push({...})`）の両方に合わせた。束は id・title・subject・style・parts、カードは id・no・page・part・section・kind・front・choices・answer・point・ja・etym・dueFrom。知らない項目は読んだまま書き戻す。
+- カードの id は「束:部分:番号」のまま使う。覚え具合はこの id ごとに持つので、家のサーバーから入れても、学びのたねの decks.js から入れても同じカードになり、覚え具合が1つにまとまる。
+- 覚え具合は今のアプリと同じ FSRS-5（同じ重み・同じ丸め）と同じ短いキー（st・df・ph・due・d・last・t・n・w）。家のサーバーの kv（`decks`・`deck:{束}:{部分}`・`cardProgress:{束}:{端末}`）の形で持ち、端末ごとに書いてカードごとに新しいほう（t）を使う。
+- `CardStore`: 束の入れ替え、kv の取り込み（`applyKv`）と送る分（`pendingProgressKv`）、答えの記録、今日の復習・苦手・新しいカードの選び方（今のアプリの `select` と同じ）、端末の中への保存、学びのたねの decks.js の読み込み・書き出し。画面はまだ無い（次の段）。
+- 学びのたね側の覚え具合の持ち方はまだ確かめていない（サイトの中身は暗号化されている）。カード id ごとの {"cards": {id: 覚え具合}} の形で渡せるようにしてある。
+- 新しいファイル: `Cards/FSRS.swift`、`Cards/CardModels.swift`、`Cards/CardProgress.swift`、`Cards/ManabiDeckFormat.swift`、`Cards/CardStore.swift`、`Tests/CardTests.swift`。`xcodegen generate` が要る。
