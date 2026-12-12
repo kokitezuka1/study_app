@@ -1,0 +1,236 @@
+import UIKit
+
+/// x-callback-url の返し先。
+struct ExternalCallbacks: Equatable, Sendable {
+    var success: URL?
+    var error: URL?
+    var cancel: URL?
+
+    var isEmpty: Bool { success == nil && error == nil && cancel == nil }
+
+    /// 確認の画面に出す返し先（scheme と host だけ）。
+    var target: String? {
+        guard let url = success ?? error ?? cancel, let scheme = url.scheme else { return nil }
+        if let host = url.host, !host.isEmpty { return "\(scheme)://\(host)" }
+        return "\(scheme):"
+    }
+}
+
+/// `printnote://` のリンクの中身。
+enum ExternalURLRequest: Equatable, Sendable {
+    /// printnote://open?note=ID&page=N（N は1から）
+    case open(note: String, page: Int?)
+    /// printnote://action?name=…&args=<JSON>&x-success=…&x-error=…&x-cancel=…
+    case action(name: String, args: SecretaryObject, callbacks: ExternalCallbacks)
+}
+
+enum ExternalURLParseError: Error, Equatable, Sendable {
+    /// このアプリの外からの操作のリンクではない（ほかの処理に回す）。
+    case notExternalCommand
+    case missing(String)
+    case badArgs(String)
+    case badCallback(String)
+
+    var message: String {
+        switch self {
+        case .notExternalCommand: "このリンクは外からの操作ではありません"
+        case .missing(let key): "リンクに「\(key)」がありません"
+        case .badArgs(let why): "リンクの args が読めません（\(why)）"
+        case .badCallback(let key): "リンクの \(key) が使えない形です"
+        }
+    }
+}
+
+/// `printnote://` のリンクを読む・結果を返すリンクを作る（純粋な関数）。
+enum ExternalURL {
+    nonisolated static let scheme = "printnote"
+
+    /// リンクを読む。open / action 以外（共有の受け取りなど）は `.notExternalCommand`。
+    /// `printnote://x-callback-url/action?...` の形も読む。
+    nonisolated static func parse(_ url: URL) -> Result<ExternalURLRequest, ExternalURLParseError> {
+        guard url.scheme?.lowercased() == scheme,
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return .failure(.notExternalCommand)
+        }
+        var command = (components.host ?? "").lowercased()
+        let pathParts = components.path.split(separator: "/").map { String($0).lowercased() }
+        if command == "x-callback-url" || command.isEmpty {
+            command = pathParts.first ?? ""
+        }
+        var query: [String: String] = [:]
+        for item in components.queryItems ?? [] where query[item.name] == nil {
+            query[item.name] = item.value ?? ""
+        }
+        switch command {
+        case "open":
+            guard let note = nonEmpty(query["note"] ?? query["id"]) else { return .failure(.missing("note")) }
+            let page = query["page"].flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }.flatMap { $0 >= 1 ? $0 : nil }
+            return .success(.open(note: note, page: page))
+        case "action", "run":
+            guard let name = nonEmpty(query["name"] ?? query["action"]) else { return .failure(.missing("name")) }
+            var args: SecretaryObject = [:]
+            if let raw = query["args"], !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                guard let json = SecretaryJSON.parse(Data(raw.utf8)) else { return .failure(.badArgs("JSON ではありません")) }
+                guard let object = json.object else { return .failure(.badArgs("{ ... } のオブジェクトにしてください")) }
+                args = object
+            }
+            var found: [String: URL] = [:]
+            for key in ["x-success", "x-error", "x-cancel"] {
+                guard let raw = nonEmpty(query[key]) else { continue }
+                guard let callback = callbackURL(raw) else { return .failure(.badCallback(key)) }
+                found[key] = callback
+            }
+            let callbacks = ExternalCallbacks(success: found["x-success"], error: found["x-error"], cancel: found["x-cancel"])
+            return .success(.action(name: name, args: args, callbacks: callbacks))
+        default:
+            return .failure(.notExternalCommand)
+        }
+    }
+
+    /// 返し先として使える URL（scheme があり、javascript: や file: ではないもの）。
+    nonisolated static func callbackURL(_ raw: String) -> URL? {
+        guard let url = URL(string: raw), let s = url.scheme?.lowercased(), !s.isEmpty else { return nil }
+        if ["javascript", "file", "data"].contains(s) { return nil }
+        return url
+    }
+
+    /// 返し先に、結果を問い合わせの項目として足す（もとの項目は残す）。
+    nonisolated static func appending(_ items: [(String, String)], to base: URL) -> URL? {
+        guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
+        var list = components.queryItems ?? []
+        for (name, value) in items { list.append(URLQueryItem(name: name, value: value)) }
+        components.queryItems = list
+        // `+` は受け手によって空白と読まれるので、きちんと逃がす。
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return components.url
+    }
+
+    /// 成功の返し先（result=1行の結果、data=JSON）。
+    nonisolated static func successURL(_ base: URL, result: ExternalActionResult) -> URL? {
+        var items: [(String, String)] = [("result", result.summary)]
+        if let json = result.dataJSON { items.append(("data", json)) }
+        return appending(items, to: base)
+    }
+
+    /// 失敗の返し先（x-callback-url の決まりどおり errorMessage と errorCode）。
+    nonisolated static func errorURL(_ base: URL, message: String, code: Int = 1) -> URL? {
+        appending([("errorMessage", message), ("errorCode", String(code))], to: base)
+    }
+
+    /// ノートを開くリンク・命令のリンクを作る（設定の画面の例・書き出し用）。
+    nonisolated static func openLink(note: String, page: Int? = nil) -> URL? {
+        var c = URLComponents()
+        c.scheme = scheme
+        c.host = "open"
+        var items = [URLQueryItem(name: "note", value: note)]
+        if let page { items.append(URLQueryItem(name: "page", value: String(page))) }
+        c.queryItems = items
+        return c.url
+    }
+
+    nonisolated static func actionLink(name: String, args: SecretaryObject = [:], success: String? = nil) -> URL? {
+        var c = URLComponents()
+        c.scheme = scheme
+        c.host = "action"
+        var items = [URLQueryItem(name: "name", value: name)]
+        if !args.isEmpty {
+            items.append(URLQueryItem(name: "args", value: String(decoding: SecretaryJSON.object(args).canonicalData, as: UTF8.self)))
+        }
+        if let success { items.append(URLQueryItem(name: "x-success", value: success)) }
+        c.queryItems = items
+        c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return c.url
+    }
+
+    private nonisolated static func nonEmpty(_ s: String?) -> String? {
+        guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+        return t
+    }
+}
+
+/// ノートを開く口（外枠が `handler` を付ける）。付く前に頼まれたら、付いたときに開く。
+@MainActor
+final class ExternalOpenRouter {
+    static let shared = ExternalOpenRouter()
+
+    /// ノートを開く（ページは0から）。
+    var handler: (@MainActor (_ noteID: String, _ pageIndex: Int?) -> Void)? {
+        didSet { flush() }
+    }
+    private var pending: (String, Int?)?
+
+    func open(noteID: String, pageIndex: Int?) {
+        pending = (noteID, pageIndex)
+        flush()
+    }
+
+    private func flush() {
+        guard let handler, let request = pending else { return }
+        pending = nil
+        handler(request.0, request.1)
+    }
+
+    /// いちばん上の画面の本物のつなぎ方（ロックの確認つきで開く）。
+    static func libraryHandler(store: DocumentStore, split: LibrarySplitViewController) -> @MainActor (String, Int?) -> Void {
+        { [weak split] noteID, pageIndex in
+            guard let split else { return }
+            AppNavigation.openNote(id: noteID, store: store, in: split.currentNavigation, pageIndex: pageIndex)
+        }
+    }
+}
+
+/// `printnote://open` と `printnote://action` を受ける。
+@MainActor
+final class ExternalURLHandler {
+    static let shared = ExternalURLHandler()
+
+    /// 開く関数（テストで差し替える）。
+    var openExternal: @MainActor (URL) -> Void = { UIApplication.shared.open($0) }
+    var confirm: @MainActor (ExternalConfirmationRequest) async -> Bool = { await ExternalConfirmationPresenter.ask($0) }
+    var runner: @MainActor () -> ExternalActionRunner = { ExternalActionRunner.shared }
+    var showMessage: @MainActor (String, String) -> Void = { ExternalConfirmationPresenter.show(title: $0, message: $1) }
+
+    /// 外からの操作のリンクなら受けて true。ほかのリンク（共有の受け取りなど）は false。
+    @discardableResult
+    func handle(_ url: URL) -> Bool {
+        switch ExternalURL.parse(url) {
+        case .failure(.notExternalCommand):
+            return false
+        case .failure(let error):
+            showMessage("リンクを開けません", error.message)
+            return true
+        case .success(.open(let note, let page)):
+            ExternalOpenRouter.shared.open(noteID: note, pageIndex: page.map { $0 - 1 })
+            return true
+        case .success(.action(let name, let args, let callbacks)):
+            Task { await self.runAction(name: name, args: args, callbacks: callbacks) }
+            return true
+        }
+    }
+
+    /// 命令を動かして、返し先があれば結果を返す（書く命令は必ず確かめる）。
+    func runAction(name: String, args: SecretaryObject, callbacks: ExternalCallbacks) async {
+        do {
+            let result = try await runner().run(name: name, args: args, source: .url,
+                                                callbackTarget: callbacks.target, confirm: confirm)
+            if let base = callbacks.success, let url = ExternalURL.successURL(base, result: result) {
+                openExternal(url)
+            } else if callbacks.isEmpty {
+                showMessage("実行しました", result.summary)
+            }
+        } catch is ExternalActionDeclined {
+            if let base = callbacks.cancel {
+                openExternal(base)
+            } else if let base = callbacks.error, let url = ExternalURL.errorURL(base, message: "やめました", code: 2) {
+                openExternal(url)
+            }
+        } catch {
+            let message = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+            if let base = callbacks.error, let url = ExternalURL.errorURL(base, message: message) {
+                openExternal(url)
+            } else {
+                showMessage("実行できませんでした", message)
+            }
+        }
+    }
+}
