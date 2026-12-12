@@ -161,3 +161,17 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 当たった所はページの上で黄色く光り、今見ている一致は橙色になる。
 - 今のアプリが家のサーバーに置いた文字の配置（`tlk` の blob）を読む口（`PageTextLayout(blob:)`）はあるが、取ってくるのは同期の段で作る。
 - テスト: `Tests/NoteSearchTests.swift`。
+
+## 段3-AI: ノートへの質問・AIで書き換え・翻訳・手書き認識
+
+- 今のアプリと同じく、Claude の API は直接呼ばない。自宅サーバーの AI 中継 `POST /ai/generate` に、依頼文とページの絵（長辺1568px の JPEG を base64）を送る。合言葉は `Authorization: Bearer`。チャットと編集は `stream: true` で、Server-Sent Events（`delta`・`done`・`error`）を読みながら答えを出す。サーバーが会話を覚えていない（409）ときは、画像と履歴をつけて送り直す。
+- サーバーの URL（予備の URL も）・合言葉・ルート証明書（PEM）は、本人が設定で入れる（`NoteAI.makeSettings()`）。既定は空。合言葉はキーチェーン、URL と証明書は UserDefaults（`notes.ai.*`）。最後につながった URL を先に試す。
+- 「ノートに質問」: メッセージアプリのような吹き出しのチャット。答えは根拠のページ番号つき。履歴は今のアプリと同じノートの `chat`（`[{role, text, created}]`）に保存する。上の切り替えで「質問」「編集」。質問のつもりで編集を頼むと（AI が `[[EDIT]]` と返す）、そのまま編集として続ける。
+- 「編集」と「AIで書き換え」: ページの文字（ノート内検索と同じ読み取り。L番号）・テキストボックス（T）・付箋（S）を渡し、今のアプリと同じ依頼文で変更案（`ops`）を受け取る。文字の書き足し・書き換え・削除、暗記マーカー・付箋、アウトライン、ページの追加・挿入（テンプレートも）・削除・移動・複製、ノート名の変更、カード・問題の追加。案は一覧でチェックし、「下見」で前後の差分（消える所は赤の取り消し線、増える所は緑）を見てから入れる。入れた変更は編集画面の「元に戻す」1回でまとめて戻せる。
+- 文字のページは、今のアプリのように文字を画像にせず、白紙に題（太字）と本文のテキストボックスを置く。
+- カード・問題は単語帳・課題の側へ渡す（`NoteAIHost.aiAddCards`・`aiAddProblems`。つなぐまでは「まだつながっていません」と出す）。
+- 「翻訳」: 選んだ文章、またはページ（絵と端末で読んだ文字）を日本語・英語へ。日本語が多ければ英語へ訳す。
+- 「文字に変換」: 選んだ手書きを Vision（日本語・英語）で読み、線のあった所にテキストボックスとして置く。文字の大きさは行の数から決める（今のアプリの convertSelectionToText と同じ）。元に戻せる。
+- 横の枠「学習アシスタント」（`NoteAI.makeSidebar`）: チャットと、ほかの AI の画面（4択・記述・学習ガイドなど）をタブで並べる。
+- 編集画面とのつなぎ: 編集画面を `NoteAIHost` にして、`NoteAI.makeChat`・`makeRewrite`・`makePageTranslation`・`makeTranslation`・`convertHandwriting` を呼ぶ。`AIClient` は単語帳・クイズの AI と共有する。
+- 新しいファイル: `AI/AIClient.swift`、`AI/NoteAIChat.swift`、`AI/NoteAIEditor.swift`、`AI/HandwritingRecognition.swift`、`AI/AIFormatting.swift`、`AI/NoteAI.swift`、`AI/AIChatViewController.swift`、`AI/AIEditPreviewViewController.swift`、`AI/AITranslationViewController.swift`、`AI/AISettingsViewController.swift`、`AI/AISidebarViewController.swift`、テスト `Tests/NoteAITests.swift`（通信は偽物に差し替え、ネットにはつながない）。`xcodegen generate` が要る。
