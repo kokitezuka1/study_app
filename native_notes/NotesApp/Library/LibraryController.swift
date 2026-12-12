@@ -86,7 +86,10 @@ final class LibraryController {
         loadDocuments()
         let expired = LibraryOperations.expiredTrash(trash)
         if !expired.isEmpty {
-            for doc in expired { try? store.delete(id: doc.id) }
+            for doc in expired {
+                AppServices.shared?.noteWillDelete(doc.id)
+                try? store.delete(id: doc.id)
+            }
             loadDocuments()
         }
         notify()
@@ -192,7 +195,10 @@ final class LibraryController {
 
     /// 完全に消す（元に戻せない）。
     func deletePermanently(noteIDs: [String]) {
-        for id in noteIDs { try? store.delete(id: id) }
+        for id in noteIDs {
+            AppServices.shared?.noteWillDelete(id)
+            try? store.delete(id: id)
+        }
         // 消したノートを指す「元に戻す」は使えないので、捨てる。
         undoManager.removeAllActions()
         reload()

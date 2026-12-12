@@ -128,6 +128,10 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         applySnapshot(animated: false)
 
         NotificationCenter.default.addObserver(self, selector: #selector(libraryDidChange), name: .libraryDidChange, object: library)
+        // ほかの端末・秘書がノートを変えたら読み直す。
+        NotificationCenter.default.addObserver(self, selector: #selector(notesChangedElsewhere), name: .homeSyncNoteDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(notesChangedElsewhere), name: .secretaryDidEditNote, object: nil)
+
         for name in [Notification.Name.NSUndoManagerDidCloseUndoGroup, .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(undoStateDidChange), name: name, object: library.undoManager)
         }
@@ -148,6 +152,9 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         super.viewDidAppear(animated)
         library.didShow(scope)
         becomeFirstResponder()
+        if navigationController?.viewControllers.first === self {
+            MorningAudioPrompt.presentIfNeeded(from: self)
+        }
         #if DEBUG
         // UI テスト用: -UITestImportPaths <パス,パス> があれば、ファイル選択を飛ばして読み込む。
         let arguments = ProcessInfo.processInfo.arguments
@@ -184,6 +191,14 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         followFolderChanges()
         applySnapshot(animated: view.window != nil)
         updateBarItems()
+    }
+
+    @objc private func notesChangedElsewhere() {
+        if view.window != nil {
+            library.reload()
+        } else {
+            needsReloadOnAppear = true
+        }
     }
 
     @objc private func undoStateDidChange() {
@@ -384,7 +399,8 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 let decks = UIBarButtonItem(
                     image: UIImage(systemName: "rectangle.on.rectangle.angled"),
                     primaryAction: UIAction(title: "単語帳") { [weak self] _ in
-                        self?.navigationController?.pushViewController(DecksViewController(library: cards), animated: true)
+                        guard let self else { return }
+                        self.navigationController?.pushViewController(AppNavigation.makeDecks(cards: cards, store: self.store), animated: true)
                     }
                 )
                 decks.accessibilityIdentifier = "decksButton"
@@ -392,8 +408,49 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 left.append(decks)
             }
         }
+        if isRoot {
+            left.append(contentsOf: appToolItems())
+        }
         left.append(undoItem)
         navigationItem.leftBarButtonItems = left
+    }
+
+    /// 一覧のいちばん上の画面にだけ出す入口: アプリ全体の検索・学習マネージャー・設定。
+    private func appToolItems() -> [UIBarButtonItem] {
+        let search = UIBarButtonItem(
+            image: UIImage(systemName: "magnifyingglass"),
+            primaryAction: UIAction(title: "すべてを検索") { [weak self] _ in
+                guard let self else { return }
+                AppNavigation.presentGlobalSearch(from: self, store: self.store, cards: self.library.cards, navigation: self.navigationController)
+            }
+        )
+        search.accessibilityIdentifier = "globalSearchButton"
+        let agenda = UIBarButtonItem(
+            image: UIImage(systemName: "checklist"),
+            primaryAction: UIAction(title: "学習マネージャー") { [weak self] _ in
+                guard let self else { return }
+                AppNavigation.presentAgenda(from: self)
+            }
+        )
+        agenda.accessibilityIdentifier = "agendaButton"
+        let settings = UIBarButtonItem(
+            image: UIImage(systemName: "gearshape"),
+            primaryAction: UIAction(title: "設定") { [weak self] _ in
+                guard let self else { return }
+                AppNavigation.presentSettings(from: self)
+            }
+        )
+        settings.accessibilityIdentifier = "settingsButton"
+        // 秘書（一覧はスクロールするので、浮かせたボタンではなくバーに置く）。
+        let secretary = UIBarButtonItem(
+            image: UIImage(systemName: "person.crop.circle.badge.checkmark"),
+            primaryAction: UIAction(title: "秘書") { [weak self] _ in
+                guard let self, let env = AppServices.shared?.secretary else { return }
+                Secretary.present(from: self, environment: env)
+            }
+        )
+        secretary.accessibilityIdentifier = "secretaryButton"
+        return [search, agenda, secretary, settings]
     }
 
     private func moreMenuElements() -> [UIMenuElement] {
@@ -832,10 +889,14 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             return
         }
         needsReloadOnAppear = true
-        navigationController?.pushViewController(
-            NoteEditorViewController(store: store, document: document),
-            animated: true
-        )
+        // ロックしたノートは、Face ID などで確かめてから開く。
+        NoteLockFlow.openIfAllowed(noteID: id, presenter: self) { [weak self] in
+            guard let self else { return }
+            self.navigationController?.pushViewController(
+                NoteEditorViewController(store: self.store, document: document),
+                animated: true
+            )
+        }
     }
 
     private func showTrashActions(id: String, anchor: UIView?) {

@@ -1,0 +1,56 @@
+import UIKit
+
+/// アプリで1つずつ持つもの（予定・秘書・同期など）をまとめて置く場所。
+/// 一覧や編集画面から、初期化の引数を増やさずに使えるようにする。
+@MainActor
+final class AppServices {
+    private(set) static var shared: AppServices?
+
+    let store: DocumentStore
+    let cards: CardLibrary
+    let agenda: AgendaHub
+    let secretary: SecretaryEnvironment
+    let sync: HomeSyncController
+
+    private init(store: DocumentStore, cards: CardLibrary) {
+        self.store = store
+        self.cards = cards
+        agenda = AgendaHub.makeDefault(documents: store, cards: cards)
+        secretary = SecretaryEnvironment.bootstrap(store: store)
+        sync = HomeSyncController.make(store: store, cards: cards)
+    }
+
+    /// アプリの起動時に一度だけ呼ぶ。
+    static func start(store: DocumentStore, cards: CardLibrary) {
+        guard shared == nil else { return }
+        let services = AppServices(store: store, cards: cards)
+        shared = services
+        services.sync.start()
+        NotificationService.shared.start()
+        ThemeService.shared.start()
+        PowerSaver.shared.start()
+        PodcastService.shared.resume()
+    }
+
+    /// 裏へ回る前に、手元の保存を書き切る。
+    func didEnterBackground() {
+        agenda.saveNow()
+        MorningAudio.shared.saveNow()
+        RecordingStore.shared.flush()
+        sync.sceneDidEnterBackground()
+    }
+
+    func willEnterForeground() {
+        sync.sceneWillEnterForeground()
+        SharedImportCoordinator.shared.refreshPending()
+    }
+
+    /// ノートを消す直前に呼ぶ（同期は消える前の画像の名前を読むので、ファイルがあるうちに）。
+    func noteWillDelete(_ id: String) {
+        sync.noteWillDelete(id)
+        NoteRecorder.shared.stopIfRecording(docID: id)
+        RecordingStore.shared.deleteAll(docID: id)
+        NoteHistory.store(for: store).deleteAll(noteID: id)
+        NoteLock.shared.forget(id)
+    }
+}

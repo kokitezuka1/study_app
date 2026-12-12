@@ -87,6 +87,27 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         pdfURL: store.pdfURL(noteID: document.id),
         pageMapURL: store.pageMapURL(noteID: document.id)
     )
+    /// 目次（TOC/TocController.swift）。
+    private lazy var toc = TocController(
+        textIndex: textIndex,
+        document: { [unowned self] in self.document },
+        commit: { [unowned self] updated in
+            self.document = updated
+            self.documentDidChange()
+        },
+        openPage: { [unowned self] index in self.scrollToPage(at: index, animated: false) }
+    )
+    private var tocItem = UIBarButtonItem()
+    /// AI（ノートへの質問）と「その他」のメニュー。
+    private var aiItem = UIBarButtonItem()
+    private var moreItem = UIBarButtonItem()
+    /// 録音のボタン（Recording/RecordingToolbarItems.swift）。
+    private var recordingItems: RecordingToolbarItems?
+    /// 1日1回の自動の履歴（History/NoteHistory.swift）。
+    private lazy var historyAutoSaver = NoteHistoryAutoSaver(
+        history: NoteHistory.store(for: store),
+        document: { [weak self] in self?.document }
+    )
     /// スクロールの間だけ下に出す「3 / 12」。
     private let pageNumberBadge = PageNumberBadge()
     private var hidePageNumberTask: Task<Void, Never>?
@@ -109,7 +130,10 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     }
 
     override var keyCommands: [UIKeyCommand]? {
-        [UIKeyCommand(title: "ノート内を検索", action: #selector(searchKeyPressed), input: "f", modifierFlags: .command)]
+        [
+            UIKeyCommand(title: "ノート内を検索", action: #selector(searchKeyPressed), input: "f", modifierFlags: .command),
+            UIKeyCommand(title: "ページへ移動", action: #selector(goToPageKeyPressed), input: "g", modifierFlags: [.command, .alternate]),
+        ]
     }
 
     @objc private func searchKeyPressed() {
@@ -141,6 +165,15 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         )
         refreshTool()
         updateUndoButtons()
+        // 同期・秘書がこのノートを書き換えたら、ファイルから読み直す。
+        NotificationCenter.default.addObserver(self, selector: #selector(noteChangedElsewhere(_:)), name: .homeSyncNoteDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(noteChangedElsewhere(_:)), name: .secretaryDidEditNote, object: nil)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        historyAutoSaver.start()
+        AppServices.shared?.sync.noteOpened(document.id)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -152,6 +185,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         super.viewWillDisappear(animated)
         endTextEditing()
         store.flush()
+        historyAutoSaver.cancel()
         setBackSwipeEnabled(true)
     }
 
@@ -240,6 +274,35 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             primaryAction: UIAction(title: "ノート内を検索") { [weak self] _ in self?.showSearch() }
         )
         searchItem.accessibilityIdentifier = "noteSearch"
+        tocItem = UIBarButtonItem(
+            image: UIImage(systemName: "list.bullet.indent"),
+            primaryAction: UIAction(title: "目次") { [weak self] _ in self?.showToc() }
+        )
+        tocItem.accessibilityIdentifier = "toc"
+        aiItem = UIBarButtonItem(
+            image: UIImage(systemName: "sparkles"),
+            primaryAction: UIAction(title: "AIに質問") { [weak self] _ in self?.showAIChat() },
+            menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+                completion(self?.aiMenuElements() ?? [])
+            }])
+        )
+        aiItem.accessibilityIdentifier = "ai"
+        moreItem = UIBarButtonItem(
+            image: UIImage(systemName: "ellipsis.circle"),
+            menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+                completion(self?.moreMenuElements() ?? [])
+            }])
+        )
+        moreItem.accessibilityIdentifier = "editorMore"
+        moreItem.accessibilityLabel = "その他"
+        let recording = RecordingToolbarItems(
+            docID: document.id, presenter: self,
+            noteTitle: { [weak self] in self?.document.title ?? "" },
+            currentPageIndex: { [weak self] in self?.currentPageIndex ?? 0 },
+            openPage: { [weak self] index in self?.scrollToPage(at: index, animated: true) },
+            addToNote: nil
+        )
+        recordingItems = recording
 
         let item = navigationItem
         item.style = .editor
@@ -251,9 +314,17 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             UIBarButtonItemGroup.movableGroup(customizationIdentifier: "ruler", items: [rulerItem]),
             UIBarButtonItemGroup.movableGroup(customizationIdentifier: "image", items: [imageItem]),
         ]
-        item.trailingItemGroups = [UIBarButtonItemGroup.fixedGroup(items: [searchItem, pageListItem])]
+        item.trailingItemGroups = [
+            UIBarButtonItemGroup.movableGroup(customizationIdentifier: "recording", items: [recording.recordItem, recording.recordingsItem]),
+            UIBarButtonItemGroup.movableGroup(customizationIdentifier: "ai", items: [aiItem]),
+            UIBarButtonItemGroup.fixedGroup(items: [searchItem, tocItem, pageListItem, moreItem]),
+        ]
         item.renameDelegate = self
-        item.titleMenuProvider = { suggested in UIMenu(children: suggested) }
+        // 題名のメニュー（Pages・Numbers と同じく、名前の変更の下に履歴とロック）。
+        item.titleMenuProvider = { [weak self] suggested in
+            guard let self else { return UIMenu(children: suggested) }
+            return UIMenu(children: suggested + [UIMenu(options: .displayInline, children: self.titleMenuExtras())])
+        }
     }
 
     private func configureScrollView() {
@@ -873,6 +944,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private func documentDidChange() {
         document.updatedAt = Date()
         store.scheduleSave(document)
+        AppServices.shared?.sync.noteSaved(document.id)
         updateUndoButtons()
         if isShowingSearch {
             searchPanel?.refresh()
@@ -1549,5 +1621,279 @@ extension NoteEditorViewController: PenToolboxHost {
 
     func penToolbox(_ toolbox: PenToolbox, barItemForPenAt index: Int) -> UIBarButtonItem? {
         penItems.indices.contains(index) ? penItems[index] : nil
+    }
+}
+
+// MARK: - ほかの機能へのつなぎ（目次・AI・履歴・ロック・単語帳・苦手・古典・Podcast・同期）
+
+extension NoteEditorViewController {
+    // MARK: 目次
+
+    private func showToc() {
+        endTextEditing()
+        syncAfterUndoOrRedo()
+        toc.present(from: self, currentIndex: currentPageIndex, sourceItem: tocItem)
+    }
+
+    @objc private func goToPageKeyPressed() {
+        toc.presentGoToPage(from: self, currentIndex: currentPageIndex)
+    }
+
+    // MARK: 題名のメニュー（履歴・ロック）
+
+    private func titleMenuExtras() -> [UIMenuElement] {
+        var items = NoteHistory.menuElements(
+            documentStore: store,
+            presenter: self,
+            currentDocument: { [weak self] in self?.document ?? .blank(title: "") },
+            onRestore: { [weak self] restored in self?.replaceDocument(with: restored) }
+        )
+        items.append(NoteLockFlow.menuAction(noteID: document.id, presenter: self))
+        return items
+    }
+
+    /// 中身を丸ごと入れ替える（履歴から戻す・ほかの端末や秘書の変更を読み直す）。元に戻す履歴は捨てる。
+    func replaceDocument(with restored: StudyDocument) {
+        endTextEditing()
+        inkUndoManager.removeAllActions()
+        document.title = restored.title
+        document.subject = restored.subject
+        title = restored.title
+        applyPages(restored.pages, extra: restored.extra, focus: nil)
+        updateUndoButtons()
+        toc.documentDidChange(currentIndex: currentPageIndex)
+    }
+
+    /// 同期・秘書がこのノートのファイルを書き換えた時。
+    @objc private func noteChangedElsewhere(_ notification: Notification) {
+        let changedID = (notification.userInfo?["noteID"] as? String) ?? (notification.userInfo?["id"] as? String)
+        guard changedID == document.id else { return }
+        store.flush()
+        guard let fresh = try? store.load(id: document.id) else { return }
+        replaceDocument(with: fresh)
+    }
+
+    // MARK: AI
+
+    private func showAIChat() {
+        endTextEditing()
+        syncAfterUndoOrRedo()
+        present(NoteAI.makeChat(host: self), animated: true)
+    }
+
+    private func aiMenuElements() -> [UIMenuElement] {
+        let pageIndex = currentPageIndex
+        var items: [UIMenuElement] = [
+            UIAction(title: "AIに質問", image: UIImage(systemName: "bubble.left.and.text.bubble.right")) { [weak self] _ in
+                self?.showAIChat()
+            },
+            UIAction(title: "AIで書き換え", image: UIImage(systemName: "wand.and.stars")) { [weak self] _ in
+                guard let self else { return }
+                self.endTextEditing()
+                self.present(NoteAI.makeChat(host: self, editMode: true), animated: true)
+            },
+            UIAction(title: "AIで学ぶ", image: UIImage(systemName: "graduationcap")) { [weak self] _ in
+                self?.showAIStudy()
+            },
+        ]
+        items.append(UIAction(title: "このページを翻訳", image: UIImage(systemName: "character.bubble")) { [weak self] _ in
+            guard let self, let vc = NoteAI.makePageTranslation(host: self, pageIndex: pageIndex) else { return }
+            self.present(vc, animated: true)
+        })
+        items.append(UIMenu(options: .displayInline, children: [
+            UIAction(title: "AIの設定", image: UIImage(systemName: "gearshape")) { [weak self] _ in
+                self?.present(NoteAI.makeSettings(), animated: true)
+            },
+        ]))
+        return items
+    }
+
+    private func showAIStudy() {
+        endTextEditing()
+        syncAfterUndoOrRedo()
+        let transport = HomeServerAIStudyTransport {
+            let settings = AISettingsStore.load()
+            return AIStudyServerConfig(baseURL: settings.baseURL, token: settings.token)
+        }
+        let imaging = AIStudyPageRenderer(
+            imageDirectory: store.images.directory,
+            pdfURL: store.pdfURL(noteID: document.id),
+            pageMapURL: store.pageMapURL(noteID: document.id)
+        )
+        let context = AIStudyContext(
+            service: AIStudyService(transport: transport, imaging: imaging),
+            document: { [unowned self] in self.document },
+            updateDocument: { [unowned self] change in
+                change(&self.document)
+                self.documentDidChange()
+            },
+            currentPageIndex: { [unowned self] in self.currentPageIndex },
+            cardStore: AppServices.shared?.cards.store,
+            classQuestions: ClassQuestionStore(),
+            openSettings: { [weak self] in self?.present(NoteAI.makeSettings(), animated: true) }
+        )
+        present(AIStudyViewController.make(context: context), animated: true)
+    }
+
+    // MARK: その他のメニュー
+
+    private func moreMenuElements() -> [UIMenuElement] {
+        let pageID = mostVisiblePage()?.pageID
+        let hasStickers = document.pages.contains { !$0.stickers.isEmpty }
+        var study: [UIMenuElement] = [
+            UIAction(title: "ノートの単語帳", image: UIImage(systemName: "character.book.closed")) { [weak self] _ in
+                guard let self else { return }
+                self.present(VocabularyViewController.make(
+                    document: self.document, currentPageID: pageID, cardLibrary: AppServices.shared?.cards
+                ) { [weak self] entries in
+                    guard let self else { return }
+                    NoteVocabulary.write(entries, into: &self.document)
+                    self.documentDidChange()
+                }, animated: true)
+            },
+            UIAction(title: "暗記マーカーをめくる", image: UIImage(systemName: "rectangle.on.rectangle"),
+                     attributes: hasStickers ? [] : .disabled) { [weak self] _ in self?.startStickerQuiz(weakOnly: false) },
+            UIAction(title: "苦手だけめくる", image: UIImage(systemName: "exclamationmark.triangle"),
+                     attributes: hasStickers ? [] : .disabled) { [weak self] _ in self?.startStickerQuiz(weakOnly: true) },
+            UIAction(title: "苦手を書き出す", image: UIImage(systemName: "square.and.arrow.up.on.square")) { [weak self] _ in
+                self?.exportWeakPoints()
+            },
+        ]
+        study.append(UIAction(title: "Podcastにする", image: UIImage(systemName: "waveform")) { [weak self] _ in
+            guard let self else { return }
+            PodcastViewController.present(from: self, document: self.document, store: self.store, currentPage: self.currentPageIndex)
+        })
+        let kobun = KobunTools.menu(
+            document: document, presenter: self, store: store,
+            isBusy: nil,
+            pasteImage: { [weak self] data in self?.insertImage(data: data) },
+            pasteText: { [weak self] text in self?.pasteKobunText(text) },
+            deleteStudyGuide: { [weak self] id in self?.deleteStudyGuide(id) }
+        )
+        return [
+            UIMenu(title: "学ぶ", options: .displayInline, children: study),
+            UIMenu(options: .displayInline, children: [kobun]),
+            UIMenu(options: .displayInline, children: [
+                UIAction(title: "ページへ移動…", image: UIImage(systemName: "arrow.right.doc.on.clipboard")) { [weak self] _ in
+                    self?.goToPageKeyPressed()
+                },
+            ]),
+        ]
+    }
+
+    private func startStickerQuiz(weakOnly: Bool) {
+        endTextEditing()
+        syncAfterUndoOrRedo()
+        store.flush()
+        guard let quiz = StickerQuizViewController.forNote(document, weakOnly: weakOnly, store: store, onAnswer: { [weak self] pageID, stickerID, grade in
+            guard let self else { return }
+            NoteStickerReview.record(&self.document, pageID: pageID, stickerID: stickerID, grade: grade)
+            if let page = self.document.pages.first(where: { $0.id == pageID }) {
+                self.pageViews.first { $0.pageID == pageID }?.setStickers(page.stickers)
+            }
+            self.documentDidChange()
+        }) else {
+            let alert = UIAlertController(title: weakOnly ? "苦手な暗記マーカーはありません" : "暗記マーカーがありません",
+                                          message: nil, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "閉じる", style: .default))
+            present(alert, animated: true)
+            return
+        }
+        navigationController?.pushViewController(quiz, animated: true)
+    }
+
+    private func exportWeakPoints() {
+        endTextEditing()
+        let title = document.title
+        let subject = document.subject
+        let pages = WeakPage.collect(document)
+        let imageDirectory = store.images.directory
+        let pdfDirectory = store.pdfDirectory
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("苦手の記録", isDirectory: true)
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                try? WeakPointExporter.export(title: title, subject: subject, pages: pages, cards: [],
+                                              imageDirectory: imageDirectory, pdfDirectory: pdfDirectory, base: base)
+            }.value
+            guard let export = result ?? nil else {
+                let alert = UIAlertController(title: "書き出す苦手がありません", message: "暗記マーカーで間違えた所があると、ここから書き出せます。", preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "閉じる", style: .default))
+                present(alert, animated: true)
+                return
+            }
+            present(WeakPointExportViewController.make(export: export), animated: true)
+        }
+    }
+
+    // MARK: 古典
+
+    /// 文法の表を文字で貼る（いちばん広く見えているページの、見えている所の中心）。
+    private func pasteKobunText(_ text: String) {
+        guard let page = mostVisiblePage() else { return }
+        let visible = pageContainer.convert(scrollView.bounds, from: scrollView)
+        let shown = page.frame.intersection(visible)
+        let center = shown.isNull ? CGPoint(x: page.frame.midX, y: page.frame.midY) : CGPoint(x: shown.midX, y: shown.midY)
+        let k = page.imageSize.width / page.frame.width
+        let size = page.imageSize
+        let point = CGPoint(
+            x: min(max((center.x - page.frame.minX) * k, 0), size.width),
+            y: min(max((center.y - page.frame.minY) * k, 0), size.height)
+        )
+        guard let index = document.pages.firstIndex(where: { $0.id == page.pageID }) else { return }
+        let note = KobunPaste.textNote(text: text, center: point, pageSize: size, fontSize: TextNote.sizePresets[1].size)
+        let before = document.pages[index].textNotes
+        changeTextNotes(pageID: page.pageID, from: before, to: before + [note])
+    }
+
+    private func deleteStudyGuide(_ id: String) {
+        document = StudyGuide.removing(id, from: document)
+        documentDidChange()
+    }
+}
+
+// MARK: - AI の画面から（AI/NoteAI.swift）
+
+extension NoteEditorViewController: NoteAIHost {
+    var aiDocument: StudyDocument { document }
+    var aiCurrentPageIndex: Int { currentPageIndex }
+    var aiTextIndex: PageTextIndex? { textIndex }
+    var aiImageRenderer: AIPageImageRenderer {
+        AIPageImageRenderer(
+            imageDirectory: store.images.directory,
+            pdfURL: store.pdfURL(noteID: document.id),
+            pageMapURL: store.pageMapURL(noteID: document.id)
+        )
+    }
+    var aiImageDirectory: URL? { store.images.directory }
+
+    func aiSaveChatHistory(_ messages: [AIChatMessage]) {
+        document.chatHistory = messages
+        documentDidChange()
+    }
+
+    func aiApplyDocumentChange(actionName: String, _ change: (inout StudyDocument) -> Void) {
+        changePages(actionName: actionName) { change(&$0) }
+        if title != document.title { title = document.title }
+    }
+
+    func aiRename(to title: String) {
+        navigationItem(navigationItem, didEndRenamingWith: title)
+    }
+
+    func aiUndoLastEdit(actionName: String) -> Bool {
+        guard inkUndoManager.canUndo, inkUndoManager.undoActionName == actionName else { return false }
+        inkUndoManager.undo()
+        syncAfterUndoOrRedo()
+        return true
+    }
+
+    /// AI が作ったカードは、学びのたねと同じ束（chat-<ノートのid>）に入れる。
+    func aiAddCards(_ cards: [AIChatCardDraft], document: StudyDocument) async throws -> Int {
+        guard let store = AppServices.shared?.cards.store else {
+            throw AIError.failed("単語帳を開けませんでした")
+        }
+        let drafts = cards.map { AICardDraft(front: $0.front, back: $0.back, point: $0.point, kind: $0.kind, choices: $0.choices) }
+        let result = AICardDeck.add(drafts, noteID: document.id, noteTitle: document.title, subject: document.subject, to: store)
+        return result.ids.count
     }
 }

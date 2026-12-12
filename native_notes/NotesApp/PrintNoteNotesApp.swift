@@ -16,17 +16,22 @@ struct PrintNoteNotesApp: App {
         } catch {
             fatalError("ノートの保存先を作れません: \(error)")
         }
+        AppServices.start(store: store, cards: cards)
     }
 
     var body: some Scene {
         WindowGroup {
             NotesRootView(store: store, cards: cards)
+                .onOpenURL { url in _ = SharedImportCoordinator.shared.handleOpenURL(url) }
         }
         .onChange(of: scenePhase) { _, phase in
             // 裏へ回る前に、予定されている保存を書き切る。
             if phase == .background {
                 store.flushAndWait()
                 cards.saveNow()
+                AppServices.shared?.didEnterBackground()
+            } else if phase == .active {
+                AppServices.shared?.willEnterForeground()
             }
         }
     }
@@ -58,9 +63,19 @@ struct NotesRootView: UIViewControllerRepresentable {
     let store: DocumentStore
     let cards: CardLibrary
 
-    func makeUIViewController(context: Context) -> UINavigationController {
-        UINavigationController(rootViewController: NotesListViewController(store: store, cards: cards))
+    func makeUIViewController(context: Context) -> LibrarySplitViewController {
+        let store = store
+        let split = LibrarySplitViewController(store: store, cards: cards)
+        // 共有シートや「このアプリで開く」で届いたものは、取り込んだノートを開く。
+        SharedImportCoordinator.shared.configure(store: store) { [weak split] result in
+            guard let split else { return }
+            let nav = split.currentNavigation
+            SharedImportCoordinator.presentResult(result, from: nav) { doc in
+                nav.pushViewController(NoteEditorViewController(store: store, document: doc), animated: true)
+            }
+        }
+        return split
     }
 
-    func updateUIViewController(_ uiViewController: UINavigationController, context: Context) {}
+    func updateUIViewController(_ uiViewController: LibrarySplitViewController, context: Context) {}
 }

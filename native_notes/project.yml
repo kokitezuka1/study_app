@@ -26,6 +26,26 @@ targets:
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
         NSCameraUsageDescription: ノートに写真を貼るためにカメラを使います
+        NSFaceIDUsageDescription: ロックしたノートを開くときに Face ID を使います
+        NSMicrophoneUsageDescription: 授業を録音してノートに残すためにマイクを使います
+        NSSpeechRecognitionUsageDescription: 録音した授業を、この端末の中で文字起こしするために使います
+        UIBackgroundModes:
+          - audio
+        CFBundleURLTypes:
+          - CFBundleURLName: com.kokitezuka.printnote.notes
+            CFBundleURLSchemes:
+              - printnote
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: 画像
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.image]
+          - CFBundleTypeName: PDF
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.adobe.pdf]
+          - CFBundleTypeName: テキスト
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.plain-text]
+        LSSupportsOpeningDocumentsInPlace: false
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

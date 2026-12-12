@@ -42,6 +42,11 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
         fatalError("init(coder:) は使わない")
     }
 
+    /// いま見えている側のナビゲーション（狭い画面では押して入る側）。外から画面を積むときに使う。
+    var currentNavigation: UINavigationController {
+        isCollapsed ? compactNavigation : secondaryNavigation
+    }
+
     /// サイドバーの行を開く。フォルダなら、上のフォルダから順に積む（戻るボタンが道筋になる）。
     private func open(_ item: LibrarySidebarViewController.Item, compact: Bool) {
         let controllers: [UIViewController]
@@ -50,7 +55,7 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
             controllers = NotesListViewController.stack(for: scope, library: library)
         case .decks:
             guard let cards = library.cards else { return }
-            controllers = [DecksViewController(library: cards)]
+            controllers = [AppNavigation.makeDecks(cards: cards, store: library.store)]
         case .foldersHeader:
             return
         }

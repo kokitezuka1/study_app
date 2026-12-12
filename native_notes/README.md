@@ -328,3 +328,22 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - キーボードで答える（`TypedAnswerViewController`、今のアプリの `typed_answer_screen.dart`）: 題ごとの入力欄（自動修正なし）、英作文・和文英訳の語数、書きかけを `typedDraft:<id>` に残す、空欄の確認、提出。問題の中身と提出は呼ぶ側が渡す（「問題」の段でつなぐ）。
 - 新しいファイル: `Cards/WeakPoints.swift`、`Cards/WeakPointCharts.swift`、`Cards/WeakPointDashboardViewController.swift`、`Cards/WeakPointExport.swift`、`Cards/QuizProgress.swift`、`Cards/StickerQuizViewController.swift`、`Cards/NoteVocabulary.swift`、`Cards/VocabularyViewController.swift`、`Cards/TypedAnswerViewController.swift`、`Tests/WeakPointTests.swift`、`Tests/QuizProgressTests.swift`。`xcodegen generate` が要る。
 - まだ: 編集画面からの暗記・単語帳の入口（つなぎ方は下の通り、編集画面の担当がつなぐ）、AI 問題を解く画面、教科横断の「今日の復習」の暗記、家のサーバーとの同期。
+
+## まとめのブランチ（duet/native-notes-all）
+
+段3の機能を別々に書いた14本（ペン・目次・履歴とロック・本棚・同期・録音・AI 2本・予定・全体の検索・秘書・古文・通知・苦手）を1本にまとめ、画面につないだもの。
+
+- 起動: `AppServices`（NotesApp/AppServices.swift）が予定・秘書・同期を1つずつ作り、通知・テーマ・省電力・Podcast の待ちを始める。裏へ回る時・戻った時の処理もここ。
+- 一番上の画面: `LibrarySplitViewController`（左にサイドバー、右にノートの格子）。
+- 一覧のバー（左）: すべてを検索・学習マネージャー・秘書・設定。
+- 編集画面のバー（右）: 録音・AI（押すと質問、長押しで書き換え・AIで学ぶ・翻訳・設定）・ノート内検索・目次・ページ一覧・「…」（ノートの単語帳・暗記マーカーをめくる・苦手だけ・苦手を書き出す・Podcast・古典・ページへ移動）。
+- 題名のメニュー: 名前の変更の下に「履歴に保存」「履歴から復元…」「ロック」。
+- ロックしたノートは、一覧・検索・苦手の記録のどこから開いても Face ID などで確かめる（List/AppNavigation.swift）。
+- ノートを完全に消す時は、同期・録音・履歴・ロックの後片付けをしてから消す（`AppServices.noteWillDelete`）。
+- 同期・秘書がノートを書き換えたら、一覧と開いている編集画面はファイルから読み直す。
+- Info.plist に Face ID・マイク・音声認識の説明、裏での音声、`printnote://`、画像・PDF・テキストを開く設定を足した。
+
+まだのこと:
+- 接続先の設定が「自宅サーバー（朝の音声・Podcast）」「ノートの同期」「AI」「秘書」で別々（設定の画面の「接続」に並べてある）。1つにまとめるのは次の段。
+- 共有シートの拡張（Share Extension）と App Group は入れていない（無くても落ちない）。
+- Mac でまだ一度もビルドしていない。`xcodegen generate` の後、ビルドと ⌘U で出たエラーを直す。
