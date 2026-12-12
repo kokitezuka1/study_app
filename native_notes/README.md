@@ -181,7 +181,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - タップでそのページへ。左へのスワイプで名前の変更・削除。長押しで「名前を変更・このページで章を分ける・下の章とまとめる・この章を消す」（しおりは名前の変更・削除）。下のツールバーに「元に戻す」と「Nページをしおりに登録」。左上のメニューに「ページへ移動…」（⌥⌘G）と「目次を作り直す」。章もしおりも無い時はシステムの「何もない」表示。並べ替えは無い（今のアプリと同じ。ページの並びで決まる）。
 - 見出しの候補は今のアプリと同じ規則: 第N章/編/部/講/課/回・第N節、Chapter/Unit/Lesson/Part/Module/Week N、Section N、「1-2」「Ⅱ」「1.」「(1)」で始まる行、ページの上の方の大きい文字の行、ほかより大きいテキストボックスの1行。1ページ3つまで。毎ページ出るヘッダ・フッタは外す。
 - 文字は、保存された `txt`・`hd`・`handwrittenText`・テキストボックスと、ノート内検索と同じ端末の中の読み取り（`PageTextIndex`）から使う。目次を開いた時にまだ読んでいないページを読み、読み終えたら増えたページの分だけ足す（作り直さない）。
-- AI で章にまとめる口（`TocAsk`）は用意したが、このアプリにはまだ AI の口が無いので、今は規則の見出しだけで作る（今のアプリで AI が使えない時と同じ）。
+- AI で章にまとめる口（`TocAsk`）は、AI の設定（家のサーバー）がある時に `TOC/TocAI.swift` の口を使う（今のアプリの `generateToc` と同じ JSON の形）。設定が無い時・AI が失敗した時は規則の見出しだけで作る（今のアプリと同じ）。
 - 保存は今のアプリと同じ `toc`（`{id, title, lv, page, sum, src}`）と `tocMeta`（`basedOn`・`at`・`dismissed`）。本人が直した・足した章（`src: user`）は作り直しでも残り、消した章は作り直しでも戻らない。
 - 新しいファイル: `TOC/TocModel.swift`（形・いまの章・範囲・直す操作）、`TOC/TocRules.swift`（見出しの規則）、`TOC/TocBuilder.swift`（作る・混ぜる・AI の依頼文と返事）、`TOC/TocPanelViewController.swift`（画面）、`TOC/TocController.swift`（編集画面とのつなぎ）、`TOC/GoToPagePrompt.swift`（ページへ移動）、`Tests/TocTests.swift`。`xcodegen generate` が要る。
 ## 段3: 履歴とロック
@@ -214,7 +214,8 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 保存の形（今のアプリと同じ）: ノートのフォルダはノートの `group`（「英語/単語」の道筋）、お気に入りは `favorite: true`、ゴミ箱は `trashed`。どれもノートの JSON のいちばん上の項目だけを書き換え、ほかの項目はそのまま、更新日時は動かさない。ノートの無いフォルダ・色・お気に入りのフォルダは `notes/library/folders.json` に `{folders: {道筋: 色}, favorites: [...], edited: ミリ秒}`（家のサーバーの kv `library:folders` の値と同じ中身。`FolderStore.applyRemote` で新しいほうを取る。同期は `FolderSyncBridge`）。
 - 新しいファイル: `Library/FolderTree.swift`（道筋・フォルダの計算・並び順・場所）、`Library/FolderStore.swift`、`Library/LibraryFileEditor.swift`、`Library/LibraryController.swift`、`Library/LibraryActions.swift`（メニュー・確認・移動先のシート）、`Library/LibraryDragDrop.swift`、`Library/LibrarySidebarViewController.swift`、`Library/LibrarySplitViewController.swift`、テスト `Tests/LibraryTests.swift`（`xcodegen generate` が要る）。
 - 追加のファイル: `Library/LibrarySelection.swift`（選んだものの整え方・まとめての移動と削除・新しいノートの用紙・この端末だけ）、`Library/NewNotePaperViewController.swift`（用紙を選ぶシート）、テスト `Tests/LibrarySelectionTests.swift`（`xcodegen generate` が要る）。
-- まだ: フォルダごとの AI 問題、ノートのタブ。
+- フォルダの「…」に「このフォルダのAI問題」（今のアプリの `_generateGroupQuiz`）。下のフォルダも含めたノートのページから8問の4択を作って保存し、4択かフラッシュカードで解く（`AIStudy/GroupQuiz.swift`・`GroupQuizViewController.swift`）。
+- まだ: ノートのタブ。
 ## 段3-7: 家のサーバーとの同期
 
 - ノート・ページ・画像（`img`・`originalImageKey`・`imageNotes`）・文字の配置（`txl-<画像のキー>`）・kv を、今のアプリと同じ家のサーバー（PocketBase の `notes`・`pages`・`blobs`・`kv`）と送り合う。行の id・ヘッダー `X-Printnote-Key`・行の形（`meta`・`data` と `crdt: 1` の印、`edited`・`deleted`・`device`）は `home_sync_api.dart` と同じなので、今のアプリと同じノートを読み書きできる。
@@ -225,7 +226,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 小さなデータ（kv）の受け口（`Sync/StudyKvSyncBridges.swift`・`Sync/AgendaSyncBridge.swift`）: 授業でわからなかったこと `classQuestion:{id}`、暗記の途中経過 `quiz:{キー}`、フォルダ `library:folders`、予定まわり（`agenda:`・`agendaChecks:`・`diaryStatus`・`brief:`・`briefChange:`・`studyGoals`・`goalCoach`・`sapuri:schedule`・`sapuri:selfReport`。届いたものは `AgendaHub.receiveKV`、合わせた値を返されたら送り返す）。予定の側の `AgendaRemote` は `HomeSyncAgendaRemote`（kv は同期の表、問題は `assignments`、予定づくりは AI 中継の `/ai/agenda`）。どれも今のアプリと同じく、つないだ後にこの端末で変えた分だけを送る。受け口を増やしたので、kv の受信の位置を1回だけ最初に戻す（`kvHandlersVersion`）。
 - 録音（`Sync/RecordingSyncBridge.swift`、`recording_sync.dart` と同じ）: 情報は kv `recording:{id}`、文字起こし・要約は kv `recordingInsight:{id}`、音声は blob `recordings/{ファイル名}`。音声を置いてから情報を書く。送るのも取るのもファイルのまま（`uploadBlobFile`・`downloadBlobFile`、URLSession の upload(fromFile:)・download）。他の端末の音声は再生・文字起こしのときに取る（`RecordingStore.fetchRemoteFile`）。前からあった録音もつないだ後に1回送る。
 - ノートの PDF 背景（`Sync/PDFBackgroundSyncBridge.swift`、このアプリだけ。今のアプリは PDF を画像にするので相当するものが無い）: PDF は blob `pdf/<ノートid>.pdf`（1回だけ置く）、対応表は kv `pdfPages:<ノートid>` = `{pages: {ページid: 番号}, pdf: キー}`。受け取った側は対応表をすぐ書き、PDF はノートを開いたとき・前もって取る条件のときに取って、開いている編集画面が背景を読み直す。
-- まだ無いもの: 裏での（アプリを閉じている間の）ダウンロード、AI の設定の受け取り（今のアプリは組み込みで、同期では送らない）、グループの4択・`lookupWord:`・`cardTime:` の kv。
+- まだ無いもの: 裏での（アプリを閉じている間の）ダウンロード、AI の設定の受け取り（今のアプリは組み込みで、同期では送らない）、`lookupWord:`・`cardTime:` の kv。グループの4択（`groupQuiz:{id}`）は `Sync/GroupQuizSyncBridge.swift` でつないだ（kv の受け取り口の版を "3" にした）。
 - 新しいファイル: `Sync/` の `HLC.swift`・`DocCRDT.swift`・`SyncJSON.swift`・`HomeSyncAPI.swift`・`HomeSyncTransport.swift`・`HomeSyncStorage.swift`・`HomeSyncEngine.swift`・`HomeSyncConfig.swift`・`CardSyncBridge.swift`・`StudyKvSyncBridges.swift`・`AgendaSyncBridge.swift`・`RecordingSyncBridge.swift`・`PDFBackgroundSyncBridge.swift`・`HomeSyncController.swift`・`HomeSyncSettingsViewController.swift`、テスト `Tests/HomeSyncHLCTests.swift`・`Tests/DocCRDTTests.swift`・`Tests/HomeSyncEngineTests.swift`・`Tests/HomeSyncAPITests.swift`・`Tests/HomeSyncBridgeTests.swift`（`xcodegen generate` が要る）。つなぎ方（`PrintNoteNotesApp`・編集画面・一覧）はまだ入れていない。
 ## 段3-7: 録音
 
@@ -266,7 +267,8 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 暗記マーカーの候補: ページの絵・読み取った文字の行・今ある付箋の枠を送り、AI は「どの行のどの文字列か」を返す。枠は端末で読んだ文字の位置から求め、文字の高さ×0.12 だけ広げる（行が見つからなければ AI の枠）。今ある付箋や先の候補と半分より多く重なるものは捨てる。採用すると、その枠を覆う横一本の帯（太さは枠の高さ）。表示は `MarkerSuggestionOverlayView`（点線の枠と ✓ ✕）と `MarkerSuggestionBar`（候補の数・すべて採用）。
 - 授業でわからなかったこと: 記録のシートと置き場（kv `classQuestion:{id}` と同じ形、新しいほうを使う）。同期は `ClassQuestionSyncBridge` がつなぐ（送り待ちはアプリを閉じても残る `classQuestionsUnsent`）。
 - 新しいファイル: `AIStudy/*.swift`、`Tests/AIStudyTests.swift`。`xcodegen generate` が要る。
-- まだ: グループ（複数のノート）をまたぐ4択（`groupQuizIntro` だけある）、学習ガイド・目次・翻訳・質問チャット（ai-chat の担当）。
+- グループ（フォルダ）をまたぐ4択と学習ガイドの作成は移した（下の「前のアプリとの差を埋めた分」）。
+- まだ: 翻訳・質問チャット（ai-chat の担当）。
 ## 段4-1: 予定・問題・受講予定表・目標の日・朝のまとめ
 
 - 学習マネージャーの「今日の予定」を、リマインダーのような一覧で出す（`AgendaViewController`）。上に「今日 / 明日」。朝のまとめ・いまやること・進み具合（輪）・時間帯ごとのまとまり・日記から・近い提出とテスト・今週の受講（スタサプ）。
@@ -321,7 +323,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 文法の項目 ↔ 文法書のページ: 古典文法・漢文の句形の項目の画面の下のツールバーに「文法書のページ」（`book.pages`）。押すと参考書のシートが開き、貼るとその本と本のページを項目ごとに覚える（辞典の種類＋見出しで。UserDefaults `kobunRefBookLinks` の小さな JSON `{"kobun|む(ん)": {"book": 本の id, "page": 42}}`。`refBooks` の形は変えない）。次からはその本・そのページが入った状態で開く。項目の見出しの下に「文法書 p.42（本の名前）」を出し、タップで「p.42 を貼る」「ページ番号を変える…」「本を変える」（本が2冊以上のとき）「結びつきを外す」。一覧の行にも「文法書 p.42 ·」と出す。貼ると辞典のシートも閉じる（「表を貼る」と同じ）。
 - 参考書の保存は今のアプリの kv `refBooks`（`{"books": [...], "updated": ...}`。行は `[本, PDF, 側, 印]`）と同じ形で UserDefaults に置く。最後に使った本は端末ごと。低電力モードでは対応表づくりを止める。
 - 参考書の同期: `Sync/RefBookSyncBridge.swift` が家のサーバーの kv `refBooks` とつなぐ（`HomeSyncController` が起動時に受け口を付ける）。この端末で登録・編集・削除すると丸ごと送り（送り待ちの印 `refBooksUnsent`）、届いた値は `updated` がこちらより新しいときだけ使う（Dart の compareTo と同じ並び）。今のアプリが送った値は、数が Double でも、印の無い行・null の項目・本でない値が混ざっていても、今のアプリと同じ読み方で読む（`rtl` は true のときだけ）。
-- 学習ガイド: ノートの `studyGuides`（今のアプリが AI で作って保存したもの）を一覧で読み、Markdown（見出し・箇条書き・番号・引用・コード・表・太字など）を文字で組んで出す。削除もできる。AI で新しく作るのはまだ（AI の段で）。
+- 学習ガイド: ノートの `studyGuides`（今のアプリが AI で作って保存したもの）を一覧で読み、Markdown（見出し・箇条書き・番号・引用・コード・表・太字など）を文字で組んで出す。削除もできる。「AIで学ぶ」の「学習ガイド」から、このページだけ・ノート全体の範囲で AI に作らせて `studyGuides` に足す（今のアプリの `generateStudyGuide`）。
 - 入口: `KobunTools.menu(...)`（古典文法・漢文の句形・参考書・学習ガイドのメニュー）、`KobunTools.refBookAction(...)`、`KobunGrammarViewController.make(kind:handlers:)`（`KobunPasteHandlers.refBookSheet` で文法書のページのシートを渡す）、`RefBookPasteViewController.make(...)`（`initialBookID`・`initialPage`・`onPasted` で始める本とページ・貼った本とページ）、`StudyGuideListViewController.make(document:onDelete:)`。
 - テスト: `Tests/KobunTests.swift`（辞典・活用・検索・貼る形・学習ガイド）、`Tests/RefBookTests.swift`（ページ番号・対応表・場所・保存・今のアプリの値の読み込み・送る分・項目と文法書のページの結びつき）。新しいファイル `Kobun/RefBookLink.swift`・`Sync/RefBookSyncBridge.swift`。`xcodegen generate` が要る。
 ## 段4: 通知・朝の音声・Podcast・テーマ・共有シートからの取り込み
@@ -337,7 +339,8 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 共有シートの「ノートに送る」（Share Extension・ターゲット `PrintNoteShare`、`com.kokitezuka.printnote.notes.share`）: `ShareExtension/ShareViewController.swift`（小さなシート。何を送るか・ノートの名前（なくてもよい）・キャンセル／送る）と `ShareExtension/ShareAttachment.swift`（型の見分け・1つずつ写す）。受信箱に書くのは `NotesApp/Notify/SharedInboxWriter.swift`（`SharedInbox.swift` と一緒にアプリと拡張機能の両方に入れる）。ファイルはメモリに読まず `Payloads/` に写し（写す間は `.<id>.partial`）、まとまりを写し終わってから `Manifests/<id>.json` をまとめて書く（`commit`）。キャンセル・失敗はファイルを消す（`discard`）。途中で終わった1日より古い残りは次に開いたときに消す（`sweepOrphans`）。アプリは次に前面に来たときに取り込む（拡張機能からアプリは開かない）。
 - App Group `group.com.kokitezuka.printnote`: アプリ（`NotesApp/PrintNoteNotes.entitlements`）と拡張機能（`ShareExtension/PrintNoteShare.entitlements`）の両方。署名に Apple ID（Xcode › 設定 › アカウント）が要るので、いつもの `project.yml` には入れず `project-share.yml` に分けた。使う時は `xcodegen generate --spec project-share.yml` で作り直す。App Group が無い組み立てでは受信箱は使わない（`SharedInboxStore` が nil を返す）。今のアプリ（Flutter）も同じ App Group なので、両方入っていると先に開いた方が取り込む。
 - テスト: `Tests/SharedInboxWriterTests.swift`（書いたものを SharedInboxStore が読める・消せる・名前・残りの片付け）。
-- まだ: ウィジェット・ロック画面の再生操作・自宅サーバーの独自のルート証明書・複数の URL の切り替え。共有シートで送り先のノートを選ぶこと（今はいつも新しいノート）。
+- 録音の再生はロック画面・コントロールセンターに出し、再生・一時停止・15秒送り／戻し・位置の移動ができる（`Recording/RecordingNowPlaying.swift`）。
+- まだ: ウィジェット・自宅サーバーの独自のルート証明書・複数の URL の切り替え。共有シートで送り先のノートを選ぶこと（今はいつも新しいノート）。
 ## 段3-6f: 苦手の記録・暗記・ノートの単語帳・書き出し
 
 - 単語帳の一覧の右上（`chart.bar.xaxis`）で「苦手の記録」（今のアプリの弱点ダッシュボード）。単語帳のカード（「もう一度」2回以上でまだ定着していない）、ノートの暗記マーカーの付箋（`ng` が1回以上）、ノートの AI 問題（`aiQuizzes` の `ng` が1回以上）を集める。
@@ -500,3 +503,12 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 苦手の記録: 上に「01 ・苦手」のタイル（合計を大きな点の数字・カード／付箋／AI の数・最近14日の暗記を点の棒、まちがえた分は赤橙）。見出しは「02 ・教科別」…、数は赤橙の点の数字。
 - 書くページ（編集画面の紙・キャンバス）は変えない（ダークの時と同じ）。
 - テストは `Tests/DotThemeTests.swift`。ファイルが増えたので `xcodegen generate` が要る。
+
+## 前のアプリとの差を埋めた分（PARITY.md）
+
+- 前のアプリ（Flutter）の機能との突き合わせは `PARITY.md`（全体でおよそ63%）。
+- 学習ガイドを AI で作る: `AIStudy/StudyGuideGeneration.swift`（プロンプトは今のアプリの `generateStudyGuide` と同じ文）。「AIで学ぶ」の画面に「学習ガイド」の欄。
+- 目次の AI: `TOC/TocAI.swift`（設定があれば `TocController` が自動で使う）。
+- ロック画面の再生操作: `Recording/RecordingNowPlaying.swift`（`RecordingPlayer` から知らせる）。
+- フォルダの AI 問題: `AIStudy/GroupQuiz.swift`（形・置き場・作り方）・`AIStudy/GroupQuizViewController.swift`（画面）・`Sync/GroupQuizSyncBridge.swift`（kv `groupQuiz:{id}`）。本棚のフォルダの「…」から開く。
+- テスト `Tests/ParityPortTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。
