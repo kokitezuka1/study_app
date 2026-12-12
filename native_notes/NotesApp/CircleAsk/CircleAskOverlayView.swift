@@ -155,7 +155,7 @@ final class CircleAskOverlayView: UIView {
     /// 面を出す（光を灯し、esc を受けられるようにする）。
     func present() {
         alpha = 0
-        let show = { self.alpha = 1 }
+        let show: @MainActor @Sendable () -> Void = { [weak self] in self?.alpha = 1 }
         if reduceMotion {
             show()
         } else {
@@ -178,7 +178,7 @@ final class CircleAskOverlayView: UIView {
         phase = .closing
         resetHintTask?.cancel()
         if isFirstResponder { resignFirstResponder() }
-        let remove: () -> Void = { [weak self] in
+        let remove: @MainActor @Sendable () -> Void = { [weak self] in
             self?.layer.sublayers?.forEach { $0.removeAllAnimations() }
             self?.removeFromSuperview()
         }

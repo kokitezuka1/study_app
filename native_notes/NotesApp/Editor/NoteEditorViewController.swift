@@ -2103,7 +2103,7 @@ extension NoteEditorViewController: CircleAskHost {
             let local = pageView.convert(point, from: view)
             let b = pageView.bounds
             let distance = hypot(max(b.minX - local.x, 0, local.x - b.maxX), max(b.minY - local.y, 0, local.y - b.maxY))
-            if distance <= slop, distance < (best?.distance ?? .greatestFiniteMagnitude) { best = (pageView, local, distance) }
+            if distance <= slop, distance < (best?.distance ?? .greatestFiniteMagnitude) { best = (page: pageView, local: local, distance: distance) }
         }
         guard let best else { return nil }
         let k = best.page.bounds.width / best.page.imageSize.width
