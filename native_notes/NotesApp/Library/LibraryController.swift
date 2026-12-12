@@ -69,7 +69,15 @@ final class LibraryController {
         sort = LibrarySort(rawValue: UserDefaults.standard.string(forKey: Self.sortKey) ?? "") ?? .updatedDesc
         groupsBySubject = UserDefaults.standard.bool(forKey: Self.subjectSectionsKey)
         loadDocuments()
+        // 秘書・エージェント・ショートカットがフォルダを変えるときは、この本棚の保存を使ってもらい、変わったら画面を描き直す。
+        let folderStore = folders
+        SecretaryResources.folderStoreProvider = { folderStore }
+        folderObserver = NotificationCenter.default.addObserver(forName: .secretaryDidEditFolders, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.notify() }
+        }
     }
+
+    private var folderObserver: NSObjectProtocol?
 
     var tree: FolderTree { folders.tree }
 

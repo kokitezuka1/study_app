@@ -22,7 +22,10 @@ struct PrintNoteNotesApp: App {
     var body: some Scene {
         WindowGroup {
             NotesRootView(store: store, cards: cards)
-                .onOpenURL { url in _ = SharedImportCoordinator.shared.handleOpenURL(url) }
+                .onOpenURL { url in
+                    if ExternalURLHandler.shared.handle(url) { return }
+                    _ = SharedImportCoordinator.shared.handleOpenURL(url)
+                }
         }
         .onChange(of: scenePhase) { _, phase in
             // 裏へ回る前に、予定されている保存を書き切る。
@@ -66,6 +69,8 @@ struct NotesRootView: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> LibrarySplitViewController {
         let store = store
         let split = LibrarySplitViewController(store: store, cards: cards)
+        // ショートカット・URL から「このノートを開いて」が来たら開く（printnote://open）。
+        ExternalOpenRouter.shared.handler = ExternalOpenRouter.libraryHandler(store: store, split: split)
         // 共有シートや「このアプリで開く」で届いたものは、取り込んだノートを開く。
         SharedImportCoordinator.shared.configure(store: store) { [weak split] result in
             guard let split else { return }

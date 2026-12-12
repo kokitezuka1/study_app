@@ -25,6 +25,7 @@ final class AppServices {
         guard shared == nil else { return }
         let services = AppServices(store: store, cards: cards)
         shared = services
+        ExternalAccess.start()
         services.sync.start()
         NotificationService.shared.start()
         ThemeService.shared.start()

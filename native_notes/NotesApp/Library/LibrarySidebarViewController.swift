@@ -14,6 +14,7 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         case weakPoints
         case agenda
         case secretary
+        case agent
         case foldersHeader
     }
 
@@ -206,6 +207,10 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
             content.text = "秘書"
             content.image = UIImage(systemName: "person.crop.circle.badge.checkmark")
             cell.accessibilityIdentifier = "sidebar-secretary"
+        case .agent:
+            content.text = "エージェント"
+            content.image = UIImage(systemName: "sparkles")
+            cell.accessibilityIdentifier = "sidebar-agent"
         case .foldersHeader:
             break
         }
@@ -233,9 +238,11 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
             studySnapshot.append(studyItems)
             dataSource.apply(studySnapshot, to: .study, animatingDifferences: animated)
         }
-        if AppServices.shared?.secretary != nil {
+        do {
+            var assistantItems: [Item] = [.agent]
+            if AppServices.shared?.secretary != nil { assistantItems.append(.secretary) }
             var assistantSnapshot = NSDiffableDataSourceSectionSnapshot<Item>()
-            assistantSnapshot.append([.secretary])
+            assistantSnapshot.append(assistantItems)
             dataSource.apply(assistantSnapshot, to: .assistant, animatingDifferences: animated)
         }
 

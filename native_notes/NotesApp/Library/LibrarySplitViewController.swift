@@ -87,6 +87,10 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
             }
             (compact ? compactSidebar : sidebar).restoreSelection(to: shownDestination)
             return
+        case .agent:
+            present(NoteAgent.make(context: AgentContext()), animated: true)
+            (compact ? compactSidebar : sidebar).restoreSelection(to: shownDestination)
+            return
         case .foldersHeader:
             return
         }

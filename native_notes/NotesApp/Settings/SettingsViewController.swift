@@ -44,7 +44,7 @@ final class SettingsViewController: UITableViewController {
             })
         }
         groups = makeGroups()
-        for name in [ThemeService.didChange, NotificationService.didChange, PowerSaver.didChange] {
+        for name in [ThemeService.didChange, NotificationService.didChange, PowerSaver.didChange, ExternalAccessSettings.didChange, AgentSettings.didChange, PencilPaletteSettings.didChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(somethingChanged), name: name, object: nil)
         }
     }
@@ -82,6 +82,17 @@ final class SettingsViewController: UITableViewController {
                 Row(title: "つなぐ先", symbol: "server.rack", color: .systemGray,
                     value: { ConnectionSettingsStore().load().shared.address.isEmpty ? "未設定" : "設定済み" },
                     action: { $0.navigationController?.pushViewController(ConnectionsSettingsViewController(), animated: true) }),
+                Row(title: "外からの操作", symbol: "square.stack.3d.up.fill", color: .systemPink,
+                    value: { ExternalAccessSettings.shared.writePolicy.label },
+                    action: { $0.navigationController?.pushViewController(ExternalAccessSettingsViewController(), animated: true) }),
+            ]),
+            Group(title: "AI", footer: "エージェントにどこまで任せるかと、Apple Pencil を握ったときの動きを決めます。", rows: [
+                Row(title: "エージェント", symbol: "sparkles", color: .systemPurple,
+                    value: { AgentSettings.mode().label },
+                    action: { $0.present(NoteAgent.makeSettings(), animated: true) }),
+                Row(title: "Apple Pencil", symbol: "applepencil", color: .systemGray,
+                    value: { PencilPaletteSettings.load().squeeze.label },
+                    action: { $0.navigationController?.pushViewController(PencilSettingsViewController(), animated: true) }),
             ]),
             Group(title: "電池", footer: "低電力モードで電源につながっていない間は、文字の読み取りなどの裏の重い処理を控えます。", rows: [
                 Row(title: "省電力", symbol: "battery.25percent", color: .systemGreen,

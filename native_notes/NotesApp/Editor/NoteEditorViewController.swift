@@ -34,6 +34,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private var isRulerOn = false
     /// 暗記マーカーの色（次に作る帯の色）。今のアプリと同じく、ノートを開いている間だけ覚える。
     private var markerColor = MarkerPalette.defaultColor
+    /// Apple Pencil を握ったときのパレット（PencilPalette/）。
+    private lazy var pencilPalette = PencilPaletteController(host: self)
     /// 次に作るテキストボックスの見た目（ノートを開いている間だけ覚える）。
     private var textStyle = TextStyleSettings()
     /// 中身を見せている付箋（ノートを開き直すと隠れた状態に戻る。Dart の _revealedStickers と同じ）。
@@ -136,6 +138,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             UIKeyCommand(title: "ノート内を検索", action: #selector(searchKeyPressed), input: "f", modifierFlags: .command),
             UIKeyCommand(title: "ページへ移動", action: #selector(goToPageKeyPressed), input: "g", modifierFlags: [.command, .alternate]),
             UIKeyCommand(title: "機能を探す", action: #selector(featureFinderKeyPressed), input: "k", modifierFlags: .command),
+            UIKeyCommand(title: "囲んで質問", action: #selector(circleAskKeyPressed), input: "a", modifierFlags: [.command, .shift]),
+            UIKeyCommand(title: "エージェントに頼む", action: #selector(agentKeyPressed), input: "j", modifierFlags: .command),
         ]
     }
 
@@ -160,6 +164,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         configureAddPageButton()
         configurePageNumberBadge()
         view.addInteraction(UIPencilInteraction(delegate: self))
+        pencilPalette.attach(to: view)
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(undoManagerGroupClosed),
@@ -187,9 +192,15 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         endTextEditing()
+        pencilPalette.dismiss(animated: false)
         store.flush()
         historyAutoSaver.cancel()
         setBackSwipeEnabled(true)
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        pencilPalette.dismiss(animated: false)
     }
 
     /// 編集画面では、横ドラッグで一覧へ戻らないようにする（戻るのは左上のボタンだけ）。
@@ -236,6 +247,9 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             primaryAction: UIAction(title: "投げ縄") { [weak self] _ in self?.selectLasso() }
         )
         lassoItem.accessibilityIdentifier = "lasso"
+        lassoItem.menu = UIMenu(children: [
+            UIAction(title: "AIに聞く（囲んで質問）", image: CircleAsk.menuImage) { [weak self] _ in self?.startCircleAsk() },
+        ])
         textItem = UIBarButtonItem(
             image: UIImage(systemName: "textformat"),
             primaryAction: UIAction(title: "テキスト") { [weak self] _ in self?.selectText() },
@@ -805,6 +819,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         rulerItem.isSelected = isRulerOn
         rulerItem.accessibilityValue = isRulerOn ? "オン" : "オフ"
         updateRevealButton()
+        pencilPalette.toolDidChange()
     }
 
     /// メニューの色見本（塗りつぶした丸。インクの色そのまま）。
@@ -1084,26 +1099,14 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         picker.dismiss(animated: true)
     }
 
-    // MARK: Apple Pencil のダブルタップ・スクイーズ（Apple の設定に従う）
+    // MARK: Apple Pencil のダブルタップ・スクイーズ（PencilPalette/ に任せる）
 
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
-        performPencilAction(UIPencilInteraction.preferredTapAction)
+        pencilPalette.handleTap(tap, in: interaction.view ?? view)
     }
 
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
-        guard squeeze.phase == .ended else { return }
-        performPencilAction(UIPencilInteraction.preferredSqueezeAction)
-    }
-
-    private func performPencilAction(_ action: UIPencilPreferredAction) {
-        switch action {
-        case .switchEraser, .switchPrevious:
-            // 今のペン⇔消しゴムを切り替える（投げ縄のときは消しゴムへ）。
-            toolKind = toolKind == .eraser ? .pen : .eraser
-            refreshTool()
-        default:
-            break
-        }
+        pencilPalette.handleSqueeze(squeeze, in: interaction.view ?? view)
     }
 
     // MARK: UIScrollViewDelegate
@@ -1702,6 +1705,12 @@ extension NoteEditorViewController {
             UIAction(title: "AIに質問", image: UIImage(systemName: "bubble.left.and.text.bubble.right")) { [weak self] _ in
                 self?.showAIChat()
             },
+            UIAction(title: CircleAsk.title, subtitle: "囲んだところだけ聞く（⌘⇧A）", image: CircleAsk.menuImage) { [weak self] _ in
+                self?.startCircleAsk()
+            },
+            UIAction(title: "エージェントに頼む", subtitle: "ノート・カード・予定を代わりに作る（⌘J）", image: UIImage(systemName: "sparkles")) { [weak self] _ in
+                self?.showAgent()
+            },
             UIAction(title: "AIで書き換え", image: UIImage(systemName: "wand.and.stars")) { [weak self] _ in
                 guard let self else { return }
                 self.endTextEditing()
@@ -1716,6 +1725,14 @@ extension NoteEditorViewController {
             self.present(vc, animated: true)
         })
         items.append(UIMenu(options: .displayInline, children: [
+            UIAction(title: "エージェントの履歴", image: UIImage(systemName: "clock.arrow.circlepath")) { [weak self] _ in
+                self?.present(NoteAgent.makeHistory(), animated: true)
+            },
+            UIAction(title: "エージェントの変更を戻す", subtitle: NoteAgent.lastUndoableRequest,
+                     image: UIImage(systemName: "arrow.uturn.backward"),
+                     attributes: NoteAgent.lastUndoableRequest == nil ? .disabled : []) { [weak self] _ in
+                self?.undoLastAgentRun()
+            },
             UIAction(title: "AIの設定", image: UIImage(systemName: "gearshape")) { [weak self] _ in
                 self?.present(NoteAI.makeSettings(), animated: true)
             },
@@ -1812,6 +1829,11 @@ extension NoteEditorViewController {
             UIMenu(title: "録音", options: .displayInline, children: recording),
             UIMenu(title: "作る", options: .displayInline, children: make),
             UIMenu(options: .displayInline, children: [kobun]),
+            UIMenu(options: .displayInline, children: [
+                UIAction(title: "Apple Pencil の設定", image: UIImage(systemName: "applepencil")) { [weak self] _ in
+                    self?.present(PencilSettingsViewController.make(), animated: true)
+                },
+            ]),
         ]
         return elements
     }
@@ -1988,5 +2010,146 @@ extension NoteEditorViewController: NoteAIHost {
         let drafts = cards.map { AICardDraft(front: $0.front, back: $0.back, point: $0.point, kind: $0.kind, choices: $0.choices) }
         let result = AICardDeck.add(drafts, noteID: document.id, noteTitle: document.title, subject: document.subject, to: store)
         return result.ids.count
+    }
+}
+
+// MARK: - Apple Pencil を握ったときのパレット（PencilPalette/）
+extension NoteEditorViewController: PencilPaletteHost {
+    var pencilCurrentTool: PencilToolID {
+        switch toolKind {
+        case .pen: pens.indices.contains(activePen) ? .pen(pens[activePen].id) : .eraser
+        case .eraser: .eraser
+        case .lasso: .lasso
+        case .marker: .marker
+        case .text: .text
+        }
+    }
+    var pencilPens: [PencilPenItem] {
+        pens.map { PencilPenItem(id: $0.id, name: $0.type.label, color: $0.color, symbolName: $0.type.symbolName) }
+    }
+    var pencilMarkerColor: Int { markerColor }
+    func pencilSelectTool(_ tool: PencilToolID) {
+        switch tool {
+        case .pen(let id): if let index = penBox.index(ofPen: id) { selectPen(index) }
+        case .eraser: selectEraser()
+        case .lasso: selectLasso()
+        case .marker: selectMarker()
+        case .text: selectText()
+        }
+    }
+    var pencilCanUndo: Bool { inkUndoManager.canUndo }
+    var pencilCanRedo: Bool { inkUndoManager.canRedo }
+    func pencilUndo() { undo() }
+    func pencilRedo() { redo() }
+    var pencilCanCircleAsk: Bool { true }
+    func pencilStartCircleAsk() { startCircleAsk() }
+    var pencilInkAttributes: PencilInkAttributes? {
+        guard pens.indices.contains(activePen) else { return nil }
+        let pen = pens[activePen]
+        return PencilInkAttributes(size: pen.size, opacity: pen.opacity, hasOpacity: pen.type.hasOpacity,
+                                   presetSizes: penBox.presets.sizes(for: pen.type), color: pen.color)
+    }
+    func pencilSetPenSize(_ size: Double) {
+        penBox.updatePen(at: activePen) { $0.size = min(max(size, PenSettings.minSize), PenSettings.maxSize) }
+    }
+    func pencilSetPenOpacity(_ opacity: Double) {
+        penBox.updatePen(at: activePen) { $0.opacity = min(max(opacity, PenSettings.minOpacity), 1) }
+    }
+    func pencilPaletteWillShow() { endTextEditing() }
+}
+
+// MARK: - エージェント（Agent/）
+extension NoteEditorViewController {
+    @objc fileprivate func agentKeyPressed() { showAgent() }
+
+    fileprivate func showAgent() {
+        endTextEditing()
+        syncAfterUndoOrRedo()
+        store.flushAndWait()
+        let context = AgentContext(noteID: document.id, pageIndex: currentPageIndex, selectedText: nil,
+                                   prepare: { [weak self] in self?.store.flushAndWait() })
+        present(NoteAgent.make(context: context), animated: true)
+    }
+
+    fileprivate func undoLastAgentRun() {
+        endTextEditing()
+        store.flushAndWait()
+        do { _ = try NoteAgent.undoLast() } catch {
+            let alert = UIAlertController(title: "元に戻せませんでした", message: error.localizedDescription, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            present(alert, animated: true)
+        }
+    }
+}
+
+// MARK: - 囲んで質問（CircleAsk/）
+extension NoteEditorViewController: CircleAskHost {
+    @objc fileprivate func circleAskKeyPressed() { startCircleAsk() }
+
+    func startCircleAsk() {
+        pencilPalette.dismiss(animated: true)
+        endTextEditing()
+        syncAfterUndoOrRedo()
+        CircleAsk.begin(in: view, host: self)
+    }
+
+    var circleAskNoteID: String { document.id }
+    var circleAskPresenter: UIViewController { self }
+
+    func circleAskLocate(_ point: CGPoint, in view: UIView) -> CircleAskPageHit? {
+        let slop = Self.pageGap * committedZoom + 24
+        var best: (page: PageCanvasView, local: CGPoint, distance: CGFloat)?
+        for pageView in pageViews where pageView.bounds.width > 0 {
+            let local = pageView.convert(point, from: view)
+            let b = pageView.bounds
+            let distance = hypot(max(b.minX - local.x, 0, local.x - b.maxX), max(b.minY - local.y, 0, local.y - b.maxY))
+            if distance <= slop, distance < (best?.distance ?? .greatestFiniteMagnitude) { best = (pageView, local, distance) }
+        }
+        guard let best else { return nil }
+        let k = best.page.bounds.width / best.page.imageSize.width
+        guard k > 0 else { return nil }
+        return CircleAskPageHit(pageID: best.page.pageID, point: CGPoint(x: best.local.x / k, y: best.local.y / k), pageSize: best.page.imageSize)
+    }
+
+    func circleAskPageSize(pageID: String) -> CGSize? {
+        document.pages.first { $0.id == pageID }.map { CGSize(width: $0.imageWidth, height: $0.imageHeight) }
+    }
+
+    func circleAskPageImage(pageID: String, rect: CGRect, maxPixel: Int) async -> CircleAskImageBox? {
+        guard let page = document.pages.first(where: { $0.id == pageID }) else { return nil }
+        let renderer = CircleAskPageRenderer(imageDirectory: store.images.directory,
+                                             pdfURL: store.pdfURL(noteID: document.id),
+                                             pageMapURL: store.pageMapURL(noteID: document.id))
+        return await renderer.image(page: page, rect: rect, maxPixel: maxPixel)
+    }
+
+    func circleAskTextInRect(pageID: String, rect: CGRect) -> String {
+        guard let page = document.pages.first(where: { $0.id == pageID }) else { return "" }
+        return CircleAskText.collect(page: page, rect: rect, layout: textIndex.cached(page))
+    }
+
+    func circleAskPageContext(pageID: String) -> CircleAskPageContext {
+        let layout = document.pages.first(where: { $0.id == pageID }).flatMap { textIndex.cached($0) }
+        return CircleAskText.pageContext(document: document, pageID: pageID, layout: layout)
+    }
+
+    func circleAskInsertTextBox(pageID: String, nextTo rect: CGRect, text: String) -> Bool {
+        guard let page = document.pages.first(where: { $0.id == pageID }) else { return false }
+        let size = CGSize(width: page.imageWidth, height: page.imageHeight)
+        let fontSize = TextStyleSettings.sizePresets[0].size * page.imageWidth / StudyPage.blankWidth
+        var note = TextNote(id: NoteID.make(), rect: CircleAskGeometry.textBoxRect(nextTo: rect, pageSize: size, fontSize: fontSize),
+                            text: text, color: TextNote.defaultColor, fontSize: fontSize)
+        note.boxStyle = 1
+        note.editedAt = Int(Date().timeIntervalSince1970 * 1000)
+        note = TextNoteDrawing.fitted(note)
+        changeTextNotes(pageID: pageID, from: page.textNotes, to: page.textNotes + [note])
+        return true
+    }
+
+    func circleAskAddCard(front: String, back: String, pageID: String) async throws {
+        guard let store = AppServices.shared?.cards.store else { throw AIError.failed("単語帳を開けませんでした") }
+        let result = AICardDeck.add([AICardDraft(front: front, back: back)], noteID: document.id,
+                                    noteTitle: document.title, subject: document.subject, to: store)
+        if result.ids.isEmpty { throw AIError.failed("同じ表のカードがもうあります") }
     }
 }

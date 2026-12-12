@@ -1,6 +1,7 @@
 name: PrintNoteNotes
 options:
   bundleIdPrefix: com.kokitezuka.printnote
+  developmentLanguage: ja
   deploymentTarget:
     iOS: "18.0"
   createIntermediateGroups: true

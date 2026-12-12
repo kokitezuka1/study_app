@@ -471,6 +471,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             ("苦手", "exclamationmark.triangle", .weakPoints),
             ("予定と課題", "checklist", .agenda),
             ("秘書", "person.crop.circle.badge.checkmark", .secretary),
+            ("エージェント", "sparkles", .agent),
             ("お気に入り", "star", .scope(.favorites)),
             ("未分類", "tray", .scope(.unfiled)),
             ("ゴミ箱", "trash", .scope(.trash)),
