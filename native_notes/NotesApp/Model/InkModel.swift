@@ -28,6 +28,8 @@ struct Stroke: Equatable, Identifiable, Sendable {
     var shape: String?
     /// ペンの種類（"pencil" など。段1では作らない）。
     var kind: String?
+    /// この形に無い項目（今のアプリの ink など）。読んだ値をそのまま書き戻す。
+    var extra: [String: FlutterJSON] = [:]
 }
 
 /// 1ページ。段1では白紙のA4縦ページだけを作る（画像は持たない＝img は空文字）。
@@ -41,6 +43,8 @@ struct StudyPage: Equatable, Identifiable, Sendable {
     var strokes: [Stroke] = []
     /// 貼った画像（後ろほど前面）。
     var imageNotes: [ImageNote] = []
+    /// この形に無い項目（今のアプリの stickers・textNotes・questions など）。読んだ値をそのまま書き戻す。
+    var extra: [String: FlutterJSON] = [:]
 }
 
 /// ノート1冊。段1では id・title・subject・group・sync・created・updated・pages だけを扱う。
@@ -54,6 +58,25 @@ struct StudyDocument: Equatable, Identifiable, Sendable {
     var createdAt: Date
     var updatedAt: Date
     var pages: [StudyPage] = []
+    /// この形に無い項目（今のアプリの chat・reviews・outline など）。読んだ値をそのまま書き戻す。
+    var extra: [String: FlutterJSON] = [:]
+}
+
+/// 「モデルに無い項目」（extra）を、JSON の読み書きで扱う共通の部品。
+enum ExtraJSON {
+    static func decode(_ c: KeyedDecodingContainer<DynamicJSONKey>, known: Set<String>) throws -> [String: FlutterJSON] {
+        var result: [String: FlutterJSON] = [:]
+        for key in c.allKeys where !known.contains(key.stringValue) {
+            result[key.stringValue] = try c.decode(FlutterJSON.self, forKey: key)
+        }
+        return result
+    }
+
+    static func encode(_ extra: [String: FlutterJSON], into c: inout KeyedEncodingContainer<DynamicJSONKey>, known: Set<String>) throws {
+        for (key, value) in extra.sorted(by: { $0.key < $1.key }) where !known.contains(key) {
+            try c.encode(value, forKey: DynamicJSONKey(key))
+        }
+    }
 }
 
 // MARK: - 作る時の既定値
@@ -104,91 +127,91 @@ enum ARGB {
 // MARK: - JSON（Dart の toJson と同じ形）
 
 extension Stroke: Codable {
-    enum CodingKeys: String, CodingKey {
-        case id, color, width, marker, pts, prs, shape, k
-    }
+    private static let knownKeys: Set<String> = ["id", "color", "width", "marker", "pts", "prs", "shape", "k"]
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        color = try c.decode(Int.self, forKey: .color)
-        width = try c.decode(Double.self, forKey: .width)
-        isMarker = try c.decodeIfPresent(Bool.self, forKey: .marker) ?? false
-        let flat = try c.decode([Double].self, forKey: .pts)
+        let c = try decoder.container(keyedBy: DynamicJSONKey.self)
+        id = try c.decode(String.self, forKey: DynamicJSONKey("id"))
+        color = try c.decode(Int.self, forKey: DynamicJSONKey("color"))
+        width = try c.decode(Double.self, forKey: DynamicJSONKey("width"))
+        isMarker = try c.decodeIfPresent(Bool.self, forKey: DynamicJSONKey("marker")) ?? false
+        let flat = try c.decode([Double].self, forKey: DynamicJSONKey("pts"))
         points = stride(from: 0, to: flat.count - 1, by: 2).map {
             CGPoint(x: flat[$0], y: flat[$0 + 1])
         }
-        pressures = try c.decodeIfPresent([Double].self, forKey: .prs)
-        shape = try c.decodeIfPresent(String.self, forKey: .shape)
-        kind = try c.decodeIfPresent(String.self, forKey: .k)
+        pressures = try c.decodeIfPresent([Double].self, forKey: DynamicJSONKey("prs"))
+        shape = try c.decodeIfPresent(String.self, forKey: DynamicJSONKey("shape"))
+        kind = try c.decodeIfPresent(String.self, forKey: DynamicJSONKey("k"))
+        extra = try ExtraJSON.decode(c, known: Self.knownKeys)
     }
 
     func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(id, forKey: .id)
-        try c.encode(color, forKey: .color)
-        try c.encode(roundedTwoDecimals(width), forKey: .width)
-        try c.encode(isMarker, forKey: .marker)
+        var c = encoder.container(keyedBy: DynamicJSONKey.self)
+        try c.encode(id, forKey: DynamicJSONKey("id"))
+        try c.encode(color, forKey: DynamicJSONKey("color"))
+        try c.encode(roundedTwoDecimals(width), forKey: DynamicJSONKey("width"))
+        try c.encode(isMarker, forKey: DynamicJSONKey("marker"))
         let flat = points.flatMap { [roundedTwoDecimals(Double($0.x)), roundedTwoDecimals(Double($0.y))] }
-        try c.encode(flat, forKey: .pts)
-        try c.encodeIfPresent(pressures.map { $0.map(roundedTwoDecimals) }, forKey: .prs)
-        try c.encodeIfPresent(shape, forKey: .shape)
-        try c.encodeIfPresent(kind, forKey: .k)
+        try c.encode(flat, forKey: DynamicJSONKey("pts"))
+        try c.encodeIfPresent(pressures.map { $0.map(roundedTwoDecimals) }, forKey: DynamicJSONKey("prs"))
+        try c.encodeIfPresent(shape, forKey: DynamicJSONKey("shape"))
+        try c.encodeIfPresent(kind, forKey: DynamicJSONKey("k"))
+        try ExtraJSON.encode(extra, into: &c, known: Self.knownKeys)
     }
 }
 
 extension StudyPage: Codable {
-    enum CodingKeys: String, CodingKey {
-        case id, img, w, h, strokes, imageNotes
-    }
+    private static let knownKeys: Set<String> = ["id", "img", "w", "h", "strokes", "imageNotes"]
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        imageKey = try c.decode(String.self, forKey: .img)
-        imageWidth = try c.decode(Double.self, forKey: .w)
-        imageHeight = try c.decode(Double.self, forKey: .h)
-        strokes = try c.decodeIfPresent([Stroke].self, forKey: .strokes) ?? []
-        imageNotes = try c.decodeIfPresent([ImageNote].self, forKey: .imageNotes) ?? []
+        let c = try decoder.container(keyedBy: DynamicJSONKey.self)
+        id = try c.decode(String.self, forKey: DynamicJSONKey("id"))
+        imageKey = try c.decode(String.self, forKey: DynamicJSONKey("img"))
+        imageWidth = try c.decode(Double.self, forKey: DynamicJSONKey("w"))
+        imageHeight = try c.decode(Double.self, forKey: DynamicJSONKey("h"))
+        strokes = try c.decodeIfPresent([Stroke].self, forKey: DynamicJSONKey("strokes")) ?? []
+        imageNotes = try c.decodeIfPresent([ImageNote].self, forKey: DynamicJSONKey("imageNotes")) ?? []
+        extra = try ExtraJSON.decode(c, known: Self.knownKeys)
     }
 
     func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(id, forKey: .id)
-        try c.encode(imageKey, forKey: .img)
-        try c.encode(imageWidth, forKey: .w)
-        try c.encode(imageHeight, forKey: .h)
-        try c.encode(strokes, forKey: .strokes)
-        try c.encode(imageNotes, forKey: .imageNotes)
+        var c = encoder.container(keyedBy: DynamicJSONKey.self)
+        try c.encode(id, forKey: DynamicJSONKey("id"))
+        try c.encode(imageKey, forKey: DynamicJSONKey("img"))
+        try c.encode(imageWidth, forKey: DynamicJSONKey("w"))
+        try c.encode(imageHeight, forKey: DynamicJSONKey("h"))
+        try c.encode(strokes, forKey: DynamicJSONKey("strokes"))
+        try c.encode(imageNotes, forKey: DynamicJSONKey("imageNotes"))
+        try ExtraJSON.encode(extra, into: &c, known: Self.knownKeys)
     }
 }
 
 extension StudyDocument: Codable {
-    enum CodingKeys: String, CodingKey {
-        case id, title, subject, group, sync, created, updated, pages
-    }
+    private static let knownKeys: Set<String> = ["id", "title", "subject", "group", "sync", "created", "updated", "pages"]
 
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        title = try c.decode(String.self, forKey: .title)
-        subject = try c.decodeIfPresent(String.self, forKey: .subject) ?? ""
-        group = try c.decodeIfPresent(String.self, forKey: .group) ?? ""
-        syncEnabled = try c.decodeIfPresent(Bool.self, forKey: .sync) ?? true
-        createdAt = try c.decode(Date.self, forKey: .created)
-        updatedAt = try c.decode(Date.self, forKey: .updated)
-        pages = try c.decodeIfPresent([StudyPage].self, forKey: .pages) ?? []
+        let c = try decoder.container(keyedBy: DynamicJSONKey.self)
+        id = try c.decode(String.self, forKey: DynamicJSONKey("id"))
+        title = try c.decode(String.self, forKey: DynamicJSONKey("title"))
+        subject = try c.decodeIfPresent(String.self, forKey: DynamicJSONKey("subject")) ?? ""
+        group = try c.decodeIfPresent(String.self, forKey: DynamicJSONKey("group")) ?? ""
+        syncEnabled = try c.decodeIfPresent(Bool.self, forKey: DynamicJSONKey("sync")) ?? true
+        createdAt = try c.decode(Date.self, forKey: DynamicJSONKey("created"))
+        updatedAt = try c.decode(Date.self, forKey: DynamicJSONKey("updated"))
+        pages = try c.decodeIfPresent([StudyPage].self, forKey: DynamicJSONKey("pages")) ?? []
+        extra = try ExtraJSON.decode(c, known: Self.knownKeys)
     }
 
     func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(id, forKey: .id)
-        try c.encode(title, forKey: .title)
-        try c.encode(subject, forKey: .subject)
-        try c.encode(group, forKey: .group)
-        try c.encode(syncEnabled, forKey: .sync)
-        try c.encode(createdAt, forKey: .created)
-        try c.encode(updatedAt, forKey: .updated)
-        try c.encode(pages, forKey: .pages)
+        var c = encoder.container(keyedBy: DynamicJSONKey.self)
+        try c.encode(id, forKey: DynamicJSONKey("id"))
+        try c.encode(title, forKey: DynamicJSONKey("title"))
+        try c.encode(subject, forKey: DynamicJSONKey("subject"))
+        try c.encode(group, forKey: DynamicJSONKey("group"))
+        try c.encode(syncEnabled, forKey: DynamicJSONKey("sync"))
+        try c.encode(createdAt, forKey: DynamicJSONKey("created"))
+        try c.encode(updatedAt, forKey: DynamicJSONKey("updated"))
+        try c.encode(pages, forKey: DynamicJSONKey("pages"))
+        try ExtraJSON.encode(extra, into: &c, known: Self.knownKeys)
     }
 }

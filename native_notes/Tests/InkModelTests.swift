@@ -87,14 +87,16 @@ final class InkModelTests: XCTestCase {
     func testDocumentEncodesDartKeysAtTopLevelAndPage() throws {
         let document = try NoteJSON.decoder().decode(StudyDocument.self, from: Data(dartDocumentJSON.utf8))
         let encoded = try jsonObject(try NoteJSON.encoder().encode(document))
-        XCTAssertEqual(
-            Set(encoded.allKeys.map { $0 as! String }),
-            ["id", "title", "subject", "group", "sync", "created", "updated", "pages"]
-        )
-        let page = try XCTUnwrap((encoded["pages"] as? [NSDictionary])?.first)
-        XCTAssertEqual(Set(page.allKeys.map { $0 as! String }), ["id", "img", "w", "h", "strokes", "imageNotes"])  // Dart の toJson と同じく、画像の一覧は常に書く
         let original = try jsonObject(dartDocumentJSON)
+        // モデルの項目は必ず書く。モデルに無い今のアプリの項目（chat・reviews など）も、読んだ値のまま残す。
+        let topKeys = Set(encoded.allKeys.map { $0 as! String })
+        XCTAssertTrue(topKeys.isSuperset(of: ["id", "title", "subject", "group", "sync", "created", "updated", "pages"]))
+        XCTAssertTrue(topKeys.isSuperset(of: Set(original.allKeys.map { $0 as! String })))
+        let page = try XCTUnwrap((encoded["pages"] as? [NSDictionary])?.first)
+        let pageKeys = Set(page.allKeys.map { $0 as! String })
+        XCTAssertTrue(pageKeys.isSuperset(of: ["id", "img", "w", "h", "strokes", "imageNotes"]))  // Dart の toJson と同じく、画像の一覧は常に書く
         let originalPage = try XCTUnwrap((original["pages"] as? [NSDictionary])?.first)
+        XCTAssertTrue(pageKeys.isSuperset(of: Set(originalPage.allKeys.map { $0 as! String })))
         XCTAssertEqual(page["strokes"] as? NSArray, originalPage["strokes"] as? NSArray)
     }
 

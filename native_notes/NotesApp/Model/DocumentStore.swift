@@ -153,8 +153,62 @@ final class DocumentStore {
         try DocumentStore.encodeAndWrite(document, to: fileURL(document.id))
     }
 
+    /// 書く前に、ディスクにある前の版から「モデルに無い項目」を付け直す（今のアプリの項目を消さないため）。
+    /// 前の版が無い・読めない時は、そのまま書く（新しいノートの形は変わらない）。
     nonisolated static func encodeAndWrite(_ document: StudyDocument, to url: URL) throws {
-        let data = try NoteJSON.encoder().encode(document)
+        let previous = (try? Data(contentsOf: url)).flatMap { try? NoteJSON.decoder().decode(StudyDocument.self, from: $0) }
+        let data = try NoteJSON.encoder().encode(ExtraCarry.carry(document, from: previous))
         try data.write(to: url, options: .atomic)
+    }
+}
+
+/// 前の版（ディスクの JSON）の「モデルに無い項目」を、新しい版へ付け直す。
+/// - ノート・ページ・画像: 同じ id のものにだけ付ける。
+/// - 線: 同じ id の線にだけ付ける（PencilKit の往復で id が変われば付かない）。
+///   モデルにある shape・k（PencilKit に持たせられない）と蛍光ペンの印も、同じ線なら前の値を残す。
+/// - 消された線・ページ・画像の項目は、新しい版に無いので捨てられる。
+enum ExtraCarry {
+    nonisolated static func carry(_ document: StudyDocument, from previous: StudyDocument?) -> StudyDocument {
+        guard let previous else { return document }
+
+        var oldPages: [String: StudyPage] = [:]
+        var oldStrokes: [String: Stroke] = [:]
+        var oldNotes: [String: ImageNote] = [:]
+        for page in previous.pages {
+            oldPages[page.id] = oldPages[page.id] ?? page
+            for stroke in page.strokes where oldStrokes[stroke.id] == nil { oldStrokes[stroke.id] = stroke }
+            for note in page.imageNotes where oldNotes[note.id] == nil { oldNotes[note.id] = note }
+        }
+
+        var result = document
+        result.extra = merged(previous.extra, document.extra)
+        result.pages = document.pages.map { page in
+            var carried = page
+            if let before = oldPages[page.id] {
+                carried.extra = merged(before.extra, page.extra)
+            }
+            carried.strokes = page.strokes.map { stroke in
+                guard let before = oldStrokes[stroke.id] else { return stroke }
+                var kept = stroke
+                kept.extra = merged(before.extra, stroke.extra)
+                kept.shape = stroke.shape ?? before.shape
+                kept.kind = stroke.kind ?? before.kind
+                kept.isMarker = stroke.isMarker || before.isMarker
+                return kept
+            }
+            carried.imageNotes = page.imageNotes.map { note in
+                guard let before = oldNotes[note.id] else { return note }
+                var kept = note
+                kept.extra = merged(before.extra, note.extra)
+                return kept
+            }
+            return carried
+        }
+        return result
+    }
+
+    /// 前の版の項目に、新しい版の項目を重ねる（同じキーは新しい版を取る）。
+    nonisolated private static func merged<V>(_ before: [String: V], _ now: [String: V]) -> [String: V] {
+        before.merging(now) { _, new in new }
     }
 }
