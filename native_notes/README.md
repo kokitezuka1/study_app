@@ -161,3 +161,13 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 当たった所はページの上で黄色く光り、今見ている一致は橙色になる。
 - 今のアプリが家のサーバーに置いた文字の配置（`tlk` の blob）を読む口（`PageTextLayout(blob:)`）はあるが、取ってくるのは同期の段で作る。
 - テスト: `Tests/NoteSearchTests.swift`。
+
+## 段3-7: 家のサーバーとの同期
+
+- ノート・ページ・画像（`img`・`originalImageKey`・`imageNotes`）・文字の配置（`txl-<画像のキー>`）・kv を、今のアプリと同じ家のサーバー（PocketBase の `notes`・`pages`・`blobs`・`kv`）と送り合う。行の id・ヘッダー `X-Printnote-Key`・行の形（`meta`・`data` と `crdt: 1` の印、`edited`・`deleted`・`device`）は `home_sync_api.dart` と同じなので、今のアプリと同じノートを読み書きできる。
+- 版は今のアプリと同じ HLC（`<13桁のミリ秒>-<4桁>-<端末>`）。部品（線・画像・付箋など）ごとに新しい版を残し、消したものは墓石で伝える（`hlc.dart`・`doc_crdt.dart` の移植。同じ規則・同じ JSON）。このアプリの画面は版を付けずに保存するので、送る前に「最後に版を付けた内容」との差から版を付ける。取り込んだ直後に古い内容のまま保存されても、取り込んだ分は消さない。
+- 受信は `(updated, id)` の続きから取り、失敗したら少しずつ間を空けて（送信 15 秒→最大 5 分、受信 30 秒→最大 10 分）やり直す。送り待ち・続きの位置などは `Application Support/home-sync/` に覚える。
+- 単語帳の kv（`cardProgress:*`・`testRanges`・`cardSession:*`）は `CardSyncBridge` が集めて送り、`decks`・`deck:*` などを受け取って `CardStore.applyKv` に渡す。
+- 設定画面（`HomeSyncSettingsViewController`）: サーバーのアドレス（予備も1つ）、合言葉（キーチェーンに置く）、ルート証明書（任意）、同期のオン/オフ、接続テスト、最後に同期した時刻・送り待ちの数・エラー、「今すぐ同期」、画像を前もって取るか（Wi-Fi のとき など）。アドレスと合言葉は何も組み込んでいない。本人が入れる。
+- まだ無いもの: 録音の同期、裏での（アプリを閉じている間の）ダウンロード、ノートの PDF 背景の送受信、AI の設定の受け取り。
+- 新しいファイル: `Sync/` の `HLC.swift`・`DocCRDT.swift`・`SyncJSON.swift`・`HomeSyncAPI.swift`・`HomeSyncTransport.swift`・`HomeSyncStorage.swift`・`HomeSyncEngine.swift`・`HomeSyncConfig.swift`・`CardSyncBridge.swift`・`HomeSyncController.swift`・`HomeSyncSettingsViewController.swift`、テスト `Tests/HomeSyncHLCTests.swift`・`Tests/DocCRDTTests.swift`・`Tests/HomeSyncEngineTests.swift`・`Tests/HomeSyncAPITests.swift`（`xcodegen generate` が要る）。つなぎ方（`PrintNoteNotesApp`・編集画面・一覧）はまだ入れていない。
