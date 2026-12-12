@@ -50,7 +50,8 @@ final class AgentEngineTests: XCTestCase {
         let now = base
         let context = AgentContext(noteID: "n1", pageIndex: 1, selectedText: "二次関数", repo: repo, history: store,
                                    model: model, registry: { SecretaryActionRegistry.standard() },
-                                   mode: { mode.mode }, prepare: {}, clock: { now })
+                                   mode: { mode.mode }, prepare: {},
+                                   pageImages: { _, pages in pages.map { _ -> Data? in nil } }, clock: { now })
         return (AgentEngine(context: context), model, store)
     }
 

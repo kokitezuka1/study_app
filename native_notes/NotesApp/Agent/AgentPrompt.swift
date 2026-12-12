@@ -94,13 +94,16 @@ enum AgentPrompt {
     // MARK: 全体
 
     nonisolated static func build(definitions: [SecretaryActionDefinition], situation s: AgentSituation,
-                                  turns: [AgentTurn], stepsLeft: Int) -> String {
+                                  turns: [AgentTurn], stepsLeft: Int, looks: [AgentPageLook] = []) -> String {
         """
         あなたはノートアプリ「プリントノート」の中で動くエージェントです。本人（高校生）の依頼を、下の命令を使って実際にアプリの中でやり遂げます。
         ノート・ページ・テキストボックス・目次（しおり）・カード・予定・フォルダなどを、命令で読んだり作ったり直したりできます。
 
         ## いまの状況
         \(situation(s))
+
+        ## ページの絵
+        \(attachments(looks))
 
         ## 使える命令
         \(catalog(definitions))
@@ -114,6 +117,7 @@ enum AgentPrompt {
 
         ## 守ること
         - 中身が分からないものは、まず読むだけの命令で調べてから変えてください。id は推測せず、調べた id を使ってください。
+        - 手書き・図・写真の中身は、文字を読む命令では分からないことがあります。そのときは \(AgentLookTool.name) でページの絵を見てください。
         - 「このノート」「このページ」は、いまの状況のノートとページのことです。ページ番号は1から数えます。
         - 変更の命令は、権限によっては本人が確認してから動きます。本人が「やめる」を押した命令は、やり直さないでください。
         - すべての変更は、本人が履歴から元に戻せます。完全な削除はできません（ノートはゴミ箱へ入ります）。
@@ -128,6 +132,19 @@ enum AgentPrompt {
 
         上のやりとりの最後に続けて、決まった形の JSON だけを返してください。
         """
+    }
+
+    /// この番の依頼につけたページの絵の説明（何枚目がどのページか）。
+    nonisolated static func attachments(_ looks: [AgentPageLook]) -> String {
+        guard !looks.isEmpty else {
+            return "この番には絵が付いていません。手書きや図の中身を見る必要があれば \(AgentLookTool.name) でページを頼んでください（次の番に絵が付きます）。"
+        }
+        var lines = ["この依頼には、ノートのページの絵が\(looks.count)枚ついています（背景・手書き・貼った画像・テキストを重ねた見た目）。順番に:"]
+        for (i, look) in looks.enumerated() {
+            lines.append("- \(i + 1)枚目: 「\(look.noteTitle)」（id: \(look.noteID)）の\(look.pageNumber)ページ目")
+        }
+        lines.append("絵の中の手書きの文字や図も読み取って使ってください。絵はこの番にしか付かないので、あとで要ることは say に短く書き留めてください。")
+        return lines.joined(separator: "\n")
     }
 
     /// これまでのやりとり（新しい方から上限まで。最初の依頼が切れたら「…」を付ける）。
