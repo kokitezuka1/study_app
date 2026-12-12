@@ -1,14 +1,19 @@
 import UIKit
 
 /// 本棚のサイドバー（メモ・ファイル・フリーボードと同じ、サイドバーの見た目のリスト）。
-/// すべて・お気に入り・未分類・ゴミ箱、単語帳、フォルダ（中のフォルダは開いたり閉じたりできる）。
+/// すべて・お気に入り・未分類・ゴミ箱 ／ 学習（単語帳・苦手・予定と課題）／ 秘書 ／ フォルダ。
+/// アプリの「場所」はすべてここに置く（一覧の上のバーには、新規と「⋯」だけを置く）。
+/// 上のバー: 左に設定、右に「すべてを検索」と新しいフォルダ。
 /// ノートやフォルダをドラッグして行に落とすと、移動・ゴミ箱・お気に入り。行の長押しでフォルダのメニュー。
 @MainActor
 final class LibrarySidebarViewController: UICollectionViewController, UICollectionViewDragDelegate, UICollectionViewDropDelegate {
-    enum Section: Hashable { case library, study, folders }
+    enum Section: Hashable { case library, study, assistant, folders }
     enum Item: Hashable {
         case scope(LibraryScope)
         case decks
+        case weakPoints
+        case agenda
+        case secretary
         case foldersHeader
     }
 
@@ -57,13 +62,35 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         )
         newFolder.accessibilityIdentifier = "newFolderButton"
         newFolder.accessibilityLabel = "新しいフォルダ"
-        navigationItem.rightBarButtonItem = newFolder
+        let search = UIBarButtonItem(
+            image: UIImage(systemName: "magnifyingglass"),
+            primaryAction: UIAction(title: "すべてを検索") { [weak self] _ in self?.presentGlobalSearch() }
+        )
+        search.accessibilityIdentifier = "globalSearchButton"
+        search.accessibilityLabel = "すべてを検索"
+        navigationItem.rightBarButtonItems = [newFolder, search]
+        let settings = UIBarButtonItem(
+            image: UIImage(systemName: "gearshape"),
+            primaryAction: UIAction(title: "設定") { [weak self] _ in
+                guard let self else { return }
+                AppNavigation.presentSettings(from: self)
+            }
+        )
+        settings.accessibilityIdentifier = "settingsButton"
+        settings.accessibilityLabel = "設定"
+        navigationItem.leftBarButtonItem = settings
 
         configureDataSource()
         applySnapshots(animated: false)
 
         NotificationCenter.default.addObserver(self, selector: #selector(libraryDidChange), name: .libraryDidChange, object: library)
         NotificationCenter.default.addObserver(self, selector: #selector(libraryDidShowScope), name: .libraryDidShowScope, object: library)
+    }
+
+    /// アプリ全体の検索。見つけたノートは、いま見えている側に開く。
+    func presentGlobalSearch() {
+        let navigation = (splitViewController as? LibrarySplitViewController)?.currentNavigation ?? navigationController
+        AppNavigation.presentGlobalSearch(from: self, store: library.store, cards: library.cards, navigation: navigation)
     }
 
     @objc private func libraryDidChange() {
@@ -167,6 +194,18 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
             content.text = "単語帳"
             content.image = UIImage(systemName: "rectangle.on.rectangle.angled")
             cell.accessibilityIdentifier = "sidebar-decks"
+        case .weakPoints:
+            content.text = "苦手"
+            content.image = UIImage(systemName: "exclamationmark.triangle")
+            cell.accessibilityIdentifier = "sidebar-weakPoints"
+        case .agenda:
+            content.text = "予定と課題"
+            content.image = UIImage(systemName: "checklist")
+            cell.accessibilityIdentifier = "sidebar-agenda"
+        case .secretary:
+            content.text = "秘書"
+            content.image = UIImage(systemName: "person.crop.circle.badge.checkmark")
+            cell.accessibilityIdentifier = "sidebar-secretary"
         case .foldersHeader:
             break
         }
@@ -186,10 +225,18 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         librarySnapshot.append([.scope(.all), .scope(.favorites), .scope(.unfiled), .scope(.trash)])
         dataSource.apply(librarySnapshot, to: .library, animatingDifferences: animated)
 
-        if library.cards != nil {
+        var studyItems: [Item] = []
+        if library.cards != nil { studyItems += [.decks, .weakPoints] }
+        if AppServices.shared?.agenda != nil { studyItems.append(.agenda) }
+        if !studyItems.isEmpty {
             var studySnapshot = NSDiffableDataSourceSectionSnapshot<Item>()
-            studySnapshot.append([.decks])
+            studySnapshot.append(studyItems)
             dataSource.apply(studySnapshot, to: .study, animatingDifferences: animated)
+        }
+        if AppServices.shared?.secretary != nil {
+            var assistantSnapshot = NSDiffableDataSourceSectionSnapshot<Item>()
+            assistantSnapshot.append([.secretary])
+            dataSource.apply(assistantSnapshot, to: .assistant, animatingDifferences: animated)
         }
 
         var folderSnapshot = NSDiffableDataSourceSectionSnapshot<Item>()
@@ -242,8 +289,26 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
 
     /// 単語帳を選んだ状態にする（一覧の場所ではないので、外から呼ぶ）。
     func selectDecks() {
-        guard let indexPath = dataSource?.indexPath(for: .decks) else { return }
+        select(.decks)
+    }
+
+    /// 行を選んだ状態にする（単語帳・苦手など、一覧の場所ではない行）。
+    func select(_ item: Item) {
+        guard let indexPath = dataSource?.indexPath(for: item) else { return }
         collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
+    }
+
+    /// シートを出す行（予定と課題・秘書）を押した後、選んだ印を元の場所に戻す。
+    func restoreSelection(to item: Item?) {
+        for indexPath in collectionView.indexPathsForSelectedItems ?? [] {
+            collectionView.deselectItem(at: indexPath, animated: true)
+        }
+        guard !isCompact else { return }
+        if let item {
+            select(item)
+        } else {
+            selectShownScope(animated: true)
+        }
     }
 
     // MARK: 選ぶ

@@ -101,6 +101,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     /// AI（ノートへの質問）と「その他」のメニュー。
     private var aiItem = UIBarButtonItem()
     private var moreItem = UIBarButtonItem()
+    /// 「＋」: 写真・ファイル・カメラ・定規（書く道具ではないが、紙に足すもの）。
+    private var insertItem = UIBarButtonItem()
     /// 録音のボタン（Recording/RecordingToolbarItems.swift）。
     private var recordingItems: RecordingToolbarItems?
     /// 1日1回の自動の履歴（History/NoteHistory.swift）。
@@ -133,6 +135,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         [
             UIKeyCommand(title: "ノート内を検索", action: #selector(searchKeyPressed), input: "f", modifierFlags: .command),
             UIKeyCommand(title: "ページへ移動", action: #selector(goToPageKeyPressed), input: "g", modifierFlags: [.command, .alternate]),
+            UIKeyCommand(title: "機能を探す", action: #selector(featureFinderKeyPressed), input: "k", modifierFlags: .command),
         ]
     }
 
@@ -212,10 +215,13 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     /// 道具をナビゲーションバーに並べる（Apple 純正のメモ・フリーボードと同じく、別の帯は作らない）。
     ///
-    /// - 左（戻るボタンと題名の右）: 元に戻す・やり直す。
-    /// - 真ん中: ペン・消しゴム・投げ縄 ／ 暗記マーカー・見せる隠す ／ 定規 ／ 画像。働きの近いものを1つの塊にする。
-    ///   定規と画像は、長押しのカスタマイズで外したり並べ替えたりできる（iPadOS の書類の画面の決まり）。
-    /// - 題名をタップすると「名前を変更」（UINavigationItemRenameDelegate）。
+    /// 置き場所の決まり（機能が多くても迷わないように）:
+    /// - 表に出すのは、書いている間に何度も使うものだけ。
+    /// - 左（戻るボタンと題名の右）: 元に戻す・やり直す。題名のメニューに、名前の変更・履歴・ロック。
+    /// - 真ん中: 書く道具（ペン・消しゴム・投げ縄・テキスト ／ 暗記マーカー・見せる隠す ／ ＋）。
+    ///   紙に足すもの（写真・ファイル・カメラ・定規）は「＋」の中。
+    /// - 右: 検索・ページ（長押しで目次とページへ移動）・AI・⋯。録音している間だけ、録音の印が増える。
+    /// - それ以外は「⋯」の中に、いつも同じ順の見出しで並べる。名前で探すなら「⋯ › 機能を探す」（⌘K）。
     /// 色や背景は付けない（Liquid Glass の見た目はシステムに任せる）。選んでいる道具は isSelected で示す。
     private func configureToolbar() {
         penItems = makePenItems()
@@ -253,6 +259,14 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         redoItem.accessibilityIdentifier = "redo"
         imageItem = UIBarButtonItem(image: UIImage(systemName: "photo"), primaryAction: nil, menu: imageMenu())
         imageItem.accessibilityIdentifier = "image"
+        insertItem = UIBarButtonItem(
+            image: UIImage(systemName: "plus.circle"),
+            menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+                completion(self?.insertMenuElements() ?? [])
+            }])
+        )
+        insertItem.accessibilityIdentifier = "insert"
+        insertItem.accessibilityLabel = "追加"
         markerItem = UIBarButtonItem(
             image: UIImage(systemName: "rectangle.fill"),
             primaryAction: UIAction(title: "暗記マーカー") { [weak self] _ in self?.selectMarker() },
@@ -266,7 +280,10 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         revealItem.accessibilityIdentifier = "markerReveal"
         pageListItem = UIBarButtonItem(
             image: UIImage(systemName: "square.grid.2x2"),
-            primaryAction: UIAction(title: "ページ一覧") { [weak self] _ in self?.showPageList() }
+            primaryAction: UIAction(title: "ページ一覧") { [weak self] _ in self?.showPageList() },
+            menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+                completion(self?.pageMenuElements() ?? [])
+            }])
         )
         pageListItem.accessibilityIdentifier = "pageList"
         searchItem = UIBarButtonItem(
@@ -306,19 +323,16 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
         let item = navigationItem
         item.style = .editor
-        item.customizationIdentifier = "notes.editor.toolbar.v1"
+        // 並びを変えたので、前の並べ替え（v1）は引き継がない。
+        item.customizationIdentifier = "notes.editor.toolbar.v2"
         item.leadingItemGroups = [UIBarButtonItemGroup.fixedGroup(items: [undoItem, redoItem])]
         item.centerItemGroups = [
             UIBarButtonItemGroup.fixedGroup(items: penItems + [eraserItem, lassoItem, textItem]),
             UIBarButtonItemGroup.fixedGroup(items: [markerItem, revealItem]),
-            UIBarButtonItemGroup.movableGroup(customizationIdentifier: "ruler", items: [rulerItem]),
-            UIBarButtonItemGroup.movableGroup(customizationIdentifier: "image", items: [imageItem]),
+            UIBarButtonItemGroup.fixedGroup(items: [insertItem]),
         ]
-        item.trailingItemGroups = [
-            UIBarButtonItemGroup.movableGroup(customizationIdentifier: "recording", items: [recording.recordItem, recording.recordingsItem]),
-            UIBarButtonItemGroup.movableGroup(customizationIdentifier: "ai", items: [aiItem]),
-            UIBarButtonItemGroup.fixedGroup(items: [searchItem, tocItem, pageListItem, moreItem]),
-        ]
+        updateTrailingItems()
+        NotificationCenter.default.addObserver(self, selector: #selector(recorderStateChanged), name: NoteRecorder.stateDidChange, object: nil)
         item.renameDelegate = self
         // 題名のメニュー（Pages・Numbers と同じく、名前の変更の下に履歴とロック）。
         item.titleMenuProvider = { [weak self] suggested in
@@ -1633,7 +1647,7 @@ extension NoteEditorViewController {
     private func showToc() {
         endTextEditing()
         syncAfterUndoOrRedo()
-        toc.present(from: self, currentIndex: currentPageIndex, sourceItem: tocItem)
+        toc.present(from: self, currentIndex: currentPageIndex, sourceItem: pageListItem)
     }
 
     @objc private func goToPageKeyPressed() {
@@ -1738,10 +1752,11 @@ extension NoteEditorViewController {
 
     // MARK: その他のメニュー
 
-    private func moreMenuElements() -> [UIMenuElement] {
+    /// 「⋯」の中身。見出しはいつも同じ順（機能を探す ／ 覚える ／ 録音 ／ 作る ／ 古典）。
+    private func moreMenuElements(includeFinder: Bool = true) -> [UIMenuElement] {
         let pageID = mostVisiblePage()?.pageID
         let hasStickers = document.pages.contains { !$0.stickers.isEmpty }
-        var study: [UIMenuElement] = [
+        let memorize: [UIMenuElement] = [
             UIAction(title: "ノートの単語帳", image: UIImage(systemName: "character.book.closed")) { [weak self] _ in
                 guard let self else { return }
                 self.present(VocabularyViewController.make(
@@ -1760,10 +1775,23 @@ extension NoteEditorViewController {
                 self?.exportWeakPoints()
             },
         ]
-        study.append(UIAction(title: "Podcastにする", image: UIImage(systemName: "waveform")) { [weak self] _ in
-            guard let self else { return }
-            PodcastViewController.present(from: self, document: self.document, store: self.store, currentPage: self.currentPageIndex)
-        })
+        let recordingHere = NoteRecorder.shared.isRecording && NoteRecorder.shared.recordingDocID == document.id
+        let recording: [UIMenuElement] = [
+            UIAction(title: recordingHere ? "録音を止める" : "録音を始める",
+                     image: UIImage(systemName: recordingHere ? "stop.circle" : "mic")) { [weak self] _ in
+                self?.recordingItems?.toggleRecording()
+            },
+            UIAction(title: "録音の一覧", image: UIImage(systemName: "waveform")) { [weak self] _ in
+                guard let self else { return }
+                self.recordingItems?.showRecordings(sourceItem: self.moreItem)
+            },
+        ]
+        let make: [UIMenuElement] = [
+            UIAction(title: "Podcastにする", image: UIImage(systemName: "waveform.badge.mic")) { [weak self] _ in
+                guard let self else { return }
+                PodcastViewController.present(from: self, document: self.document, store: self.store, currentPage: self.currentPageIndex)
+            },
+        ]
         let kobun = KobunTools.menu(
             document: document, presenter: self, store: store,
             isBusy: nil,
@@ -1771,15 +1799,79 @@ extension NoteEditorViewController {
             pasteText: { [weak self] text in self?.pasteKobunText(text) },
             deleteStudyGuide: { [weak self] id in self?.deleteStudyGuide(id) }
         )
-        return [
-            UIMenu(title: "学ぶ", options: .displayInline, children: study),
+        var elements: [UIMenuElement] = []
+        if includeFinder {
+            elements.append(UIMenu(options: .displayInline, children: [
+                UIAction(title: "機能を探す…", subtitle: "名前で探して、そのまま使う（⌘K）", image: UIImage(systemName: "magnifyingglass.circle")) { [weak self] _ in
+                    self?.showFeatureFinder()
+                },
+            ]))
+        }
+        elements += [
+            UIMenu(title: "覚える", options: .displayInline, children: memorize),
+            UIMenu(title: "録音", options: .displayInline, children: recording),
+            UIMenu(title: "作る", options: .displayInline, children: make),
             UIMenu(options: .displayInline, children: [kobun]),
+        ]
+        return elements
+    }
+
+    /// 「＋」の中身: 紙に足すもの。
+    private func insertMenuElements() -> [UIMenuElement] {
+        [
+            UIMenu(title: "画像", options: .displayInline, children: imageMenu().children),
             UIMenu(options: .displayInline, children: [
-                UIAction(title: "ページへ移動…", image: UIImage(systemName: "arrow.right.doc.on.clipboard")) { [weak self] _ in
-                    self?.goToPageKeyPressed()
+                UIAction(title: "定規", image: UIImage(systemName: "ruler"), state: isRulerOn ? .on : .off) { [weak self] _ in
+                    self?.toggleRuler()
                 },
             ]),
         ]
+    }
+
+    /// 「ページ」の長押しの中身。
+    private func pageMenuElements() -> [UIMenuElement] {
+        [
+            UIAction(title: "ページ一覧", image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in self?.showPageList() },
+            UIAction(title: "目次", image: UIImage(systemName: "list.bullet.indent")) { [weak self] _ in self?.showToc() },
+            UIAction(title: "ページへ移動…", image: UIImage(systemName: "arrow.right.doc.on.clipboard")) { [weak self] _ in
+                self?.goToPageKeyPressed()
+            },
+        ]
+    }
+
+    // MARK: 右の並び・機能を探す
+
+    /// 右の並び。録音の印は録音している間だけ出す（止めたら「⋯ › 録音」から）。
+    private func updateTrailingItems() {
+        var groups: [UIBarButtonItemGroup] = []
+        if NoteRecorder.shared.isRecording, let recordItem = recordingItems?.recordItem {
+            groups.append(UIBarButtonItemGroup.fixedGroup(items: [recordItem]))
+        }
+        groups.append(UIBarButtonItemGroup.fixedGroup(items: [searchItem, pageListItem, aiItem, moreItem]))
+        navigationItem.trailingItemGroups = groups
+    }
+
+    @objc private func recorderStateChanged() {
+        updateTrailingItems()
+    }
+
+    @objc private func featureFinderKeyPressed() {
+        showFeatureFinder()
+    }
+
+    /// この画面のボタンとメニューを全部集めて、名前で探せるようにする。
+    private func showFeatureFinder() {
+        endTextEditing()
+        let barActions = [undoItem, redoItem, eraserItem, lassoItem, textItem, markerItem, revealItem, searchItem, pageListItem, aiItem]
+            .compactMap(\.primaryAction)
+        var entries = FeatureFinder.entries(from: barActions, place: ["上のバー"])
+        entries += FeatureFinder.entries(from: insertMenuElements(), place: ["＋"])
+        entries += FeatureFinder.entries(from: pageMenuElements(), place: ["ページ（長押し）"])
+        entries += FeatureFinder.entries(from: aiMenuElements(), place: ["AI（長押し）"])
+        entries += FeatureFinder.entries(from: moreMenuElements(includeFinder: false), place: ["⋯"])
+        entries += FeatureFinder.entries(from: titleMenuExtras(), place: ["題名"])
+        entries += FeatureFinder.entries(from: pageTemplateMenuElements(), place: ["ページを追加（長押し）"])
+        FeatureFinder.present(from: self, entries: entries)
     }
 
     private func startStickerQuiz(weakOnly: Bool) {

@@ -12,6 +12,8 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
     private let compactNavigation: UINavigationController
     /// ノートを開くために隠したサイドバー（戻ったら出す）。
     private var sidebarHiddenForEditor = false
+    /// 右に出している、一覧の場所ではない行（単語帳・苦手）。シートを閉じた後の選び直しに使う。
+    private var shownDestination: LibrarySidebarViewController.Item?
 
     convenience init(store: DocumentStore, cards: CardLibrary?) {
         self.init(library: LibraryController(store: store, cards: cards))
@@ -47,6 +49,16 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
         isCollapsed ? compactNavigation : secondaryNavigation
     }
 
+    /// 外から（「機能を探す」など）サイドバーの行を開く。
+    func show(_ item: LibrarySidebarViewController.Item) {
+        open(item, compact: isCollapsed)
+    }
+
+    /// アプリ全体の検索（サイドバーの上の虫めがねと同じ）。
+    func presentGlobalSearch() {
+        AppNavigation.presentGlobalSearch(from: self, store: library.store, cards: library.cards, navigation: currentNavigation)
+    }
+
     /// サイドバーの行を開く。フォルダなら、上のフォルダから順に積む（戻るボタンが道筋になる）。
     private func open(_ item: LibrarySidebarViewController.Item, compact: Bool) {
         let controllers: [UIViewController]
@@ -56,14 +68,37 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
         case .decks:
             guard let cards = library.cards else { return }
             controllers = [AppNavigation.makeDecks(cards: cards, store: library.store)]
+        case .weakPoints:
+            guard let cards = library.cards else { return }
+            let dashboard = WeakPointDashboardViewController(library: cards, notes: library.store)
+            let store = library.store
+            dashboard.onOpenNote = { [weak dashboard] noteID, pageID in
+                AppNavigation.openNote(id: noteID, store: store, in: dashboard?.navigationController, pageID: pageID)
+            }
+            controllers = [dashboard]
+        case .agenda:
+            // シートで出す（右の一覧はそのまま）。
+            AppNavigation.presentAgenda(from: self)
+            (compact ? compactSidebar : sidebar).restoreSelection(to: shownDestination)
+            return
+        case .secretary:
+            if let env = AppServices.shared?.secretary {
+                Secretary.present(from: self, environment: env)
+            }
+            (compact ? compactSidebar : sidebar).restoreSelection(to: shownDestination)
+            return
         case .foldersHeader:
             return
+        }
+        switch item {
+        case .decks, .weakPoints: shownDestination = item
+        default: shownDestination = nil
         }
         if compact {
             compactNavigation.setViewControllers([compactSidebar] + controllers, animated: true)
         } else {
             secondaryNavigation.setViewControllers(controllers, animated: false)
-            if case .decks = item { sidebar.selectDecks() }
+            if item == .decks || item == .weakPoints { sidebar.select(item) }
         }
     }
 

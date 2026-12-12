@@ -22,6 +22,6 @@ final class ImportUITests: XCTestCase {
         let row = app.cells.containing(.staticText, identifier: "英語 長文 (Flutter)").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), "読み込んだノートが一覧に出ていない")
         XCTAssertEqual(app.cells.matching(identifier: "noteRow").count, 1, "行は1つだけのはず")
-        XCTAssertTrue(app.buttons["importButton"].exists, "読み込むボタンが無い")
+        XCTAssertTrue(app.buttons["newNoteButton"].exists, "新規（長押しで読み込む）ボタンが無い")
     }
 }

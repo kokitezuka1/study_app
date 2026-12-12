@@ -181,10 +181,12 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         if canHoldFolders {
             commands.append(UIKeyCommand(title: "新しいフォルダ", action: #selector(newFolderCommand), input: "n", modifierFlags: [.command, .shift]))
         }
+        commands.append(UIKeyCommand(title: "機能を探す", action: #selector(featureFinderCommand), input: "k", modifierFlags: .command))
         return commands
     }
 
     @objc private func newNoteCommand() { createNote() }
+    @objc private func featureFinderCommand() { showFeatureFinder() }
     @objc private func newFolderCommand() { actions.askNewFolder(parent: scope.folderForNewNotes) }
 
     @objc private func libraryDidChange() {
@@ -357,29 +359,17 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             navigationItem.rightBarButtonItems = [more, empty]
         } else {
             // 新規作成はメモと同じ記号（square.and.pencil）。長押しで新しいフォルダ。読み込みはその隣。
-            var newMenu: [UIMenuElement] = [
-                UIAction(title: "新規ノート", image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in self?.createNote() },
-            ]
-            if canHoldFolders {
-                newMenu.append(UIAction(title: "新しいフォルダ", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
-                    guard let self else { return }
-                    self.actions.askNewFolder(parent: self.scope.folderForNewNotes)
-                })
-            }
+            // 新規作成はメモと同じ記号（square.and.pencil）。長押しで、新しいフォルダと読み込み（作るものはここに集める）。
             let newNote = UIBarButtonItem(
                 image: UIImage(systemName: "square.and.pencil"),
                 primaryAction: UIAction(title: "新規ノート") { [weak self] _ in self?.createNote() },
-                menu: UIMenu(children: newMenu)
+                menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+                    completion(self?.newMenuElements() ?? [])
+                }])
             )
             newNote.accessibilityIdentifier = "newNoteButton"
             newNote.accessibilityLabel = "新規ノート"
-            let importItem = UIBarButtonItem(
-                image: UIImage(systemName: "square.and.arrow.down"),
-                primaryAction: UIAction(title: "読み込む") { [weak self] _ in self?.presentImporter() }
-            )
-            importItem.accessibilityIdentifier = "importButton"
-            importItem.accessibilityLabel = "読み込む"
-            navigationItem.rightBarButtonItems = [newNote, importItem, more]
+            navigationItem.rightBarButtonItems = [newNote, more]
         }
 
         var left: [UIBarButtonItem] = []
@@ -408,7 +398,8 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 left.append(decks)
             }
         }
-        if isRoot {
+        if splitViewController == nil && isRoot {
+            // サイドバーが無い時だけ、検索・予定・秘書・設定をここに出す（ふだんはサイドバーにある）。
             left.append(contentsOf: appToolItems())
         }
         left.append(undoItem)
@@ -453,7 +444,53 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         return [search, agenda, secretary, settings]
     }
 
-    private func moreMenuElements() -> [UIMenuElement] {
+    /// 「新規」の長押しの中身。
+    private func newMenuElements() -> [UIMenuElement] {
+        var items: [UIMenuElement] = [
+            UIAction(title: "新規ノート", image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in self?.createNote() },
+        ]
+        if canHoldFolders {
+            items.append(UIAction(title: "新しいフォルダ", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
+                guard let self else { return }
+                self.actions.askNewFolder(parent: self.scope.folderForNewNotes)
+            })
+        }
+        items.append(UIAction(title: "読み込む（PDF・画像・ノート）", image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
+            self?.presentImporter()
+        })
+        return items
+    }
+
+    /// 本棚の機能を全部集めて、名前で探せるようにする（「⋯ › 機能を探す」）。
+    private func showFeatureFinder() {
+        var entries = FeatureFinder.entries(from: newMenuElements(), place: ["新規（長押し）"])
+        entries += FeatureFinder.entries(from: moreMenuElements(includeFinder: false), place: ["⋯"])
+        let split = splitViewController as? LibrarySplitViewController
+        let sidebar: [(String, String, LibrarySidebarViewController.Item)] = [
+            ("単語帳", "rectangle.on.rectangle.angled", .decks),
+            ("苦手", "exclamationmark.triangle", .weakPoints),
+            ("予定と課題", "checklist", .agenda),
+            ("秘書", "person.crop.circle.badge.checkmark", .secretary),
+            ("お気に入り", "star", .scope(.favorites)),
+            ("未分類", "tray", .scope(.unfiled)),
+            ("ゴミ箱", "trash", .scope(.trash)),
+        ]
+        if let split {
+            for (title, symbol, item) in sidebar {
+                entries.append(FeatureFinder.entry(title, place: "サイドバー", symbol: symbol) { [weak split] in split?.show(item) })
+            }
+            entries.append(FeatureFinder.entry("すべてを検索", place: "サイドバーの上", symbol: "magnifyingglass") { [weak split] in
+                split?.presentGlobalSearch()
+            })
+        }
+        entries.append(FeatureFinder.entry("設定", place: "サイドバーの上", symbol: "gearshape") { [weak self] in
+            guard let self else { return }
+            AppNavigation.presentSettings(from: self)
+        })
+        FeatureFinder.present(from: self, entries: entries)
+    }
+
+    private func moreMenuElements(includeFinder: Bool = true) -> [UIMenuElement] {
         var top: [UIMenuElement] = [
             UIAction(title: "選択", image: UIImage(systemName: "checkmark.circle"),
                      attributes: noteIDs(in: dataSource?.snapshot().itemIdentifiers ?? []).isEmpty ? .disabled : []) { [weak self] _ in
@@ -466,7 +503,15 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 self.actions.askNewFolder(parent: self.scope.folderForNewNotes)
             })
         }
-        var elements: [UIMenuElement] = [UIMenu(options: .displayInline, children: top)]
+        var elements: [UIMenuElement] = []
+        if includeFinder {
+            elements.append(UIMenu(options: .displayInline, children: [
+                UIAction(title: "機能を探す…", subtitle: "名前で探して、そのまま使う（⌘K）", image: UIImage(systemName: "magnifyingglass.circle")) { [weak self] _ in
+                    self?.showFeatureFinder()
+                },
+            ]))
+        }
+        elements.append(UIMenu(options: .displayInline, children: top))
         if scope != .trash {
             let sorts = LibrarySort.allCases.map { sort in
                 UIAction(title: sort.label, state: library.sort == sort ? .on : .off) { [weak self] _ in self?.library.sort = sort }

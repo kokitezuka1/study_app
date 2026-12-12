@@ -103,10 +103,10 @@ final class ImageUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
     }
 
-    /// 画像ボタン →「写真」で、テスト用の画像を貼る。
+    /// 「＋」→「写真」で、テスト用の画像を貼る。
     private func insertStubImage(in app: XCUIApplication) {
-        let imageButton = app.buttons["image"]
-        XCTAssertTrue(imageButton.waitForExistence(timeout: 5), "画像ボタンが無い")
+        let imageButton = app.buttons["insert"]
+        XCTAssertTrue(imageButton.waitForExistence(timeout: 5), "「＋」ボタンが無い")
         imageButton.tap()
         let photo = app.buttons["写真"]
         XCTAssertTrue(photo.waitForExistence(timeout: 5), "「写真」の項目が出ない")

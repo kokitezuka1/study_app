@@ -176,18 +176,22 @@ final class NoteDrawingUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.5)
         XCTAssertEqual(page.value as? String, "1", "投げ縄のときに線が増えた、または消えた")
 
-        let ruler = app.buttons["ruler"]
-        XCTAssertTrue(ruler.exists, "定規ボタンが無い")
-        XCTAssertEqual(ruler.value as? String, "オフ", "最初は定規がオフ")
-        ruler.tap()
-        XCTAssertEqual(ruler.value as? String, "オン", "定規を入れられていない")
+        // 定規は「＋」の中。
+        let insert = app.buttons["insert"]
+        XCTAssertTrue(insert.exists, "「＋」ボタンが無い")
+        insert.tap()
+        let rulerOn = app.buttons["定規"]
+        XCTAssertTrue(rulerOn.waitForExistence(timeout: 5), "「＋」の中に定規が無い")
+        rulerOn.tap()
 
         app.buttons["pen1"].tap()
         drawLine(in: app, on: page, from: (0.20, 0.40), to: (0.80, 0.42))
         XCTAssertEqual(page.value as? String, "2", "定規を入れた状態でペンの線が描けない")
 
-        ruler.tap()
-        XCTAssertEqual(ruler.value as? String, "オフ", "定規を切れていない")
+        insert.tap()
+        let rulerOff = app.buttons["定規"]
+        XCTAssertTrue(rulerOff.waitForExistence(timeout: 5), "「＋」の中に定規が無い")
+        rulerOff.tap()
         attachScreenshot(app, name: "lasso-ruler")
     }
 

@@ -84,7 +84,8 @@ final class RecordingToolbarItems: NSObject {
     }
 
     /// 録音の一覧を出す（iPad は吹き出し、iPhone は下からのシート）。
-    func showRecordings() {
+    /// sourceItem: 吹き出しの出どころ（録音のボタンをバーに出していない時は「⋯」など）。
+    func showRecordings(sourceItem: UIBarButtonItem? = nil) {
         guard let presenter else { return }
         let list = RecordingsViewController(
             docID: docID,
@@ -96,7 +97,7 @@ final class RecordingToolbarItems: NSObject {
         let nav = UINavigationController(rootViewController: list)
         nav.modalPresentationStyle = .popover
         if let popover = nav.popoverPresentationController {
-            popover.sourceItem = recordingsItem
+            popover.sourceItem = sourceItem ?? recordingsItem
             let sheet = popover.adaptiveSheetPresentationController
             sheet.detents = [.medium(), .large()]
             sheet.prefersGrabberVisible = true
