@@ -1,0 +1,352 @@
+import UIKit
+
+/// 本棚のサイドバー（メモ・ファイル・フリーボードと同じ、サイドバーの見た目のリスト）。
+/// すべて・お気に入り・未分類・ゴミ箱、単語帳、フォルダ（中のフォルダは開いたり閉じたりできる）。
+/// ノートやフォルダをドラッグして行に落とすと、移動・ゴミ箱・お気に入り。行の長押しでフォルダのメニュー。
+@MainActor
+final class LibrarySidebarViewController: UICollectionViewController, UICollectionViewDragDelegate, UICollectionViewDropDelegate {
+    enum Section: Hashable { case library, study, folders }
+    enum Item: Hashable {
+        case scope(LibraryScope)
+        case decks
+        case foldersHeader
+    }
+
+    let library: LibraryController
+    /// 狭い画面（iPhone・Slide Over）の時は、角丸のリストにして、行の右に「>」を出す。
+    private let isCompact: Bool
+    /// 行を選んだ時。
+    var onSelect: @MainActor (Item) -> Void = { _ in }
+
+    private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
+    private lazy var actions: LibraryActions = {
+        let actions = LibraryActions(library: library, presenter: self)
+        actions.openScope = { [weak self] scope in self?.onSelect(.scope(scope)) }
+        return actions
+    }()
+    /// 開いているフォルダ（道筋）。
+    private var expanded: Set<String> = []
+    private var foldersExpanded = true
+
+    init(library: LibraryController, compact: Bool) {
+        self.library = library
+        self.isCompact = compact
+        super.init(collectionViewLayout: UICollectionViewFlowLayout())
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) は使わない")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "プリントノート"
+        navigationController?.navigationBar.prefersLargeTitles = true
+        navigationItem.largeTitleDisplayMode = isCompact ? .always : .never
+        collectionView.setCollectionViewLayout(makeLayout(), animated: false)
+        collectionView.accessibilityIdentifier = "librarySidebar"
+        collectionView.dragDelegate = self
+        collectionView.dropDelegate = self
+        collectionView.dragInteractionEnabled = true
+
+        let newFolder = UIBarButtonItem(
+            image: UIImage(systemName: "folder.badge.plus"),
+            primaryAction: UIAction(title: "新しいフォルダ") { [weak self] _ in
+                self?.actions.askNewFolder(parent: "", openAfter: true)
+            }
+        )
+        newFolder.accessibilityIdentifier = "newFolderButton"
+        newFolder.accessibilityLabel = "新しいフォルダ"
+        navigationItem.rightBarButtonItem = newFolder
+
+        configureDataSource()
+        applySnapshots(animated: false)
+
+        NotificationCenter.default.addObserver(self, selector: #selector(libraryDidChange), name: .libraryDidChange, object: library)
+        NotificationCenter.default.addObserver(self, selector: #selector(libraryDidShowScope), name: .libraryDidShowScope, object: library)
+    }
+
+    @objc private func libraryDidChange() {
+        applySnapshots(animated: true)
+    }
+
+    @objc private func libraryDidShowScope() {
+        selectShownScope(animated: true)
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        if isCompact {
+            for indexPath in collectionView.indexPathsForSelectedItems ?? [] {
+                collectionView.deselectItem(at: indexPath, animated: animated)
+            }
+        }
+    }
+
+    private func makeLayout() -> UICollectionViewLayout {
+        UICollectionViewCompositionalLayout { [weak self] sectionIndex, environment in
+            guard let self else { return nil }
+            var config = UICollectionLayoutListConfiguration(appearance: self.isCompact ? .insetGrouped : .sidebar)
+            let section = self.dataSource?.sectionIdentifier(for: sectionIndex)
+            config.headerMode = section == .folders ? .firstItemInSection : .none
+            config.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
+                self?.swipeActions(at: indexPath)
+            }
+            return NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
+        }
+    }
+
+    // MARK: 中身
+
+    private func configureDataSource() {
+        let cellRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [weak self] cell, _, item in
+            self?.configure(cell, item: item)
+        }
+        let headerRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [weak self] cell, _, _ in
+            var content = (self?.isCompact ?? false) ? UIListContentConfiguration.groupedHeader() : UIListContentConfiguration.sidebarHeader()
+            content.text = "フォルダ"
+            cell.contentConfiguration = content
+            cell.accessories = [.outlineDisclosure(options: .init(style: .header))]
+            cell.accessibilityIdentifier = "sidebarFoldersHeader"
+        }
+        dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: collectionView) { collectionView, indexPath, item in
+            if item == .foldersHeader {
+                return collectionView.dequeueConfiguredReusableCell(using: headerRegistration, for: indexPath, item: item)
+            }
+            return collectionView.dequeueConfiguredReusableCell(using: cellRegistration, for: indexPath, item: item)
+        }
+        dataSource.sectionSnapshotHandlers.willExpandItem = { [weak self] item in self?.setExpanded(item, true) }
+        dataSource.sectionSnapshotHandlers.willCollapseItem = { [weak self] item in self?.setExpanded(item, false) }
+    }
+
+    private func setExpanded(_ item: Item, _ value: Bool) {
+        switch item {
+        case .foldersHeader: foldersExpanded = value
+        case .scope(.folder(let path)):
+            if value { expanded.insert(path) } else { expanded.remove(path) }
+        default: break
+        }
+    }
+
+    private func configure(_ cell: UICollectionViewListCell, item: Item) {
+        var content = cell.defaultContentConfiguration()
+        var accessories: [UICellAccessory] = []
+        var count = 0
+        switch item {
+        case .scope(let scope):
+            content.text = scope.title
+            count = library.count(for: scope)
+            switch scope {
+            case .all:
+                content.text = "すべて"
+                content.image = UIImage(systemName: "square.grid.2x2")
+            case .favorites:
+                content.image = UIImage(systemName: "star")
+            case .unfiled:
+                content.image = UIImage(systemName: "tray")
+            case .trash:
+                content.image = UIImage(systemName: "trash")
+            case .folder(let path):
+                content.image = UIImage(systemName: "folder")
+                let color = library.tree.colorOf(path)
+                if color != 0 { content.imageProperties.tintColor = LibraryColors.folder(color) }
+                if library.tree.isFavorite(path) {
+                    accessories.append(.customView(configuration: .init(
+                        customView: UIImageView(image: UIImage(systemName: "star.fill")),
+                        placement: .trailing(displayed: .always),
+                        tintColor: .systemYellow,
+                        maintainsFixedSize: true
+                    )))
+                }
+                if !library.childFolders(of: path).isEmpty {
+                    accessories.append(.outlineDisclosure())
+                }
+            }
+            cell.accessibilityIdentifier = "sidebar-\(scope)"
+        case .decks:
+            content.text = "単語帳"
+            content.image = UIImage(systemName: "rectangle.on.rectangle.angled")
+            cell.accessibilityIdentifier = "sidebar-decks"
+        case .foldersHeader:
+            break
+        }
+        if count > 0 {
+            accessories.insert(.label(text: "\(count)"), at: 0)
+        }
+        if isCompact {
+            accessories.append(.disclosureIndicator())
+        }
+        cell.contentConfiguration = content
+        cell.accessories = accessories
+    }
+
+    private func applySnapshots(animated: Bool) {
+        guard let dataSource else { return }
+        var librarySnapshot = NSDiffableDataSourceSectionSnapshot<Item>()
+        librarySnapshot.append([.scope(.all), .scope(.favorites), .scope(.unfiled), .scope(.trash)])
+        dataSource.apply(librarySnapshot, to: .library, animatingDifferences: animated)
+
+        if library.cards != nil {
+            var studySnapshot = NSDiffableDataSourceSectionSnapshot<Item>()
+            studySnapshot.append([.decks])
+            dataSource.apply(studySnapshot, to: .study, animatingDifferences: animated)
+        }
+
+        var folderSnapshot = NSDiffableDataSourceSectionSnapshot<Item>()
+        folderSnapshot.append([.foldersHeader])
+        var existing = Set<String>()
+        func addChildren(of parent: String, under parentItem: Item) {
+            let children = library.childFolders(of: parent)
+            folderSnapshot.append(children.map { Item.scope(.folder($0)) }, to: parentItem)
+            for child in children {
+                existing.insert(child)
+                addChildren(of: child, under: .scope(.folder(child)))
+            }
+        }
+        addChildren(of: "", under: .foldersHeader)
+        expanded = expanded.intersection(existing)
+        if foldersExpanded { folderSnapshot.expand([.foldersHeader]) }
+        folderSnapshot.expand(expanded.map { Item.scope(.folder($0)) })
+        dataSource.apply(folderSnapshot, to: .folders, animatingDifferences: animated)
+
+        // 同じ行（数・色・星だけ変わった行）は差分で描き直されないので、見えている行を付け直す。
+        for indexPath in collectionView.indexPathsForVisibleItems {
+            guard let item = dataSource.itemIdentifier(for: indexPath), item != .foldersHeader,
+                  let cell = collectionView.cellForItem(at: indexPath) as? UICollectionViewListCell else { continue }
+            configure(cell, item: item)
+        }
+        selectShownScope(animated: false)
+    }
+
+    /// 一覧に出ている場所を選んだ状態にする（フォルダなら、親を開く）。
+    private func selectShownScope(animated: Bool) {
+        guard !isCompact, let dataSource else { return }
+        let scope = library.shownScope
+        if case .folder(let path) = scope {
+            let ancestors = FolderTree.ancestorsAndSelf(FolderTree.parentOf(path))
+            let needsHeader = !foldersExpanded
+            let missing = ancestors.filter { !expanded.contains($0) }
+            if needsHeader || !missing.isEmpty {
+                foldersExpanded = true
+                expanded.formUnion(missing)
+                var snapshot = dataSource.snapshot(for: .folders)
+                snapshot.expand([.foldersHeader] + missing.map { Item.scope(.folder($0)) })
+                dataSource.apply(snapshot, to: .folders, animatingDifferences: animated)
+            }
+        }
+        let item: Item = .scope(scope)
+        guard let indexPath = dataSource.indexPath(for: item) else { return }
+        if collectionView.indexPathsForSelectedItems?.contains(indexPath) == true { return }
+        collectionView.selectItem(at: indexPath, animated: animated, scrollPosition: [])
+    }
+
+    /// 単語帳を選んだ状態にする（一覧の場所ではないので、外から呼ぶ）。
+    func selectDecks() {
+        guard let indexPath = dataSource?.indexPath(for: .decks) else { return }
+        collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
+    }
+
+    // MARK: 選ぶ
+
+    override func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
+        dataSource.itemIdentifier(for: indexPath) != .foldersHeader
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        guard let item = dataSource.itemIdentifier(for: indexPath) else { return }
+        onSelect(item)
+    }
+
+    override func collectionView(
+        _ collectionView: UICollectionView,
+        contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+        point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard indexPaths.count == 1, let item = dataSource.itemIdentifier(for: indexPaths[0]) else { return nil }
+        switch item {
+        case .scope(.folder(let path)):
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+                self?.actions.folderMenu(path)
+            }
+        case .scope(.trash):
+            guard !library.trash.isEmpty else { return nil }
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+                UIMenu(children: [
+                    UIAction(title: "ゴミ箱を空にする", image: UIImage(systemName: "trash.slash"), attributes: .destructive) { _ in
+                        self?.actions.confirmEmptyTrash()
+                    },
+                ])
+            }
+        case .foldersHeader:
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+                UIMenu(children: [
+                    UIAction(title: "新しいフォルダ", image: UIImage(systemName: "folder.badge.plus")) { _ in
+                        self?.actions.askNewFolder(parent: "", openAfter: true)
+                    },
+                ])
+            }
+        default:
+            return nil
+        }
+    }
+
+    private func swipeActions(at indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+        guard case .scope(.folder(let path))? = dataSource.itemIdentifier(for: indexPath) else { return nil }
+        let delete = UIContextualAction(style: .destructive, title: "削除") { [weak self] _, _, done in
+            self?.actions.confirmDeleteFolder(path)
+            done(true)
+        }
+        delete.image = UIImage(systemName: "trash")
+        let rename = UIContextualAction(style: .normal, title: "名前を変更") { [weak self] _, _, done in
+            self?.actions.askRenameFolder(path)
+            done(true)
+        }
+        rename.image = UIImage(systemName: "pencil")
+        return UISwipeActionsConfiguration(actions: [delete, rename])
+    }
+
+    // MARK: ドラッグ（フォルダを別のフォルダへ）
+
+    func collectionView(_ collectionView: UICollectionView, itemsForBeginning session: UIDragSession, at indexPath: IndexPath) -> [UIDragItem] {
+        guard case .scope(.folder(let path))? = dataSource.itemIdentifier(for: indexPath) else { return [] }
+        return [LibraryDragItem.folder(path).dragItem(title: FolderTree.nameOf(path))]
+    }
+
+    // MARK: ドロップ（ノート・フォルダを行に落とす）
+
+    private func target(at indexPath: IndexPath?) -> LibraryDropTarget? {
+        guard let indexPath, case .scope(let scope)? = dataSource.itemIdentifier(for: indexPath) else { return nil }
+        return LibraryDropTarget(scope: scope)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, canHandle session: UIDropSession) -> Bool {
+        session.localDragSession != nil
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        dropSessionDidUpdate session: UIDropSession,
+        withDestinationIndexPath destinationIndexPath: IndexPath?
+    ) -> UICollectionViewDropProposal {
+        let items = LibraryDragItem.items(in: session)
+        guard !items.isEmpty, let target = target(at: destinationIndexPath) else {
+            return UICollectionViewDropProposal(operation: .cancel)
+        }
+        let library = library
+        let allowed = LibraryDrop.canDrop(
+            items,
+            on: target,
+            groupOf: { library.document(id: $0)?.group },
+            isFavorite: { library.document(id: $0)?.isFavorite ?? false }
+        )
+        return allowed
+            ? UICollectionViewDropProposal(operation: .move, intent: .insertIntoDestinationIndexPath)
+            : UICollectionViewDropProposal(operation: .forbidden)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, performDropWith coordinator: UICollectionViewDropCoordinator) {
+        let items = LibraryDragItem.items(in: coordinator.session)
+        guard !items.isEmpty, let target = target(at: coordinator.destinationIndexPath) else { return }
+        LibraryDrop.perform(items, on: target, library: library)
+    }
+}

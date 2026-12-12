@@ -1,23 +1,66 @@
 import UIKit
 import UniformTypeIdentifiers
 
-/// ノートの一覧。1ページ目の絵を並べる（フリーボードのボード一覧・メモのギャラリー表示と同じ見せ方）。
-/// 新規作成・開く・名前の変更・削除・読み込み（JSON・PDF）・PDF への書き出し・題名で探す。
+/// 本棚の一覧。上にフォルダ、下にノートの1ページ目の絵を並べる（ファイル・フリーボード・メモのギャラリーと同じ見せ方）。
+///
+/// - 場所（scope）: すべて・お気に入り・未分類・ゴミ箱・フォルダ。フォルダを押すと中へ（戻るボタンが道筋になる）。
+///   フォルダの中では、題名を押すと上のフォルダへ移れるメニューとフォルダの操作が出る。
+/// - 新規作成（今のフォルダに入る）・開く・読み込み（JSON・PDF）・PDF への書き出し・題名とフォルダ名で探す・並べ替え・教科ごとに分ける。
+/// - 長押しのメニュー: 名前と教科・お気に入り・複製・フォルダに移動・書き出し・ゴミ箱。フォルダは名前・色・移動・削除。
+/// - ドラッグ: ノートやフォルダをフォルダ（格子の中・サイドバー）に落として移す。「選択」で複数をまとめて移す・ゴミ箱へ。
+/// - 移動・お気に入り・ゴミ箱・フォルダの操作は「元に戻す」で戻せる（左上のボタン・本体を振る）。
 @MainActor
-final class NotesListViewController: UICollectionViewController, UIDocumentPickerDelegate, UISearchResultsUpdating {
-    private let store: DocumentStore
-    /// 単語帳（無ければ単語帳のボタンを出さない）。
-    private let cards: CardLibrary?
-    private var notes: [StudyDocument] = []
+final class NotesListViewController: UICollectionViewController, UIDocumentPickerDelegate, UISearchResultsUpdating,
+    UICollectionViewDragDelegate, UICollectionViewDropDelegate, UINavigationItemRenameDelegate {
+    private enum Section: Hashable {
+        case folders
+        /// ノート（教科ごとに分けるときは教科の名前。分けないときは ""）。
+        case notes(String)
+    }
+
+    private enum Item: Hashable {
+        case folder(String)
+        case note(String)
+    }
+
+    let library: LibraryController
+    /// 出している場所。フォルダの名前が変わったり消えたりすると、付け替える。
+    private(set) var scope: LibraryScope
+
+    private var store: DocumentStore { library.store }
+    private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
+    private var sectionTitles: [Section: String] = [:]
     private var searchText = ""
-    private lazy var thumbnails: NoteThumbnailRenderer = {
-        let pdfDirectory = store.pdfDirectory
-        return NoteThumbnailRenderer(
-            imageDirectory: store.images.directory,
-            pdfURL: { DocumentStore.pdfFile(in: pdfDirectory, noteID: $0) },
-            pageMapURL: { DocumentStore.pageMapFile(in: pdfDirectory, noteID: $0) }
-        )
+    /// 編集画面から戻った時に、ディスクから読み直す。
+    private var needsReloadOnAppear = false
+    private lazy var actions: LibraryActions = {
+        let actions = LibraryActions(library: library, presenter: self)
+        actions.openScope = { [weak self] scope in self?.open(scope) }
+        actions.openNote = { [weak self] id in self?.openNote(id) }
+        actions.exportPDF = { [weak self] id, anchor in self?.exportPDF(id: id, anchor: anchor) }
+        return actions
     }()
+    private lazy var undoItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(
+            image: UIImage(systemName: "arrow.uturn.backward"),
+            primaryAction: UIAction(title: "元に戻す") { [weak self] _ in self?.library.undoManager.undo() },
+            menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+                guard let self else { completion([]); return }
+                let canRedo = self.library.undoManager.canRedo
+                let name = self.library.undoManager.redoActionName
+                let redo = UIAction(
+                    title: canRedo && !name.isEmpty ? "やり直す: \(name)" : "やり直す",
+                    image: UIImage(systemName: "arrow.uturn.forward"),
+                    attributes: canRedo ? [] : .disabled
+                ) { [weak self] _ in self?.library.undoManager.redo() }
+                completion([redo])
+            }])
+        )
+        item.accessibilityIdentifier = "libraryUndoButton"
+        item.accessibilityLabel = "元に戻す"
+        return item
+    }()
+
     /// 書き出しの途中（一度に1つだけ）。
     private var exportJob: NotePDFExportJob?
     private var exportAlert: UIAlertController?
@@ -27,107 +70,27 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     private var didRunTestImport = false
     #endif
 
-    init(store: DocumentStore, cards: CardLibrary? = nil) {
-        self.store = store
-        self.cards = cards
-        super.init(collectionViewLayout: Self.makeLayout())
+    /// 今までの入口（サイドバー無しで、この一覧だけを使う）。
+    convenience init(store: DocumentStore, cards: CardLibrary? = nil) {
+        self.init(library: LibraryController(store: store, cards: cards), scope: .all)
+    }
+
+    init(library: LibraryController, scope: LibraryScope) {
+        self.library = library
+        self.scope = scope
+        super.init(collectionViewLayout: UICollectionViewFlowLayout())
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) は使わない")
     }
 
-    /// 幅に合わせて列の数を変える格子（1枚 180〜240 点ほど）。
-    private static func makeLayout() -> UICollectionViewLayout {
-        UICollectionViewCompositionalLayout { _, environment in
-            let width = environment.container.effectiveContentSize.width
-            let columns = max(2, Int((width + 20) / 220))
-            let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
-                widthDimension: .fractionalWidth(1 / CGFloat(columns)),
-                heightDimension: .estimated(300)
-            ))
-            item.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10)
-            let group = NSCollectionLayoutGroup.horizontal(
-                layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(300)),
-                repeatingSubitem: item,
-                count: columns
-            )
-            let section = NSCollectionLayoutSection(group: group)
-            section.interGroupSpacing = 24
-            section.contentInsets = NSDirectionalEdgeInsets(top: 16, leading: 14, bottom: 32, trailing: 14)
-            return section
+    /// その場所を開くときの画面の積み方（フォルダなら、いちばん上のフォルダから順に）。
+    static func stack(for scope: LibraryScope, library: LibraryController) -> [NotesListViewController] {
+        if case .folder(let path) = scope {
+            return FolderTree.ancestorsAndSelf(path).map { NotesListViewController(library: library, scope: .folder($0)) }
         }
-    }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        title = "ノート"
-        navigationController?.navigationBar.prefersLargeTitles = true
-        navigationItem.largeTitleDisplayMode = .always
-        collectionView.backgroundColor = .systemBackground
-        collectionView.alwaysBounceVertical = true
-        collectionView.register(NoteGridCell.self, forCellWithReuseIdentifier: NoteGridCell.reuseID)
-
-        // 新規作成はメモと同じ記号（square.and.pencil）。読み込みはその隣（記号だけ、名前は読み上げ用）。
-        let newNote = UIBarButtonItem(
-            image: UIImage(systemName: "square.and.pencil"),
-            primaryAction: UIAction(title: "新規ノート") { [weak self] _ in self?.createNote() }
-        )
-        newNote.accessibilityIdentifier = "newNoteButton"
-        newNote.accessibilityLabel = "新規ノート"
-        let importItem = UIBarButtonItem(
-            image: UIImage(systemName: "square.and.arrow.down"),
-            primaryAction: UIAction(title: "読み込む") { [weak self] _ in self?.presentImporter() }
-        )
-        importItem.accessibilityIdentifier = "importButton"
-        importItem.accessibilityLabel = "読み込む"
-        navigationItem.rightBarButtonItems = [newNote, importItem]
-        if cards != nil {
-            let decks = UIBarButtonItem(
-                image: UIImage(systemName: "rectangle.on.rectangle.angled"),
-                primaryAction: UIAction(title: "単語帳") { [weak self] _ in self?.openDecks() }
-            )
-            decks.accessibilityIdentifier = "decksButton"
-            decks.accessibilityLabel = "単語帳"
-            navigationItem.leftBarButtonItem = decks
-        }
-
-        let search = UISearchController(searchResultsController: nil)
-        search.searchResultsUpdater = self
-        search.obscuresBackgroundDuringPresentation = false
-        search.searchBar.placeholder = "検索"
-        navigationItem.searchController = search
-        navigationItem.hidesSearchBarWhenScrolling = true
-    }
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        reload()
-    }
-
-    private func openDecks() {
-        guard let cards else { return }
-        navigationController?.pushViewController(DecksViewController(library: cards), animated: true)
-    }
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        #if DEBUG
-        // UI テスト用: -UITestImportPaths <パス,パス> があれば、ファイル選択を飛ばして読み込む。
-        let arguments = ProcessInfo.processInfo.arguments
-        if !didRunTestImport, let index = arguments.firstIndex(of: "-UITestImportPaths"), index + 1 < arguments.count {
-            didRunTestImport = true
-            let urls = arguments[index + 1].split(separator: ",").map { URL(fileURLWithPath: String($0)) }
-            importFiles(urls)
-        }
-        #endif
-    }
-
-    private func reload() {
-        let all = store.listNotes()
-        notes = Self.filter(all, by: searchText)
-        collectionView.reloadData()
-        updateEmptyState(hasAnyNote: !all.isEmpty)
+        return [NotesListViewController(library: library, scope: scope)]
     }
 
     /// 題名で絞る（大文字・小文字、ひらがな・カタカナの幅は区別しない）。空なら全部。
@@ -139,52 +102,491 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         }
     }
 
-    /// ノートが無い時・探して見つからない時の表示（システムの「何もない」画面）。
-    private func updateEmptyState(hasAnyNote: Bool) {
-        guard notes.isEmpty else {
-            contentUnavailableConfiguration = nil
-            return
-        }
-        if hasAnyNote {
-            contentUnavailableConfiguration = UIContentUnavailableConfiguration.search()
-        } else {
-            var empty = UIContentUnavailableConfiguration.empty()
-            empty.image = UIImage(systemName: "note.text")
-            empty.text = "ノートがありません"
-            empty.secondaryText = "右上の新規ボタンで作るか、ファイルから読み込めます。"
-            contentUnavailableConfiguration = empty
+    // MARK: 画面
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        navigationController?.navigationBar.prefersLargeTitles = true
+        collectionView.setCollectionViewLayout(makeLayout(), animated: false)
+        collectionView.backgroundColor = .systemBackground
+        collectionView.alwaysBounceVertical = true
+        collectionView.allowsMultipleSelectionDuringEditing = true
+        collectionView.dragDelegate = self
+        collectionView.dropDelegate = self
+        collectionView.dragInteractionEnabled = true
+        configureDataSource()
+
+        let search = UISearchController(searchResultsController: nil)
+        search.searchResultsUpdater = self
+        search.obscuresBackgroundDuringPresentation = false
+        search.searchBar.placeholder = "検索"
+        navigationItem.searchController = search
+        navigationItem.hidesSearchBarWhenScrolling = true
+        navigationItem.leftItemsSupplementBackButton = true
+
+        updateTitle()
+        applySnapshot(animated: false)
+
+        NotificationCenter.default.addObserver(self, selector: #selector(libraryDidChange), name: .libraryDidChange, object: library)
+        for name in [Notification.Name.NSUndoManagerDidCloseUndoGroup, .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(undoStateDidChange), name: name, object: library.undoManager)
         }
     }
 
-    func updateSearchResults(for searchController: UISearchController) {
-        searchText = searchController.searchBar.text ?? ""
-        reload()
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        if needsReloadOnAppear {
+            needsReloadOnAppear = false
+            library.reload()
+        } else {
+            applySnapshot(animated: false)
+        }
+        updateBarItems()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        library.didShow(scope)
+        becomeFirstResponder()
+        #if DEBUG
+        // UI テスト用: -UITestImportPaths <パス,パス> があれば、ファイル選択を飛ばして読み込む。
+        let arguments = ProcessInfo.processInfo.arguments
+        if !didRunTestImport, let index = arguments.firstIndex(of: "-UITestImportPaths"), index + 1 < arguments.count {
+            didRunTestImport = true
+            let urls = arguments[index + 1].split(separator: ",").map { URL(fileURLWithPath: String($0)) }
+            importFiles(urls)
+        }
+        #endif
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if isEditing { setEditing(false, animated: false) }
+    }
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    /// 本棚の「元に戻す」（本体を振る・キーボードの ⌘Z もこれを使う）。
+    override var undoManager: UndoManager? { library.undoManager }
+
+    override var keyCommands: [UIKeyCommand]? {
+        var commands = [UIKeyCommand(title: "新規ノート", action: #selector(newNoteCommand), input: "n", modifierFlags: .command)]
+        if canHoldFolders {
+            commands.append(UIKeyCommand(title: "新しいフォルダ", action: #selector(newFolderCommand), input: "n", modifierFlags: [.command, .shift]))
+        }
+        return commands
+    }
+
+    @objc private func newNoteCommand() { createNote() }
+    @objc private func newFolderCommand() { actions.askNewFolder(parent: scope.folderForNewNotes) }
+
+    @objc private func libraryDidChange() {
+        followFolderChanges()
+        applySnapshot(animated: view.window != nil)
+        updateBarItems()
+    }
+
+    @objc private func undoStateDidChange() {
+        undoItem.isEnabled = library.undoManager.canUndo
+    }
+
+    /// 出しているフォルダの名前が変わった・消えた時に、新しい道筋（無ければ残っている親）に付け替える。
+    private func followFolderChanges() {
+        guard case .folder(let path) = scope else { return }
+        var newScope = scope
+        if let move = library.lastFolderMove, FolderTree.isWithin(path, move.from) {
+            newScope = .folder(FolderTree.moved(path, from: move.from, to: move.to))
+        } else if !library.folderExists(path) {
+            var parent = FolderTree.parentOf(path)
+            while !parent.isEmpty, !library.folderExists(parent) { parent = FolderTree.parentOf(parent) }
+            newScope = parent.isEmpty ? .all : .folder(parent)
+        }
+        guard newScope != scope else { return }
+        scope = newScope
+        updateTitle()
+        if view.window != nil { library.didShow(scope) }
+    }
+
+    private var canHoldFolders: Bool {
+        switch scope {
+        case .all, .folder: true
+        default: false
+        }
+    }
+
+    // MARK: 題名と道筋
+
+    private func updateTitle() {
+        title = scope.title
+        if case .folder(let path) = scope {
+            // ファイルアプリと同じく、題名を押すと上のフォルダとフォルダの操作が出る。
+            navigationItem.style = .browser
+            navigationItem.largeTitleDisplayMode = .never
+            navigationItem.renameDelegate = self
+            navigationItem.titleMenuProvider = { [weak self] suggested in
+                guard let self else { return nil }
+                return self.titleMenu(path: path, suggested: suggested)
+            }
+        } else {
+            navigationItem.style = .navigator
+            navigationItem.largeTitleDisplayMode = .always
+            navigationItem.renameDelegate = nil
+            navigationItem.titleMenuProvider = nil
+        }
+    }
+
+    private func titleMenu(path: String, suggested: [UIMenuElement]) -> UIMenu {
+        // 上のフォルダ（近い順）と、いちばん上の「すべて」。
+        var places: [UIMenuElement] = FolderTree.ancestorsAndSelf(FolderTree.parentOf(path)).reversed().map { ancestor in
+            UIAction(title: FolderTree.nameOf(ancestor), image: UIImage(systemName: "folder")) { [weak self] _ in
+                self?.jump(to: .folder(ancestor))
+            }
+        }
+        places.append(UIAction(title: "すべてのノート", image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in
+            self?.jump(to: .all)
+        })
+        let favorite = library.tree.isFavorite(path)
+        return UIMenu(children: [
+            UIMenu(title: "場所", options: .displayInline, children: places),
+            UIMenu(options: .displayInline, children: suggested + [
+                UIAction(
+                    title: favorite ? "お気に入りから外す" : "お気に入りに追加",
+                    image: UIImage(systemName: favorite ? "star.slash" : "star")
+                ) { [weak self] _ in self?.library.setFolderFavorite(path, !favorite) },
+                UIAction(title: "この中に新しいフォルダ", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
+                    self?.actions.askNewFolder(parent: path)
+                },
+                UIAction(title: "移動…", image: UIImage(systemName: "folder.badge.gearshape")) { [weak self] _ in
+                    self?.actions.pickFolderDestination(for: path)
+                },
+            ]),
+            UIMenu(options: .displayInline, children: [
+                UIAction(title: "フォルダを削除", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                    self?.actions.confirmDeleteFolder(path)
+                },
+            ]),
+        ])
+    }
+
+    func navigationItem(_ navigationItem: UINavigationItem, didEndRenamingWith title: String) {
+        guard case .folder(let path) = scope else { return }
+        if library.renameFolder(path, to: title) == nil {
+            // 変えられなかった（空・同じ名前）ときは、元の題名に戻す。
+            updateTitle()
+        }
+    }
+
+    /// 場所を開く。今のフォルダのすぐ下なら積み、それ以外は道筋ごと入れ替える。
+    private func open(_ target: LibraryScope) {
+        let here: String? = scope == .all ? "" : scope.folderPath
+        if case .folder(let path) = target, let here, FolderTree.parentOf(path) == here {
+            navigationController?.pushViewController(NotesListViewController(library: library, scope: target), animated: true)
+        } else {
+            jump(to: target)
+        }
+    }
+
+    /// 道筋ごと入れ替える（同じ場所が積んであれば、そこまで戻る）。
+    private func jump(to target: LibraryScope) {
+        guard let navigation = navigationController else { return }
+        if let existing = navigation.viewControllers.first(where: { ($0 as? NotesListViewController)?.scope == target }) {
+            navigation.popToViewController(existing, animated: true)
+            return
+        }
+        let prefix = Array(navigation.viewControllers.prefix { !($0 is NotesListViewController) })
+        let root: [UIViewController]
+        // サイドバーの無い時は「すべて」をいちばん下に残す（戻るといつも本棚の入口へ）。
+        if splitViewController == nil, target != .all {
+            root = [NotesListViewController(library: library, scope: .all)]
+        } else {
+            root = []
+        }
+        navigation.setViewControllers(prefix + root + Self.stack(for: target, library: library), animated: true)
+    }
+
+    // MARK: ボタン
+
+    private func updateBarItems() {
+        guard isViewLoaded else { return }
+        undoItem.isEnabled = library.undoManager.canUndo
+        if isEditing {
+            let done = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
+                self?.setEditing(false, animated: true)
+            })
+            navigationItem.rightBarButtonItems = [done]
+            let visibleNotes = noteIDs(in: dataSource?.snapshot().itemIdentifiers ?? [])
+            let allSelected = !visibleNotes.isEmpty && selectedNoteIDs.count == visibleNotes.count
+            navigationItem.leftBarButtonItems = [UIBarButtonItem(
+                title: allSelected ? "すべて解除" : "すべて選択",
+                primaryAction: UIAction { [weak self] _ in self?.toggleSelectAll() }
+            )]
+            updateSelectionUI()
+            return
+        }
+        title = scope.title
+
+        let more = UIBarButtonItem(
+            image: UIImage(systemName: "ellipsis.circle"),
+            menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+                completion(self?.moreMenuElements() ?? [])
+            }])
+        )
+        more.accessibilityIdentifier = "libraryMoreButton"
+        more.accessibilityLabel = "その他"
+
+        if scope == .trash {
+            let empty = UIBarButtonItem(title: "空にする", primaryAction: UIAction { [weak self] _ in
+                self?.actions.confirmEmptyTrash()
+            })
+            empty.isEnabled = !library.trash.isEmpty
+            navigationItem.rightBarButtonItems = [more, empty]
+        } else {
+            // 新規作成はメモと同じ記号（square.and.pencil）。長押しで新しいフォルダ。読み込みはその隣。
+            var newMenu: [UIMenuElement] = [
+                UIAction(title: "新規ノート", image: UIImage(systemName: "square.and.pencil")) { [weak self] _ in self?.createNote() },
+            ]
+            if canHoldFolders {
+                newMenu.append(UIAction(title: "新しいフォルダ", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
+                    guard let self else { return }
+                    self.actions.askNewFolder(parent: self.scope.folderForNewNotes)
+                })
+            }
+            let newNote = UIBarButtonItem(
+                image: UIImage(systemName: "square.and.pencil"),
+                primaryAction: UIAction(title: "新規ノート") { [weak self] _ in self?.createNote() },
+                menu: UIMenu(children: newMenu)
+            )
+            newNote.accessibilityIdentifier = "newNoteButton"
+            newNote.accessibilityLabel = "新規ノート"
+            let importItem = UIBarButtonItem(
+                image: UIImage(systemName: "square.and.arrow.down"),
+                primaryAction: UIAction(title: "読み込む") { [weak self] _ in self?.presentImporter() }
+            )
+            importItem.accessibilityIdentifier = "importButton"
+            importItem.accessibilityLabel = "読み込む"
+            navigationItem.rightBarButtonItems = [newNote, importItem, more]
+        }
+
+        var left: [UIBarButtonItem] = []
+        let isRoot = navigationController?.viewControllers.first === self
+        if splitViewController == nil && isRoot {
+            // サイドバーの無い時の入口: お気に入り・未分類・ゴミ箱・単語帳。
+            let places = UIBarButtonItem(
+                image: UIImage(systemName: "sidebar.left"),
+                menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+                    completion(self?.placesMenuElements() ?? [])
+                }])
+            )
+            places.accessibilityIdentifier = "libraryPlacesButton"
+            places.accessibilityLabel = "ライブラリ"
+            left.append(places)
+            if let cards = library.cards {
+                let decks = UIBarButtonItem(
+                    image: UIImage(systemName: "rectangle.on.rectangle.angled"),
+                    primaryAction: UIAction(title: "単語帳") { [weak self] _ in
+                        self?.navigationController?.pushViewController(DecksViewController(library: cards), animated: true)
+                    }
+                )
+                decks.accessibilityIdentifier = "decksButton"
+                decks.accessibilityLabel = "単語帳"
+                left.append(decks)
+            }
+        }
+        left.append(undoItem)
+        navigationItem.leftBarButtonItems = left
+    }
+
+    private func moreMenuElements() -> [UIMenuElement] {
+        var top: [UIMenuElement] = [
+            UIAction(title: "選択", image: UIImage(systemName: "checkmark.circle"),
+                     attributes: noteIDs(in: dataSource?.snapshot().itemIdentifiers ?? []).isEmpty ? .disabled : []) { [weak self] _ in
+                self?.setEditing(true, animated: true)
+            },
+        ]
+        if canHoldFolders {
+            top.append(UIAction(title: "新しいフォルダ", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
+                guard let self else { return }
+                self.actions.askNewFolder(parent: self.scope.folderForNewNotes)
+            })
+        }
+        var elements: [UIMenuElement] = [UIMenu(options: .displayInline, children: top)]
+        if scope != .trash {
+            let sorts = LibrarySort.allCases.map { sort in
+                UIAction(title: sort.label, state: library.sort == sort ? .on : .off) { [weak self] _ in self?.library.sort = sort }
+            }
+            elements.append(UIMenu(title: "並べ替え", image: UIImage(systemName: "arrow.up.arrow.down"), options: .displayInline, children: sorts))
+            elements.append(UIMenu(options: .displayInline, children: [
+                UIAction(title: "教科ごとに分ける", image: UIImage(systemName: "square.split.1x2"),
+                         state: library.groupsBySubject ? .on : .off) { [weak self] _ in
+                    guard let self else { return }
+                    self.library.groupsBySubject.toggle()
+                },
+            ]))
+        }
+        return elements
+    }
+
+    private func placesMenuElements() -> [UIMenuElement] {
+        let scopes: [(LibraryScope, String, String)] = [
+            (.all, "すべて", "square.grid.2x2"),
+            (.favorites, "お気に入り", "star"),
+            (.unfiled, "未分類", "tray"),
+            (.trash, "ゴミ箱", "trash"),
+        ]
+        return scopes.map { scope, title, image in
+            let count = library.count(for: scope)
+            return UIAction(title: title, subtitle: count > 0 ? "\(count)" : nil, image: UIImage(systemName: image),
+                            state: self.scope == scope ? .on : .off) { [weak self] _ in
+                self?.jump(to: scope)
+            }
+        }
     }
 
     // MARK: 格子
 
-    override func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        notes.count
+    /// 上はフォルダ（横長のタイル）、下はノート（幅に合わせて列の数を変える格子、1枚 180〜240 点ほど）。
+    private func makeLayout() -> UICollectionViewLayout {
+        UICollectionViewCompositionalLayout { [weak self] index, environment in
+            guard let self else { return nil }
+            let kind = self.dataSource?.sectionIdentifier(for: index)
+            let width = environment.container.effectiveContentSize.width
+            let section: NSCollectionLayoutSection
+            if kind == .folders {
+                let columns = max(1, Int((width + 12) / 280))
+                let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
+                    widthDimension: .fractionalWidth(1 / CGFloat(columns)),
+                    heightDimension: .absolute(64)
+                ))
+                item.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6)
+                let group = NSCollectionLayoutGroup.horizontal(
+                    layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(64)),
+                    repeatingSubitem: item,
+                    count: columns
+                )
+                section = NSCollectionLayoutSection(group: group)
+                section.interGroupSpacing = 12
+                section.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 18, bottom: 16, trailing: 18)
+            } else {
+                let columns = max(2, Int((width + 20) / 220))
+                let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
+                    widthDimension: .fractionalWidth(1 / CGFloat(columns)),
+                    heightDimension: .estimated(300)
+                ))
+                item.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10)
+                let group = NSCollectionLayoutGroup.horizontal(
+                    layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(300)),
+                    repeatingSubitem: item,
+                    count: columns
+                )
+                section = NSCollectionLayoutSection(group: group)
+                section.interGroupSpacing = 24
+                section.contentInsets = NSDirectionalEdgeInsets(top: 16, leading: 14, bottom: 32, trailing: 14)
+            }
+            if let kind, self.sectionTitles[kind] != nil {
+                let header = NSCollectionLayoutBoundarySupplementaryItem(
+                    layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(40)),
+                    elementKind: UICollectionView.elementKindSectionHeader,
+                    alignment: .top
+                )
+                section.boundarySupplementaryItems = [header]
+            }
+            return section
+        }
     }
 
-    override func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
-        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: NoteGridCell.reuseID, for: indexPath) as! NoteGridCell
-        let note = notes[indexPath.item]
+    private func configureDataSource() {
+        let noteRegistration = UICollectionView.CellRegistration<NoteGridCell, String> { [weak self] cell, _, id in
+            self?.configure(cell, noteID: id)
+        }
+        let folderRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, path in
+            self?.configure(cell, folder: path)
+        }
+        let headerRegistration = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
+            elementKind: UICollectionView.elementKindSectionHeader
+        ) { [weak self] header, _, indexPath in
+            guard let self else { return }
+            let section = self.dataSource.sectionIdentifier(for: indexPath.section)
+            var content = self.scope == .trash ? UIListContentConfiguration.groupedHeader() : UIListContentConfiguration.prominentInsetGroupedHeader()
+            content.text = section.flatMap { self.sectionTitles[$0] }
+            header.contentConfiguration = content
+            header.backgroundConfiguration = .clear()
+        }
+        dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: collectionView) { collectionView, indexPath, item in
+            switch item {
+            case .note(let id):
+                return collectionView.dequeueConfiguredReusableCell(using: noteRegistration, for: indexPath, item: id)
+            case .folder(let path):
+                return collectionView.dequeueConfiguredReusableCell(using: folderRegistration, for: indexPath, item: path)
+            }
+        }
+        dataSource.supplementaryViewProvider = { collectionView, _, indexPath in
+            collectionView.dequeueConfiguredReusableSupplementary(using: headerRegistration, for: indexPath)
+        }
+    }
+
+    private func configure(_ cell: NoteGridCell, noteID: String) {
+        cell.noteID = noteID
+        cell.isSelectionMode = isEditing
+        guard let note = library.document(id: noteID) else { return }
+        var detail: [String] = []
+        if !note.subject.isEmpty { detail.append(note.subject) }
+        detail.append(note.updatedAt.formatted(date: .abbreviated, time: .shortened))
+        if !searchText.isEmpty, scope != .trash, !note.group.isEmpty, note.group != scope.folderPath {
+            detail.append(FolderTree.nameOf(note.group))
+        }
         cell.configure(
             title: note.title,
-            date: note.updatedAt.formatted(date: .abbreviated, time: .shortened),
-            pageAspect: Self.aspect(of: note)
+            date: detail.joined(separator: " ・ "),
+            pageAspect: Self.aspect(of: note),
+            isFavorite: note.isFavorite,
+            daysLeft: scope == .trash ? LibraryOperations.trashDaysLeft(note) : nil
         )
-        cell.noteID = note.id
-        if let image = thumbnails.cached(for: note) {
+        if let image = library.thumbnails.cached(for: note) {
             cell.setThumbnail(image)
         } else {
-            thumbnails.render(note) { [weak cell] image in
-                guard let cell, cell.noteID == note.id else { return }
+            library.thumbnails.render(note) { [weak cell] image in
+                guard let cell, cell.noteID == noteID else { return }
                 cell.setThumbnail(image)
             }
         }
-        return cell
+    }
+
+    private func configure(_ cell: UICollectionViewListCell, folder path: String) {
+        var content = UIListContentConfiguration.subtitleCell()
+        content.text = FolderTree.nameOf(path)
+        let count = library.count(for: .folder(path))
+        let subfolders = library.childFolders(of: path).count
+        var detail = count > 0 ? "\(count)冊" : "空"
+        if subfolders > 0 { detail += " ・ フォルダ\(subfolders)" }
+        if !searchText.isEmpty, !FolderTree.parentOf(path).isEmpty { detail += " ・ \(FolderTree.parentOf(path))" }
+        content.secondaryText = detail
+        content.secondaryTextProperties.color = .secondaryLabel
+        content.image = UIImage(systemName: "folder.fill")
+        content.imageProperties.tintColor = LibraryColors.folder(library.tree.colorOf(path))
+        content.imageProperties.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .title2)
+        cell.contentConfiguration = content
+        var accessories: [UICellAccessory] = []
+        if library.tree.isFavorite(path) {
+            accessories.append(.customView(configuration: .init(
+                customView: UIImageView(image: UIImage(systemName: "star.fill")),
+                placement: .trailing(displayed: .always),
+                tintColor: .systemYellow,
+                maintainsFixedSize: true
+            )))
+        }
+        accessories.append(.disclosureIndicator())
+        cell.accessories = accessories
+        cell.accessibilityIdentifier = "folderCell"
+        cell.configurationUpdateHandler = { cell, state in
+            var background = UIBackgroundConfiguration.listGroupedCell().updated(for: state)
+            background.cornerRadius = 12
+            if state.cellDropState == .targeted {
+                background.backgroundColor = UIColor.tintColor.withAlphaComponent(0.25)
+            } else if !state.isHighlighted && !state.isSelected {
+                background.backgroundColor = .secondarySystemBackground
+            }
+            cell.backgroundConfiguration = background
+        }
     }
 
     /// 1ページ目の縦÷横（ページが無ければ A4）。
@@ -193,46 +595,371 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         return CGFloat(page.imageHeight / page.imageWidth)
     }
 
+    private func applySnapshot(animated: Bool) {
+        guard let dataSource else { return }
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let folders: [String]
+        let notes: [StudyDocument]
+        if query.isEmpty {
+            folders = library.folders(in: scope)
+            notes = library.notes(in: scope)
+        } else {
+            folders = LibraryQuery.searchFolders(query, in: scope, tree: library.tree, documents: library.documents)
+            let found = Self.filter(
+                LibraryQuery.searchableNotes(in: scope, documents: library.documents, trash: library.trash),
+                by: query
+            )
+            notes = scope == .trash ? found : library.sort.apply(found)
+        }
+
+        var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
+        var titles: [Section: String] = [:]
+        if !folders.isEmpty {
+            snapshot.appendSections([.folders])
+            snapshot.appendItems(folders.map { Item.folder($0) }, toSection: .folders)
+        }
+        if library.groupsBySubject && scope != .trash {
+            for group in LibraryQuery.groupedBySubject(notes) {
+                let section = Section.notes(group.subject)
+                snapshot.appendSections([section])
+                snapshot.appendItems(group.notes.map { Item.note($0.id) }, toSection: section)
+                titles[section] = group.subject.isEmpty ? "教科なし" : group.subject
+            }
+        } else if !notes.isEmpty {
+            snapshot.appendSections([.notes("")])
+            snapshot.appendItems(notes.map { Item.note($0.id) }, toSection: .notes(""))
+            if !folders.isEmpty { titles[.notes("")] = "ノート" }
+            if scope == .trash {
+                titles[.notes("")] = "長押しで元に戻せます。\(LibraryOperations.trashDays)日たつと自動で完全に削除されます。"
+            }
+        }
+        if !folders.isEmpty && snapshot.numberOfSections > 1 { titles[.folders] = "フォルダ" }
+
+        // 同じノート・フォルダ（題名・星・数だけ変わったもの）も描き直す。
+        let before = Set(dataSource.snapshot().itemIdentifiers)
+        snapshot.reconfigureItems(snapshot.itemIdentifiers.filter { before.contains($0) })
+        let headersChanged = Set(titles.keys) != Set(sectionTitles.keys) || titles != sectionTitles
+        sectionTitles = titles
+        dataSource.apply(snapshot, animatingDifferences: animated)
+        if headersChanged {
+            collectionView.collectionViewLayout.invalidateLayout()
+            // 見出しの文字を付け直す。
+            for indexPath in collectionView.indexPathsForVisibleSupplementaryElements(ofKind: UICollectionView.elementKindSectionHeader) {
+                guard let header = collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader, at: indexPath)
+                    as? UICollectionViewListCell,
+                    var content = header.contentConfiguration as? UIListContentConfiguration else { continue }
+                content.text = dataSource.sectionIdentifier(for: indexPath.section).flatMap { sectionTitles[$0] }
+                header.contentConfiguration = content
+            }
+        }
+        updateEmptyState(isEmpty: snapshot.numberOfItems == 0, searching: !query.isEmpty)
+    }
+
+    /// 何も無い時・探して見つからない時の表示（システムの「何もない」画面）。
+    private func updateEmptyState(isEmpty: Bool, searching: Bool) {
+        guard isEmpty else {
+            contentUnavailableConfiguration = nil
+            return
+        }
+        if searching {
+            contentUnavailableConfiguration = UIContentUnavailableConfiguration.search()
+            return
+        }
+        var empty = UIContentUnavailableConfiguration.empty()
+        switch scope {
+        case .all:
+            empty.image = UIImage(systemName: "note.text")
+            empty.text = "ノートがありません"
+            empty.secondaryText = "右上の新規ボタンで作るか、ファイルから読み込めます。"
+        case .favorites:
+            empty.image = UIImage(systemName: "star")
+            empty.text = "お気に入りはまだありません"
+            empty.secondaryText = "ノートやフォルダを長押しして「お気に入りに追加」できます。"
+        case .unfiled:
+            empty.image = UIImage(systemName: "tray")
+            empty.text = "未分類のノートはありません"
+            empty.secondaryText = "フォルダに入っていないノートがここに出ます。"
+        case .trash:
+            empty.image = UIImage(systemName: "trash")
+            empty.text = "ゴミ箱は空です"
+            empty.secondaryText = "削除したノートはここに入り、\(LibraryOperations.trashDays)日たつと自動で消えます。"
+        case .folder:
+            empty.image = UIImage(systemName: "folder")
+            empty.text = "このフォルダは空です"
+            empty.secondaryText = "ノートをここへドラッグするか、ノートを長押しして「フォルダに移動」で入れられます。"
+        }
+        contentUnavailableConfiguration = empty
+    }
+
+    func updateSearchResults(for searchController: UISearchController) {
+        let text = searchController.searchBar.text ?? ""
+        guard text != searchText else { return }
+        searchText = text
+        applySnapshot(animated: false)
+    }
+
+    // MARK: 選ぶ・開く
+
+    private func noteIDs(in items: [Item]) -> [String] {
+        items.compactMap { if case .note(let id) = $0 { return id } else { return nil } }
+    }
+
+    private var selectedNoteIDs: [String] {
+        noteIDs(in: (collectionView.indexPathsForSelectedItems ?? []).compactMap { dataSource.itemIdentifier(for: $0) })
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
+        guard isEditing else { return true }
+        if case .note? = dataSource.itemIdentifier(for: indexPath) { return true }
+        return false
+    }
+
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        if isEditing {
+            updateBarItems()
+            return
+        }
         collectionView.deselectItem(at: indexPath, animated: true)
-        let id = notes[indexPath.item].id
+        guard let item = dataSource.itemIdentifier(for: indexPath) else { return }
+        switch item {
+        case .folder(let path):
+            open(.folder(path))
+        case .note(let id):
+            if scope == .trash {
+                showTrashActions(id: id, anchor: collectionView.cellForItem(at: indexPath))
+            } else {
+                openNote(id)
+            }
+        }
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, didDeselectItemAt indexPath: IndexPath) {
+        if isEditing { updateBarItems() }
+    }
+
+    override func setEditing(_ editing: Bool, animated: Bool) {
+        super.setEditing(editing, animated: animated)
+        collectionView.isEditing = editing
+        if !editing {
+            for indexPath in collectionView.indexPathsForSelectedItems ?? [] {
+                collectionView.deselectItem(at: indexPath, animated: false)
+            }
+        }
+        for cell in collectionView.visibleCells {
+            (cell as? NoteGridCell)?.isSelectionMode = editing
+        }
+        navigationController?.setToolbarHidden(!editing, animated: animated)
+        updateBarItems()
+    }
+
+    private func toggleSelectAll() {
+        let items = dataSource.snapshot().itemIdentifiers
+        let notes = noteIDs(in: items)
+        let selectAll = selectedNoteIDs.count < notes.count
+        for item in items {
+            guard case .note = item, let indexPath = dataSource.indexPath(for: item) else { continue }
+            if selectAll {
+                collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
+            } else {
+                collectionView.deselectItem(at: indexPath, animated: false)
+            }
+        }
+        updateBarItems()
+    }
+
+    /// 選んでいる数と、下のバーのボタン（移動・お気に入り・複製・ゴミ箱、ゴミ箱では元に戻す・削除）。
+    private func updateSelectionUI() {
+        let ids = selectedNoteIDs
+        title = ids.isEmpty ? "選択" : "\(ids.count)冊を選択"
+        let enabled = !ids.isEmpty
+        func button(_ title: String, _ image: String, _ action: @escaping @MainActor () -> Void) -> UIBarButtonItem {
+            let item = UIBarButtonItem(title: title, image: UIImage(systemName: image), primaryAction: UIAction(title: title) { _ in action() })
+            item.isEnabled = enabled
+            return item
+        }
+        let flexible = UIBarButtonItem.flexibleSpace()
+        if scope == .trash {
+            let delete = button("削除", "trash") { [weak self] in
+                guard let self else { return }
+                self.actions.confirmDeletePermanently(self.selectedNoteIDs)
+                self.setEditing(false, animated: true)
+            }
+            delete.tintColor = .systemRed
+            toolbarItems = [
+                button("元に戻す", "arrow.uturn.backward") { [weak self] in
+                    guard let self else { return }
+                    self.library.restore(noteIDs: self.selectedNoteIDs)
+                    self.setEditing(false, animated: true)
+                },
+                flexible,
+                delete,
+            ]
+        } else {
+            let allFavorite = !ids.isEmpty && ids.allSatisfy { library.document(id: $0)?.isFavorite ?? false }
+            toolbarItems = [
+                button("移動", "folder") { [weak self] in
+                    guard let self else { return }
+                    let ids = self.selectedNoteIDs
+                    self.setEditing(false, animated: true)
+                    self.actions.pickFolderForNotes(ids)
+                },
+                flexible,
+                button(allFavorite ? "お気に入りから外す" : "お気に入り", allFavorite ? "star.slash" : "star") { [weak self] in
+                    guard let self else { return }
+                    self.library.setFavorite(noteIDs: self.selectedNoteIDs, !allFavorite)
+                    self.setEditing(false, animated: true)
+                },
+                flexible,
+                button("複製", "plus.square.on.square") { [weak self] in
+                    guard let self else { return }
+                    let ids = self.selectedNoteIDs
+                    self.setEditing(false, animated: true)
+                    for id in ids { self.library.duplicate(id: id) }
+                },
+                flexible,
+                button("ゴミ箱", "trash") { [weak self] in
+                    guard let self else { return }
+                    self.library.moveToTrash(noteIDs: self.selectedNoteIDs)
+                    self.setEditing(false, animated: true)
+                },
+            ]
+        }
+    }
+
+    private func openNote(_ id: String) {
         guard let document = try? store.load(id: id) else {
             showMessage("ノートを開けませんでした。")
             return
         }
+        needsReloadOnAppear = true
         navigationController?.pushViewController(
             NoteEditorViewController(store: store, document: document),
             animated: true
         )
     }
 
-    /// 長押しのメニュー。記号付きで、名前の変更・書き出し・削除（削除は赤、最後）。
+    private func showTrashActions(id: String, anchor: UIView?) {
+        guard let note = library.document(id: id) else { return }
+        let sheet = UIAlertController(
+            title: note.title,
+            message: "あと\(LibraryOperations.trashDaysLeft(note))日で完全に削除されます。",
+            preferredStyle: .actionSheet
+        )
+        sheet.addAction(UIAlertAction(title: "元に戻す", style: .default) { [weak self] _ in
+            self?.library.restore(noteIDs: [id])
+        })
+        sheet.addAction(UIAlertAction(title: "完全に削除", style: .destructive) { [weak self] _ in
+            self?.actions.confirmDeletePermanently([id])
+        })
+        sheet.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = anchor ?? view
+            popover.sourceRect = (anchor ?? view).bounds
+        }
+        present(sheet, animated: true)
+    }
+
+    /// 長押しのメニュー（ノート・フォルダ・ゴミ箱のノート）。
     override func collectionView(
         _ collectionView: UICollectionView,
         contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard let indexPath = indexPaths.first else { return nil }
-        let note = notes[indexPath.item]
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-            UIMenu(children: [
-                UIAction(title: "名前を変更", image: UIImage(systemName: "pencil")) { _ in
-                    self?.askNewTitle(for: note)
-                },
-                UIAction(title: "PDFで書き出す", image: UIImage(systemName: "square.and.arrow.up")) { _ in
-                    guard let self, let cell = collectionView.cellForItem(at: indexPath) else { return }
-                    self.exportPDF(id: note.id, anchor: cell)
-                },
-                UIMenu(options: .displayInline, children: [
-                    UIAction(title: "削除", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
-                        self?.confirmDelete(id: note.id)
-                    },
-                ]),
-            ])
+        guard !isEditing, indexPaths.count == 1, let item = dataSource.itemIdentifier(for: indexPaths[0]) else { return nil }
+        let cell = collectionView.cellForItem(at: indexPaths[0])
+        switch item {
+        case .folder(let path):
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+                self?.actions.folderMenu(path)
+            }
+        case .note(let id):
+            guard let note = library.document(id: id) else { return nil }
+            let isTrash = scope == .trash
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self, weak cell] _ in
+                guard let self else { return nil }
+                return isTrash ? self.actions.trashMenu(note) : self.actions.noteMenu(note, sourceView: cell)
+            }
         }
     }
 
-    // MARK: 操作
+    // MARK: ドラッグ＆ドロップ（ノート・フォルダを、格子の中のフォルダへ）
+
+    private func dragItems(at indexPath: IndexPath) -> [UIDragItem] {
+        guard !isEditing, let item = dataSource.itemIdentifier(for: indexPath) else { return [] }
+        switch item {
+        case .note(let id):
+            guard scope != .trash, let note = library.document(id: id) else { return [] }
+            return [LibraryDragItem.note(id).dragItem(title: note.title)]
+        case .folder(let path):
+            return [LibraryDragItem.folder(path).dragItem(title: FolderTree.nameOf(path))]
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, itemsForBeginning session: UIDragSession, at indexPath: IndexPath) -> [UIDragItem] {
+        dragItems(at: indexPath)
+    }
+
+    /// ドラッグ中に、ほかのノートを押すと一緒に運べる（ファイルアプリと同じ）。
+    func collectionView(
+        _ collectionView: UICollectionView,
+        itemsForAddingTo session: UIDragSession,
+        at indexPath: IndexPath,
+        point: CGPoint
+    ) -> [UIDragItem] {
+        let carried = Set(session.items.compactMap { $0.localObject as? LibraryDragItem })
+        return dragItems(at: indexPath).filter { item in
+            guard let local = item.localObject as? LibraryDragItem else { return false }
+            return !carried.contains(local)
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, canHandle session: UIDropSession) -> Bool {
+        session.localDragSession != nil
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        dropSessionDidUpdate session: UIDropSession,
+        withDestinationIndexPath destinationIndexPath: IndexPath?
+    ) -> UICollectionViewDropProposal {
+        let items = LibraryDragItem.items(in: session)
+        guard !items.isEmpty, let destinationIndexPath,
+              case .folder(let path)? = dataSource.itemIdentifier(for: destinationIndexPath) else {
+            return UICollectionViewDropProposal(operation: .cancel)
+        }
+        let library = library
+        let allowed = LibraryDrop.canDrop(
+            items,
+            on: .folder(path),
+            groupOf: { library.document(id: $0)?.group },
+            isFavorite: { library.document(id: $0)?.isFavorite ?? false }
+        )
+        return allowed
+            ? UICollectionViewDropProposal(operation: .move, intent: .insertIntoDestinationIndexPath)
+            : UICollectionViewDropProposal(operation: .forbidden)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, performDropWith coordinator: UICollectionViewDropCoordinator) {
+        let items = LibraryDragItem.items(in: coordinator.session)
+        guard !items.isEmpty, let destinationIndexPath = coordinator.destinationIndexPath,
+              case .folder(let path)? = dataSource.itemIdentifier(for: destinationIndexPath) else { return }
+        LibraryDrop.perform(items, on: .folder(path), library: library)
+    }
+
+    // MARK: 作る・読み込む・書き出す
+
+    private func createNote() {
+        do {
+            let document = try library.createNote(in: scope.folderForNewNotes)
+            needsReloadOnAppear = true
+            navigationController?.pushViewController(
+                NoteEditorViewController(store: store, document: document),
+                animated: true
+            )
+        } catch {
+            showMessage("ノートを作れませんでした: \(error.localizedDescription)")
+        }
+    }
 
     /// ファイルアプリから JSON（今のアプリのノート）・PDF・画像を選ぶ。
     private func presentImporter() {
@@ -246,11 +973,17 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         importFiles(urls)
     }
 
+    /// 読み込んだノートは、今のフォルダに入れる。
     private func importFiles(_ urls: [URL]) {
+        let folder = scope.folderForNewNotes
         Task { @MainActor in
             do {
-                _ = try await NoteFileImporter.importFiles(urls, into: store)
-                reload()
+                let document = try await NoteFileImporter.importFiles(urls, into: store)
+                if folder.isEmpty {
+                    library.reload()
+                } else {
+                    library.placeImported(id: document.id, in: folder)
+                }
             } catch NoteFileImporter.ImportError.noNoteFile {
                 showMessage("読み込めるのは、今のアプリのノート（JSON）か PDF です。")
             } catch NoteFileImporter.ImportError.multipleNoteFiles {
@@ -262,7 +995,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     }
 
     /// ノートを PDF に書き出す。進み具合を出し、キャンセルできる。終わったら共有シート。
-    private func exportPDF(id: String, anchor: UIView) {
+    private func exportPDF(id: String, anchor: UIView?) {
         guard exportJob == nil else { return }
         let document: StudyDocument
         do {
@@ -322,10 +1055,9 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             switch result {
             case .success(let url):
                 let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-                if let anchor = self.exportAnchor {
-                    activity.popoverPresentationController?.sourceView = anchor
-                    activity.popoverPresentationController?.sourceRect = anchor.bounds
-                }
+                let anchor = self.exportAnchor ?? self.view
+                activity.popoverPresentationController?.sourceView = anchor
+                activity.popoverPresentationController?.sourceRect = anchor?.bounds ?? .zero
                 self.present(activity, animated: true)
             case .failure(let error):
                 if (error as? NotePDFExporter.ExportError) == .cancelled { return }
@@ -349,57 +1081,6 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         let cleaned = title.components(separatedBy: CharacterSet(charactersIn: "/:\\?*\"<>|")).joined(separator: "-")
         let trimmed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "ノート" : trimmed
-    }
-
-    private func createNote() {
-        do {
-            let document = try store.create(title: "無題のノート")
-            navigationController?.pushViewController(
-                NoteEditorViewController(store: store, document: document),
-                animated: true
-            )
-        } catch {
-            showMessage("ノートを作れませんでした: \(error.localizedDescription)")
-        }
-    }
-
-    private func confirmDelete(id: String) {
-        let alert = UIAlertController(
-            title: "このノートを削除しますか？",
-            message: "削除すると元に戻せません。",
-            preferredStyle: .alert
-        )
-        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
-        alert.addAction(UIAlertAction(title: "削除", style: .destructive) { [weak self] _ in
-            guard let self else { return }
-            do {
-                try self.store.delete(id: id)
-            } catch {
-                self.showMessage("削除できませんでした: \(error.localizedDescription)")
-            }
-            self.reload()
-        })
-        present(alert, animated: true)
-    }
-
-    private func askNewTitle(for note: StudyDocument) {
-        let alert = UIAlertController(title: "名前を変更", message: nil, preferredStyle: .alert)
-        alert.addTextField { field in
-            field.text = note.title
-            field.clearButtonMode = .whileEditing
-        }
-        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
-        alert.addAction(UIAlertAction(title: "変更", style: .default) { [weak self, weak alert] _ in
-            let title = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard let self, !title.isEmpty else { return }
-            do {
-                try self.store.rename(id: note.id, to: title)
-            } catch {
-                self.showMessage("名前を変えられませんでした: \(error.localizedDescription)")
-            }
-            self.reload()
-        })
-        present(alert, animated: true)
     }
 
     private func showMessage(_ text: String) {

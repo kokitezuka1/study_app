@@ -1,0 +1,344 @@
+import Foundation
+import UIKit
+
+extension Notification.Name {
+    /// 本棚の中身（ノート・フォルダ・並び順）が変わった。object は LibraryController。
+    static let libraryDidChange = Notification.Name("LibraryDidChange")
+    /// 一覧の画面が、ある場所（LibraryScope）を出した。サイドバーの選択を合わせるのに使う。
+    static let libraryDidShowScope = Notification.Name("LibraryDidShowScope")
+}
+
+/// フォルダの名前変更・移動（開いているフォルダの画面を、新しい道筋に付け替えるために知らせる）。
+struct FolderMove: Equatable, Sendable {
+    var from: String
+    var to: String
+    var reversed: FolderMove { FolderMove(from: to, to: from) }
+}
+
+/// 本棚（サイドバーと一覧の画面）が共有する中身と操作。今のアプリの LibraryProvider + FolderStore に当たる。
+/// 変えたら `libraryDidChange` を知らせる。フォルダ・移動・お気に入り・ゴミ箱は「元に戻す」（undoManager）に入る。
+@MainActor
+final class LibraryController {
+    let store: DocumentStore
+    let cards: CardLibrary?
+    let folders: FolderStore
+    let undoManager = UndoManager()
+
+    private(set) lazy var thumbnails: NoteThumbnailRenderer = {
+        let pdfDirectory = store.pdfDirectory
+        return NoteThumbnailRenderer(
+            imageDirectory: store.images.directory,
+            pdfURL: { DocumentStore.pdfFile(in: pdfDirectory, noteID: $0) },
+            pageMapURL: { DocumentStore.pageMapFile(in: pdfDirectory, noteID: $0) }
+        )
+    }()
+
+    /// ゴミ箱に入っていないノート。
+    private(set) var documents: [StudyDocument] = []
+    /// ゴミ箱のノート（入れたのが新しい順）。
+    private(set) var trash: [StudyDocument] = []
+    private var byID: [String: StudyDocument] = [:]
+
+    /// 直前の操作で動いたフォルダ（知らせを受けた画面が、開いているフォルダを付け替える）。
+    private(set) var lastFolderMove: FolderMove?
+    /// 今出ている場所（サイドバーの選択）。
+    private(set) var shownScope: LibraryScope = .all
+
+    private static let sortKey = "librarySort"
+    private static let subjectSectionsKey = "librarySubjectSections"
+
+    var sort: LibrarySort {
+        didSet {
+            UserDefaults.standard.set(sort.rawValue, forKey: Self.sortKey)
+            notify()
+        }
+    }
+
+    /// 教科ごとに分けて並べるか。
+    var groupsBySubject: Bool {
+        didSet {
+            UserDefaults.standard.set(groupsBySubject, forKey: Self.subjectSectionsKey)
+            notify()
+        }
+    }
+
+    init(store: DocumentStore, cards: CardLibrary? = nil) {
+        self.store = store
+        self.cards = cards
+        folders = FolderStore(directory: store.directory.appendingPathComponent("library", isDirectory: true))
+        sort = LibrarySort(rawValue: UserDefaults.standard.string(forKey: Self.sortKey) ?? "") ?? .updatedDesc
+        groupsBySubject = UserDefaults.standard.bool(forKey: Self.subjectSectionsKey)
+        loadDocuments()
+    }
+
+    var tree: FolderTree { folders.tree }
+
+    func document(id: String) -> StudyDocument? { byID[id] }
+
+    func fileURL(id: String) -> URL {
+        store.directory.appendingPathComponent("\(id).json")
+    }
+
+    // MARK: 読む
+
+    /// ディスクから読み直して知らせる。30日を過ぎたゴミ箱のノートはここで消す。
+    func reload() {
+        loadDocuments()
+        let expired = LibraryOperations.expiredTrash(trash)
+        if !expired.isEmpty {
+            for doc in expired { try? store.delete(id: doc.id) }
+            loadDocuments()
+        }
+        notify()
+    }
+
+    private func loadDocuments() {
+        // 編集画面から戻った直後の、まだ書いていない保存を先に書く（一覧に古い中身を出さないため）。
+        store.flushAndWait()
+        let all = store.listNotes()
+        documents = all.filter { !$0.isTrashed }
+        trash = all.filter(\.isTrashed).sorted { ($0.trashedAt ?? .distantPast) > ($1.trashedAt ?? .distantPast) }
+        byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func notify() {
+        NotificationCenter.default.post(name: .libraryDidChange, object: self)
+    }
+
+    func didShow(_ scope: LibraryScope) {
+        shownScope = scope
+        NotificationCenter.default.post(name: .libraryDidShowScope, object: self)
+    }
+
+    /// scope に出すノート（並べ替え済み）。
+    func notes(in scope: LibraryScope) -> [StudyDocument] {
+        let list = LibraryQuery.notes(in: scope, documents: documents, trash: trash)
+        return scope == .trash ? list : sort.apply(list)
+    }
+
+    func folders(in scope: LibraryScope) -> [String] {
+        LibraryQuery.folders(in: scope, tree: tree, documents: documents)
+    }
+
+    func allFolderPaths() -> Set<String> {
+        tree.allFolders(groups: documents.map(\.group))
+    }
+
+    func childFolders(of parent: String) -> [String] {
+        tree.childrenOf(parent, groups: documents.map(\.group))
+    }
+
+    func folderExists(_ path: String) -> Bool { allFolderPaths().contains(path) }
+
+    /// サイドバーの数。
+    func count(for scope: LibraryScope) -> Int {
+        switch scope {
+        case .all: return documents.count
+        case .favorites: return documents.filter(\.isFavorite).count + folders(in: .favorites).count
+        case .unfiled: return documents.filter { $0.group.isEmpty }.count
+        case .trash: return trash.count
+        case .folder(let path): return LibraryQuery.count(in: path, documents: documents)
+        }
+    }
+
+    // MARK: ノート
+
+    /// 新しいノートを folder に作る（題名は「ノート 月/日」。同じ名前があれば「(2)」）。
+    func createNote(in folder: String) throws -> StudyDocument {
+        let base = LibraryOperations.newNoteTitle()
+        var document = StudyDocument.blank(
+            title: LibraryOperations.uniqueTitle(base, existing: (documents + trash).map(\.title))
+        )
+        document.group = folder
+        try store.saveImported(document, rawJSON: nil)
+        loadDocuments()
+        notify()
+        return document
+    }
+
+    /// 読み込んだノートを、今のフォルダに入れる（元に戻すには入れない）。
+    func placeImported(id: String, in folder: String) {
+        guard !folder.isEmpty else { return }
+        try? LibraryFileEditor.setGroup(folder, at: fileURL(id: id))
+        reload()
+    }
+
+    /// ノートをフォルダへ移す（"" ならどのフォルダにも入れない）。
+    func move(noteIDs: [String], to folder: String) {
+        var groups: [String: String] = [:]
+        for id in noteIDs where byID[id] != nil && byID[id]?.group != folder { groups[id] = folder }
+        guard !groups.isEmpty else { return }
+        apply(tree: nil, groups: groups, folderMove: nil, actionName: "フォルダへの移動")
+    }
+
+    func setFavorite(noteIDs: [String], _ favorite: Bool) {
+        var states: [String: Bool] = [:]
+        for id in noteIDs where byID[id] != nil { states[id] = favorite }
+        applyFavorites(states, actionName: favorite ? "お気に入りに追加" : "お気に入りから外す")
+    }
+
+    func moveToTrash(noteIDs: [String]) {
+        var states: [String: Date?] = [:]
+        let now = Date()
+        for id in noteIDs where byID[id] != nil { states.updateValue(now, forKey: id) }
+        applyTrash(states, actionName: "ゴミ箱に入れる")
+    }
+
+    func restore(noteIDs: [String]) {
+        var states: [String: Date?] = [:]
+        for id in noteIDs where byID[id] != nil { states.updateValue(nil, forKey: id) }
+        applyTrash(states, actionName: "ゴミ箱から戻す")
+    }
+
+    /// 完全に消す（元に戻せない）。
+    func deletePermanently(noteIDs: [String]) {
+        for id in noteIDs { try? store.delete(id: id) }
+        // 消したノートを指す「元に戻す」は使えないので、捨てる。
+        undoManager.removeAllActions()
+        reload()
+    }
+
+    func emptyTrash() {
+        deletePermanently(noteIDs: trash.map(\.id))
+    }
+
+    /// 複製する（「◯◯のコピー」、同じフォルダ）。作ったノートを返す。
+    @discardableResult
+    func duplicate(id: String) -> StudyDocument? {
+        store.flushAndWait()
+        let newID = NoteID.make()
+        do {
+            _ = try LibraryFileEditor.duplicate(
+                noteURL: fileURL(id: id),
+                newID: newID,
+                now: Date(),
+                notesDirectory: store.directory,
+                imageDirectory: store.images.directory,
+                pdfDirectory: store.pdfDirectory
+            )
+        } catch {
+            return nil
+        }
+        reload()
+        return byID[newID]
+    }
+
+    /// 題名と教科を変える（更新日時は動かさない）。
+    func updateInfo(id: String, title: String, subject: String) {
+        store.flushAndWait()
+        try? LibraryFileEditor.setInfo(title: title, subject: subject, at: fileURL(id: id))
+        reload()
+    }
+
+    /// 使われている教科（よく使う順）。情報の編集で候補に出す。
+    var subjects: [String] {
+        var counts: [String: Int] = [:]
+        for doc in documents where !doc.subject.isEmpty { counts[doc.subject, default: 0] += 1 }
+        return counts.keys.sorted { (counts[$0] ?? 0, $1) > (counts[$1] ?? 0, $0) }
+    }
+
+    // MARK: フォルダ
+
+    /// フォルダを作る。作った道筋を返す（名前が空なら nil。同じ名前があれば「名前 2」）。
+    @discardableResult
+    func createFolder(parent: String, name: String) -> String? {
+        let clean = FolderTree.cleanName(name)
+        guard !clean.isEmpty else { return nil }
+        let path = FolderTree.uniquePath(FolderTree.join(parent, clean), in: allFolderPaths())
+        var newTree = tree
+        newTree.folders[path] = 0
+        apply(tree: newTree, groups: [:], folderMove: nil, actionName: "新しいフォルダ")
+        return path
+    }
+
+    /// 名前を変える。新しい道筋を返す（変わらなければ nil）。
+    @discardableResult
+    func renameFolder(_ path: String, to name: String) -> String? {
+        guard let change = LibraryOperations.renameFolder(path, to: name, tree: tree, documents: documents) else { return nil }
+        apply(tree: change.tree, groups: change.groups, folderMove: FolderMove(from: path, to: change.path), actionName: "フォルダの名前の変更")
+        return change.path
+    }
+
+    /// 別のフォルダの中へ移す（"" ならいちばん上へ）。新しい道筋を返す（動かせなければ nil）。
+    @discardableResult
+    func moveFolder(_ path: String, into target: String) -> String? {
+        guard let change = LibraryOperations.moveFolder(path, into: target, tree: tree, documents: documents) else { return nil }
+        apply(tree: change.tree, groups: change.groups, folderMove: FolderMove(from: path, to: change.path), actionName: "フォルダの移動")
+        return change.path
+    }
+
+    /// 消す。中のノートとフォルダは一つ上へ出す（元に戻すで、そっくり戻る）。親の道筋を返す。
+    @discardableResult
+    func deleteFolder(_ path: String) -> String {
+        let change = LibraryOperations.deleteFolder(path, tree: tree, documents: documents)
+        apply(tree: change.tree, groups: change.groups, folderMove: nil, actionName: "フォルダの削除")
+        return change.path
+    }
+
+    func setFolderColor(_ path: String, _ color: Int) {
+        var newTree = tree
+        newTree.setColor(path, color)
+        apply(tree: newTree, groups: [:], folderMove: nil, actionName: "フォルダの色")
+    }
+
+    func setFolderFavorite(_ path: String, _ favorite: Bool) {
+        var newTree = tree
+        newTree.setFavorite(path, favorite)
+        apply(tree: newTree, groups: [:], folderMove: nil, actionName: favorite ? "お気に入りに追加" : "お気に入りから外す")
+    }
+
+    // MARK: 書いて、元に戻すに入れる
+
+    /// フォルダの保存とノートの所属をまとめて変える。前の状態を「元に戻す」に入れる。
+    private func apply(tree newTree: FolderTree?, groups: [String: String], folderMove: FolderMove?, actionName: String) {
+        store.flushAndWait()
+        let beforeTree = tree
+        var beforeGroups: [String: String] = [:]
+        for id in groups.keys {
+            if let doc = byID[id] { beforeGroups[id] = doc.group }
+        }
+        if let newTree { folders.update(newTree) }
+        for (id, group) in groups {
+            try? LibraryFileEditor.setGroup(group, at: fileURL(id: id))
+        }
+        let undoTree: FolderTree? = newTree == nil ? nil : beforeTree
+        let undoMove = folderMove?.reversed
+        undoManager.registerUndo(withTarget: self) { target in
+            target.apply(tree: undoTree, groups: beforeGroups, folderMove: undoMove, actionName: actionName)
+        }
+        undoManager.setActionName(actionName)
+        lastFolderMove = folderMove
+        reload()
+        lastFolderMove = nil
+    }
+
+    private func applyTrash(_ states: [String: Date?], actionName: String) {
+        guard !states.isEmpty else { return }
+        store.flushAndWait()
+        var before: [String: Date?] = [:]
+        for id in states.keys { before.updateValue(byID[id]?.trashedAt, forKey: id) }
+        for (id, date) in states {
+            try? LibraryFileEditor.setTrashed(date, at: fileURL(id: id))
+        }
+        undoManager.registerUndo(withTarget: self) { target in
+            target.applyTrash(before, actionName: actionName)
+        }
+        undoManager.setActionName(actionName)
+        reload()
+    }
+
+    private func applyFavorites(_ states: [String: Bool], actionName: String) {
+        guard !states.isEmpty else { return }
+        store.flushAndWait()
+        var before: [String: Bool] = [:]
+        for id in states.keys { before[id] = byID[id]?.isFavorite ?? false }
+        for (id, favorite) in states {
+            try? LibraryFileEditor.setFavorite(favorite, at: fileURL(id: id))
+        }
+        undoManager.registerUndo(withTarget: self) { target in
+            target.applyFavorites(before, actionName: actionName)
+        }
+        undoManager.setActionName(actionName)
+        reload()
+    }
+}
