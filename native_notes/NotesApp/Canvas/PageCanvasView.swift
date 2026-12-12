@@ -1,11 +1,7 @@
 import PencilKit
 import UIKit
 
-/// ペン1・ペン2それぞれの色と太さ。
-struct PenSettings: Codable, Equatable, Sendable {
-    var color: Int
-    var width: Double
-}
+// ペンの設定（PenSettings）は Pens/PenSettings.swift。
 
 /// いまの道具。
 enum InkTool: Equatable, Sendable {
@@ -127,8 +123,19 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         didSet {
             let types: [UITouch.TouchType] = acceptsFingerInk ? [.pencil, .direct] : [.pencil]
             markerGesture?.allowedTouchTypes = types.map { NSNumber(value: $0.rawValue) }
+            shapeSnapper?.setAcceptsFinger(acceptsFingerInk)
         }
     }
+    /// 消しゴムの種類と大きさ（editor が持つ値を受け取る）。
+    var eraserSettings = EraserSettings() {
+        didSet {
+            if case .eraser = tool { canvas?.tool = makePKTool() }
+        }
+    }
+    /// 消しゴムで消し終えた時（「自動で選択解除」がオンのときだけ呼ぶ）。
+    var onEraserFinished: (() -> Void)?
+    /// 描いて止めると図形に直す（Pens/StrokeSnapper.swift）。
+    private(set) var shapeSnapper: StrokeSnapper!
     /// 画像のファイルを置いてある場所（読み込みに使う）。
     var imageStore: ImageStore?
     weak var delegate: PageCanvasDelegate?
@@ -301,6 +308,9 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         let menu = UIEditMenuInteraction(delegate: self)
         addInteraction(menu)
         editMenu = menu
+        let snapper = StrokeSnapper(page: self)
+        shapeSnapper = snapper
+        addGestureRecognizer(snapper.holdGesture)
     }
 
     required init?(coder: NSCoder) {
@@ -453,10 +463,14 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     private func makePKTool() -> PKTool {
         switch tool {
         case .pen(let pen):
-            return PKInkingTool(.pen, color: InkBridge.uiColor(pen.color), width: CGFloat(pen.width))
+            // 太さはページの幅に合わせる（今のアプリの widthOn と同じ。写真のページでも見た目の太さがそろう）。
+            return PKInkingTool(pen.type.inkType, color: InkBridge.uiColor(pen.inkColor),
+                                width: CGFloat(pen.width(onPageWidth: imageSize.width)))
         case .eraser:
-            // 線ごと消す（今と同じ）。
-            return PKEraserTool(.vector)
+            // ストロークは線ごと消す。精密・標準は触れた所だけ消す（大きさはページの幅に合わせる）。
+            guard eraserSettings.type != .stroke else { return PKEraserTool(.vector) }
+            let width = eraserSettings.width * imageSize.width / StudyPage.blankWidth
+            return PKEraserTool(eraserSettings.type.pencilKitType, width: CGFloat(width))
         case .lasso:
             return PKLassoTool()
         case .marker, .text:
@@ -1033,19 +1047,53 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     // MARK: PKCanvasViewDelegate
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+        // 描いて止めた線は、少し後で図形に置き換える（置き換えの中で、もう一度線を読み直す）。
+        shapeSnapper.drawingDidChange()
         syncStrokesFromCanvas()
     }
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
         isUsingTool = true
+        shapeSnapper.strokeBegan()
     }
 
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
         isUsingTool = false
+        if case .eraser = tool, eraserSettings.autoDeselect {
+            onEraserFinished?()
+        }
+    }
+
+    // MARK: 線をまとめて入れ替える（図形への置き換え・ページの消去）
+
+    /// キャンバスの線を入れ替え、1回の操作として元に戻す履歴に入れる（戻すと前の線に戻る）。
+    func replaceDrawing(_ drawing: PKDrawing, actionName: String) {
+        guard let canvas else { return }
+        let before = DrawingBox(drawing: canvas.drawing)
+        let undo = canvas.undoManager
+        undo?.disableUndoRegistration()
+        canvas.drawing = drawing
+        undo?.enableUndoRegistration()
+        undo?.registerUndo(withTarget: self) { page in
+            page.replaceDrawing(before.drawing, actionName: actionName)
+        }
+        undo?.setActionName(actionName)
+        syncStrokesFromCanvas()
+    }
+
+    /// このページの手書きの線を全部消す（元に戻せる）。キャンバスが無ければ何もしない。
+    func clearInk() {
+        guard let canvas, !canvas.drawing.strokes.isEmpty else { return }
+        replaceDrawing(PKDrawing(), actionName: "ページを消去")
     }
 }
 
 extension PageCanvasView: @preconcurrency UIEditMenuInteractionDelegate {}
+
+/// 元に戻す履歴に PKDrawing を持たせるための箱。
+private struct DrawingBox: @unchecked Sendable {
+    let drawing: PKDrawing
+}
 
 extension PageCanvasView: UIGestureRecognizerDelegate {
     /// テキストを打っている欄の中の指・ペンシル（カーソルを動かす・文字を選ぶ）は、ページのジェスチャーに渡さない。
