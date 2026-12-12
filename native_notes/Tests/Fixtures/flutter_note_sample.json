@@ -1,0 +1,52 @@
+{
+  "id": "flutter1",
+  "title": "英語 長文 (Flutter)",
+  "subject": "英語",
+  "group": "",
+  "sync": true,
+  "created": "2026-12-10T09:00:00.000",
+  "updated": "2026-12-11T10:20:30.123456",
+  "pageTurn": "single",
+  "favorite": true,
+  "rtl": true,
+  "reviews": [{"id": "r1", "at": "2026-12-11T10:00:00.000", "ok": true}],
+  "chat": [{"role": "user", "text": "ここ分からない"}],
+  "outline": [{"title": "第1章", "page": 0}],
+  "pages": [
+    {
+      "id": "pa",
+      "img": "blob-pa.png",
+      "w": 1240.0,
+      "h": 1754.0,
+      "boardExpansion": 0.18,
+      "inf": true,
+      "board": [0, 0, 20.5, 0],
+      "layers": {"handwriting": true, "images": true},
+      "backgroundSpacingMm": 8.0,
+      "strokes": [
+        {"id": "s1", "color": 4278190080, "width": 2.5, "marker": false,
+         "pts": [100.0, 200.0, 300.5, 400.25, 500.0, 600.0], "prs": [0.4, 0.6, 0.5],
+         "ink": {"min": 1.0, "max": 3.0}},
+        {"id": "s2", "color": 4294901760, "width": 6.0, "marker": true,
+         "pts": [10.0, 10.0, 20.0, 20.0], "shape": "line", "k": "pencil"}
+      ],
+      "stickers": [
+        {"id": "st1", "rect": [10.0, 20.0, 100.0, 40.0], "color": 4293848814, "label": "語彙",
+         "ok": 1, "ng": 0, "lw": false, "at": null, "ss": 0, "due": null,
+         "cs": "newCard", "reps": 0, "lapses": 0}
+      ],
+      "textNotes": [{"id": "t1", "rect": [1.0, 2.0, 3.0, 4.0], "text": "メモ", "color": 4278190080, "fs": 24.0}],
+      "imageNotes": [{"id": "i1", "rect": [5.0, 6.0, 70.0, 80.0], "imageKey": "img-1.jpg"}],
+      "questions": [{"id": "q1", "rect": [0.0, 0.0, 10.0, 10.0]}]
+    },
+    {
+      "id": "pb",
+      "img": "",
+      "w": 1240.0,
+      "h": 1754.0,
+      "boardExpansion": 0.0,
+      "layers": {},
+      "strokes": []
+    }
+  ]
+}
