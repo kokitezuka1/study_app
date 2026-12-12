@@ -74,6 +74,48 @@ final class URLSessionHomeTransport: NSObject, HomeHTTPTransport, URLSessionDele
     var preferredBase: String? { orderedBases().first }
 
     func send(_ request: HomeHTTPRequest) async throws -> HomeHTTPResponse {
+        let session = self.session!
+        let (data, status) = try await perform(request) { urlRequest in
+            try await session.data(for: urlRequest)
+        }
+        return HomeHTTPResponse(status: status, body: data)
+    }
+
+    /// 本文をファイルから送る（URLSession がファイルから少しずつ読むので、メモリに全部は載せない）。
+    func send(_ request: HomeHTTPRequest, bodyFile: URL) async throws -> HomeHTTPResponse {
+        let session = self.session!
+        var withoutBody = request
+        withoutBody.body = nil
+        let (data, status) = try await perform(withoutBody) { urlRequest in
+            try await session.upload(for: urlRequest, fromFile: bodyFile)
+        }
+        return HomeHTTPResponse(status: status, body: data)
+    }
+
+    /// 応答をファイルに受け取る（URLSession が一時ファイルに書く）。2xx なら destination へ移す。
+    func download(_ request: HomeHTTPRequest, to destination: URL) async throws -> HomeHTTPResponse {
+        let session = self.session!
+        let (temporary, status) = try await perform(request) { urlRequest in
+            try await session.download(for: urlRequest)
+        }
+        let manager = FileManager.default
+        defer { try? manager.removeItem(at: temporary) }
+        guard (200..<300).contains(status) else {
+            // エラーの文は小さいので読む。
+            return HomeHTTPResponse(status: status, body: (try? Data(contentsOf: temporary)) ?? Data())
+        }
+        try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if manager.fileExists(atPath: destination.path) {
+            _ = try manager.replaceItemAt(destination, withItemAt: temporary)
+        } else {
+            try manager.moveItem(at: temporary, to: destination)
+        }
+        return HomeHTTPResponse(status: status, body: Data())
+    }
+
+    /// アドレスを順に試して1回送る（つながらなければ次のアドレスへ）。operation の結果と HTTP の状態を返す。
+    private func perform<T>(_ request: HomeHTTPRequest,
+                            _ operation: (URLRequest) async throws -> (T, URLResponse)) async throws -> (T, Int) {
         let list = orderedBases()
         guard !list.isEmpty else { throw HomeSyncError.notConfigured }
         var lastError: HomeSyncError = .notConfigured
@@ -86,15 +128,13 @@ final class URLSessionHomeTransport: NSObject, HomeHTTPTransport, URLSessionDele
             urlRequest.httpMethod = request.method
             urlRequest.timeoutInterval = request.timeout
             for (name, value) in request.headers { urlRequest.setValue(value, forHTTPHeaderField: name) }
-            if let body = request.body {
-                urlRequest.httpBody = body
-                if let type = request.contentType { urlRequest.setValue(type, forHTTPHeaderField: "Content-Type") }
-            }
+            if let body = request.body { urlRequest.httpBody = body }
+            if let type = request.contentType { urlRequest.setValue(type, forHTTPHeaderField: "Content-Type") }
             do {
-                let (data, response) = try await session.data(for: urlRequest)
+                let (value, response) = try await operation(urlRequest)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 lock.withLock { lastWorking = base }
-                return HomeHTTPResponse(status: status, body: data)
+                return (value, status)
             } catch let error as URLError {
                 switch error.code {
                 case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid,

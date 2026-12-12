@@ -5,6 +5,7 @@ extension Notification.Name {
     /// 同期の様子が変わった（object は HomeSyncController）。
     static let homeSyncStatusDidChange = Notification.Name("HomeSyncStatusDidChange")
     /// 他の端末の変更をノートに取り込んだ・ノートが消された（userInfo["noteID"]）。
+    /// PDF の背景が届いたときは userInfo["pdf"] が true（開いている編集画面は背景を読み直す）。
     static let homeSyncNoteDidChange = Notification.Name("HomeSyncNoteDidChange")
 }
 
@@ -51,6 +52,20 @@ final class HomeSyncController {
     let cards: CardSyncBridge?
     /// 参考書の kv `refBooks`（端末の参考書の一覧と同じもの）。
     private(set) lazy var refBooks = RefBookSyncBridge(store: .shared)
+    /// 授業でわからなかったことの kv `classQuestion:{id}`。
+    private(set) lazy var classQuestions = ClassQuestionSyncBridge(store: ClassQuestionStore.shared)
+    /// 暗記の途中経過の kv `quiz:{キー}`。
+    private(set) lazy var quizProgress = QuizProgressSyncBridge(store: QuizProgressStore.shared)
+    /// フォルダ（ノートの無いフォルダ・色・お気に入り）の kv `library:folders`。
+    private(set) lazy var folders = FolderSyncBridge(
+        directory: notesDirectory.appendingPathComponent("library", isDirectory: true), defaults: defaults)
+    /// 予定・目標・受講予定表・朝のまとめ。無ければ AppServices のものを使う（テストで差し替える）。
+    var agendaHub: AgendaHub?
+    private(set) var agenda: AgendaSyncBridge?
+    /// 録音と文字起こし・要約（同期を始めている間だけ）。
+    private(set) var recordings: RecordingSyncBridge?
+    /// ノートの PDF の背景（同期を始めている間だけ）。
+    private(set) var pdfBackgrounds: PDFBackgroundSyncBridge?
     private let defaults: UserDefaults
 
     private(set) var config: HomeSyncConfig
@@ -100,6 +115,7 @@ final class HomeSyncController {
                                                 rootCertificatePEM: config.rootCertificatePEM)
         let api = HomeSyncClient(transport: transport, key: syncKey)
         let state = FileHomeSyncState(folder: stateFolder)
+        Self.redeliverKvIfNeeded(state: state)
         let local = FileHomeSyncLocal(notesDirectory: notesDirectory, imagesDirectory: imagesDirectory,
                                       pdfDirectory: pdfDirectory)
         let device = HomeSyncEngine.deviceID(state: state)
@@ -110,8 +126,22 @@ final class HomeSyncController {
         let controller = self
         let cards = self.cards
         let refBooks = self.refBooks
-        // 参考書を登録・編集したら、すぐ送る。
+        let classQuestions = self.classQuestions
+        let quizProgress = self.quizProgress
+        let folders = self.folders
+        let agenda = (agendaHub ?? AppServices.shared?.agenda).map { AgendaSyncBridge(hub: $0) }
+        self.agenda = agenda
+        let recordings = RecordingSyncBridge(store: RecordingStore.shared, state: state)
+        self.recordings = recordings
+        let notesDirectory = self.notesDirectory
+        let pdfs: PDFBackgroundSyncBridge? = pdfDirectory.map { directory in
+            PDFBackgroundSyncBridge(pdfDirectory: directory, notesDirectory: notesDirectory, state: state)
+        }
+        pdfs?.onPDFArrived = { [weak self] noteID in self?.remotePDFChanged(noteID) }
+        self.pdfBackgrounds = pdfs
+        // 参考書を登録・編集したら、すぐ送る。授業でわからなかったことも同じ。
         refBooks.store.onLocalSave = { [weak self] in self?.refBooksChanged() }
+        classQuestions.store.onLocalSave = { [weak self] in self?.smallKvChanged() }
         Task {
             await engine.setHandlers(
                 status: { snapshot in Task { @MainActor in controller.received(snapshot, from: engine) } },
@@ -122,9 +152,32 @@ final class HomeSyncController {
             }
             await refBooks.attach(to: engine)
             await refBooks.flush(to: engine)
+            await classQuestions.attach(to: engine)
+            await classQuestions.flush(to: engine)
+            await quizProgress.attach(to: engine)
+            await quizProgress.flush(to: engine)
+            await folders.attach(to: engine)
+            await folders.flush(to: engine)
+            if let agenda { await agenda.attach(to: engine, api: api) }
+            await recordings.attach(to: engine)
+            if let pdfs { await pdfs.attach(to: engine) }
             await engine.start()
+            // 大きなファイル（前からあった録音・PDF）は、受け口を付けて同期を始めてから送る。
+            await recordings.backfill()
+            if let pdfs { await pdfs.pushAll(force: true) }
         }
         startCardsLoop()
+    }
+
+    /// kv の受け口を増やした版。前の版で受け口が無いまま読み飛ばした行（授業でわからなかったこと・予定・録音など）を
+    /// 受け取り直すため、kv の受信の位置を1回だけ最初に戻す（届く値は各機能が新しいほうだけ使うので、二度届いても同じ）。
+    static let kvHandlersVersion = "2"
+
+    static func redeliverKvIfNeeded(state: HomeSyncStateStore) {
+        guard state.string("kvHandlersVersion") != kvHandlersVersion else { return }
+        state.set("cursor:kv", nil)
+        state.set("cursorId:kv", nil)
+        state.set("kvHandlersVersion", .string(kvHandlersVersion))
     }
 
     /// 止める（設定を変えたとき・同期を切ったとき）。
@@ -132,6 +185,13 @@ final class HomeSyncController {
         cardsTask?.cancel()
         cardsTask = nil
         refBooks.store.onLocalSave = nil
+        classQuestions.store.onLocalSave = nil
+        agenda?.detach()
+        agenda = nil
+        recordings?.detach()
+        recordings = nil
+        pdfBackgrounds?.detach()
+        pdfBackgrounds = nil
         if let engine {
             Task { await engine.stop() }
         }
@@ -174,23 +234,38 @@ final class HomeSyncController {
         NotificationCenter.default.post(name: .homeSyncNoteDidChange, object: self, userInfo: ["noteID": noteID])
     }
 
+    /// PDF の背景（PDF か対応表）が届いた。
+    private func remotePDFChanged(_ noteID: String) {
+        NotificationCenter.default.post(name: .homeSyncNoteDidChange, object: self,
+                                        userInfo: ["noteID": noteID, "pdf": true])
+    }
+
     // MARK: 画面からの知らせ
 
     /// ノートを保存した（DocumentStore に書く予定にした）。少し待ってまとめて送る。
     func noteSaved(_ noteID: String) {
         guard let engine else { return }
         Task { await engine.schedulePush(noteID) }
+        // PDF から作ったノートなら、PDF と対応表（ページを複製すると増える）も送る。
+        if let pdfs = pdfBackgrounds {
+            Task { await pdfs.push(noteID: noteID) }
+        }
     }
 
     /// ノートを開いた・ファイルから読み直した。
     func noteOpened(_ noteID: String) {
         guard let engine else { return }
         Task { await engine.noteOpened(noteID) }
+        // PDF の背景がまだ届いていなければ、ここで取る（取れたら編集画面が読み直す）。
+        if let pdfs = pdfBackgrounds {
+            Task { await pdfs.ensurePDF(noteID: noteID) }
+        }
     }
 
     /// ノートを消す前に呼ぶ（画像のキーを集めるため、ファイルを消す前に）。他の端末からも消える。
     func noteWillDelete(_ noteID: String) {
         guard let engine else { return }
+        pdfBackgrounds?.noteWillDelete(noteID)
         let local = FileHomeSyncLocal(notesDirectory: notesDirectory, imagesDirectory: imagesDirectory)
         let keys = local.document(noteID).map { Array(HomeSyncKeys.imageKeys($0)) } ?? []
         Task { await engine.removeRemote(noteID, imageKeys: keys) }
@@ -199,16 +274,35 @@ final class HomeSyncController {
     /// 今すぐ送受信する。
     func syncNow() async {
         guard let engine else { return }
-        if let cards { await cards.flush(to: engine) }
-        await refBooks.flush(to: engine)
+        await flushSmallKv(to: engine)
         await engine.syncNow()
         await engine.repairBlobs()
+        if let recordings { await recordings.uploadPending(force: true) }
+        if let pdfs = pdfBackgrounds { await pdfs.pushAll(force: true) }
+    }
+
+    /// 小さなデータ（単語帳・参考書・授業でわからなかったこと・暗記の途中経過・フォルダ）の送る分を、エンジンへ渡す。
+    private func flushSmallKv(to engine: HomeSyncEngine) async {
+        if let cards { await cards.flush(to: engine) }
+        await refBooks.flush(to: engine)
+        await classQuestions.flush(to: engine)
+        await quizProgress.flush(to: engine)
+        await folders.flush(to: engine)
     }
 
     /// 単語帳が変わった（CardLibrary の保存と同じ時に呼ぶと、すぐ送る）。
     func cardsChanged() {
         guard let engine, let cards, cards.hasPending else { return }
         Task { await cards.flush(to: engine) }
+    }
+
+    /// 小さなデータのどれかに送る分があれば送る（数秒おきの見回りと、授業でわからなかったことの保存から）。
+    func smallKvChanged() {
+        guard let engine else { return }
+        let pending = (cards?.hasPending ?? false) || refBooks.hasPending || classQuestions.hasPending
+            || quizProgress.hasPending || folders.hasPending
+        guard pending else { return }
+        Task { await self.flushSmallKv(to: engine) }
     }
 
     /// 参考書が変わった（RefBookStore が保存した）。送り待ちにする。
@@ -234,8 +328,7 @@ final class HomeSyncController {
             }
         }
         Task { [weak self] in
-            if let cards = self?.cards { await cards.flush(to: engine) }
-            if let refBooks = self?.refBooks { await refBooks.flush(to: engine) }
+            await self?.flushSmallKv(to: engine)
             await engine.setActive(false)
             self?.endBackgroundTask()
         }
@@ -243,7 +336,13 @@ final class HomeSyncController {
 
     func sceneWillEnterForeground() {
         guard let engine else { return }
-        Task { await engine.setActive(true) }
+        let recordings = self.recordings
+        let pdfs = self.pdfBackgrounds
+        Task {
+            await engine.setActive(true)
+            if let recordings { await recordings.uploadPending() }
+            if let pdfs { await pdfs.pushAll() }
+        }
     }
 
     private func endBackgroundTask() {
@@ -252,15 +351,18 @@ final class HomeSyncController {
         backgroundTask = .invalid
     }
 
-    /// 単語帳の送る分を、数秒おきに見る（CardLibrary に手を入れずに済むように）。
+    /// 小さなデータ（単語帳・暗記の途中経過・フォルダなど）の送る分を、数秒おきに見る
+    /// （それぞれの置き場に手を入れずに済むように）。送れなかった録音も、間を空けて送り直す。
     private func startCardsLoop() {
-        guard cards != nil else { return }
         cardsTask?.cancel()
         cardsTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 guard let self else { return }
-                self.cardsChanged()
+                self.smallKvChanged()
+                if let recordings = self.recordings, recordings.hasPending {
+                    await recordings.uploadPending()
+                }
             }
         }
     }
@@ -281,8 +383,11 @@ final class HomeSyncController {
         if let last = lastPrefetch, Date().timeIntervalSince(last) < 60 { return }
         lastPrefetch = Date()
         let controller = self
+        let pdfs = pdfBackgrounds
         Task {
             await engine.prefetchMissingBlobs { await controller.prefetchAllowedNow() }
+            // 届いたけれどまだ取っていない PDF の背景も、同じ条件で取る。
+            if let pdfs { await pdfs.fetchWanted { await controller.prefetchAllowedNow() } }
         }
     }
 

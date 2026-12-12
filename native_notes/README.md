@@ -209,7 +209,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 選択: 複数のノートを選んで、まとめて移動・お気に入り・複製・ゴミ箱（ゴミ箱では元に戻す・完全に削除）。
 - ゴミ箱: 削除したノートは `trashed`（時刻）を付けてゴミ箱へ。30日たつと自動で完全に消す。押すと「元に戻す・完全に削除」、右上で「空にする」。
 - 元に戻す: フォルダの作成・名前・移動・削除・色・お気に入り、ノートの移動・お気に入り・ゴミ箱は、左上の「元に戻す」（長押しでやり直す）・本体を振る・⌘Z で戻せる。完全に削除したときは履歴を捨てる。
-- 保存の形（今のアプリと同じ）: ノートのフォルダはノートの `group`（「英語/単語」の道筋）、お気に入りは `favorite: true`、ゴミ箱は `trashed`。どれもノートの JSON のいちばん上の項目だけを書き換え、ほかの項目はそのまま、更新日時は動かさない。ノートの無いフォルダ・色・お気に入りのフォルダは `notes/library/folders.json` に `{folders: {道筋: 色}, favorites: [...], edited: ミリ秒}`（家のサーバーの kv `library:folders` の値と同じ中身。`FolderStore.applyRemote` で新しいほうを取る。つなぐのは同期の段）。
+- 保存の形（今のアプリと同じ）: ノートのフォルダはノートの `group`（「英語/単語」の道筋）、お気に入りは `favorite: true`、ゴミ箱は `trashed`。どれもノートの JSON のいちばん上の項目だけを書き換え、ほかの項目はそのまま、更新日時は動かさない。ノートの無いフォルダ・色・お気に入りのフォルダは `notes/library/folders.json` に `{folders: {道筋: 色}, favorites: [...], edited: ミリ秒}`（家のサーバーの kv `library:folders` の値と同じ中身。`FolderStore.applyRemote` で新しいほうを取る。同期は `FolderSyncBridge`）。
 - 新しいファイル: `Library/FolderTree.swift`（道筋・フォルダの計算・並び順・場所）、`Library/FolderStore.swift`、`Library/LibraryFileEditor.swift`、`Library/LibraryController.swift`、`Library/LibraryActions.swift`（メニュー・確認・移動先のシート）、`Library/LibraryDragDrop.swift`、`Library/LibrarySidebarViewController.swift`、`Library/LibrarySplitViewController.swift`、テスト `Tests/LibraryTests.swift`（`xcodegen generate` が要る）。
 - まだ: フォルダの複数選択、フォルダごとの AI 問題、新しいノートの用紙の選択（テンプレートは編集画面の「ページを追加」で選ぶ）、ノートのタブ、この端末だけに保存（`sync`）の切り替え。
 ## 段3-7: 家のサーバーとの同期
@@ -219,8 +219,11 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 受信は `(updated, id)` の続きから取り、失敗したら少しずつ間を空けて（送信 15 秒→最大 5 分、受信 30 秒→最大 10 分）やり直す。送り待ち・続きの位置などは `Application Support/home-sync/` に覚える。
 - 単語帳の kv（`cardProgress:*`・`testRanges`・`cardSession:*`）は `CardSyncBridge` が集めて送り、`decks`・`deck:*` などを受け取って `CardStore.applyKv` に渡す。
 - 設定画面（`HomeSyncSettingsViewController`）: サーバーのアドレス（予備も1つ）、合言葉（キーチェーンに置く）、ルート証明書（任意）、同期のオン/オフ、接続テスト、最後に同期した時刻・送り待ちの数・エラー、「今すぐ同期」、画像を前もって取るか（Wi-Fi のとき など）。アドレスと合言葉は何も組み込んでいない。本人が入れる。
-- まだ無いもの: 録音の同期、裏での（アプリを閉じている間の）ダウンロード、ノートの PDF 背景の送受信、AI の設定の受け取り。
-- 新しいファイル: `Sync/` の `HLC.swift`・`DocCRDT.swift`・`SyncJSON.swift`・`HomeSyncAPI.swift`・`HomeSyncTransport.swift`・`HomeSyncStorage.swift`・`HomeSyncEngine.swift`・`HomeSyncConfig.swift`・`CardSyncBridge.swift`・`HomeSyncController.swift`・`HomeSyncSettingsViewController.swift`、テスト `Tests/HomeSyncHLCTests.swift`・`Tests/DocCRDTTests.swift`・`Tests/HomeSyncEngineTests.swift`・`Tests/HomeSyncAPITests.swift`（`xcodegen generate` が要る）。つなぎ方（`PrintNoteNotesApp`・編集画面・一覧）はまだ入れていない。
+- 小さなデータ（kv）の受け口（`Sync/StudyKvSyncBridges.swift`・`Sync/AgendaSyncBridge.swift`）: 授業でわからなかったこと `classQuestion:{id}`、暗記の途中経過 `quiz:{キー}`、フォルダ `library:folders`、予定まわり（`agenda:`・`agendaChecks:`・`diaryStatus`・`brief:`・`briefChange:`・`studyGoals`・`goalCoach`・`sapuri:schedule`・`sapuri:selfReport`。届いたものは `AgendaHub.receiveKV`、合わせた値を返されたら送り返す）。予定の側の `AgendaRemote` は `HomeSyncAgendaRemote`（kv は同期の表、問題は `assignments`、予定づくりは AI 中継の `/ai/agenda`）。どれも今のアプリと同じく、つないだ後にこの端末で変えた分だけを送る。受け口を増やしたので、kv の受信の位置を1回だけ最初に戻す（`kvHandlersVersion`）。
+- 録音（`Sync/RecordingSyncBridge.swift`、`recording_sync.dart` と同じ）: 情報は kv `recording:{id}`、文字起こし・要約は kv `recordingInsight:{id}`、音声は blob `recordings/{ファイル名}`。音声を置いてから情報を書く。送るのも取るのもファイルのまま（`uploadBlobFile`・`downloadBlobFile`、URLSession の upload(fromFile:)・download）。他の端末の音声は再生・文字起こしのときに取る（`RecordingStore.fetchRemoteFile`）。前からあった録音もつないだ後に1回送る。
+- ノートの PDF 背景（`Sync/PDFBackgroundSyncBridge.swift`、このアプリだけ。今のアプリは PDF を画像にするので相当するものが無い）: PDF は blob `pdf/<ノートid>.pdf`（1回だけ置く）、対応表は kv `pdfPages:<ノートid>` = `{pages: {ページid: 番号}, pdf: キー}`。受け取った側は対応表をすぐ書き、PDF はノートを開いたとき・前もって取る条件のときに取って、開いている編集画面が背景を読み直す。
+- まだ無いもの: 裏での（アプリを閉じている間の）ダウンロード、AI の設定の受け取り（今のアプリは組み込みで、同期では送らない）、グループの4択・`lookupWord:`・`cardTime:` の kv。
+- 新しいファイル: `Sync/` の `HLC.swift`・`DocCRDT.swift`・`SyncJSON.swift`・`HomeSyncAPI.swift`・`HomeSyncTransport.swift`・`HomeSyncStorage.swift`・`HomeSyncEngine.swift`・`HomeSyncConfig.swift`・`CardSyncBridge.swift`・`StudyKvSyncBridges.swift`・`AgendaSyncBridge.swift`・`RecordingSyncBridge.swift`・`PDFBackgroundSyncBridge.swift`・`HomeSyncController.swift`・`HomeSyncSettingsViewController.swift`、テスト `Tests/HomeSyncHLCTests.swift`・`Tests/DocCRDTTests.swift`・`Tests/HomeSyncEngineTests.swift`・`Tests/HomeSyncAPITests.swift`・`Tests/HomeSyncBridgeTests.swift`（`xcodegen generate` が要る）。つなぎ方（`PrintNoteNotesApp`・編集画面・一覧）はまだ入れていない。
 ## 段3-7: 録音
 
 - 編集画面のツールバーに2つのボタン（`Recording/RecordingToolbarItems.swift`）。マイクで録音を始め、録音中は赤い停止ボタンと経過時間（このノートの録音のとき）。波形で録音の一覧を吹き出しで出す（iPhone は下からのシート）。
@@ -258,7 +261,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 記録はノートの JSON の `aiQuizzes`・`aiWritten`（今のアプリと同じキー: q・choices・ci・exp・ok・ng・lw・at／q・ma・rub・ua・sc・fb）。今の `StudyDocument` には項目が無いので `extra` の中を読み書きする。知らない項目は残す。
 - カード: ページの絵から単語帳のカード（front・back・point・kind・choices）を作り、選んで「(ノート名)のカード」（束 `chat-ノートid`・部分 `main`・カード id `束:番号`）に入れる。今のアプリのノートの AI が入れる束と同じ形なので、単語帳・学びのたね・家のサーバーで同じカード・同じ覚え具合になる。作った4択問題もカード（choice）にできる。同じ表のカードは入れない。取り消せる。
 - 暗記マーカーの候補: ページの絵・読み取った文字の行・今ある付箋の枠を送り、AI は「どの行のどの文字列か」を返す。枠は端末で読んだ文字の位置から求め、文字の高さ×0.12 だけ広げる（行が見つからなければ AI の枠）。今ある付箋や先の候補と半分より多く重なるものは捨てる。採用すると、その枠を覆う横一本の帯（太さは枠の高さ）。表示は `MarkerSuggestionOverlayView`（点線の枠と ✓ ✕）と `MarkerSuggestionBar`（候補の数・すべて採用）。
-- 授業でわからなかったこと: 記録のシートと置き場（kv `classQuestion:{id}` と同じ形、新しいほうを使う）。同期はまだつないでいない（送る分は `pendingKv()`）。
+- 授業でわからなかったこと: 記録のシートと置き場（kv `classQuestion:{id}` と同じ形、新しいほうを使う）。同期は `ClassQuestionSyncBridge` がつなぐ（送り待ちはアプリを閉じても残る `classQuestionsUnsent`）。
 - 新しいファイル: `AIStudy/*.swift`、`Tests/AIStudyTests.swift`。`xcodegen generate` が要る。
 - まだ: グループ（複数のノート）をまたぐ4択（`groupQuizIntro` だけある）、学習ガイド・目次・翻訳・質問チャット（ai-chat の担当）。
 ## 段4-1: 予定・問題・受講予定表・目標の日・朝のまとめ
@@ -268,7 +271,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 「作り直す」は要望欄つき（閉じても下書きを残す）。家のサーバーで作るので、つながっていないときは理由を出す。
 - 右上のメニューから「問題」（やること・採点待ち・採点済み）、「受講予定表」（1週ずつ。講義ごとに自己申告の丸）、「目標の日」（追加・編集・ピン・削除と取り消し、家庭教師のメモ）。
 - データは今のアプリと同じ kv のキーと形: `agenda:{日付}`、`agendaChecks:`・`agendaUnchecks:`・`agendaHidden:`・`agendaUnhidden:{日付}`（新しい時刻のほうが勝つ）、`diaryStatus`、`assignmentsCache`、`sapuri:schedule`、`sapuri:selfReport`、`studyGoals`、`goalCoach`、`brief:{日付}`、`briefChange:{日付}`、`briefChangeDismissed:{日付}`、`reviewDone`。端末の中は `Documents/agenda/kv.json` に保存する。
-- 家のサーバーとのやりとりは `AgendaRemote`（初めは `OfflineAgendaRemote`）。同期の段で `AgendaHub.connect(remote:)` と `AgendaHub.receiveKV(key:value:)` をつなぐ。端末のカレンダーは使わない（今のアプリも使っていない）ので、Info.plist に足すキーはない。
+- 家のサーバーとのやりとりは `AgendaRemote`（初めは `OfflineAgendaRemote`）。同期は `AgendaSyncBridge` が `AgendaHub.connect(remote:)` と `AgendaHub.receiveKV(key:value:)` をつなぐ。端末のカレンダーは使わない（今のアプリも使っていない）ので、Info.plist に足すキーはない。
 - 入口は `AgendaHub.makeDefault(documents:cards:)` で作り、`hub.makeRootViewController(showsDoneButton: true)` を出す。
 - まだ無いもの: 予定の通知、授業の振り返り、問題の PDF の取り込み・提出・答えの書き足し、ウィジェット。
 - 新しいファイル: `Agenda/` の下（`AgendaSupport`・`AgendaModels`・`AgendaService`・`Assignments`・`Sapuri`・`StudyGoals`・`Brief`・`AgendaHub`・`AgendaCells`・`AgendaViewController`・`AssignmentsViewController`・`SapuriViewController`・`GoalsViewController`）、`Tests/AgendaTests.swift`。`xcodegen generate` が要る。
@@ -331,7 +334,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
   - カードをタップすると、その束の苦手をめくる（タップしたカードから）。付箋はノートを開く（つなぎ口 `onOpenNote`。無ければその付箋だけ暗記）。
   - 右上の … から「苦手な付箋をめくる」（全部のノートの苦手な付箋を、苦手の順に暗記）と「苦手を書き出す」。
 - 暗記（`StickerQuizViewController`、今のアプリの `quiz_screen.dart`）: 付箋の周りを切り抜いた絵を隠して出し、タップ・スペースで答え、4段階（1〜4）で答える。見せた付箋をもう一度タップすると×。終わると ○の数とまちがえたところ、「まちがえた付箋だけもう一度」「最初からもう一度」。答えは付箋の記録（`ok`・`ng`・`lw`・`at`・`due`・`fs`・`fd`・`cs`・`reps`・`lapses`、FSRS は今のアプリの `srs.dart` と同じ）と暗記の記録 `reviews`（`sid`・`pid`・`label`・`at`・`ok`・`g`）に書く（`NoteStickerReview`）。
-- 暗記の途中経過（`QuizProgress`、今のアプリの `quiz_progress.dart`）: 周の並び・答え・×・位置・何周目かを24時間残す。家のサーバーの kv `quiz:<キー>` と同じ形（送る分は `QuizProgressStore.pendingKv()`、受け取りは `applyKv`。同期の段でつなぐ）。保存が無ければ、直近6時間の暗記の記録（30分以上あいた所より後）から続きを組み立てる。
+- 暗記の途中経過（`QuizProgress`、今のアプリの `quiz_progress.dart`）: 周の並び・答え・×・位置・何周目かを24時間残す。家のサーバーの kv `quiz:<キー>` と同じ形（送る分は `QuizProgressStore.pendingKv()`、受け取りは `applyKv`。同期は `QuizProgressSyncBridge`）。保存が無ければ、直近6時間の暗記の記録（30分以上あいた所より後）から続きを組み立てる。
 - 苦手の書き出し（今のアプリの `exportWeakPoints` とその結果のシート）: まちがえた付箋のあるページの絵（隠す範囲に番号付きの赤い枠）と `prompt.txt` を一時フォルダに作り、プロンプトのコピー・共有シート（ファイルに保存・AirDrop）・Claude.ai を開く。単語帳の苦手なカードもプロンプトに入る。1冊の画面の書き出しメニューからは、その束の苦手なカードだけ。
 - ノートの単語帳（`VocabularyViewController`、今のアプリの `vocabulary_screen.dart`）: 単語・読み・意味・例文と元のページ。＋で追加、タップで編集、スワイプ・長押しで削除（下の「元に戻す」・⌘Z）。… から「カードにしてめくる」（束 `vocab-<ノートid>`、カード id は `束:0:<単語id>` なので学びのたねにも書き出せる）。保存はノートの `vocabulary`（今のアプリと同じキー）。
 - キーボードで答える（`TypedAnswerViewController`、今のアプリの `typed_answer_screen.dart`）: 題ごとの入力欄（自動修正なし）、英作文・和文英訳の語数、書きかけを `typedDraft:<id>` に残す、空欄の確認、提出。問題の中身と提出は呼ぶ側が渡す（「問題」の段でつなぐ）。

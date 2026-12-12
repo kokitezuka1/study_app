@@ -985,6 +985,41 @@ actor HomeSyncEngine {
         }
     }
 
+    // MARK: 大きなファイル（録音・PDF。今のアプリの putBlob / removeBlob）
+
+    /// 大きなファイルを、メモリに読み込まずに置く（すでにあれば何もしない）。置けた（すでにあった）ら true。
+    func uploadBlobFile(_ key: String, from url: URL) async -> Bool {
+        if state.bool("blob:\(key)") { return true }
+        do {
+            try await api.uploadBlobFile(key, fileURL: url)
+            state.set("blob:\(key)", .bool(true))
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// サーバーのファイルを、メモリに読み込まずに destination へ取る。取れたら true。
+    func downloadBlobFile(_ key: String, to destination: URL) async -> Bool {
+        do {
+            guard try await api.downloadBlobFile(key, to: destination) else { return false }
+            state.set("blob:\(key)", .bool(true))
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// サーバーのファイルを消す（失敗しても何もしない。今のアプリと同じ）。
+    func removeBlob(_ key: String) async {
+        do {
+            try await api.deleteBlob(key)
+            state.set("blob:\(key)", nil)
+        } catch {
+            // つながらないときは残る（今のアプリと同じく、やり直さない）。
+        }
+    }
+
     /// 手元に無い画像と文字の配置のキー（ゴミ箱に無いノート、新しく更新されたノートから順）。
     func missingBlobKeys() -> [String] {
         var docs: [(String, JSONObject)] = []

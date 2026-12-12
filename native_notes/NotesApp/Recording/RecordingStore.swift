@@ -8,7 +8,7 @@ import Foundation
 /// - 文字起こし・要約: `Documents/recordings/recording_insights.json`（箱 `recording_insights` と同じ形:
 ///   `{ 録音の id: RecordingInsight の Map }`）。
 ///
-/// 家のサーバーとの同期は別の段で作る。そのための口（onSaved など）だけを用意してある。
+/// 家のサーバーとの同期は `Sync/RecordingSyncBridge.swift` が下の口（onSaved など）につなぐ。
 @MainActor
 final class RecordingStore {
     /// 一覧・文字起こしが変わった（録音・削除・名前の変更・他の端末から届いた）。
@@ -31,6 +31,9 @@ final class RecordingStore {
     var onDeleted: ((NoteRecording) -> Void)?
     /// 手元に音声が無いとき、家のサーバーから取ってくる。
     var fetchRemote: (@MainActor (NoteRecording) async throws -> Data?)?
+    /// 手元に音声が無いとき、家のサーバーから取って destination に直接書く（大きな音声をメモリに載せない）。
+    /// 取れたら true。fetchRemote より先に使う。
+    var fetchRemoteFile: (@MainActor (NoteRecording, URL) async -> Bool)?
     /// 文字起こし・要約を保存・削除した。
     var onInsightStored: ((String, RecordingInsight) -> Void)?
     var onInsightDeleted: ((String) -> Void)?
@@ -93,6 +96,10 @@ final class RecordingStore {
     func ensureLocalFile(_ recording: NoteRecording) async throws -> URL {
         let url = fileURL(for: recording)
         if FileManager.default.fileExists(atPath: url.path) { return url }
+        if let fetchFile = fetchRemoteFile, await fetchFile(recording, url),
+           FileManager.default.fileExists(atPath: url.path) {
+            return url
+        }
         guard let fetch = fetchRemote, let data = try await fetch(recording), !data.isEmpty else {
             throw RecordingStoreError.fileMissing
         }
