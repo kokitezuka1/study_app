@@ -399,7 +399,8 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 元に戻す（`AgentHistoryStore`）: 変える命令を実行する直前に、命令の計画の `capture` から `SecretarySnapshots.capture` で控えを取り、記録（依頼の id・命令・説明・時刻・控え）を Application Support/Agent/history.json に残す（最大300件、控えの合計40MBまで）。1つずつ「元に戻す」（戻す直前の中身を取っておくので「やり直す」もできる）、「この依頼をまとめて戻す」（新しい順に当てる）。秘書と同じ置き場所に書くので、開いている編集画面と一覧はファイルから読み直す。読む・書く直前に `DocumentStore.flushAndWait()` で編集画面の保存を書き切る。
 - 画面: `AgentViewController`（メッセージのような吹き出し、実行した命令は SF Symbol つきの小さな行で「何が変わったか → 結果」、確認は「実行 / やめる」の行、頼み方の候補、題名のメニューで任せる範囲と新しい会話、右上に履歴と設定）、`AgentHistoryViewController`（依頼ごとの区切り・スワイプと長押しで元に戻す / やり直す）、`AgentSettingsViewController`（任せる範囲・履歴・AI サーバー）。
 - 新しいファイル: `Agent/AgentModels.swift`、`Agent/AgentReplyParser.swift`、`Agent/AgentPrompt.swift`、`Agent/AgentHistory.swift`、`Agent/AgentEngine.swift`、`Agent/AgentViews.swift`、`Agent/AgentViewController.swift`、`Agent/AgentHistoryViewController.swift`、`Agent/AgentSettingsViewController.swift`、`Agent/NoteAgent.swift`、`Tests/AgentEngineTests.swift`。`xcodegen generate` が要る。
-- まだ: 編集画面・本棚への入口（つなぎ方はまとめの担当へ）、ページの絵を AI に見せること（今は文字だけ）、サーバー側の道具呼び出し（今は決まった JSON の形で命令を選ばせている）。
+- ページの絵を見る（`Agent/AgentPageLook.swift`）: 依頼の最初の番に、見ているページの絵（背景・手書き・貼った画像・テキストを重ねたもの）を1枚つける。AI はエージェントだけの道具 `look_at_pages`（`pages` に番号・配列・"3-5" など、`note` は省略可）でほかのページを頼め、その絵を次の番の依頼の `images` につける（1回に4ページ、1つの番に6枚まで。絵はその番だけ）。読むだけなので、どの任せる範囲でも動く。絵は「ノートへの質問」と同じ `AIPageImageRenderer`（長辺1568px の JPEG、`AIImageCache` で覚える）で、裏のスレッドで描く（画面を止めない）。テストは `Tests/AgentPageLookTests.swift`。
+- まだ: サーバー側の道具呼び出し（今は決まった JSON の形で命令を選ばせている）。
 ## 囲んで質問（CircleAsk/）
 
 最新の Siri・「かこって検索」と同じ考え。勉強中に、ページの聞きたい所を Apple Pencil か指で囲むと、そこだけを AI に聞ける。

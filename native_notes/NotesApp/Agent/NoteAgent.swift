@@ -19,6 +19,8 @@ struct AgentContext {
     var mode: @MainActor () -> AgentPermissionMode
     /// 読む・書く直前に呼ぶ（編集画面の、まだ書いていない保存を書き切る）。
     var prepare: @MainActor () -> Void
+    /// ページの絵（JPEG）を作る。ページごとに1つ、作れなければ nil。描くのは裏で（画面を止めない）。
+    var pageImages: @MainActor (_ noteID: String, _ pages: [StudyPage]) async -> [Data?]
     var clock: () -> Date
 
     init(noteID: String? = nil,
@@ -30,6 +32,7 @@ struct AgentContext {
          registry: (@MainActor () -> SecretaryActionRegistry)? = nil,
          mode: (@MainActor () -> AgentPermissionMode)? = nil,
          prepare: (@MainActor () -> Void)? = nil,
+         pageImages: (@MainActor (_ noteID: String, _ pages: [StudyPage]) async -> [Data?])? = nil,
          clock: (() -> Date)? = nil) {
         self.noteID = noteID
         self.pageIndex = pageIndex
@@ -40,6 +43,7 @@ struct AgentContext {
         self.registry = registry ?? { SecretaryActionRegistry.standard() }
         self.mode = mode ?? { AgentSettings.mode() }
         self.prepare = prepare ?? { _ = AppServices.shared?.store.flushAndWait() }
+        self.pageImages = pageImages ?? { noteID, pages in await AgentPageImages.render(noteID: noteID, pages: pages) }
         self.clock = clock ?? { Date() }
     }
 
