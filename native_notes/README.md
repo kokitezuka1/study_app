@@ -469,7 +469,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - まだ: Siri の日本語の言い方は、開発の言語が日本語（project.yml の `options.developmentLanguage: ja`）でないと日本語の Siri に届かない。Apple Intelligence の「アプリの意図の型」（`@AssistantIntent` のスキーマ）にはまだ合わせていない。
 
 ## ドットのテーマ（黒）（`NotesApp/Theme/DotKit/`）
-- 設定 › テーマ › スタイルで「標準」と「ドット（黒）」を選ぶ（`theme_style`、既定は標準）。ドットの間はウインドウごとダーク・強調の色は赤橙（#FF5A36）の1色だけ。外観と強調の色の値は残り、標準に戻すと使う。切り替えると開いている画面がその場で描き直す（`ThemeService.didChange`）。
+- 設定 › テーマ › スタイルで「標準」と「ドット（黒）」を選ぶ（`theme_style`、既定はドット（黒）。Apple らしい見た目は「標準」）。ドットの間はウインドウごとダーク・強調の色は赤橙（#FF5A36）の1色だけ。外観と強調の色の値は残り、標準に戻すと使う。切り替えると開いている画面がその場で描き直す（`ThemeService.didChange`）。
 - 部品（`Theme/DotKit/`）: `DotTheme.swift`（色・角丸・番号の見出し `DotHeading`）、`DotFont.swift`（自分で作った 5×7 の点の文字の表と幅の計算 `DotTextLayout`、棒の点の数 `DotBarsLayout`。フォントのファイルは使わない）、`DotMatrixLabel.swift`（数字・英字を点で描くラベル。日本語などはシステムの等幅で描く。読み上げは文字のまま・`spokenText`。番号つきの見出し `DotHeadingView`）、`DotShapes.swift`（点の輪 `DotRingView`（考えている間は回る。「視差効果を減らす」では明滅だけ）、点の棒 `DotBarsView`、つや消しの角丸タイル `DotTileView`）。
 - 本棚の一覧: 黒い背景にノートごとの黒いタイル（左上に番号「01」、右上にページ数「12P」を点の数字、中に1ページ目の絵）。見出しは「01 ・ノート」「02 ・フォルダ」と数。フォルダは白と灰色だけ（星だけ赤橙）。
 - サイドバー: 「01 すべて」「02 お気に入り」…と番号の行（記号の代わり）、数は点の数字。選んだ行は少し明るい面。

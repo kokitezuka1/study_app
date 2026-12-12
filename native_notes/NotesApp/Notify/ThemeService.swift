@@ -111,19 +111,20 @@ struct ThemePreferences: Equatable, Sendable {
 
     var mode: AppThemeMode = .system
     var accent: AppAccent = .blue
-    var style: AppVisualStyle = .standard
+    /// 既定はドット（黒）。Apple らしい標準の見た目は設定で選べる。
+    var style: AppVisualStyle = .dot
 
     /// 設定の一覧に出す短い説明（ドットの時はそれだけ）。
     var summary: String {
         style == .dot ? style.label : mode.label
     }
 
-    /// 読めない値は既定（システムに合わせる・ブルー・標準）にする（今のアプリと同じ）。
+    /// 読めない値は既定（システムに合わせる・ブルー・ドット）にする（今のアプリと同じ）。
     static func load(_ defaults: UserDefaults = .standard) -> ThemePreferences {
         ThemePreferences(
             mode: defaults.string(forKey: modeKey).flatMap(AppThemeMode.init(rawValue:)) ?? .system,
             accent: defaults.string(forKey: accentKey).flatMap(AppAccent.init(rawValue:)) ?? .blue,
-            style: defaults.string(forKey: styleKey).flatMap(AppVisualStyle.init(rawValue:)) ?? .standard
+            style: defaults.string(forKey: styleKey).flatMap(AppVisualStyle.init(rawValue:)) ?? .dot
         )
     }
 

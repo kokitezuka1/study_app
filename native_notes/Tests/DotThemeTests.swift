@@ -120,21 +120,21 @@ final class DotThemeTests: XCTestCase {
 
     // MARK: 設定の保存
 
-    func testStyleDefaultsToStandardAndPersists() {
+    func testStyleDefaultsToDotAndPersists() {
         let suite = "DotThemeTests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        XCTAssertEqual(ThemePreferences.load(defaults).style, .standard)
+        XCTAssertEqual(ThemePreferences.load(defaults).style, .dot)
 
         let service = ThemeService(defaults: defaults)
-        service.setStyle(.dot)
-        XCTAssertEqual(defaults.string(forKey: "theme_style"), "dot")
-        XCTAssertEqual(ThemeService(defaults: defaults).preferences.style, .dot)
+        service.setStyle(.standard)
+        XCTAssertEqual(defaults.string(forKey: "theme_style"), "standard")
+        XCTAssertEqual(ThemeService(defaults: defaults).preferences.style, .standard)
         // 明るさ・強調の色の値は残る。
         XCTAssertEqual(ThemeService(defaults: defaults).preferences.mode, .system)
 
         defaults.set("neon", forKey: "theme_style")
-        XCTAssertEqual(ThemePreferences.load(defaults).style, .standard)
+        XCTAssertEqual(ThemePreferences.load(defaults).style, .dot)
     }
 
     func testDotStyleMakesTheWindowDarkWithTheAccent() {
@@ -148,7 +148,7 @@ final class DotThemeTests: XCTestCase {
     }
 
     func testSummaryShowsTheDotStyle() {
-        XCTAssertEqual(ThemePreferences(mode: .dark).summary, "ダーク")
+        XCTAssertEqual(ThemePreferences(mode: .dark, style: .standard).summary, "ダーク")
         XCTAssertEqual(ThemePreferences(mode: .dark, style: .dot).summary, "ドット（黒）")
     }
 }
