@@ -48,6 +48,13 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     /// 確定している拡大率（ページの枠を実際の大きさで並べている倍率）。
     /// 拡大中は外側のスクロールビューの zoomScale で見せ、止まったらここに取り込んで並べ直す。
     private var committedZoom: CGFloat = 1
+    /// PDF から作ったノートの背景（PDF から作っていなければ nil）。開いた時に1回だけ読む。
+    private lazy var pdfBackgrounds: PDFPageBackgrounds? = PDFPageBackgrounds.load(
+        pdfURL: store.pdfURL(noteID: document.id),
+        pageMapURL: store.pageMapURL(noteID: document.id)
+    )
+    /// いま背景に欲しい細かさ（ページの id → PDF の1点あたりのピクセル数）。描き上がった画像はこれと同じ時だけ敷く。
+    private var wantedBackgrounds: [String: Double] = [:]
     private var penItems: [UIBarButtonItem] = []
     private var eraserItem = UIBarButtonItem()
     private var lassoItem = UIBarButtonItem()
@@ -269,6 +276,44 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
                 page.attachCanvas(undoManager: inkUndoManager)
             } else {
                 page.detachCanvas()
+            }
+        }
+        updatePDFBackgrounds(visible: visible)
+    }
+
+    /// 見えているページ（上下に1画面ぶんの余裕）に PDF の背景を敷き、外れたページの背景は外す（メモリのため）。
+    ///
+    /// 細かさはページの枠の今の幅で決める。拡大の途中（外側のスクロールビューが zoomScale を持つ間）は、
+    /// 敷いてある背景をそのまま拡大して見せ、まだ背景の無いページにだけ今の枠の幅で敷く。
+    /// 拡大が止まって並べ直したら（relayoutPages）、新しい幅に合わせて描き直す。
+    private func updatePDFBackgrounds(visible: CGRect) {
+        guard let backgrounds = pdfBackgrounds else { return }
+        let isZooming = abs(scrollView.zoomScale - 1) > 0.0001
+        let scale = traitCollection.displayScale > 0 ? Double(traitCollection.displayScale) : 2
+        var wanted: [String: Double] = [:]
+        for page in pageViews where backgrounds.hasBackground(pageID: page.pageID) {
+            guard page.frame.intersects(visible) else {
+                page.setBackground(nil)
+                continue
+            }
+            if isZooming, let current = page.backgroundPixelsPerPoint {
+                wanted[page.pageID] = current
+                continue
+            }
+            wanted[page.pageID] = PDFBackgroundResolution.pixelsPerPoint(
+                viewWidth: Double(page.frame.width),
+                displayScale: scale,
+                pageSize: PDFBackgroundResolution.pdfPageSize(imageSize: page.imageSize)
+            )
+        }
+        wantedBackgrounds = wanted
+        backgrounds.setWanted(wanted)
+        for page in pageViews {
+            guard let ppp = wanted[page.pageID], page.backgroundPixelsPerPoint != ppp else { continue }
+            let pageID = page.pageID
+            backgrounds.render(pageID: pageID, pixelsPerPoint: ppp) { [weak self, weak page] rendered in
+                guard let self, let page, self.wantedBackgrounds[pageID] == rendered.pixelsPerPoint else { return }
+                page.setBackground(rendered)
             }
         }
     }

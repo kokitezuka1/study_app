@@ -144,6 +144,12 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
 
     /// 画像を載せる層（線の下）。
     private let imageLayer = UIView()
+    /// PDF から作ったページの背景（一番下。画像・線・付箋はこの上）。
+    private let backgroundView = UIImageView()
+    /// いま敷いている背景の細かさ（PDF の1点あたりのピクセル数）。背景が無ければ nil。
+    private(set) var backgroundPixelsPerPoint: Double?
+    /// いま敷いている背景の画像（テストで確かめる用）。
+    var backgroundImage: CGImage? { backgroundView.image?.cgImage }
     /// ページとして見せる（支援技術・UI テスト用）。枠の中の一番下に置く。
     /// 枠そのものを accessibility の要素にすると、中の画像が見えなくなるので、ここに分けて持つ。
     private let pageAccessibility = UIView()
@@ -181,6 +187,11 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         backgroundColor = .white
         layer.borderColor = UIColor.systemGray4.cgColor
         layer.borderWidth = 0.5
+        backgroundView.contentMode = .scaleToFill
+        backgroundView.isUserInteractionEnabled = false
+        backgroundView.isAccessibilityElement = false
+        backgroundView.isHidden = true
+        addSubview(backgroundView)
         pageAccessibility.isAccessibilityElement = true
         pageAccessibility.accessibilityLabel = "ページ"
         pageAccessibility.accessibilityIdentifier = "page"
@@ -244,12 +255,29 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         pageAccessibility.frame = bounds
+        backgroundView.frame = bounds
         imageLayer.frame = bounds
         selectionFrame.frame = bounds
         stickerLayer.frame = bounds
         layoutCanvas()
         layoutImages()
         layoutStickers()
+    }
+
+    // MARK: PDF の背景
+
+    /// PDF の背景を敷く（nil で外す）。ページの枠いっぱいに引き伸ばして出す
+    /// （PDF のページの縦横比とページの縦横比は、読み込み時に同じにしてある）。
+    func setBackground(_ rendered: RenderedBackground?) {
+        guard let rendered else {
+            backgroundView.image = nil
+            backgroundView.isHidden = true
+            backgroundPixelsPerPoint = nil
+            return
+        }
+        backgroundView.image = UIImage(cgImage: rendered.image)
+        backgroundView.isHidden = false
+        backgroundPixelsPerPoint = rendered.pixelsPerPoint
     }
 
     // MARK: キャンバスの出し入れ
