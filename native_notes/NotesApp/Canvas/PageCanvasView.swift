@@ -185,8 +185,11 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         super.init(frame: .zero)
 
         backgroundColor = .white
-        layer.borderColor = UIColor.systemGray4.cgColor
-        layer.borderWidth = 0.5
+        // 紙のページは、薄い影で台から浮かせる（プレビューやファイルのページと同じ。枠線は引かない）。
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.12
+        layer.shadowRadius = 4
+        layer.shadowOffset = CGSize(width: 0, height: 1)
         backgroundView.contentMode = .scaleToFill
         backgroundView.isUserInteractionEnabled = false
         backgroundView.isAccessibilityElement = false
@@ -255,6 +258,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         pageAccessibility.frame = bounds
+        layer.shadowPath = UIBezierPath(rect: bounds).cgPath
         backgroundView.frame = bounds
         imageLayer.frame = bounds
         selectionFrame.frame = bounds

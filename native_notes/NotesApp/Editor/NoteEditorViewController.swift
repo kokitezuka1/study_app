@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// ノートの画面。ページを縦に並べ、指でスクロール・2本指で拡大縮小、Apple Pencil で描く。
 @MainActor
 final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPencilInteractionDelegate, UIScrollViewDelegate,
-    PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+    UINavigationItemRenameDelegate, PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     static let pageGap: CGFloat = 6
     static let sideInset: CGFloat = 16
     static let colorPresets: [(name: String, argb: Int)] = [
@@ -40,7 +40,6 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     /// 中身を見せている付箋（ノートを開き直すと隠れた状態に戻る。Dart の _revealedStickers と同じ）。
     private var revealedStickers: Set<String> = []
 
-    private let toolbar = UIToolbar()
     private let scrollView = UIScrollView()
     private let pageContainer = UIView()
     private let addPageButton = UIButton(type: .system)
@@ -133,10 +132,14 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         scrollView.maximumZoomScale = Self.maxZoom / committedZoom
     }
 
+    /// 道具をナビゲーションバーに並べる（Apple 純正のメモ・フリーボードと同じく、別の帯は作らない）。
+    ///
+    /// - 左（戻るボタンと題名の右）: 元に戻す・やり直す。
+    /// - 真ん中: ペン・消しゴム・投げ縄 ／ 暗記マーカー・見せる隠す ／ 定規 ／ 画像。働きの近いものを1つの塊にする。
+    ///   定規と画像は、長押しのカスタマイズで外したり並べ替えたりできる（iPadOS の書類の画面の決まり）。
+    /// - 題名をタップすると「名前を変更」（UINavigationItemRenameDelegate）。
+    /// 色や背景は付けない（Liquid Glass の見た目はシステムに任せる）。選んでいる道具は isSelected で示す。
     private func configureToolbar() {
-        toolbar.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(toolbar)
-
         penItems = pens.indices.map { index in
             let item = UIBarButtonItem(
                 image: UIImage(systemName: index == 0 ? "pencil.tip" : "highlighter"),
@@ -187,16 +190,18 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         )
         revealItem.accessibilityIdentifier = "markerReveal"
 
-        toolbar.items = penItems + [
-            UIBarButtonItem.flexibleSpace(), eraserItem, lassoItem, rulerItem, markerItem, revealItem, imageItem,
-            UIBarButtonItem.flexibleSpace(), undoItem, redoItem,
+        let item = navigationItem
+        item.style = .editor
+        item.customizationIdentifier = "notes.editor.toolbar.v1"
+        item.leadingItemGroups = [UIBarButtonItemGroup.fixedGroup(items: [undoItem, redoItem])]
+        item.centerItemGroups = [
+            UIBarButtonItemGroup.fixedGroup(items: penItems + [eraserItem, lassoItem]),
+            UIBarButtonItemGroup.fixedGroup(items: [markerItem, revealItem]),
+            UIBarButtonItemGroup.movableGroup(customizationIdentifier: "ruler", items: [rulerItem]),
+            UIBarButtonItemGroup.movableGroup(customizationIdentifier: "image", items: [imageItem]),
         ]
-
-        NSLayoutConstraint.activate([
-            toolbar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            toolbar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            toolbar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ])
+        item.renameDelegate = self
+        item.titleMenuProvider = { suggested in UIMenu(children: suggested) }
     }
 
     private func configureScrollView() {
@@ -216,7 +221,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         view.addSubview(scrollView)
 
         NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
+            // 上は画面の端まで（ページはバーの下に潜って流れ、バーの縁はシステムのぼかしで読みやすくする）。
+            scrollView.topAnchor.constraint(equalTo: view.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -224,10 +230,20 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     }
 
     private func configureAddPageButton() {
-        addPageButton.setTitle("ページを追加", for: .normal)
+        // システムのボタンの形（iPadOS 26 ではガラス、それより前は灰色のカプセル）。色や角丸は自分で付けない。
+        var config: UIButton.Configuration
+        if #available(iOS 26.0, *) {
+            config = .glass()
+        } else {
+            config = .gray()
+            config.cornerStyle = .capsule
+        }
+        config.title = "ページを追加"
+        config.image = UIImage(systemName: "plus")
+        config.imagePadding = 6
+        config.buttonSize = .large
+        addPageButton.configuration = config
         addPageButton.accessibilityIdentifier = "addPageButton"
-        addPageButton.backgroundColor = .secondarySystemGroupedBackground
-        addPageButton.layer.cornerRadius = 12
         addPageButton.addAction(UIAction { [weak self] _ in self?.addPage() }, for: .touchUpInside)
         pageContainer.addSubview(addPageButton)
     }
@@ -251,8 +267,16 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             page.layoutIfNeeded()
             y += height + gap
         }
-        addPageButton.frame = CGRect(x: inset, y: y, width: width, height: 56 * s)
-        y += 56 * s + inset
+        // ボタンの大きさは拡大率で変えない（文字の大きさはシステムのまま）。真ん中に置く。
+        let buttonSize = addPageButton.intrinsicContentSize
+        let buttonTop = y + 12 * s
+        addPageButton.frame = CGRect(
+            x: (contentWidth - buttonSize.width) / 2,
+            y: buttonTop,
+            width: buttonSize.width,
+            height: buttonSize.height
+        )
+        y = buttonTop + buttonSize.height + inset
         let size = CGSize(width: contentWidth, height: y)
         pageContainer.frame = CGRect(origin: .zero, size: size)
         scrollView.contentSize = size
@@ -516,7 +540,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     private func markerMenu() -> UIMenu {
         UIMenu(title: "暗記マーカー", children: MarkerPalette.colors.map { preset in
-            UIAction(title: preset.name, state: markerColor == preset.argb ? .on : .off) { [weak self] _ in
+            UIAction(title: preset.name, image: Self.swatch(preset.argb), state: markerColor == preset.argb ? .on : .off) { [weak self] _ in
                 self?.selectMarkerColor(preset.argb)
             }
         })
@@ -536,14 +560,53 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             page.isRulerOn = isRulerOn
         }
         for (index, item) in penItems.enumerated() {
-            item.tintColor = (toolKind == .pen && activePen == index) ? .systemBlue : .label
+            item.isSelected = toolKind == .pen && activePen == index
+            item.tintColor = Self.toolbarTint(forInk: pens[index].color)
         }
-        eraserItem.tintColor = toolKind == .eraser ? .systemBlue : .label
-        lassoItem.tintColor = toolKind == .lasso ? .systemBlue : .label
-        markerItem.tintColor = toolKind == .marker ? .systemBlue : .label
-        rulerItem.tintColor = isRulerOn ? .systemBlue : .label
+        eraserItem.isSelected = toolKind == .eraser
+        lassoItem.isSelected = toolKind == .lasso
+        markerItem.isSelected = toolKind == .marker
+        markerItem.tintColor = Self.toolbarTint(forInk: markerColor)
+        rulerItem.isSelected = isRulerOn
         rulerItem.accessibilityValue = isRulerOn ? "オン" : "オフ"
         updateRevealButton()
+    }
+
+    /// メニューの色見本（塗りつぶした丸。インクの色そのまま）。
+    static func swatch(_ argb: Int) -> UIImage? {
+        UIImage(systemName: "circle.fill")?
+            .withTintColor(InkBridge.uiColor(argb).withAlphaComponent(1), renderingMode: .alwaysOriginal)
+    }
+
+    /// メニューの太さ見本（線の太さで、記号の太さを変える）。
+    static func widthSymbol(_ width: Double) -> UIImage? {
+        let weight: UIImage.SymbolWeight = width <= 2 ? .ultraLight : (width <= 4 ? .regular : .heavy)
+        return UIImage(systemName: "line.diagonal", withConfiguration: UIImage.SymbolConfiguration(weight: weight))
+    }
+
+    /// ペンや暗記マーカーのボタンの色。インクの色で塗る（どの色のペンかが一目で分かる。メモのツールパレットと同じ）。
+    /// 黒・濃い灰色はダークモードで見えなくなるので、文字の色（.label）にする。
+    static func toolbarTint(forInk argb: Int) -> UIColor {
+        let c = ARGB.components(argb)
+        let luminance = 0.299 * c.red + 0.587 * c.green + 0.114 * c.blue
+        return luminance < 0.25 ? .label : InkBridge.uiColor(argb).withAlphaComponent(1)
+    }
+
+    // MARK: 名前を変える（題名のメニュー）
+
+    func navigationItem(_ navigationItem: UINavigationItem, didEndRenamingWith title: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != document.title else {
+            self.title = document.title
+            return
+        }
+        document.title = trimmed
+        self.title = trimmed
+        documentDidChange()
+    }
+
+    func navigationItemShouldBeginRenaming(_ navigationItem: UINavigationItem) -> Bool {
+        true
     }
 
     // MARK: 暗記マーカーの見せる・隠す（ページごと）
@@ -590,12 +653,12 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     private func penMenu(_ index: Int) -> UIMenu {
         let colors = Self.colorPresets.map { preset in
-            UIAction(title: preset.name, state: pens[index].color == preset.argb ? .on : .off) { [weak self] _ in
+            UIAction(title: preset.name, image: Self.swatch(preset.argb), state: pens[index].color == preset.argb ? .on : .off) { [weak self] _ in
                 self?.updatePen(index) { $0.color = preset.argb }
             }
         }
         let widths = Self.widthPresets.map { preset in
-            UIAction(title: preset.name, state: pens[index].width == preset.width ? .on : .off) { [weak self] _ in
+            UIAction(title: preset.name, image: Self.widthSymbol(preset.width), state: pens[index].width == preset.width ? .on : .off) { [weak self] _ in
                 self?.updatePen(index) { $0.width = preset.width }
             }
         }

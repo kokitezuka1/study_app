@@ -1,12 +1,21 @@
 import UIKit
 import UniformTypeIdentifiers
 
-/// ノートの一覧。新規作成・開く・名前の変更・削除・読み込み（JSON・PDF）・PDF への書き出し。
+/// ノートの一覧。1ページ目の絵を並べる（フリーボードのボード一覧・メモのギャラリー表示と同じ見せ方）。
+/// 新規作成・開く・名前の変更・削除・読み込み（JSON・PDF）・PDF への書き出し・題名で探す。
 @MainActor
-final class NotesListViewController: UITableViewController, UIDocumentPickerDelegate {
+final class NotesListViewController: UICollectionViewController, UIDocumentPickerDelegate, UISearchResultsUpdating {
     private let store: DocumentStore
     private var notes: [StudyDocument] = []
-    private static let cellID = "noteCell"
+    private var searchText = ""
+    private lazy var thumbnails: NoteThumbnailRenderer = {
+        let pdfDirectory = store.pdfDirectory
+        return NoteThumbnailRenderer(
+            imageDirectory: store.images.directory,
+            pdfURL: { DocumentStore.pdfFile(in: pdfDirectory, noteID: $0) },
+            pageMapURL: { DocumentStore.pageMapFile(in: pdfDirectory, noteID: $0) }
+        )
+    }()
     /// 書き出しの途中（一度に1つだけ）。
     private var exportJob: NotePDFExportJob?
     private var exportAlert: UIAlertController?
@@ -18,27 +27,65 @@ final class NotesListViewController: UITableViewController, UIDocumentPickerDele
 
     init(store: DocumentStore) {
         self.store = store
-        super.init(style: .insetGrouped)
+        super.init(collectionViewLayout: Self.makeLayout())
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) は使わない")
     }
 
+    /// 幅に合わせて列の数を変える格子（1枚 180〜240 点ほど）。
+    private static func makeLayout() -> UICollectionViewLayout {
+        UICollectionViewCompositionalLayout { _, environment in
+            let width = environment.container.effectiveContentSize.width
+            let columns = max(2, Int((width + 20) / 220))
+            let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
+                widthDimension: .fractionalWidth(1 / CGFloat(columns)),
+                heightDimension: .estimated(300)
+            ))
+            item.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10)
+            let group = NSCollectionLayoutGroup.horizontal(
+                layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .estimated(300)),
+                repeatingSubitem: item,
+                count: columns
+            )
+            let section = NSCollectionLayoutSection(group: group)
+            section.interGroupSpacing = 24
+            section.contentInsets = NSDirectionalEdgeInsets(top: 16, leading: 14, bottom: 32, trailing: 14)
+            return section
+        }
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "ノート試作"
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
-            systemItem: .add,
-            primaryAction: UIAction { [weak self] _ in self?.createNote() }
+        title = "ノート"
+        navigationController?.navigationBar.prefersLargeTitles = true
+        navigationItem.largeTitleDisplayMode = .always
+        collectionView.backgroundColor = .systemBackground
+        collectionView.alwaysBounceVertical = true
+        collectionView.register(NoteGridCell.self, forCellWithReuseIdentifier: NoteGridCell.reuseID)
+
+        // 新規作成はメモと同じ記号（square.and.pencil）。読み込みはその隣（記号だけ、名前は読み上げ用）。
+        let newNote = UIBarButtonItem(
+            image: UIImage(systemName: "square.and.pencil"),
+            primaryAction: UIAction(title: "新規ノート") { [weak self] _ in self?.createNote() }
         )
-        navigationItem.rightBarButtonItem?.accessibilityIdentifier = "newNoteButton"
-        navigationItem.leftBarButtonItem = UIBarButtonItem(
-            title: "読み込む",
-            primaryAction: UIAction { [weak self] _ in self?.presentImporter() }
+        newNote.accessibilityIdentifier = "newNoteButton"
+        newNote.accessibilityLabel = "新規ノート"
+        let importItem = UIBarButtonItem(
+            image: UIImage(systemName: "square.and.arrow.down"),
+            primaryAction: UIAction(title: "読み込む") { [weak self] _ in self?.presentImporter() }
         )
-        navigationItem.leftBarButtonItem?.accessibilityIdentifier = "importButton"
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: Self.cellID)
+        importItem.accessibilityIdentifier = "importButton"
+        importItem.accessibilityLabel = "読み込む"
+        navigationItem.rightBarButtonItems = [newNote, importItem]
+
+        let search = UISearchController(searchResultsController: nil)
+        search.searchResultsUpdater = self
+        search.obscuresBackgroundDuringPresentation = false
+        search.searchBar.placeholder = "検索"
+        navigationItem.searchController = search
+        navigationItem.hidesSearchBarWhenScrolling = true
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -60,31 +107,78 @@ final class NotesListViewController: UITableViewController, UIDocumentPickerDele
     }
 
     private func reload() {
-        notes = store.listNotes()
-        tableView.reloadData()
+        let all = store.listNotes()
+        notes = Self.filter(all, by: searchText)
+        collectionView.reloadData()
+        updateEmptyState(hasAnyNote: !all.isEmpty)
     }
 
-    // MARK: 行
+    /// 題名で絞る（大文字・小文字、ひらがな・カタカナの幅は区別しない）。空なら全部。
+    static func filter(_ notes: [StudyDocument], by text: String) -> [StudyDocument] {
+        let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return notes }
+        return notes.filter {
+            $0.title.range(of: query, options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive]) != nil
+        }
+    }
 
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+    /// ノートが無い時・探して見つからない時の表示（システムの「何もない」画面）。
+    private func updateEmptyState(hasAnyNote: Bool) {
+        guard notes.isEmpty else {
+            contentUnavailableConfiguration = nil
+            return
+        }
+        if hasAnyNote {
+            contentUnavailableConfiguration = UIContentUnavailableConfiguration.search()
+        } else {
+            var empty = UIContentUnavailableConfiguration.empty()
+            empty.image = UIImage(systemName: "note.text")
+            empty.text = "ノートがありません"
+            empty.secondaryText = "右上の新規ボタンで作るか、ファイルから読み込めます。"
+            contentUnavailableConfiguration = empty
+        }
+    }
+
+    func updateSearchResults(for searchController: UISearchController) {
+        searchText = searchController.searchBar.text ?? ""
+        reload()
+    }
+
+    // MARK: 格子
+
+    override func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
         notes.count
     }
 
-    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: Self.cellID, for: indexPath)
-        let note = notes[indexPath.row]
-        var content = UIListContentConfiguration.subtitleCell()
-        content.text = note.title
-        content.secondaryText = note.updatedAt.formatted(date: .abbreviated, time: .shortened)
-        cell.contentConfiguration = content
-        cell.accessoryType = .disclosureIndicator
-        cell.accessibilityIdentifier = "noteRow"
+    override func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: NoteGridCell.reuseID, for: indexPath) as! NoteGridCell
+        let note = notes[indexPath.item]
+        cell.configure(
+            title: note.title,
+            date: note.updatedAt.formatted(date: .abbreviated, time: .shortened),
+            pageAspect: Self.aspect(of: note)
+        )
+        cell.noteID = note.id
+        if let image = thumbnails.cached(for: note) {
+            cell.setThumbnail(image)
+        } else {
+            thumbnails.render(note) { [weak cell] image in
+                guard let cell, cell.noteID == note.id else { return }
+                cell.setThumbnail(image)
+            }
+        }
         return cell
     }
 
-    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
-        let id = notes[indexPath.row].id
+    /// 1ページ目の縦÷横（ページが無ければ A4）。
+    private static func aspect(of note: StudyDocument) -> CGFloat {
+        guard let page = note.pages.first, page.imageWidth > 0 else { return 1754.0 / 1240.0 }
+        return CGFloat(page.imageHeight / page.imageWidth)
+    }
+
+    override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        collectionView.deselectItem(at: indexPath, animated: true)
+        let id = notes[indexPath.item].id
         guard let document = try? store.load(id: id) else {
             showMessage("ノートを開けませんでした。")
             return
@@ -95,33 +189,28 @@ final class NotesListViewController: UITableViewController, UIDocumentPickerDele
         )
     }
 
-    override func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
-        let id = notes[indexPath.row].id
-        let delete = UIContextualAction(style: .destructive, title: "削除") { [weak self] _, _, done in
-            self?.confirmDelete(id: id)
-            done(true)
-        }
-        return UISwipeActionsConfiguration(actions: [delete])
-    }
-
-    override func tableView(_ tableView: UITableView, leadingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
-        let note = notes[indexPath.row]
-        let rename = UIContextualAction(style: .normal, title: "名前を変える") { [weak self] _, _, done in
-            self?.askNewTitle(for: note)
-            done(true)
-        }
-        rename.backgroundColor = .systemBlue
-        return UISwipeActionsConfiguration(actions: [rename])
-    }
-
-    override func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
-        let id = notes[indexPath.row].id
+    /// 長押しのメニュー。記号付きで、名前の変更・書き出し・削除（削除は赤、最後）。
+    override func collectionView(
+        _ collectionView: UICollectionView,
+        contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+        point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard let indexPath = indexPaths.first else { return nil }
+        let note = notes[indexPath.item]
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             UIMenu(children: [
-                UIAction(title: "PDFで書き出す", image: UIImage(systemName: "doc.richtext")) { _ in
-                    guard let self, let cell = tableView.cellForRow(at: indexPath) else { return }
-                    self.exportPDF(id: id, anchor: cell)
+                UIAction(title: "名前を変更", image: UIImage(systemName: "pencil")) { _ in
+                    self?.askNewTitle(for: note)
                 },
+                UIAction(title: "PDFで書き出す", image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                    guard let self, let cell = collectionView.cellForItem(at: indexPath) else { return }
+                    self.exportPDF(id: note.id, anchor: cell)
+                },
+                UIMenu(options: .displayInline, children: [
+                    UIAction(title: "削除", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
+                        self?.confirmDelete(id: note.id)
+                    },
+                ]),
             ])
         }
     }
@@ -274,13 +363,13 @@ final class NotesListViewController: UITableViewController, UIDocumentPickerDele
     }
 
     private func askNewTitle(for note: StudyDocument) {
-        let alert = UIAlertController(title: "名前を変える", message: nil, preferredStyle: .alert)
+        let alert = UIAlertController(title: "名前を変更", message: nil, preferredStyle: .alert)
         alert.addTextField { field in
             field.text = note.title
             field.clearButtonMode = .whileEditing
         }
         alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
-        alert.addAction(UIAlertAction(title: "変える", style: .default) { [weak self, weak alert] _ in
+        alert.addAction(UIAlertAction(title: "変更", style: .default) { [weak self, weak alert] _ in
             let title = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard let self, !title.isEmpty else { return }
             do {
