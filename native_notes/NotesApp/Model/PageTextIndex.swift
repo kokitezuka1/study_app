@@ -12,23 +12,78 @@ import Vision
 /// - 白紙で手書きも無いページ: 読まない。
 ///
 /// 端末の中だけで読む（どこにも送らない）。裏の直列キューで1ページずつ読む。
+///
+/// 1冊の編集画面で1つを、ノート内検索・目次・ノートのAI が一緒に使う（どれもメインスレッドから頼む）。
+/// 本棚の検索の読み取り（GlobalSearchOCRRunner）は1冊ずつ別のものを作る。
+/// どのスレッドから同時に呼んでもよい:
+/// - 覚えた配置（cache）と頼まれている回（jobs）は lock の中でだけ触る。ファイルには書かない（ノートを開いている間だけ）。
+/// - 読むのは裏の直列キューの1本だけ。同じページを2つの回が頼んでも1度だけ読み、両方に数える。
+/// - 頼みは足し合わせる（新しい頼みが前の回を止めない）。新しく頼まれたページから先に読む（いま待っている人の分）。
+/// - completion は、読み終えた時も止めた時も、どの回も必ず1度だけ呼ぶ。completion の後に progress は来ない。
 final class PageTextIndex: @unchecked Sendable {
     /// Vision に渡す絵の長い辺（ピクセル）。今のアプリと同じ 3200。
     static let maxSide: Double = 3200
 
+    /// index の1回の頼み。cancel(_:) で、その回だけ止める。
+    struct Run: Hashable, Sendable {
+        fileprivate let id: Int
+    }
+
+    /// 1ページの読み方（テスト用に差し替えられる。nil なら Vision・PDF の文字で読む）。
+    typealias Reader = @Sendable (StudyPage, PDFPage?) -> PageTextLayout
+
+    /// 1回分の、progress・completion をメインスレッドで1度ずつに保つ印。
+    @MainActor
+    fileprivate final class Delivery {
+        var finished = false
+        nonisolated init() {}
+    }
+
+    /// 読み終えるのを待っている1回分。中身は lock の中でだけ触る。
+    fileprivate final class Job {
+        let id: Int
+        /// まだ読み終えていないページと、頼まれた時の印（頼まれた順）。
+        var remaining: [(page: StudyPage, signature: String)]
+        let total: Int
+        var done = 0
+        let delivery = Delivery()
+        let progress: @MainActor @Sendable (Int, Int) -> Void
+        let completion: @MainActor @Sendable () -> Void
+
+        init(
+            id: Int,
+            remaining: [(page: StudyPage, signature: String)],
+            progress: @escaping @MainActor @Sendable (Int, Int) -> Void,
+            completion: @escaping @MainActor @Sendable () -> Void
+        ) {
+            self.id = id
+            self.remaining = remaining
+            self.total = remaining.count
+            self.progress = progress
+            self.completion = completion
+        }
+    }
+
     private let queue = DispatchQueue(label: "notes.text-index", qos: .utility)
     private let lock = NSLock()
     private var cache: [String: (signature: String, layout: PageTextLayout)] = [:]
-    /// 走らせた回の番号。cancel で増やし、古い回の続きを止める。
-    private var generation = 0
+    /// 頼まれている回（古い順）。どれもまだ読むページが残っている。
+    private var jobs: [Job] = []
+    private var lastJobID = 0
+    /// 裏のキューで読み続けているか。
+    private var workerRunning = false
+    /// 頼まれるたびに増やす。PDF の対応表を読み直す合図（ページが足されているかもしれない）。
+    private var requestGeneration = 0
     private let imageDirectory: URL
     private let pdfURL: URL
     private let pageMapURL: URL
+    private let reader: Reader?
 
-    init(imageDirectory: URL, pdfURL: URL, pageMapURL: URL) {
+    init(imageDirectory: URL, pdfURL: URL, pageMapURL: URL, reader: Reader? = nil) {
         self.imageDirectory = imageDirectory
         self.pdfURL = pdfURL
         self.pageMapURL = pageMapURL
+        self.reader = reader
     }
 
     /// 手書きを書き足したり消したり、背景を変えたりすると変わる値。
@@ -69,36 +124,124 @@ final class PageTextIndex: @unchecked Sendable {
         pages.filter { cached($0) == nil }
     }
 
-    /// 読みかけの回を止める（読み終えたページは覚えたまま）。
+    /// 読みかけの回を全部止める（読み終えたページは覚えたまま）。止めた回の completion はすぐ呼ぶ。
     func cancel() {
-        lock.lock(); generation += 1; lock.unlock()
+        lock.lock()
+        let stopped = jobs
+        jobs.removeAll()
+        lock.unlock()
+        for job in stopped { Self.deliverCompletion(job) }
     }
 
-    /// まだ読んでいないページを順に読む。1ページ読むたびに progress（読んだ数, 全体）、終わったら completion。どちらもメインスレッド。
+    /// その回だけ止める（ほかの画面が頼んだ分は読み続ける）。止めた回の completion はすぐ呼ぶ。
+    func cancel(_ run: Run) {
+        lock.lock()
+        let stopped = jobs.filter { $0.id == run.id }
+        jobs.removeAll { $0.id == run.id }
+        lock.unlock()
+        for job in stopped { Self.deliverCompletion(job) }
+    }
+
+    /// まだ読んでいないページを順に読む。1ページ読むたびに progress（読んだ数, 全体）、終わったら（止めた時も）completion。どちらもメインスレッド。
+    @discardableResult
     func index(
         _ pages: [StudyPage],
         progress: @escaping @MainActor @Sendable (Int, Int) -> Void,
         completion: @escaping @MainActor @Sendable () -> Void
-    ) {
+    ) -> Run {
+        // 同じ id が2度あっても1度だけ読む。
+        var seen = Set<String>()
         let todo = pending(pages)
+            .filter { seen.insert($0.id).inserted }
+            .map { (page: $0, signature: Self.signature($0)) }
+        lock.lock()
+        lastJobID += 1
+        let run = Run(id: lastJobID)
         guard !todo.isEmpty else {
+            lock.unlock()
             Task { @MainActor in completion() }
-            return
+            return run
         }
-        lock.lock(); generation += 1; let run = generation; lock.unlock()
-        queue.async { [self] in
-            let map = PDFPageMapFile.read(pageMapURL)
-            let pdf = map.isEmpty ? nil : PDFDocument(url: pdfURL)
-            for (done, page) in todo.enumerated() {
-                lock.lock(); let stopped = generation != run; lock.unlock()
-                if stopped { return }
-                let pdfPage = page.usesTemplate ? nil : map[page.id].flatMap { pdf?.page(at: $0) }
-                let layout = autoreleasepool { recognize(page, pdfPage: pdfPage) }
-                lock.lock(); cache[page.id] = (Self.signature(page), layout); lock.unlock()
-                let count = done + 1, total = todo.count
-                Task { @MainActor in progress(count, total) }
+        jobs.append(Job(id: run.id, remaining: todo, progress: progress, completion: completion))
+        requestGeneration += 1
+        let start = !workerRunning
+        workerRunning = true
+        lock.unlock()
+        if start {
+            queue.async { [self] in drain() }
+        }
+        return run
+    }
+
+    // MARK: 頼みの順番（裏のキュー）
+
+    /// 頼まれている回が無くなるまで、1ページずつ読む。裏のキューで1本だけ走る。
+    private func drain() {
+        // PDF の対応表と PDF は、このキューの中だけで使う（PDFDocument は他のスレッドへ渡さない）。
+        var loadedGeneration = -1
+        var map: [String: Int] = [:]
+        var pdf: PDFDocument?
+        while true {
+            lock.lock()
+            // 新しい頼みほど先に（いま待っている人のページから読む）。
+            guard let job = jobs.last, let next = job.remaining.first else {
+                workerRunning = false
+                lock.unlock()
+                return
             }
-            Task { @MainActor in completion() }
+            let page = next.page, signature = next.signature
+            let alreadyRead = cache[page.id]?.signature == signature
+            let generation = requestGeneration
+            lock.unlock()
+
+            if !alreadyRead {
+                if loadedGeneration != generation {
+                    map = PDFPageMapFile.read(pageMapURL)
+                    pdf = map.isEmpty ? nil : PDFDocument(url: pdfURL)
+                    loadedGeneration = generation
+                }
+                let pdfPage = page.usesTemplate ? nil : map[page.id].flatMap { pdf?.page(at: $0) }
+                let layout = autoreleasepool { reader?(page, pdfPage) ?? recognize(page, pdfPage: pdfPage) }
+                finishPage(page.id, signature: signature, layout: layout)
+            } else {
+                finishPage(page.id, signature: signature, layout: nil)
+            }
+        }
+    }
+
+    /// 読んだページを覚え、そのページを待っていた回（同じ印のもの）に数える。layout が nil なら覚えてあった分。
+    private func finishPage(_ pageID: String, signature: String, layout: PageTextLayout?) {
+        var updates: [(job: Job, count: Int)] = []
+        lock.lock()
+        if let layout { cache[pageID] = (signature, layout) }
+        for job in jobs {
+            guard let i = job.remaining.firstIndex(where: { $0.page.id == pageID && $0.signature == signature }) else { continue }
+            job.remaining.remove(at: i)
+            job.done += 1
+            updates.append((job: job, count: job.done))
+        }
+        jobs.removeAll { $0.remaining.isEmpty }
+        lock.unlock()
+        for update in updates {
+            Self.deliverProgress(update.job, count: update.count)
+            if update.count >= update.job.total { Self.deliverCompletion(update.job) }
+        }
+    }
+
+    private static func deliverProgress(_ job: Job, count: Int) {
+        let delivery = job.delivery, progress = job.progress, total = job.total
+        Task { @MainActor in
+            guard !delivery.finished else { return }
+            progress(count, total)
+        }
+    }
+
+    private static func deliverCompletion(_ job: Job) {
+        let delivery = job.delivery, completion = job.completion
+        Task { @MainActor in
+            guard !delivery.finished else { return }
+            delivery.finished = true
+            completion()
         }
     }
 
