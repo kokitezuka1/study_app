@@ -62,7 +62,7 @@ final class SettingsViewController: UITableViewController {
         [
             Group(title: "外観", footer: nil, rows: [
                 Row(title: "テーマ", symbol: "paintpalette.fill", color: .systemBlue,
-                    value: { ThemeService.shared.preferences.mode.label },
+                    value: { ThemeService.shared.preferences.summary },
                     action: { $0.navigationController?.pushViewController(ThemeSettingsViewController(), animated: true) }),
             ]),
             Group(title: "通知", footer: nil, rows: [

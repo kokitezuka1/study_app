@@ -55,8 +55,17 @@ final class AgentBubbleCell: UITableViewCell {
         label.text = text
         NSLayoutConstraint.deactivate(userConstraints + assistantConstraints)
         NSLayoutConstraint.activate(fromUser ? userConstraints : assistantConstraints)
-        bubble.backgroundColor = fromUser ? .tintColor : .secondarySystemBackground
-        label.textColor = fromUser ? .white : .label
+        if DotTheme.isOn {
+            // ドット: 吹き出しはつや消しの面（自分は少し明るい面）。強調の色は使わない。
+            bubble.backgroundColor = fromUser ? DotTheme.tileRaised : DotTheme.tile
+            bubble.layer.borderWidth = fromUser ? 0 : 0.5
+            bubble.layer.borderColor = DotTheme.hairline.cgColor
+            label.textColor = DotTheme.text
+        } else {
+            bubble.backgroundColor = fromUser ? .tintColor : .secondarySystemBackground
+            bubble.layer.borderWidth = 0
+            label.textColor = fromUser ? .white : .label
+        }
         accessibilityLabel = (fromUser ? "自分: " : "エージェント: ") + text
     }
 }
@@ -80,14 +89,15 @@ final class AgentStepCell: UITableViewCell {
             : "exclamationmark.triangle"
         content.image = UIImage(systemName: symbol)
         let tint: UIColor
+        let dot = DotTheme.isOn
         if !step.ok {
-            tint = .systemRed
+            tint = dot ? DotTheme.accent : .systemRed
         } else if step.readOnly {
-            tint = .secondaryLabel
+            tint = dot ? DotTheme.textSecondary : .secondaryLabel
         } else if step.destructive {
-            tint = .systemOrange
+            tint = dot ? DotTheme.accent : .systemOrange
         } else {
-            tint = .tintColor
+            tint = dot ? DotTheme.dotNeutral : .tintColor
         }
         content.imageProperties.tintColor = tint
         content.imageProperties.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .subheadline)
@@ -100,18 +110,18 @@ final class AgentStepCell: UITableViewCell {
         lines.append(result)
         content.secondaryText = lines.joined(separator: "\n")
         content.secondaryTextProperties.font = .preferredFont(forTextStyle: .footnote)
-        content.secondaryTextProperties.color = step.ok ? .secondaryLabel : .systemRed
+        content.secondaryTextProperties.color = step.ok ? .secondaryLabel : (dot ? DotTheme.accent : .systemRed)
         content.secondaryTextProperties.numberOfLines = 6
         content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
         content.imageToTextPadding = 10
         contentConfiguration = content
 
         var background = UIBackgroundConfiguration.listCell()
-        background.backgroundColor = .clear
+        background.backgroundColor = dot ? DotTheme.tile : .clear
         background.backgroundInsets = NSDirectionalEdgeInsets(top: 2, leading: 12, bottom: 2, trailing: 12)
-        background.strokeColor = .separator
+        background.strokeColor = dot ? DotTheme.hairline : .separator
         background.strokeWidth = 1 / max(UIScreen.main.scale, 1)
-        background.cornerRadius = 12
+        background.cornerRadius = dot ? 16 : 12
         backgroundConfiguration = background
         accessibilityLabel = "\(step.title)。\(lines.joined(separator: "。"))"
     }
@@ -202,15 +212,20 @@ final class AgentConfirmCell: UITableViewCell {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func configure(_ info: AgentConfirmInfo) {
+        let dot = DotTheme.isOn
+        card.backgroundColor = dot ? DotTheme.tile : .secondarySystemBackground
+        card.layer.cornerRadius = dot ? DotTheme.tileCornerRadius : 14
+        card.layer.borderWidth = dot ? 0.5 : 0
+        card.layer.borderColor = DotTheme.hairline.cgColor
         if info.isWarning {
             header.text = "⚠︎ 全部任せる: この依頼では、このあとの消す操作・戻せない操作も確認せずに進めます"
-            header.textColor = .systemOrange
+            header.textColor = dot ? DotTheme.accent : .systemOrange
         } else if info.destructive {
             header.text = "消す操作です（履歴から元に戻せます）"
-            header.textColor = .systemOrange
+            header.textColor = dot ? DotTheme.accent : .systemOrange
         } else if !info.undoable {
             header.text = "この操作は履歴から元に戻せません"
-            header.textColor = .systemOrange
+            header.textColor = dot ? DotTheme.accent : .systemOrange
         } else {
             header.text = "実行してよいですか？（あとで元に戻せます）"
             header.textColor = .secondaryLabel
@@ -221,7 +236,7 @@ final class AgentConfirmCell: UITableViewCell {
 
         var run = runButton.configuration ?? .filled()
         run.title = info.isWarning ? "続ける" : "実行"
-        run.baseBackgroundColor = (info.destructive || info.isWarning) ? UIColor.systemRed : nil
+        run.baseBackgroundColor = (info.destructive || info.isWarning) ? (dot ? DotTheme.accent : UIColor.systemRed) : nil
         runButton.configuration = run
 
         switch info.state {
@@ -247,6 +262,8 @@ final class AgentNoticeCell: UITableViewCell {
     static let reuseID = "agent-notice"
 
     private let spinner = UIActivityIndicatorView(style: .medium)
+    /// ドットのテーマの時は、くるくるの代わりに回る点の輪。
+    private let dotRing = DotRingView()
     private let label = UILabel()
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
@@ -257,7 +274,15 @@ final class AgentNoticeCell: UITableViewCell {
         label.adjustsFontForContentSizeCategory = true
         label.numberOfLines = 0
         label.textAlignment = .center
-        let stack = UIStackView(arrangedSubviews: [spinner, label])
+        dotRing.translatesAutoresizingMaskIntoConstraints = false
+        dotRing.dotCount = 12
+        dotRing.dotDiameter = 2.4
+        dotRing.isHidden = true
+        NSLayoutConstraint.activate([
+            dotRing.widthAnchor.constraint(equalToConstant: 18),
+            dotRing.heightAnchor.constraint(equalToConstant: 18),
+        ])
+        let stack = UIStackView(arrangedSubviews: [spinner, dotRing, label])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .horizontal
         stack.spacing = 8
@@ -278,9 +303,12 @@ final class AgentNoticeCell: UITableViewCell {
 
     func configure(text: String, isError: Bool, busy: Bool) {
         label.text = text
-        label.textColor = isError ? .systemRed : .secondaryLabel
-        spinner.isHidden = !busy
-        if busy { spinner.startAnimating() } else { spinner.stopAnimating() }
+        let dot = DotTheme.isOn
+        label.textColor = isError ? (dot ? DotTheme.accent : .systemRed) : .secondaryLabel
+        spinner.isHidden = !busy || dot
+        if busy && !dot { spinner.startAnimating() } else { spinner.stopAnimating() }
+        dotRing.isHidden = !busy || !dot
+        dotRing.isThinking = busy && dot
     }
 }
 

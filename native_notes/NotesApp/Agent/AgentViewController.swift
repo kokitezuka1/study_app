@@ -17,6 +17,10 @@ final class AgentViewController: UIViewController, UITableViewDataSource, UITabl
     private var rows: [Row] = []
     private var observers: [NSObjectProtocol] = []
     private var lastRowCount = 0
+    /// ドットのテーマの時だけ上に出す、今の様子のタイル。
+    private let dotStatus = AgentDotStatusView()
+    private var tableTopStandard: NSLayoutConstraint!
+    private var tableTopDot: NSLayoutConstraint!
 
     init(engine: AgentEngine) {
         self.engine = engine
@@ -72,8 +76,18 @@ final class AgentViewController: UIViewController, UITableViewDataSource, UITabl
         inputBar.onSuggestion = { [weak self] text in self?.send(text) }
         view.addSubview(inputBar)
 
+        dotStatus.translatesAutoresizingMaskIntoConstraints = false
+        dotStatus.isHidden = true
+        view.addSubview(dotStatus)
+        let standardTop = tableView.topAnchor.constraint(equalTo: view.topAnchor)
+        tableTopStandard = standardTop
+        tableTopDot = tableView.topAnchor.constraint(equalTo: dotStatus.bottomAnchor, constant: 6)
+
         NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: view.topAnchor),
+            standardTop,
+            dotStatus.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            dotStatus.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            dotStatus.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: inputBar.topAnchor),
@@ -90,8 +104,39 @@ final class AgentViewController: UIViewController, UITableViewDataSource, UITabl
         observers.append(center.addObserver(forName: AgentHistoryStore.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.tableView.reloadData() }
         })
+        observers.append(center.addObserver(forName: ThemeService.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyTheme() }
+        })
         updateTitle()
+        applyTheme()
         engineChanged()
+    }
+
+    /// テーマ（ドット・標準）に合わせる。ドットの時は黒い背景と、上の様子のタイル。
+    private func applyTheme() {
+        let dot = DotTheme.isOn
+        view.backgroundColor = dot ? DotTheme.background : .systemBackground
+        tableView.backgroundColor = dot ? .clear : .systemBackground
+        dotStatus.isHidden = !dot
+        if let standardTop = tableTopStandard, let dotTop = tableTopDot {
+            standardTop.isActive = false
+            dotTop.isActive = false
+            (dot ? dotTop : standardTop).isActive = true
+        }
+        updateDotStatus()
+        tableView.reloadData()
+    }
+
+    private func updateDotStatus() {
+        guard DotTheme.isOn else { return }
+        let phase: AgentDotStatusView.Phase
+        if engine.isRunning {
+            phase = engine.isWaitingForAnswer ? .waiting : .thinking
+        } else {
+            phase = engine.items.isEmpty ? .ready : .done
+        }
+        dotStatus.update(phase: phase, status: engine.isRunning ? engine.status : nil,
+                         counts: .from(engine.items))
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -168,6 +213,7 @@ final class AgentViewController: UIViewController, UITableViewDataSource, UITabl
         navigationController?.isModalInPresentation = engine.isRunning
         titleButton.menu = makeTitleMenu(current: engine.context.mode())
         updateEmptyState()
+        updateDotStatus()
         if rows.count != lastRowCount || engine.isRunning {
             lastRowCount = rows.count
             scrollToBottom()

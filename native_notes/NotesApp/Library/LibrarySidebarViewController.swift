@@ -33,6 +33,8 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
     /// 開いているフォルダ（道筋）。
     private var expanded: Set<String> = []
     private var foldersExpanded = true
+    /// ドットのテーマで番号を付ける行の順（フォルダ以外。applySnapshots で作り直す）。
+    private var numberedItems: [Item] = []
 
     init(library: LibraryController, compact: Bool) {
         self.library = library
@@ -86,6 +88,13 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
 
         NotificationCenter.default.addObserver(self, selector: #selector(libraryDidChange), name: .libraryDidChange, object: library)
         NotificationCenter.default.addObserver(self, selector: #selector(libraryDidShowScope), name: .libraryDidShowScope, object: library)
+        NotificationCenter.default.addObserver(self, selector: #selector(themeDidChange), name: ThemeService.didChange, object: nil)
+    }
+
+    @objc private func themeDidChange() {
+        guard isViewLoaded else { return }
+        collectionView.collectionViewLayout.invalidateLayout()
+        applySnapshots(animated: false)
     }
 
     /// アプリ全体の検索。見つけたノートは、いま見えている側に開く。
@@ -115,6 +124,7 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         UICollectionViewCompositionalLayout { [weak self] sectionIndex, environment in
             guard let self else { return nil }
             var config = UICollectionLayoutListConfiguration(appearance: self.isCompact ? .insetGrouped : .sidebar)
+            if DotTheme.isOn { config.backgroundColor = DotTheme.background }
             let section = self.dataSource?.sectionIdentifier(for: sectionIndex)
             config.headerMode = section == .folders ? .firstItemInSection : .none
             config.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
@@ -214,8 +224,14 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         case .foldersHeader:
             break
         }
-        if count > 0 {
-            accessories.insert(.label(text: "\(count)"), at: 0)
+        if DotTheme.isOn {
+            applyDotStyle(to: cell, item: item, content: &content, accessories: &accessories, count: count)
+        } else {
+            if count > 0 {
+                accessories.insert(.label(text: "\(count)"), at: 0)
+            }
+            cell.configurationUpdateHandler = nil
+            cell.backgroundConfiguration = cell.defaultBackgroundConfiguration()
         }
         if isCompact {
             accessories.append(.disclosureIndicator())
@@ -224,23 +240,74 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         cell.accessories = accessories
     }
 
+    /// ドットのテーマ（黒）: 「01  すべて」のように番号を付け、数は点の数字。選んだ行は少し明るい面。
+    private func applyDotStyle(
+        to cell: UICollectionViewListCell, item: Item,
+        content: inout UIListContentConfiguration, accessories: inout [UICellAccessory], count: Int
+    ) {
+        let title = content.text ?? ""
+        if let index = numberedItems.firstIndex(of: item) {
+            // 番号の行は記号を出さない（番号が目印）。
+            content.image = nil
+            let text = NSMutableAttributedString(string: DotHeading.number(index + 1) + "   ", attributes: [
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold),
+                .foregroundColor: DotTheme.textSecondary,
+            ])
+            text.append(NSAttributedString(string: title, attributes: [
+                .font: UIFont.preferredFont(forTextStyle: .body),
+                .foregroundColor: DotTheme.text,
+            ]))
+            content.attributedText = text
+        } else {
+            content.textProperties.color = DotTheme.text
+            content.imageProperties.tintColor = DotTheme.textSecondary
+        }
+        if count > 0 {
+            let label = DotMatrixLabel(pitch: 1.6, color: item == .scope(.trash) ? DotTheme.textSecondary : DotTheme.dotNeutral)
+            label.text = "\(count)"
+            label.spokenText = "\(count)冊"
+            label.frame = CGRect(origin: .zero, size: label.intrinsicContentSize)
+            accessories.insert(.customView(configuration: .init(
+                customView: label,
+                placement: .trailing(displayed: .always),
+                maintainsFixedSize: true
+            )), at: 0)
+        }
+        let compact = isCompact
+        cell.configurationUpdateHandler = { cell, state in
+            var background = cell.defaultBackgroundConfiguration().updated(for: state)
+            background.cornerRadius = 12
+            if state.cellDropState == .targeted {
+                background.backgroundColor = DotTheme.accent.withAlphaComponent(0.25)
+            } else if state.isSelected || state.isHighlighted {
+                background.backgroundColor = DotTheme.tileRaised
+            } else {
+                background.backgroundColor = compact ? DotTheme.tile : .clear
+            }
+            cell.backgroundConfiguration = background
+        }
+    }
+
     private func applySnapshots(animated: Bool) {
         guard let dataSource else { return }
-        var librarySnapshot = NSDiffableDataSourceSectionSnapshot<Item>()
-        librarySnapshot.append([.scope(.all), .scope(.favorites), .scope(.unfiled), .scope(.trash)])
-        dataSource.apply(librarySnapshot, to: .library, animatingDifferences: animated)
-
+        let libraryItems: [Item] = [.scope(.all), .scope(.favorites), .scope(.unfiled), .scope(.trash)]
         var studyItems: [Item] = []
         if library.cards != nil { studyItems += [.decks, .weakPoints] }
         if AppServices.shared?.agenda != nil { studyItems.append(.agenda) }
+        var assistantItems: [Item] = [.agent]
+        if AppServices.shared?.secretary != nil { assistantItems.append(.secretary) }
+        numberedItems = libraryItems + studyItems + assistantItems
+
+        var librarySnapshot = NSDiffableDataSourceSectionSnapshot<Item>()
+        librarySnapshot.append(libraryItems)
+        dataSource.apply(librarySnapshot, to: .library, animatingDifferences: animated)
+
         if !studyItems.isEmpty {
             var studySnapshot = NSDiffableDataSourceSectionSnapshot<Item>()
             studySnapshot.append(studyItems)
             dataSource.apply(studySnapshot, to: .study, animatingDifferences: animated)
         }
         do {
-            var assistantItems: [Item] = [.agent]
-            if AppServices.shared?.secretary != nil { assistantItems.append(.secretary) }
             var assistantSnapshot = NSDiffableDataSourceSectionSnapshot<Item>()
             assistantSnapshot.append(assistantItems)
             dataSource.apply(assistantSnapshot, to: .assistant, animatingDifferences: animated)

@@ -2,7 +2,7 @@ import UIKit
 
 /// 一覧の1枚。上にページの絵（角を丸め、薄い影で浮かせる）、下に題名と、教科・更新日時・ページ数。
 /// お気に入りは右上の星、ゴミ箱では右上に「あと N日」。選ぶ時は右下に丸い印（写真・ファイルと同じ）。
-/// 文字はシステムの文字の型（Dynamic Type）に合わせる。
+/// 文字はシステムの文字の型（Dynamic Type）に合わせる。ドットのテーマ（黒）の時は、黒いタイルに番号とページ数（点の数字）。
 final class NoteGridCell: UICollectionViewCell {
     static let reuseID = "noteCell"
 
@@ -23,6 +23,13 @@ final class NoteGridCell: UICollectionViewCell {
     private let daysBackground = UIView()
     private let checkmark = UIImageView()
     private var aspectConstraint: NSLayoutConstraint?
+    // ドットのテーマ（黒）の時だけ使う: 黒いタイル、左上の番号、右上のページ数（点の数字）。
+    private let tile = DotTileView()
+    private let indexLabel = DotMatrixLabel(pitch: 1.6, color: DotTheme.textSecondary)
+    private let pagesLabel = DotMatrixLabel(pitch: 1.6, color: DotTheme.dotNeutral)
+    private var standardConstraints: [NSLayoutConstraint] = []
+    private var dotConstraints: [NSLayoutConstraint] = []
+    private(set) var isDotStyle = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -85,6 +92,18 @@ final class NoteGridCell: UICollectionViewCell {
         checkmark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .title2)
         checkmark.isHidden = true
 
+        tile.translatesAutoresizingMaskIntoConstraints = false
+        tile.isUserInteractionEnabled = false
+        tile.isHidden = true
+        indexLabel.translatesAutoresizingMaskIntoConstraints = false
+        indexLabel.isAccessibilityElement = false
+        indexLabel.isHidden = true
+        pagesLabel.translatesAutoresizingMaskIntoConstraints = false
+        pagesLabel.isHidden = true
+        contentView.addSubview(tile)
+        contentView.addSubview(indexLabel)
+        contentView.addSubview(pagesLabel)
+
         paper.addSubview(thumbnail)
         paper.addSubview(favoriteBadge)
         daysBackground.addSubview(daysBadge)
@@ -94,10 +113,38 @@ final class NoteGridCell: UICollectionViewCell {
         contentView.addSubview(titleLabel)
         contentView.addSubview(dateLabel)
 
-        NSLayoutConstraint.activate([
+        // 標準とドットで変わる位置（ドットはタイルの内側に 14 点の余白）。
+        standardConstraints = [
             paper.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 4),
             paper.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             paper.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            dateLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            dateLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            dateLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+        ]
+        let inset: CGFloat = 14
+        dotConstraints = [
+            indexLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: inset),
+            indexLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: inset),
+            pagesLabel.centerYAnchor.constraint(equalTo: indexLabel.centerYAnchor),
+            pagesLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -inset),
+            paper.topAnchor.constraint(equalTo: indexLabel.bottomAnchor, constant: 12),
+            paper.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: inset),
+            paper.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -inset),
+            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: inset),
+            titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -inset),
+            dateLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: inset),
+            dateLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -inset),
+            dateLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -inset),
+        ]
+        NSLayoutConstraint.activate(standardConstraints)
+        NSLayoutConstraint.activate([
+            tile.topAnchor.constraint(equalTo: contentView.topAnchor),
+            tile.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            tile.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            tile.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             thumbnail.topAnchor.constraint(equalTo: paper.topAnchor),
             thumbnail.leadingAnchor.constraint(equalTo: paper.leadingAnchor),
             thumbnail.trailingAnchor.constraint(equalTo: paper.trailingAnchor),
@@ -113,17 +160,12 @@ final class NoteGridCell: UICollectionViewCell {
             checkmark.trailingAnchor.constraint(equalTo: paper.trailingAnchor, constant: -8),
             checkmark.bottomAnchor.constraint(equalTo: paper.bottomAnchor, constant: -8),
             titleLabel.topAnchor.constraint(equalTo: paper.bottomAnchor, constant: 10),
-            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             dateLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
-            dateLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            dateLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            dateLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
         ])
 
         // CGColor はダークモードの切り替えで自動で変わらないので、付け直す。
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: NoteGridCell, _: UITraitCollection) in
-            cell.paper.layer.borderColor = UIColor.separator.resolvedColor(with: cell.traitCollection).cgColor
+            cell.setNeedsUpdateConfiguration()
         }
     }
 
@@ -158,6 +200,35 @@ final class NoteGridCell: UICollectionViewCell {
         thumbnail.image = image
     }
 
+    /// ドットのテーマ（黒）の見た目にする・戻す。
+    /// - Parameters:
+    ///   - index: 左上に出す番号（1から）。
+    ///   - pages: 右上に出すページ数。
+    func setDotStyle(_ on: Bool, index: Int? = nil, pages: Int? = nil) {
+        if on != isDotStyle {
+            isDotStyle = on
+            NSLayoutConstraint.deactivate(on ? standardConstraints : dotConstraints)
+            NSLayoutConstraint.activate(on ? dotConstraints : standardConstraints)
+        }
+        tile.isHidden = !on
+        indexLabel.isHidden = !on
+        pagesLabel.isHidden = !on
+        indexLabel.text = on ? index.map(DotHeading.number) ?? "" : ""
+        pagesLabel.text = on ? pages.map { "\($0)P" } ?? "" : ""
+        pagesLabel.spokenText = pages.map { "\($0)ページ" }
+        titleLabel.textAlignment = on ? .natural : .center
+        dateLabel.textAlignment = on ? .natural : .center
+        titleLabel.textColor = on ? DotTheme.text : .label
+        dateLabel.textColor = on ? DotTheme.textSecondary : .secondaryLabel
+        let radius: CGFloat = on ? 12 : 10
+        paper.layer.cornerRadius = radius
+        thumbnail.layer.cornerRadius = radius
+        paper.layer.shadowOpacity = on ? 0 : 0.14
+        favoriteBadge.tintColor = on ? DotTheme.accent : .systemYellow
+        setNeedsUpdateConfiguration()
+        setNeedsLayout()
+    }
+
     override func updateConfiguration(using state: UICellConfigurationState) {
         super.updateConfiguration(using: state)
         checkmark.isHidden = !isSelectionMode
@@ -172,20 +243,24 @@ final class NoteGridCell: UICollectionViewCell {
             checkmark.backgroundColor = UIColor.black.withAlphaComponent(0.15)
             checkmark.layer.cornerRadius = 12
         }
-        paper.layer.borderWidth = isSelectionMode && state.isSelected ? 3 : 0.5
-        paper.layer.borderColor = (isSelectionMode && state.isSelected ? UIColor.tintColor : UIColor.separator)
+        let selected = isSelectionMode && state.isSelected
+        paper.layer.borderWidth = selected ? 3 : (isDotStyle ? 0 : 0.5)
+        paper.layer.borderColor = (selected ? UIColor.tintColor : UIColor.separator)
             .resolvedColor(with: traitCollection).cgColor
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        paper.layer.shadowPath = UIBezierPath(roundedRect: paper.bounds, cornerRadius: 10).cgPath
+        paper.layer.shadowPath = UIBezierPath(roundedRect: paper.bounds, cornerRadius: paper.layer.cornerRadius).cgPath
     }
 
     override var isHighlighted: Bool {
         didSet {
+            let pressed = isHighlighted ? CGAffineTransform(scaleX: 0.97, y: 0.97) : .identity
             UIView.animate(withDuration: 0.15) {
-                self.paper.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.97, y: 0.97) : .identity
+                // ドットの時はタイルごと沈める。
+                self.paper.transform = self.isDotStyle ? .identity : pressed
+                self.contentView.transform = self.isDotStyle ? pressed : .identity
             }
         }
     }
