@@ -1,6 +1,6 @@
 import Foundation
 
-// 秘書の命令が、ノートのほかに触るもの（フォルダ・単語カード・予定・目標・録音・画像の置き場所）。
+// 秘書の命令が、ノートのほかに触るもの（フォルダ・単語カード・予定・目標・録音・画像と PDF の置き場所・サーバーのファイル置き場）。
 // アプリでは `AppServices` から作る。テストではメモリだけのものを渡す（`SecretaryResources.override`）。
 // 無いもの（nil）を使う命令は「この端末ではまだ使えません」で断る。
 
@@ -45,9 +45,12 @@ final class SecretaryResources {
     var imageDirectory: URL?
     /// 読み込んだ PDF の置き場所（`DocumentStore.pdfDirectory`）。ノートの複製で背景の PDF も写す。
     var pdfDirectory: URL?
+    /// 家のサーバーのファイル置き場（blobs）から1つ取ってくる口（無いキーは nil）。PDF の取り込み（`blob`）で使う。
+    var blobLoader: (@MainActor (String) async throws -> Data?)?
 
     init(folders: SecretaryFolderStoring? = nil, cards: CardStore? = nil, agenda: AgendaService? = nil,
-         goals: StudyGoals? = nil, recordings: RecordingStore? = nil, imageDirectory: URL? = nil, pdfDirectory: URL? = nil) {
+         goals: StudyGoals? = nil, recordings: RecordingStore? = nil, imageDirectory: URL? = nil, pdfDirectory: URL? = nil,
+         blobLoader: (@MainActor (String) async throws -> Data?)? = nil) {
         self.folders = folders
         self.cards = cards
         self.agenda = agenda
@@ -55,6 +58,7 @@ final class SecretaryResources {
         self.recordings = recordings
         self.imageDirectory = imageDirectory
         self.pdfDirectory = pdfDirectory
+        self.blobLoader = blobLoader
     }
 
     /// テストなどで差し替える（nil ならアプリのもの）。
@@ -78,7 +82,12 @@ final class SecretaryResources {
             goals: services.agenda.goals,
             recordings: RecordingStore.shared,
             imageDirectory: store.images.directory,
-            pdfDirectory: store.pdfDirectory
+            pdfDirectory: store.pdfDirectory,
+            // 朝の音声と同じ、家のサーバーへの接続（設定の「つなぐ先」の値を、使うたびに読む）。
+            blobLoader: { key in
+                let client = NotifyHomeServerClient()
+                return try await client.downloadBlob(key)
+            }
         )
     }
 

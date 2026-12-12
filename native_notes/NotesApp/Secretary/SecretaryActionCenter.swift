@@ -14,6 +14,35 @@ struct SecretaryPendingAction: Identifiable, Equatable {
     var expires: Date?
     /// この端末あての命令か（`device` の指定あり）。
     var directed: Bool
+    /// 消す・外す・上書きする命令か（定義の `destructive`）。「実行」を赤くし、もう一度たずねる。
+    var destructive = false
+}
+
+/// 実行中の、データを変える命令（長い命令の途中の知らせ）。
+struct SecretaryRunningAction: Identifiable, Equatable {
+    var id: String
+    /// カードの題（「PDF からノートを作る」）。
+    var title: String
+    /// いま何をしているか（「PDF を読んでいます」）。
+    var message = ""
+    var done: Int?
+    var total: Int?
+    var startedAt: Date
+
+    /// 「PDF を読んでいます（12/300）」。
+    var label: String {
+        var text = message.isEmpty ? "実行しています…" : message
+        if let done, let total, total > 0 { text += "（\(done)/\(total)）" }
+        return text
+    }
+
+    /// 結果の running に添える形（`{message, done?, total?}`）。
+    var json: SecretaryJSON {
+        var o: SecretaryObject = ["message": .string(message)]
+        if let done { o["done"] = .number(Double(done)) }
+        if let total { o["total"] = .number(Double(total)) }
+        return .object(o)
+    }
 }
 
 /// この端末で実行した、データを変える命令の記録（元に戻す口つき）。
@@ -74,6 +103,13 @@ final class SecretaryActionCenter {
     private(set) var pending: [SecretaryPendingAction] = []
     /// この端末で実行した、データを変える命令（新しい順・最大50）。
     private(set) var history: [SecretaryActionRecord] = []
+    /// いま実行している、データを変える命令（古い順。長い命令は途中の知らせを持つ）。
+    private(set) var running: [SecretaryRunningAction] = []
+    /// 途中の知らせを、結果の running（`progress`）としてサーバーへ書く間隔（秒）。
+    var progressWriteInterval: TimeInterval = 3
+    private var progressWrites: [String: Task<Void, Never>] = [:]
+    private var progressWrittenAt: [String: Date] = [:]
+    private var progressPostedAt: TimeInterval = 0
 
     private var results: [String: SecretaryObject] = [:]
     private var inflight: Set<String> = []
@@ -288,7 +324,7 @@ final class SecretaryActionCenter {
                 // データを変える命令は、本人が確かめてから。
                 pending.append(SecretaryPendingAction(
                     id: id, name: name, title: def.confirmTitle ?? def.description, detail: plan.detail, args: args,
-                    receivedAt: clock(), expires: expires, directed: directed
+                    receivedAt: clock(), expires: expires, directed: directed, destructive: def.destructive
                 ))
                 changed()
             }
@@ -311,6 +347,7 @@ final class SecretaryActionCenter {
             }
         }
         var token: String?
+        if !def.readOnly { beginProgress(id, title: def.confirmTitle ?? def.description) }
         do {
             var inverse: SecretaryJSON?
             if !def.readOnly && !plan.capture.isEmpty {
@@ -319,6 +356,8 @@ final class SecretaryActionCenter {
                 inverse = Self.inverse(t)
             }
             let outcome = try await plan.run()
+            // 途中の知らせを書き終えてから、結果を書く（あとから running で上書きしないように）。
+            await endProgress(id)
             // 命令が自分で控えを書いた（まとめて実行）。
             if inverse == nil, let own = outcome.snapshotToken {
                 token = own
@@ -334,6 +373,7 @@ final class SecretaryActionCenter {
             }
             return true
         } catch let e as SecretaryActionError {
+            await endProgress(id)
             let undoToken = token ?? e.snapshotToken
             await fail(id, e.message, inverse: undoToken, data: e.data)
             // 途中まで変えてから止まったものも、この端末の記録から戻せるようにする。
@@ -342,9 +382,53 @@ final class SecretaryActionCenter {
                                              summary: e.message, at: clock(), inverseToken: undoToken))
             }
         } catch {
+            await endProgress(id)
             await fail(id, "\(def.name) でエラーが起きました", error: "\(error)", inverse: token)
         }
         return false
+    }
+
+    // MARK: 長い命令の途中の知らせ
+
+    /// 実行を始めた（秘書の画面の上に「実行中」を出す）。
+    func beginProgress(_ id: String, title: String) {
+        running.removeAll { $0.id == id }
+        running.append(SecretaryRunningAction(id: id, title: title, startedAt: clock()))
+        changed()
+    }
+
+    /// 命令の途中の知らせ（`SecretaryActionContext.progress` から）。画面はすぐ（0.25秒に1回まで）、
+    /// サーバーの結果（running の `progress`）は `progressWriteInterval` 秒に1回まで書く。実行中でない命令なら何もしない。
+    func reportProgress(_ id: String, message: String, done: Int? = nil, total: Int? = nil) {
+        guard let i = running.firstIndex(where: { $0.id == id }) else { return }
+        running[i].message = message
+        running[i].done = done
+        running[i].total = total
+        let tick = ProcessInfo.processInfo.systemUptime
+        if tick - progressPostedAt >= 0.25 || (done != nil && done == total) {
+            progressPostedAt = tick
+            changed()
+        }
+        let now = clock()
+        if let last = progressWrittenAt[id], now.timeIntervalSince(last) < progressWriteInterval { return }
+        progressWrittenAt[id] = now
+        let body: SecretaryObject = ["state": "running", "ok": false, "progress": running[i].json]
+        let previous = progressWrites[id]
+        // 書くのは順番に。終わった命令の知らせは書かない（結果を running で上書きしないため）。
+        progressWrites[id] = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self, self.running.contains(where: { $0.id == id }) else { return }
+            await self.writeResult(id, body)
+        }
+    }
+
+    /// 実行が終わった（途中の知らせの書き込みを待ってから、画面から外す）。
+    func endProgress(_ id: String) async {
+        let had = running.contains { $0.id == id }
+        running.removeAll { $0.id == id }
+        progressWrittenAt[id] = nil
+        if let last = progressWrites.removeValue(forKey: id) { await last.value }
+        if had { changed() }
     }
 
     private func record(_ r: SecretaryActionRecord) {

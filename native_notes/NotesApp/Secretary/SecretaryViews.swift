@@ -231,7 +231,7 @@ final class SecretaryActionCardView: UIView {
         let detail = SecretaryStyle.label(card.detail, style: .subheadline, color: .secondaryLabel)
         detail.isHidden = card.detail.isEmpty
         let note = SecretaryStyle.label("実行すると、やる前の控えを取るので、あとで元に戻せます。", style: .caption2, color: .tertiaryLabel)
-        let destructive = SecretaryActionCardView.destructive.contains(card.name)
+        let destructive = SecretaryActionCardView.isDestructive(card)
         let decline = SecretaryStyle.button("やめる", prominent: false, action: onDecline)
         let run = SecretaryStyle.button("実行", prominent: true, destructive: destructive, action: onRun)
         let buttons = SecretaryStyle.hstack([decline, run], spacing: 10, alignment: .fill)
@@ -253,8 +253,12 @@ final class SecretaryActionCardView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
 
-    /// 消す・ゴミ箱へ入れる命令（「実行」を赤くし、もう一度たずねる）。
+    /// 消す・ゴミ箱へ入れる命令（「実行」を赤くし、もう一度たずねる）。定義で destructive の命令も同じ。
     static let destructive: Set<String> = ["page_delete", "note_trash", "text_delete", "outline_delete", "restore_snapshot"]
+
+    static func isDestructive(_ card: SecretaryPendingAction) -> Bool {
+        card.destructive || destructive.contains(card.name)
+    }
 }
 
 /// 「claude.ai からログインしようとしています」のカード（5分以内に答える。確認なしでその場で押せる）。

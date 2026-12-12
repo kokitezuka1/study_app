@@ -294,7 +294,9 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - サーバーの場所と合言葉は、秘書の画面のメニュー「秘書のサーバーの設定」で本人が入れる（既定は空。合言葉はキーチェーン）。空のままなら、端末の中の写しだけを見られる。送れなかった発言は端末にためて、つながったら送る。
 - 画面の右下に秘書ボタン（印・新しい声かけの1行・考え中の動き・ペンシルでは開かない）。設定で隠せる。
 - つなぎ方（外枠で）: `let env = SecretaryEnvironment.bootstrap(store: store)`、一覧や編集画面で `Secretary.installDock(in: vc, environment: env)`（または `Secretary.present(from: vc, environment: env)`）。命令 `open` は `env.openHandler = { args in ... }` で画面を開く。秘書がノートを書き換えたら `.secretaryDidEditNote`（`userInfo["id"]`）が来るので、開いている編集画面は読み直す。
-- まだ無いもの: 単語カード・予定・目標・PDF・目次・フォルダの命令、小さな秘書の窓、声での入力、長い命令の途中の知らせ。
+- 声で入力: 入力欄の左のマイクで、話した言葉を入力欄に入れる（`SecretaryDictation`。録音の文字起こしと同じ SFSpeechRecognizer。端末の中で認識できる時は端末の中だけ。送るのは本人。授業の録音中は使えない）。
+- 長い命令の途中の知らせ: 実行中の命令を画面の上の帯に出し（「PDF を読んでいます（25/300）」）、結果のキーにも `running` と `progress` で書く。
+- まだ無いもの: 小さな秘書の窓。
 - 新しいファイル: `NotesApp/Secretary/*.swift`、`Tests/SecretaryTests.swift`。`xcodegen generate` が要る。
 ## 段3: 古文・漢文・参考書・学習ガイド（`NotesApp/Kobun/`）
 
@@ -377,14 +379,15 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 
 ## 秘書の「外から編集する口」を広げた
 
-秘書が使えるアプリの命令を 21 から 77 に増やした（`NotesApp/Secretary/`）。くわしい一覧・控えの形・確認のしかたは [docs/AGENT-API.md](docs/AGENT-API.md)。
+秘書が使えるアプリの命令を 21 から 83 に増やした（`NotesApp/Secretary/`）。くわしい一覧・控えの形・確認のしかたは [docs/AGENT-API.md](docs/AGENT-API.md)。
 
 - 読む: ノートの中を探す・ページ1枚・しおりと目次・文字の書き出し・フォルダ・教科・束とカード・予定・目標・単語帳・録音の一覧。
-- 変える: ノートの複製とまとめ・お気に入り・右とじ、フォルダ（作る・名前・移す・色・お気に入り・消す）、用紙と背景、手書きを消す、画像（貼る・動かす・外す）、暗記付箋、文字の書式、目次の題、単語帳、単語カード（束・カード・まとめて足す・移す・進み具合・テスト範囲）、予定の印、目標。
+- 変える: ノートの複製とまとめ・お気に入り・右とじ、フォルダ（作る・名前・移す・色・お気に入り・消す）、用紙と背景、手書きを消す、画像（貼る・動かす・外す）、暗記付箋、文字の書式、目次（題・作り直し・章を足す・外す・まとめる）、PDF の取り込み（新しいノート・既存のノートに足す。`blob` か `data`）、単語帳、単語カード（束・カード・まとめて足す・移す・進み具合・テスト範囲）、予定の印、目標。
 - まとめて実行（`batch`）: いくつかの命令を確認1回・戻す1回で。途中で失敗したらそこで止めて、どの手順かを返す。
 - データを変える命令は、どれも実行の前の中身を控えに取るので `restore_snapshot`（記録の「戻す」）で戻せる。消す命令はカタログで `destructive: true`。
 - 外枠でつなぐこと: 本棚の画面が持っている `FolderStore` を `SecretaryResources.folderStoreProvider` に渡し、`.secretaryDidEditFolders` を受けたらフォルダを読み直す。つなぐまでは、秘書はフォルダのファイル（`library/folders.json`）を直接読み書きするので、本棚の画面を開いたままだと、画面が次にフォルダを変えた時に秘書の変更を上書きすることがある。
-- 試験: `Tests/SecretaryMoreActionsTests.swift`（メモリだけのノート・フォルダ・カード・予定で。通信はしない）。
+- 試験: `Tests/SecretaryMoreActionsTests.swift`（メモリだけのノート・フォルダ・カード・予定で。通信はしない）、`Tests/SecretaryPDFTocActionsTests.swift`（PDF・目次・途中の知らせ）。
+- 新しいファイル: `NotesApp/Secretary/SecretaryPDFTocActions.swift`・`SecretaryDictation.swift`。`xcodegen generate` が要る。
 ## エージェント（アプリの中で実際に操作する AI、duet/native-notes-agent）
 
 「このノートを整理して」「大事なところをカードにして」のように頼むと、AI が秘書の命令を道具として使い、ノート・ページ・テキスト・しおり（と、命令の表にあるカード・予定・フォルダなど）を実際に作ったり直したりする。今のチャットより広い権限で動くが、変えたものはすべて履歴から元に戻せる。

@@ -169,15 +169,26 @@ final class SecretaryActionContext {
     let center: SecretaryActionCenter?
     /// ノートのほかに触るもの（フォルダ・単語カード・予定・画像の置き場所など）。
     let resources: SecretaryResources
+    /// 途中の知らせの宛先（命令の id。まとめて実行の手順も、もとの命令の知らせにする）。
+    let progressKey: String
+    /// 途中の知らせを受ける口（受け口が center でないとき。エージェントなど）。
+    var onProgress: (@MainActor (String, Int?, Int?) -> Void)?
     private var serial = 0
 
     init(repo: SecretaryNoteRepository, cmdID: String, now: Date, center: SecretaryActionCenter?,
-         resources: SecretaryResources? = nil) {
+         resources: SecretaryResources? = nil, progressKey: String? = nil) {
         self.repo = repo
         self.cmdID = cmdID
         self.now = now
         self.center = center
         self.resources = resources ?? center?.resources ?? SecretaryResources.current
+        self.progressKey = progressKey ?? cmdID
+    }
+
+    /// 長い命令の途中の知らせ（「PDFを読んでいます 12/300」など）。秘書の画面の上と、結果の running に出る。
+    func progress(_ message: String, done: Int? = nil, total: Int? = nil) {
+        onProgress?(message, done, total)
+        center?.reportProgress(progressKey, message: message, done: done, total: total)
     }
 
     /// 新しく作るものの id（`<命令id>-<連番>`）。同じ命令を2回実行しても同じ id になる。
@@ -232,6 +243,7 @@ struct SecretaryActionRegistry {
         registry.add(SecretaryMoreActions.definitions, SecretaryMoreActions.handlers())
         registry.add(SecretaryCardActions.definitions, SecretaryCardActions.handlers())
         registry.add(SecretaryAgendaActions.definitions, SecretaryAgendaActions.handlers())
+        registry.add(SecretaryPDFTocActions.definitions, SecretaryPDFTocActions.handlers())
         // まとめて実行は、ほかの命令がそろってから足す（中で使う表を持つため）。
         SecretaryBatchAction.install(into: &registry)
         return registry
