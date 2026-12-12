@@ -1,0 +1,55 @@
+# 共有シートの「ノートに送る」（Share Extension）と App Group を足した作り。
+# 署名に Apple ID（Xcode › 設定 › アカウント）と、App Group 入りのプロファイルが要るので、
+# いつもの組み立て（project.yml）からは外してある。使う時だけ
+#   xcodegen generate --spec project-share.yml
+# で作り直す（アプリの target に App Group と拡張の埋め込みが足される）。
+include:
+  - project.yml
+
+targets:
+  PrintNoteNotes:
+    entitlements:
+      path: NotesApp/PrintNoteNotes.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.kokitezuka.printnote
+    dependencies:
+      - target: PrintNoteShare
+        embed: true
+
+  # 共有シートの「ノートに送る」。受け取ったものを App Group の受信箱に写すだけ（取り込むのはアプリ）。
+  PrintNoteShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - ShareExtension
+      # 受信箱の形（読む側）と書く側は、アプリと同じファイルをそのまま使う。
+      - path: NotesApp/Notify/SharedInbox.swift
+      - path: NotesApp/Notify/SharedInboxWriter.swift
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: ノートに送る
+        CFBundlePackageType: XPC!
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 20
+              NSExtensionActivationSupportsFileWithMaxCount: 20
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+    entitlements:
+      path: ShareExtension/PrintNoteShare.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.kokitezuka.printnote
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kokitezuka.printnote.notes.share
+        PRODUCT_NAME: PrintNoteShare
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
