@@ -37,12 +37,14 @@ UI テストは `-uiTesting` で起動し、同じく指で書けるようにし
 | `Sources/Model/NoteStore.swift` | `Documents/notes/<id>.json` への保存。書き終わって0.5秒後に裏のキューで書く |
 | `Sources/Model/ToolSelection.swift` | ペン1・ペン2（色と太さを覚える）・消しゴム、Pencil の切り替え |
 | `Sources/Ink/StrokeGeometry.swift` | 消しゴムの当たり判定（今のアプリの `_strokeHit` と同じ）と外枠 |
-| `Sources/Ink/StrokeRenderer.swift` | 線を Core Graphics で描く（中間点を通る2次ベジェ、丸い端、マーカーは乗算） |
+| `Sources/Ink/StrokeRenderer.swift` | 線を Core Graphics で描く（ふつうの線は中間点を通る2次ベジェ、筆圧インクは輪郭を塗る、図形、マーカーは乗算）。今のアプリの page_painter.dart と同じ見た目 |
+| `Sources/Ink/InkEngine.swift` | 筆圧インクの輪郭を作る（今のアプリの ios/Runner/InkEngine.swift をそのまま持ってきた） |
+| `Sources/Ink/StrokeStyle.swift` | 線の `ink` 設定（sen/gain/shp/pat/op/sp）と、図形の消しゴム判定用の線分 |
 | `Sources/Ink/StrokeTileLayer.swift` | 書き終わった線のタイル描画（CATiledLayer） |
 | `Sources/UI/NoteListViewController.swift` | ノートの一覧（新規・開く・名前の変更・削除） |
 | `Sources/UI/NoteViewController.swift` | ノートの画面（縦スクロール・拡大・ツールバー・Pencil のダブルタップ／スクイーズ） |
 | `Sources/UI/PageView.swift` | 1ページ。書いている途中の線と、消しゴムの入力 |
-| `Tests/` | 単体テスト（JSON が Dart と同じ形・当たり判定・元に戻す／やり直す・保存） |
+| `Tests/` | 単体テスト（JSON が Dart と同じ形・当たり判定・元に戻す／やり直す・保存・インクと図形の描画準備） |
 | `UITests/` | UI テスト（ノートを作って線を書き、スクリーンショットを残す） |
 
 ## 描画のしかた（段1の目的）

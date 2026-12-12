@@ -27,7 +27,10 @@ final class PageView: UIView {
   var allowsFingerDrawing = false
 
   private let tileLayer = StrokeTileLayer()
-  private var strokes: [Stroke] = []
+  /// 描く準備をした線(ページの線と同じ順)。
+  private var rendered: [RenderedStroke] = []
+  /// 線の ID ごとの準備済みの形(線は一度書いたら形が変わらないので使い回す)。
+  private var renderCache: [String: RenderedStroke] = [:]
 
   // 書いている途中の線
   private let liveLayer = CAShapeLayer()
@@ -115,7 +118,20 @@ final class PageView: UIView {
 
   /// 線を入れ替える。`dirty`(ページ座標)を渡すと、その範囲のタイルだけ描き直す。nil なら全部。
   func setStrokes(_ strokes: [Stroke], dirty: CGRect?) {
-    self.strokes = strokes
+    var next: [RenderedStroke] = []
+    next.reserveCapacity(strokes.count)
+    var cache: [String: RenderedStroke] = [:]
+    for s in strokes {
+      let r = renderCache[s.id] ?? StrokeRenderer.render(s, pageWidth: Double(pageSize.width))
+      next.append(r)
+      cache[s.id] = r
+    }
+    // 消した線も、元に戻すで戻ってくることがあるので少しのあいだ残しておく。
+    if renderCache.count < 4000 {
+      cache.merge(renderCache) { current, _ in current }
+    }
+    renderCache = cache
+    rendered = next
     pushSnapshot()
     if let dirty, !dirty.isNull {
       tileLayer.setNeedsDisplay(toView(dirty).insetBy(dx: -2, dy: -2))
@@ -125,7 +141,7 @@ final class PageView: UIView {
   }
 
   private func pushSnapshot() {
-    tileLayer.snapshot.update(strokes: strokes, pageScale: pageScale)
+    tileLayer.snapshot.update(strokes: rendered, pageScale: pageScale)
   }
 
   /// 拡大が止まったときに呼ぶ。書いている途中の線をその倍率でくっきり描く

@@ -19,8 +19,16 @@ enum StrokeGeometry {
   static func drawBounds(of stroke: Stroke) -> CGRect {
     let b = bounds(of: stroke.points)
     if b.isNull { return b }
-    let pad = CGFloat(stroke.width) / 2 + 2
-    return b.insetBy(dx: -pad, dy: -pad)
+    var pad = stroke.width / 2 + 2
+    // 筆圧で太くなる線は、そのぶん広げる(太さの倍率は最大 1 + 感度×倍率×0.65)。
+    if let ink = stroke.inkStyle {
+      pad = stroke.width / 2 * max(1, 1 + ink.sensitivity * ink.pressureGain * 0.65) + 2
+    }
+    // 矢印の先は2点の外へ出ることがある。
+    if stroke.shape == "arrow" || stroke.shape == "axes" {
+      pad += 40
+    }
+    return b.insetBy(dx: -CGFloat(pad), dy: -CGFloat(pad))
   }
 
   /// 消しゴム(中心 `p`、半径 `radius`)がこの線に触れているか。
@@ -30,6 +38,10 @@ enum StrokeGeometry {
     let t2 = threshold * threshold
     let pts = stroke.points
     guard !pts.isEmpty else { return false }
+    // 図形は、描いた形の辺で判定する(楕円は36分割した線分)。
+    if let segments = StrokeShapeGeometry.segments(for: stroke) {
+      return segments.contains { segmentDistanceSquared(p, $0.0, $0.1) <= t2 }
+    }
     // 先に外枠で大まかにふるい落とす。
     let b = bounds(of: pts).insetBy(dx: -CGFloat(threshold), dy: -CGFloat(threshold))
     if !b.contains(p) { return false }

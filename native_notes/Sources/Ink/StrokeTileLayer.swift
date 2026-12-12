@@ -6,24 +6,21 @@ import CoreGraphics
 /// タイルは裏のスレッドで並行して描かれるので、鍵をかけて読み書きする。
 final class PageInkSnapshot: @unchecked Sendable {
   private let lock = NSLock()
-  private var strokes: [Stroke] = []
-  private var bounds: [CGRect] = []
+  private var strokes: [RenderedStroke] = []
   /// ページ座標 1 あたりの、レイヤー座標(pt)。
   private var pageScale: CGFloat = 1
 
-  func update(strokes: [Stroke], pageScale: CGFloat) {
-    let b = strokes.map(StrokeGeometry.drawBounds(of:))
+  func update(strokes: [RenderedStroke], pageScale: CGFloat) {
     lock.lock()
     self.strokes = strokes
-    self.bounds = b
     self.pageScale = pageScale
     lock.unlock()
   }
 
-  func read() -> (strokes: [Stroke], bounds: [CGRect], pageScale: CGFloat) {
+  func read() -> (strokes: [RenderedStroke], pageScale: CGFloat) {
     lock.lock()
     defer { lock.unlock() }
-    return (strokes, bounds, pageScale)
+    return (strokes, pageScale)
   }
 }
 
@@ -69,7 +66,7 @@ final class StrokeTileLayer: CATiledLayer {
     let tile = ctx.boundingBoxOfClipPath
     ctx.setFillColor(CGColor(gray: 1, alpha: 1))
     ctx.fill(tile)
-    let (strokes, bounds, pageScale) = snapshot.read()
+    let (strokes, pageScale) = snapshot.read()
     guard !strokes.isEmpty, pageScale > 0 else { return }
     let pageTile = CGRect(
       x: tile.minX / pageScale, y: tile.minY / pageScale,
@@ -77,14 +74,8 @@ final class StrokeTileLayer: CATiledLayer {
     ctx.saveGState()
     ctx.scaleBy(x: pageScale, y: pageScale)
     ctx.setShouldAntialias(true)
-    ctx.interpolationQuality = .high
     // マーカーを先に、ペンを後に。タイルにかかる線だけを描く。
-    for pass in 0..<2 {
-      let markers = pass == 0
-      for i in strokes.indices where strokes[i].isMarker == markers && bounds[i].intersects(pageTile) {
-        StrokeRenderer.draw(strokes[i], in: ctx)
-      }
-    }
+    StrokeRenderer.draw(strokes, in: ctx, clip: pageTile)
     ctx.restoreGState()
   }
 }
