@@ -315,3 +315,16 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 共有シートからの取り込み（`SharedInbox.swift`・`SharedContentImporter.swift`・`SharedImportCoordinator.swift`）: 今のアプリの Share Extension と同じ App Group の受信箱（`PrintNoteIntegration/Manifests`・`Payloads`）を、前面に来た時と `printnote://` で開かれた時に読む。アプリに直接渡されたファイル（`onOpenURL`）も取り込む。画像は1枚1ページ、PDF は1ページずつ画像、URL・テキストは 1600×2100 の紙に描いたページ（27行ずつ・`\f` で区切る・最初のページの `txt` に原文）。取り込めた項目だけを受信箱から消し、送り先のノートが消えていれば新しいノートにする。
 - テスト: `Tests/ReminderScheduleTests.swift`・`ThemeServiceTests.swift`・`MorningAudioTests.swift`・`SharedImportTests.swift`。`xcodegen generate` が要る。
 - まだ: Share Extension のターゲット（project.yml に足していない）・ウィジェット・ロック画面の再生操作・自宅サーバーの独自のルート証明書・複数の URL の切り替え。
+## 段3-6f: 苦手の記録・暗記・ノートの単語帳・書き出し
+
+- 単語帳の一覧の右上（`chart.bar.xaxis`）で「苦手の記録」（今のアプリの弱点ダッシュボード）。単語帳のカード（「もう一度」2回以上でまだ定着していない）、ノートの暗記マーカーの付箋（`ng` が1回以上）、ノートの AI 問題（`aiQuizzes` の `ng` が1回以上）を集める。
+  - 上に3つの数、教科別（Swift Charts の積み上げ棒と行）、最近2週間の暗記（ノートの `reviews` を日ごとに正解・まちがい）、苦手の多いもの（まちがえた割合＋最後にまちがえたかで並べる。15件、続きは「ほかの n 件」）、単語帳別、フォルダ別。
+  - カードをタップすると、その束の苦手をめくる（タップしたカードから）。付箋はノートを開く（つなぎ口 `onOpenNote`。無ければその付箋だけ暗記）。
+  - 右上の … から「苦手な付箋をめくる」（全部のノートの苦手な付箋を、苦手の順に暗記）と「苦手を書き出す」。
+- 暗記（`StickerQuizViewController`、今のアプリの `quiz_screen.dart`）: 付箋の周りを切り抜いた絵を隠して出し、タップ・スペースで答え、4段階（1〜4）で答える。見せた付箋をもう一度タップすると×。終わると ○の数とまちがえたところ、「まちがえた付箋だけもう一度」「最初からもう一度」。答えは付箋の記録（`ok`・`ng`・`lw`・`at`・`due`・`fs`・`fd`・`cs`・`reps`・`lapses`、FSRS は今のアプリの `srs.dart` と同じ）と暗記の記録 `reviews`（`sid`・`pid`・`label`・`at`・`ok`・`g`）に書く（`NoteStickerReview`）。
+- 暗記の途中経過（`QuizProgress`、今のアプリの `quiz_progress.dart`）: 周の並び・答え・×・位置・何周目かを24時間残す。家のサーバーの kv `quiz:<キー>` と同じ形（送る分は `QuizProgressStore.pendingKv()`、受け取りは `applyKv`。同期の段でつなぐ）。保存が無ければ、直近6時間の暗記の記録（30分以上あいた所より後）から続きを組み立てる。
+- 苦手の書き出し（今のアプリの `exportWeakPoints` とその結果のシート）: まちがえた付箋のあるページの絵（隠す範囲に番号付きの赤い枠）と `prompt.txt` を一時フォルダに作り、プロンプトのコピー・共有シート（ファイルに保存・AirDrop）・Claude.ai を開く。単語帳の苦手なカードもプロンプトに入る。1冊の画面の書き出しメニューからは、その束の苦手なカードだけ。
+- ノートの単語帳（`VocabularyViewController`、今のアプリの `vocabulary_screen.dart`）: 単語・読み・意味・例文と元のページ。＋で追加、タップで編集、スワイプ・長押しで削除（下の「元に戻す」・⌘Z）。… から「カードにしてめくる」（束 `vocab-<ノートid>`、カード id は `束:0:<単語id>` なので学びのたねにも書き出せる）。保存はノートの `vocabulary`（今のアプリと同じキー）。
+- キーボードで答える（`TypedAnswerViewController`、今のアプリの `typed_answer_screen.dart`）: 題ごとの入力欄（自動修正なし）、英作文・和文英訳の語数、書きかけを `typedDraft:<id>` に残す、空欄の確認、提出。問題の中身と提出は呼ぶ側が渡す（「問題」の段でつなぐ）。
+- 新しいファイル: `Cards/WeakPoints.swift`、`Cards/WeakPointCharts.swift`、`Cards/WeakPointDashboardViewController.swift`、`Cards/WeakPointExport.swift`、`Cards/QuizProgress.swift`、`Cards/StickerQuizViewController.swift`、`Cards/NoteVocabulary.swift`、`Cards/VocabularyViewController.swift`、`Cards/TypedAnswerViewController.swift`、`Tests/WeakPointTests.swift`、`Tests/QuizProgressTests.swift`。`xcodegen generate` が要る。
+- まだ: 編集画面からの暗記・単語帳の入口（つなぎ方は下の通り、編集画面の担当がつなぐ）、AI 問題を解く画面、教科横断の「今日の復習」の暗記、家のサーバーとの同期。
