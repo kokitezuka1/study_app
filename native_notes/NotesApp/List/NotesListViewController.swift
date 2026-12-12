@@ -601,6 +601,9 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         items.append(UIAction(title: "読み込む（PDF・画像・ノート）", image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
             self?.presentImporter()
         })
+        items += LibraryScanExtras.menuElements(library: library, presenter: self, folder: { [weak self] in
+            self?.scope.folderForNewNotes ?? ""
+        }, open: { [weak self] document in self?.openNote(document.id) })
         return items
     }
 
