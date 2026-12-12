@@ -736,13 +736,6 @@ final class AIProposalCell: UITableViewCell {
     }
 }
 
-private extension UIFont {
-    func withWeight(_ weight: UIFont.Weight) -> UIFont {
-        let descriptor = fontDescriptor.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: weight]])
-        return UIFont(descriptor: descriptor, size: 0)
-    }
-}
-
 // MARK: - 入力欄
 
 final class AIChatInputBar: UIView, UITextViewDelegate {

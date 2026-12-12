@@ -1840,7 +1840,7 @@ extension NoteEditorViewController {
             y: min(max((center.y - page.frame.minY) * k, 0), size.height)
         )
         guard let index = document.pages.firstIndex(where: { $0.id == page.pageID }) else { return }
-        let note = KobunPaste.textNote(text: text, center: point, pageSize: size, fontSize: TextNote.sizePresets[1].size)
+        let note = KobunPaste.textNote(text: text, center: point, pageSize: size, fontSize: TextStyleSettings.sizePresets[1].size)
         let before = document.pages[index].textNotes
         changeTextNotes(pageID: page.pageID, from: before, to: before + [note])
     }

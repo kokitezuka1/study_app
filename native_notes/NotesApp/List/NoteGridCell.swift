@@ -191,7 +191,8 @@ final class NoteGridCell: UICollectionViewCell {
     }
 }
 
-private extension UIFont {
+/// アプリ全体で使う（検索・AIの画面からも呼ぶので private にしない）。
+extension UIFont {
     /// 文字の型を保ったまま太さだけ変える。
     func withWeight(_ weight: UIFont.Weight) -> UIFont {
         let descriptor = fontDescriptor.addingAttributes([

@@ -18,7 +18,7 @@ final class RecordingDetailViewController: UIViewController, UITableViewDataSour
 
     private let player = RecordingPlayer()
     private var insight = RecordingInsight()
-    private var tab: Tab = .transcript
+    private var selectedTab: Tab = .transcript
     private var currentSegment: Int?
     private var isScrubbing = false
     private var preparing = false
@@ -81,8 +81,8 @@ final class RecordingDetailViewController: UIViewController, UITableViewDataSour
 
         insight = store.insight(id: recording.id)
         // 要約があれば要約、無ければ文字起こしを先に見せる（今のアプリと同じ）。
-        tab = insight.hasSummary ? .summary : .transcript
-        segmented.selectedSegmentIndex = tab.rawValue
+        selectedTab = insight.hasSummary ? .summary : .transcript
+        segmented.selectedSegmentIndex = selectedTab.rawValue
         refresh()
         playerChanged()
     }
@@ -149,7 +149,7 @@ final class RecordingDetailViewController: UIViewController, UITableViewDataSour
 
         segmented.addAction(UIAction { [weak self] _ in
             guard let self, let tab = Tab(rawValue: self.segmented.selectedSegmentIndex) else { return }
-            self.tab = tab
+            self.selectedTab = tab
             self.refresh()
         }, for: .valueChanged)
 
@@ -244,7 +244,7 @@ final class RecordingDetailViewController: UIViewController, UITableViewDataSour
 
         let busy = insights.stage(of: recording.id) == .transcribing
         let error = insights.error(of: recording.id)
-        switch tab {
+        switch selectedTab {
         case .summary:
             transcriptTable.isHidden = true
             if insight.hasSummary {
@@ -430,7 +430,7 @@ final class RecordingDetailViewController: UIViewController, UITableViewDataSour
 
     /// 再生位置の行に色を付け、再生中は見える所まで流す。
     private func updateCurrentSegment() {
-        guard tab == .transcript, !transcriptTable.isHidden else { return }
+        guard selectedTab == .transcript, !transcriptTable.isHidden else { return }
         let index = player.isLoaded ? TranscriptTiming.currentIndex(in: insight.segments, at: player.currentTime) : nil
         guard index != currentSegment else { return }
         let previous = currentSegment
@@ -457,11 +457,11 @@ final class RecordingDetailViewController: UIViewController, UITableViewDataSour
     }
 
     private func currentText() -> String {
-        tab == .summary ? insight.summary : insight.plainText
+        selectedTab == .summary ? insight.summary : insight.plainText
     }
 
     private func copyText() {
-        let text = tab == .summary ? plainFromMarkdown(insight.summary) : insight.plainText
+        let text = selectedTab == .summary ? plainFromMarkdown(insight.summary) : insight.plainText
         guard !text.isEmpty else { return }
         UIPasteboard.general.string = text
         RecordingToast.show("コピーしました", in: view)
@@ -469,7 +469,7 @@ final class RecordingDetailViewController: UIViewController, UITableViewDataSour
 
     private func addTextToNote() {
         guard let addToNote else { return }
-        let summary = tab == .summary
+        let summary = selectedTab == .summary
         let text = summary ? insight.summary : insight.plainText
         guard !text.isEmpty else { return }
         let name = recording.title ?? "録音"
