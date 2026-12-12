@@ -8,7 +8,12 @@ enum LibraryDragItem: Hashable, Sendable {
     /// ドラッグの部品を作る（ほかの app へは題名・フォルダ名の文字として渡る）。
     @MainActor
     func dragItem(title: String) -> UIDragItem {
-        let item = UIDragItem(itemProvider: NSItemProvider(object: title as NSString))
+        let provider = NSItemProvider(object: title as NSString)
+        // ノートを画面の端へ運ぶと、そのノートを開いた新しいウインドウになる（iPad の複数ウインドウ）。
+        if case .note(let id) = self, UIApplication.shared.supportsMultipleScenes {
+            provider.registerObject(NoteWindowScene.activity(noteID: id, title: title), visibility: .all)
+        }
+        let item = UIDragItem(itemProvider: provider)
         item.localObject = self
         return item
     }

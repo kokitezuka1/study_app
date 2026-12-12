@@ -500,3 +500,15 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 苦手の記録: 上に「01 ・苦手」のタイル（合計を大きな点の数字・カード／付箋／AI の数・最近14日の暗記を点の棒、まちがえた分は赤橙）。見出しは「02 ・教科別」…、数は赤橙の点の数字。
 - 書くページ（編集画面の紙・キャンバス）は変えない（ダークの時と同じ）。
 - テストは `Tests/DotThemeTests.swift`。ファイルが増えたので `xcodegen generate` が要る。
+
+## iPad の複数ウインドウ（Stage Manager・Split View）（`NotesApp/Windows/`）
+- Info.plist（project.yml）に `UIApplicationSceneManifest` › `UIApplicationSupportsMultipleScenes: true`。SwiftUI の `WindowGroup` がウインドウを作る。ウインドウごとに本棚（`LibrarySplitViewController`・ナビゲーション・選択・開いているノート）を持つ。
+- 入口（`PrintNoteNotesApp.swift`）: ふつうのウインドウ（`WindowGroup`）と、ノートを開いたウインドウ（`WindowGroup(id: "note", for: String.self)`。値はノートの id）。中身は `NotesSceneView`（ウインドウ1つぶん）→ `NotesRootView`（UIKit の本棚を載せる）。
+- 新しいウインドウで開く: ノートの長押しメニュー「新しいウインドウで開く」（SwiftUI の `openWindow`）。ノートを画面の端へドラッグしても新しいウインドウになる（ドラッグに `NSUserActivity` `com.kokitezuka.printnote.notes.open-note` を付ける。`onContinueUserActivity` で開く）。
+- 外から来たもの: `printnote://open`・ショートカットの「開く」・共有シートの取り込み・確認の表示は、いちばん前のウインドウ（操作中 → キー → 前に出ている → 最後に前に来た）だけで扱う（`NotesWindowRouter`）。リンクのたびに新しいウインドウを作らないよう `handlesExternalEvents(preferring: ["*"], allowing: ["*"])`。
+- 同じノートを2つのウインドウで: `OpenNoteRegistry` が開いているノートの最新の版を1つ持つ（画面が消えれば外れる弱い参照）。編集画面は保存のたびに `OpenNoteSession.commit` を通し、間にほかのウインドウが書いていたら、ページごとに3方向で合わせてから保存する（`OpenNoteMerge`。片方だけが変えたページ・題名・項目はその方、両方が同じページを変えたら書いた方、足したページは両方残す）。書くともう一方のウインドウが最新の版を読み直す（元に戻す履歴はその時に捨てる）。2つ目に開いたウインドウは最新の版から始める。
+- 保存（`DocumentStore`）: 保存待ちをノートごとに持つ（前は1冊ぶんだけで、別のウインドウで別のノートを書くと片方の変更が落ちた）。`load` は保存待ちの版を先に返し、裏で書いている途中なら書き終わりを待つ。消したノートは保存待ちを捨て、`documentStoreDidDeleteNote` を知らせる（開いている編集画面は閉じて、もう保存しない）。
+- 本棚の操作（移動・お気に入り・ゴミ箱・名前と教科・同期の切り替え）でファイルを書き換えたノートを別のウインドウで開いていれば、`noteFileDidChangeOutsideEditor` で読み直す（古い版で上書きしない）。フォルダの保存（`FolderStore`）は同じ保存先で1つを使い、別のウインドウの本棚が変わったらこちらも読み直す。
+- 復元: ウインドウごとに開いていたノートを `@SceneStorage("notes.openNoteID")` に覚え、次に開いた時に開き直す（ロックしたノートは復元では開かない）。ウインドウの名前（App スイッチャー・Stage Manager）は開いているノートの題名。
+- 裏へ回る時: ウインドウごとに、書きかけの文字を確定して保存を書き切る。アプリ全体（すべてのウインドウが裏）の時は今までどおり全部を書き切る（2つのウインドウの組から来ても1回だけ）。
+- 新しいファイル: `Windows/OpenNoteRegistry.swift`（`OpenNoteRegistry`・`OpenNoteSession`・`OpenNoteMerge`）、`Windows/NotesWindowRouter.swift`（`NotesWindowRouter`・`NoteWindowScene`・`NotesSceneHolder`）、テスト `Tests/MultiWindowTests.swift`。`xcodegen generate` が要る。

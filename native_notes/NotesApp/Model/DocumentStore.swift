@@ -4,8 +4,15 @@ enum DocumentStoreError: Error, Equatable {
     case notFound(String)
 }
 
+extension Notification.Name {
+    /// ノートのファイルを消した。userInfo["noteID"] に id。object は DocumentStore。
+    /// 別のウインドウでそのノートを開いている編集画面は、これを見て閉じる（消したノートを書き戻さないため）。
+    static let documentStoreDidDeleteNote = Notification.Name("DocumentStoreDidDeleteNote")
+}
+
 /// ノートの保存先（Documents/notes/<id>.json）。
 /// 書き込みは「最後の変更から0.5秒後」にまとめて行い、JSONを作って書くのは裏のキューで行う。
+/// 保存を待っているノートは id ごとに持つ（iPad の別ウインドウで2冊を同時に書いても、片方の変更を落とさない）。
 @MainActor
 final class DocumentStore {
     static let debounceNanoseconds: UInt64 = 500_000_000
@@ -16,8 +23,11 @@ final class DocumentStore {
     /// 読み込んだ PDF（Documents/notes/pdf）。ノートごとに `<id>.pdf` と、ページ対応の `<id>.pages.json`。
     let pdfDirectory: URL
     private let writeQueue = DispatchQueue(label: "notes.store.write", qos: .utility)
-    private var pending: StudyDocument?
-    private var saveTask: Task<Void, Never>?
+    /// まだ書いていない最新の版（id ごと）。`load` はこれを先に返す（ディスクより新しいため）。
+    private var pending: [String: StudyDocument] = [:]
+    private var saveTasks: [String: Task<Void, Never>] = [:]
+    /// 裏のキューへ送ったが、書き終わったかまだ確かめていないノート。読む・消す前に書き終わりを待つ。
+    private var flushedIDs: Set<String> = []
 
     init(directory: URL) throws {
         self.directory = directory
@@ -74,7 +84,10 @@ final class DocumentStore {
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
+    /// ノートを読む。保存を待っている版があればそれを返す（別のウインドウが開いても、最新の中身から始める）。
     func load(id: String) throws -> StudyDocument {
+        if let document = pending[id] { return document }
+        waitForWrites(of: id)
         let url = fileURL(id)
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw DocumentStoreError.notFound(id)
@@ -90,17 +103,17 @@ final class DocumentStore {
     }
 
     func rename(id: String, to title: String) throws {
-        if pending?.id == id { pending?.title = title }
+        pending[id]?.title = title
         var document = try load(id: id)
         document.title = title
         try writeNow(document)
     }
 
     func delete(id: String) throws {
-        if pending?.id == id {
-            pending = nil
-            saveTask?.cancel()
-        }
+        pending[id] = nil
+        saveTasks.removeValue(forKey: id)?.cancel()
+        // 裏で書いている途中の版が、消した後にファイルを作り直さないように待つ。
+        waitForWrites(of: id)
         // このノートが使っている画像も消す（ほかのノートは同じ画像を使わないので安全）。
         if let document = try? load(id: id) {
             images.delete(keys: document.pages.flatMap { $0.imageNotes.map(\.imageKey) })
@@ -109,6 +122,7 @@ final class DocumentStore {
         // ノートの PDF と対応表も消す（無くてもよい）。
         try? FileManager.default.removeItem(at: pdfURL(noteID: id))
         try? FileManager.default.removeItem(at: pageMapURL(noteID: id))
+        NotificationCenter.default.post(name: .documentStoreDidDeleteNote, object: self, userInfo: ["noteID": id])
     }
 
     /// 読み込んだノートを書く。`rawJSON` があれば、その内容をそのまま書く（今のアプリの項目を残すため）。
@@ -123,30 +137,50 @@ final class DocumentStore {
     // MARK: 書く
 
     /// 書く予定にする。0.5秒の間に次の変更が来たら、その時からまた0.5秒待つ。
+    /// 待つ時間はノートごと（別のウインドウで別のノートを書き続けても、こちらの保存は遅れない）。
     func scheduleSave(_ document: StudyDocument) {
-        pending = document
-        saveTask?.cancel()
-        saveTask = Task { [weak self] in
+        let id = document.id
+        pending[id] = document
+        saveTasks[id]?.cancel()
+        saveTasks[id] = Task { [weak self] in
             try? await Task.sleep(nanoseconds: DocumentStore.debounceNanoseconds)
             guard !Task.isCancelled, let self else { return }
-            self.flush()
+            self.flush(id: id)
         }
     }
 
-    /// 予定されている保存を、いま裏のキューへ送る（書き終わるのは待たない）。
+    /// 予定されている保存（全部のノート）を、いま裏のキューへ送る（書き終わるのは待たない）。
     func flush() {
-        guard let document = pending else { return }
-        pending = nil
-        let url = fileURL(document.id)
+        for id in Array(pending.keys) { flush(id: id) }
+    }
+
+    /// 1冊だけ、予定されている保存を裏のキューへ送る。
+    func flush(id: String) {
+        saveTasks.removeValue(forKey: id)?.cancel()
+        guard let document = pending.removeValue(forKey: id) else { return }
+        flushedIDs.insert(id)
+        let url = fileURL(id)
         writeQueue.async {
             try? DocumentStore.encodeAndWrite(document, to: url)
         }
+    }
+
+    /// 保存を待っているノートがあるか（テスト・確認用）。
+    func hasPendingSave(id: String) -> Bool {
+        pending[id] != nil
+    }
+
+    /// 裏へ送ったこのノートの書き込みが終わるまで待つ（送っていなければ待たない）。
+    private func waitForWrites(of id: String) {
+        guard flushedIDs.remove(id) != nil else { return }
+        writeQueue.sync {}
     }
 
     /// 予定されている保存を送り、書き終わるまで待つ（アプリが裏へ回る時に使う）。
     func flushAndWait() {
         flush()
         writeQueue.sync {}
+        flushedIDs.removeAll()
     }
 
     private func writeNow(_ document: StudyDocument) throws {

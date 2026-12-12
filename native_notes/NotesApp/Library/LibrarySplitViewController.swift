@@ -14,6 +14,13 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
     private var sidebarHiddenForEditor = false
     /// 右に出している、一覧の場所ではない行（今日の復習・単語帳・苦手）。シートを閉じた後の選び直しに使う。
     private var shownDestination: LibrarySidebarViewController.Item?
+    /// ウインドウが出てから開くノート（ウインドウの復元・「新しいウインドウで開く」）。
+    private var noteToOpenWhenShown: (id: String, pageIndex: Int?, allowsUnlock: Bool, skipsTrashed: Bool)?
+    private var hasAppeared = false
+    /// このウインドウで開いているノートが変わった（nil は本棚に戻った）。ウインドウの復元に覚える。
+    var onOpenNoteChange: (@MainActor (String?) -> Void)?
+    /// 新しいウインドウでノートを開く（このウインドウの SwiftUI の openWindow。外枠が付ける）。
+    var openNoteWindow: (@MainActor (String) -> Void)?
 
     convenience init(store: DocumentStore, cards: CardLibrary?) {
         self.init(library: LibraryController(store: store, cards: cards))
@@ -47,6 +54,48 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
     /// いま見えている側のナビゲーション（狭い画面では押して入る側）。外から画面を積むときに使う。
     var currentNavigation: UINavigationController {
         isCollapsed ? compactNavigation : secondaryNavigation
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        hasAppeared = true
+        if let request = noteToOpenWhenShown {
+            noteToOpenWhenShown = nil
+            openNote(id: request.id, pageIndex: request.pageIndex, allowsUnlock: request.allowsUnlock, skipsTrashed: request.skipsTrashed)
+        }
+    }
+
+    // MARK: ウインドウ（iPad の複数ウインドウ）
+
+    /// このウインドウでノートを開く。まだ画面に出ていなければ、出てから開く。
+    /// `allowsUnlock` が false なら、ロックしたノートは開かない（復元のたびに Face ID を求めないため）。
+    /// `skipsTrashed` なら、ゴミ箱のノートは開かない（今のアプリと同じく、新しいウインドウ・復元の最初のノートとしても）。
+    func openNote(id: String, pageIndex: Int? = nil, allowsUnlock: Bool = true, skipsTrashed: Bool = false) {
+        guard hasAppeared else {
+            noteToOpenWhenShown = (id, pageIndex, allowsUnlock, skipsTrashed)
+            return
+        }
+        if !allowsUnlock, NoteLock.shared.needsUnlock(id) { return }
+        if skipsTrashed, library.document(id: id)?.isTrashed == true { return }
+        // 既にこのノートを開いていれば、積み直さない。
+        if let top = currentNavigation.topViewController as? NoteEditorViewController, top.document.id == id { return }
+        AppNavigation.openNote(id: id, store: library.store, in: currentNavigation, pageIndex: pageIndex)
+    }
+
+    /// 裏へ回る時: 開いているノートの書きかけを確定する（保存はこの後でまとめて書く）。
+    func commitPendingEdits() {
+        for navigation in [secondaryNavigation, compactNavigation] {
+            for case let editor as NoteEditorViewController in navigation.viewControllers {
+                editor.commitPendingEdits()
+            }
+        }
+    }
+
+    /// 開いているノートを知らせ、ウインドウの名前（App スイッチャー・Stage Manager に出る）を合わせる。
+    private func reportOpenNote() {
+        let editor = currentNavigation.viewControllers.last { $0 is NoteEditorViewController } as? NoteEditorViewController
+        view.window?.windowScene?.title = editor?.document.title
+        onOpenNoteChange?(editor?.document.id)
     }
 
     /// 外から（「機能を探す」など）サイドバーの行を開く。
@@ -109,6 +158,11 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
     }
 
     // MARK: UINavigationControllerDelegate
+
+    func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
+        guard navigationController === currentNavigation else { return }
+        reportOpenNote()
+    }
 
     func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
         let isEditor = viewController is NoteEditorViewController

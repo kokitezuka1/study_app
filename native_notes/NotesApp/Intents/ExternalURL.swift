@@ -178,11 +178,10 @@ final class ExternalOpenRouter {
         handler(request.0, request.1)
     }
 
-    /// いちばん上の画面の本物のつなぎ方（ロックの確認つきで開く）。
-    static func libraryHandler(store: DocumentStore, split: LibrarySplitViewController) -> @MainActor (String, Int?) -> Void {
-        { [weak split] noteID, pageIndex in
-            guard let split else { return }
-            AppNavigation.openNote(id: noteID, store: store, in: split.currentNavigation, pageIndex: pageIndex)
+    /// 本物のつなぎ方: いちばん前のウインドウ（iPad の複数ウインドウでは、操作中のウインドウ）で、ロックの確認つきで開く。
+    static func libraryHandler() -> @MainActor (String, Int?) -> Void {
+        { noteID, pageIndex in
+            NotesWindowRouter.shared.openNoteInActiveWindow(id: noteID, pageIndex: pageIndex)
         }
     }
 }
