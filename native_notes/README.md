@@ -161,3 +161,17 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 当たった所はページの上で黄色く光り、今見ている一致は橙色になる。
 - 今のアプリが家のサーバーに置いた文字の配置（`tlk` の blob）を読む口（`PageTextLayout(blob:)`）はあるが、取ってくるのは同期の段で作る。
 - テスト: `Tests/NoteSearchTests.swift`。
+
+## 段3-AI: AIで学ぶ（4択・フラッシュカード・記述の添削・カードづくり・暗記マーカーの候補）
+
+- 今のアプリの `claude_service.dart`（問題づくり・採点）、`ai_quiz_screen` / `ai_flashcard_screen` / `ai_written_screen`、`marker_suggestion_service.dart`、`class_questions.dart` を移した。置き場は `NotesApp/AIStudy/`。
+- AI の呼び方は `AIStudyTransport`（`/ai/generate` と `/ai/marker-suggestions` と同じ中身: prompt・images（長辺1568px の JPEG）・json・schema・model（sonnet / haiku）・timeout）。コーディネーターがほかの AI の口につなぐ。同じ形で家のサーバーへ送る `HomeServerAIStudyTransport` もある（URL と合言葉は本人が設定で入れる。既定は空）。
+- 依頼文と答えの読み取りは `AIStudyPrompts`（今のアプリと同じ文・同じ JSON の形。前後の文やコードブロックは無視して `{…}` を読む）。
+- 4択: 苦手な付箋（`ng` が1以上）のページの絵と、前に作って間違えたAI問題（10問まで）から5問。これまでの正答率で難しさを変える（80%以上で難しく、40%以下で易しく。5問未満は変えない）。解くときは4択（正解が緑・選んだ誤りが赤・解説）かフラッシュカード（タップで裏返し・できた／まちがえた）。横にめくる。結果の画面で間違えた問題だけやり直せる。
+- 記述: このページだけ／ノート全体から5問（模範解答・採点の要点つき）。添削は文字だけで AI に頼み、70点以上を正解にする。
+- 記録はノートの JSON の `aiQuizzes`・`aiWritten`（今のアプリと同じキー: q・choices・ci・exp・ok・ng・lw・at／q・ma・rub・ua・sc・fb）。今の `StudyDocument` には項目が無いので `extra` の中を読み書きする。知らない項目は残す。
+- カード: ページの絵から単語帳のカード（front・back・point・kind・choices）を作り、選んで「(ノート名)のカード」（束 `chat-ノートid`・部分 `main`・カード id `束:番号`）に入れる。今のアプリのノートの AI が入れる束と同じ形なので、単語帳・学びのたね・家のサーバーで同じカード・同じ覚え具合になる。作った4択問題もカード（choice）にできる。同じ表のカードは入れない。取り消せる。
+- 暗記マーカーの候補: ページの絵・読み取った文字の行・今ある付箋の枠を送り、AI は「どの行のどの文字列か」を返す。枠は端末で読んだ文字の位置から求め、文字の高さ×0.12 だけ広げる（行が見つからなければ AI の枠）。今ある付箋や先の候補と半分より多く重なるものは捨てる。採用すると、その枠を覆う横一本の帯（太さは枠の高さ）。表示は `MarkerSuggestionOverlayView`（点線の枠と ✓ ✕）と `MarkerSuggestionBar`（候補の数・すべて採用）。
+- 授業でわからなかったこと: 記録のシートと置き場（kv `classQuestion:{id}` と同じ形、新しいほうを使う）。同期はまだつないでいない（送る分は `pendingKv()`）。
+- 新しいファイル: `AIStudy/*.swift`、`Tests/AIStudyTests.swift`。`xcodegen generate` が要る。
+- まだ: グループ（複数のノート）をまたぐ4択（`groupQuizIntro` だけある）、学習ガイド・目次・翻訳・質問チャット（ai-chat の担当）。
