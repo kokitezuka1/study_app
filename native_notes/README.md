@@ -17,7 +17,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 
 ## ファイルの役割
 
-- `project.yml` … XcodeGen の設定（アプリ・単体テスト・UI テストの3つ）。
+- `project.yml` … XcodeGen の設定（アプリ・共有シートの拡張機能・単体テスト・UI テストの4つ）。
 - `NotesApp/PrintNoteNotesApp.swift` … アプリの入口（SwiftUI の外枠）と、UIKit の一覧を載せる部分。
 - `NotesApp/Model/InkModel.swift` … `Stroke` / `StudyPage` / `StudyDocument`。Dart 版（`models.dart`）と同じキー名・同じ形の JSON。
 - `NotesApp/Model/NoteJSON.swift` … JSON の読み書き（日付は Dart の `toIso8601String` と合う形）。
@@ -320,7 +320,10 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 省電力（`PowerSaver.swift`）: 低電力モードで電源につながっていない時だけ「節約中」。変わったら `PowerSaver.didChange`。
 - 共有シートからの取り込み（`SharedInbox.swift`・`SharedContentImporter.swift`・`SharedImportCoordinator.swift`）: 今のアプリの Share Extension と同じ App Group の受信箱（`PrintNoteIntegration/Manifests`・`Payloads`）を、前面に来た時と `printnote://` で開かれた時に読む。アプリに直接渡されたファイル（`onOpenURL`）も取り込む。画像は1枚1ページ、PDF は1ページずつ画像、URL・テキストは 1600×2100 の紙に描いたページ（27行ずつ・`\f` で区切る・最初のページの `txt` に原文）。取り込めた項目だけを受信箱から消し、送り先のノートが消えていれば新しいノートにする。
 - テスト: `Tests/ReminderScheduleTests.swift`・`ThemeServiceTests.swift`・`MorningAudioTests.swift`・`SharedImportTests.swift`。`xcodegen generate` が要る。
-- まだ: Share Extension のターゲット（project.yml に足していない）・ウィジェット・ロック画面の再生操作・自宅サーバーの独自のルート証明書・複数の URL の切り替え。
+- 共有シートの「ノートに送る」（Share Extension・ターゲット `PrintNoteShare`、`com.kokitezuka.printnote.notes.share`）: `ShareExtension/ShareViewController.swift`（小さなシート。何を送るか・ノートの名前（なくてもよい）・キャンセル／送る）と `ShareExtension/ShareAttachment.swift`（型の見分け・1つずつ写す）。受信箱に書くのは `NotesApp/Notify/SharedInboxWriter.swift`（`SharedInbox.swift` と一緒にアプリと拡張機能の両方に入れる）。ファイルはメモリに読まず `Payloads/` に写し（写す間は `.<id>.partial`）、まとまりを写し終わってから `Manifests/<id>.json` をまとめて書く（`commit`）。キャンセル・失敗はファイルを消す（`discard`）。途中で終わった1日より古い残りは次に開いたときに消す（`sweepOrphans`）。アプリは次に前面に来たときに取り込む（拡張機能からアプリは開かない）。
+- App Group `group.com.kokitezuka.printnote`: アプリ（`NotesApp/PrintNoteNotes.entitlements`）と拡張機能（`ShareExtension/PrintNoteShare.entitlements`）の両方。今のアプリ（Flutter）も同じ App Group なので、両方入っていると先に開いた方が取り込む。
+- テスト: `Tests/SharedInboxWriterTests.swift`（書いたものを SharedInboxStore が読める・消せる・名前・残りの片付け）。
+- まだ: ウィジェット・ロック画面の再生操作・自宅サーバーの独自のルート証明書・複数の URL の切り替え。共有シートで送り先のノートを選ぶこと（今はいつも新しいノート）。
 ## 段3-6f: 苦手の記録・暗記・ノートの単語帳・書き出し
 
 - 単語帳の一覧の右上（`chart.bar.xaxis`）で「苦手の記録」（今のアプリの弱点ダッシュボード）。単語帳のカード（「もう一度」2回以上でまだ定着していない）、ノートの暗記マーカーの付箋（`ng` が1回以上）、ノートの AI 問題（`aiQuizzes` の `ng` が1回以上）を集める。
