@@ -1,0 +1,286 @@
+import UIKit
+
+/// 家のサーバーとの同期の設定（アドレス・合言葉・ルート証明書・接続の確認・最終同期・前もって保存）。
+/// シートで出す: `present(HomeSyncSettingsViewController.make(controller: c), animated: true)`。
+@MainActor
+final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDelegate {
+    private enum Row {
+        case address, backup, key, certificate
+        case enabled
+        case test, syncNow
+        case lastSync, pending, error
+        case prefetch
+    }
+
+    private let controller: HomeSyncController
+    private let addressField = UITextField()
+    private let backupField = UITextField()
+    private let keyField = UITextField()
+    private let certificateField = UITextField()
+    private let enabledSwitch = UISwitch()
+    private var testing = false
+    private var testResult: (ok: Bool, message: String)?
+    private var syncing = false
+
+    static func make(controller: HomeSyncController) -> UIViewController {
+        UINavigationController(rootViewController: HomeSyncSettingsViewController(controller: controller))
+    }
+
+    init(controller: HomeSyncController) {
+        self.controller = controller
+        super.init(style: .insetGrouped)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private var sections: [[Row]] {
+        var list: [[Row]] = [[.address, .backup, .key, .certificate], [.enabled], [.test]]
+        var status: [Row] = [.lastSync, .pending]
+        if controller.snapshot.lastError != nil { status.append(.error) }
+        if controller.engine != nil { status.append(.syncNow) }
+        list.append(status)
+        list.append([.prefetch])
+        return list
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "家のサーバーと同期"
+        navigationItem.leftBarButtonItem = UIBarButtonItem(
+            systemItem: .cancel, primaryAction: UIAction { [weak self] _ in self?.dismiss(animated: true) })
+        let save = UIBarButtonItem(title: "保存", primaryAction: UIAction { [weak self] _ in self?.save() })
+        save.style = .done
+        navigationItem.rightBarButtonItem = save
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "row")
+        tableView.keyboardDismissMode = .interactive
+
+        let config = controller.config
+        setUp(addressField, placeholder: "https://…（例: 家の LAN のアドレス）", text: config.cleanAddresses.first)
+        setUp(backupField, placeholder: "予備（任意: VPN などのアドレス）",
+              text: config.cleanAddresses.dropFirst().joined(separator: ", "))
+        for field in [addressField, backupField] {
+            field.keyboardType = .URL
+            field.textContentType = .URL
+        }
+        setUp(keyField, placeholder: "合言葉", text: controller.syncKey)
+        keyField.isSecureTextEntry = true
+        keyField.textContentType = .password
+        setUp(certificateField, placeholder: "任意: -----BEGIN CERTIFICATE-----…", text: config.rootCertificatePEM)
+        addressField.accessibilityIdentifier = "homeSyncAddress"
+        keyField.accessibilityIdentifier = "homeSyncKey"
+        enabledSwitch.isOn = config.enabled
+
+        NotificationCenter.default.addObserver(self, selector: #selector(statusChanged),
+                                               name: .homeSyncStatusDidChange, object: controller)
+    }
+
+    @objc private func statusChanged() {
+        // 入力中の欄があるときは、表を作り直さない（打っている文字が消えないように）。
+        guard ![addressField, backupField, keyField, certificateField].contains(where: \.isFirstResponder) else { return }
+        tableView.reloadData()
+    }
+
+    private func setUp(_ field: UITextField, placeholder: String, text: String?) {
+        field.placeholder = placeholder
+        field.text = text
+        field.autocapitalizationType = .none
+        field.autocorrectionType = .no
+        field.spellCheckingType = .no
+        field.clearButtonMode = .whileEditing
+        field.returnKeyType = .done
+        field.delegate = self
+        field.font = .preferredFont(forTextStyle: .body)
+        field.adjustsFontForContentSizeCategory = true
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        textField.resignFirstResponder()
+        return true
+    }
+
+    /// 入っているアドレス（主・予備の順）。
+    private var enteredAddresses: [String] {
+        let backups = (backupField.text ?? "").split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\n" }).map(String.init)
+        return URLSessionHomeTransport.cleanAddresses([addressField.text ?? ""] + backups)
+    }
+
+    private var enteredKey: String { (keyField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func save() {
+        view.endEditing(true)
+        let invalid = enteredAddresses.first { !HomeSyncConfig.isValidAddress($0) }
+        if let invalid {
+            testResult = (false, "アドレスの形が正しくありません: \(invalid)（https:// から入れてください）")
+            tableView.reloadData()
+            return
+        }
+        var config = controller.config
+        config.addresses = enteredAddresses
+        config.rootCertificatePEM = certificateField.text ?? ""
+        config.enabled = enabledSwitch.isOn
+        controller.reconfigure(config, syncKey: enteredKey)
+        dismiss(animated: true)
+    }
+
+    private func test() {
+        guard !testing else { return }
+        view.endEditing(true)
+        testing = true
+        testResult = nil
+        tableView.reloadData()
+        let addresses = enteredAddresses, pem = certificateField.text ?? "", key = enteredKey
+        Task { [weak self] in
+            let result = await HomeSyncController.testConnection(addresses: addresses, rootCertificatePEM: pem, syncKey: key)
+            guard let self else { return }
+            self.testing = false
+            self.testResult = result
+            self.tableView.reloadData()
+        }
+    }
+
+    private func syncNow() {
+        guard !syncing else { return }
+        syncing = true
+        tableView.reloadData()
+        Task { [weak self] in
+            await self?.controller.syncNow()
+            guard let self else { return }
+            self.syncing = false
+            self.tableView.reloadData()
+        }
+    }
+
+    // MARK: 表
+
+    override func numberOfSections(in tableView: UITableView) -> Int { sections.count }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        sections[section].count
+    }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        switch sections[section].first {
+        case .address: "接続"
+        case .lastSync: "同期の様子"
+        case .prefetch: "画像を前もって保存"
+        default: nil
+        }
+    }
+
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        switch sections[section].first {
+        case .address:
+            "アドレスと合言葉は、この端末だけに保存します（合言葉はキーチェーン）。証明書は、端末にルート証明書を入れていないときだけ貼り付けます。"
+        case .test:
+            testing ? "確かめています…" : testResult?.message
+        case .prefetch:
+            "ページの画像と文字の配置を、開く前に手元へ入れておきます。"
+        default:
+            nil
+        }
+    }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
+        cell.accessoryView = nil
+        cell.accessoryType = .none
+        cell.selectionStyle = .none
+        cell.contentView.subviews.filter { $0 is UITextField }.forEach { $0.removeFromSuperview() }
+        var content = UIListContentConfiguration.valueCell()
+        let snapshot = controller.snapshot
+        switch sections[indexPath.section][indexPath.row] {
+        case .address: return fieldCell(cell, label: "アドレス", field: addressField)
+        case .backup: return fieldCell(cell, label: "予備", field: backupField)
+        case .key: return fieldCell(cell, label: "合言葉", field: keyField)
+        case .certificate: return fieldCell(cell, label: "証明書", field: certificateField)
+        case .enabled:
+            content = .cell()
+            content.text = "同期を使う"
+            cell.accessoryView = enabledSwitch
+        case .test:
+            content = .cell()
+            content.text = testing ? "確かめています…" : "接続を確かめる"
+            content.textProperties.color = .tintColor
+            if let result = testResult, !testing {
+                content.image = UIImage(systemName: result.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                content.imageProperties.tintColor = result.ok ? .systemGreen : .systemOrange
+            }
+            cell.selectionStyle = .default
+        case .syncNow:
+            content = .cell()
+            content.text = syncing || snapshot.busy ? "同期しています…" : "今すぐ同期"
+            content.textProperties.color = .tintColor
+            cell.selectionStyle = .default
+        case .lastSync:
+            content.text = "最終同期"
+            if controller.engine == nil {
+                content.secondaryText = controller.isConfigured ? "準備中" : "未設定"
+            } else if let last = snapshot.lastSyncAt {
+                content.secondaryText = last.formatted(date: .abbreviated, time: .standard)
+            } else {
+                content.secondaryText = snapshot.busy ? "同期しています…" : "まだ同期していません"
+            }
+        case .pending:
+            content.text = "未送信"
+            var text = "\(snapshot.pendingPushCount)件"
+            if snapshot.pushErrorCount > 0 { text += "（うち送信失敗 \(snapshot.pushErrorCount)件）" }
+            content.secondaryText = text
+        case .error:
+            content = .subtitleCell()
+            content.text = "エラー"
+            content.secondaryText = snapshot.lastError
+            content.secondaryTextProperties.color = .systemOrange
+            content.image = UIImage(systemName: "exclamationmark.triangle.fill")
+            content.imageProperties.tintColor = .systemOrange
+        case .prefetch:
+            content.text = "前もって保存"
+            content.secondaryText = controller.config.prefetch.label
+            let button = UIButton(type: .system)
+            var configuration = UIButton.Configuration.plain()
+            configuration.title = controller.config.prefetch.label
+            configuration.image = UIImage(systemName: "chevron.up.chevron.down")
+            configuration.imagePlacement = .trailing
+            configuration.imagePadding = 4
+            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
+            button.configuration = configuration
+            button.menu = UIMenu(children: HomeSyncPrefetchMode.allCases.map { mode in
+                UIAction(title: mode.label, state: mode == controller.config.prefetch ? .on : .off) { [weak self] _ in
+                    self?.controller.setPrefetchMode(mode)
+                    self?.tableView.reloadData()
+                }
+            })
+            button.showsMenuAsPrimaryAction = true
+            button.sizeToFit()
+            content.secondaryText = nil
+            cell.accessoryView = button
+        }
+        cell.contentConfiguration = content
+        return cell
+    }
+
+    private func fieldCell(_ cell: UITableViewCell, label: String, field: UITextField) -> UITableViewCell {
+        var content = UIListContentConfiguration.cell()
+        content.text = label
+        cell.contentConfiguration = content
+        field.translatesAutoresizingMaskIntoConstraints = false
+        cell.contentView.addSubview(field)
+        NSLayoutConstraint.activate([
+            field.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: 110),
+            field.trailingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.trailingAnchor),
+            field.topAnchor.constraint(equalTo: cell.contentView.topAnchor),
+            field.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor),
+            field.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+        ])
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        switch sections[indexPath.section][indexPath.row] {
+        case .test: test()
+        case .syncNow: syncNow()
+        default: break
+        }
+    }
+}
