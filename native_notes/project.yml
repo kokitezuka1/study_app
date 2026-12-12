@@ -1,0 +1,81 @@
+# XcodeGen の設定。`xcodegen generate` で NativeNotes.xcodeproj を作る(.xcodeproj は git に入れない)。
+name: NativeNotes
+options:
+  bundleIdPrefix: com.kokitezuka.printnote
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+  developmentLanguage: ja
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    DEVELOPMENT_TEAM: WKQ5X9RU93
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "2"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  NativeNotes:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+    info:
+      path: Sources/App/Info.plist
+      properties:
+        CFBundleDisplayName: ノート試作
+        CFBundleDevelopmentRegion: ja
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default Configuration
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_NAME: NativeNotes
+        PRODUCT_BUNDLE_IDENTIFIER: com.kokitezuka.printnote.notes
+  NativeNotesTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: NativeNotes
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kokitezuka.printnote.notes.tests
+        GENERATE_INFOPLIST_FILE: YES
+  NativeNotesUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: NativeNotes
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kokitezuka.printnote.notes.uitests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  NativeNotes:
+    build:
+      targets:
+        NativeNotes: all
+        NativeNotesTests: [test]
+        NativeNotesUITests: [test]
+    test:
+      gatherCoverageData: false
+      targets:
+        - NativeNotesTests
+        - NativeNotesUITests

@@ -1,0 +1,7 @@
+# XcodeGen が作るもの・ビルドの成果物(コミットしない)
+*.xcodeproj/
+build/
+DerivedData/
+*.xcresult/
+# project.yml から作られる Info.plist
+Sources/App/Info.plist
