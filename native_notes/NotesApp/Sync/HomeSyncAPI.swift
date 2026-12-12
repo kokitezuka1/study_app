@@ -71,6 +71,28 @@ struct HomeHTTPResponse: Sendable {
 /// HTTP の送り口（テストでは偽物に差し替える）。
 protocol HomeHTTPTransport: Sendable {
     func send(_ request: HomeHTTPRequest) async throws -> HomeHTTPResponse
+    /// 本文をファイルから送る（録音・PDF などの大きなファイル。メモリに読み込まない）。request.body は使わない。
+    func send(_ request: HomeHTTPRequest, bodyFile: URL) async throws -> HomeHTTPResponse
+    /// 応答の本文をファイルに受け取る。2xx のときだけ destination に置き、返す body は空。
+    /// それ以外のときは destination に触らず、body に応答の本文（エラーの文）を入れて返す。
+    func download(_ request: HomeHTTPRequest, to destination: URL) async throws -> HomeHTTPResponse
+}
+
+extension HomeHTTPTransport {
+    /// 既定（テストの偽物など）: ファイルを読み込んでふつうに送る。
+    func send(_ request: HomeHTTPRequest, bodyFile: URL) async throws -> HomeHTTPResponse {
+        var withBody = request
+        withBody.body = try Data(contentsOf: bodyFile)
+        return try await send(withBody)
+    }
+
+    /// 既定（テストの偽物など）: ふつうに受け取ってからファイルに書く。
+    func download(_ request: HomeHTTPRequest, to destination: URL) async throws -> HomeHTTPResponse {
+        let response = try await send(request)
+        guard response.ok else { return response }
+        try response.body.write(to: destination, options: .atomic)
+        return HomeHTTPResponse(status: response.status, body: Data())
+    }
 }
 
 // MARK: 同期の API
@@ -94,6 +116,24 @@ protocol HomeSyncAPI: Sendable {
     /// ファイルの取り出し口（`/api/files/blobs/<id>/<file>`）を、まとめて調べる。無いキーは入らない。
     func blobFilePaths(_ keys: [String]) async throws -> [String: String]
     func deleteBlob(_ key: String) async throws
+    /// 大きなファイルを、メモリに読み込まずに置く（すでにあれば何もしない）。
+    func uploadBlobFile(_ key: String, fileURL: URL) async throws
+    /// ファイルを destination に取る（サーバーに無ければ false）。
+    func downloadBlobFile(_ key: String, to destination: URL) async throws -> Bool
+}
+
+extension HomeSyncAPI {
+    /// 既定（テストの偽サーバーなど）: 読み込んで uploadBlob に渡す。
+    func uploadBlobFile(_ key: String, fileURL: URL) async throws {
+        try await uploadBlob(key, Data(contentsOf: fileURL))
+    }
+
+    /// 既定（テストの偽サーバーなど）: downloadBlob で取ってファイルに書く。
+    func downloadBlobFile(_ key: String, to destination: URL) async throws -> Bool {
+        guard let data = try await downloadBlob(key) else { return false }
+        try data.write(to: destination, options: .atomic)
+        return true
+    }
 }
 
 enum HomeSyncRecordID {
@@ -131,7 +171,7 @@ struct HomeSyncClient: HomeSyncAPI {
 
     private func call(_ method: String, _ path: String, json: JSONObject? = nil, body: Data? = nil,
                       contentType: String? = nil, timeout: TimeInterval = 60) async throws -> HomeHTTPResponse {
-        var request = HomeHTTPRequest(method: method, path: path, headers: [Self.keyHeader: key], timeout: timeout)
+        var request = HomeHTTPRequest(method: method, path: path, headers: [Self.keyHeader: self.key], timeout: timeout)
         if let json {
             request.body = SyncJSON.encode(json)
             request.contentType = "application/json"
@@ -217,6 +257,14 @@ struct HomeSyncClient: HomeSyncAPI {
 
     /// multipart/form-data の本文（今のアプリと同じ欄: id・key・file）。
     static func multipartBody(id: String, key: String, data: Data, boundary: String) -> Data {
+        var body = multipartHead(id: id, key: key, boundary: boundary)
+        body.append(data)
+        body.append(multipartTail(boundary: boundary))
+        return body
+    }
+
+    /// multipart の本文のうち、ファイルの中身より前（id・key の欄と、file の欄の頭）。
+    static func multipartHead(id: String, key: String, boundary: String) -> Data {
         var body = Data()
         func field(_ name: String, _ value: String) {
             body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
@@ -225,9 +273,42 @@ struct HomeSyncClient: HomeSyncAPI {
         field("key", key)
         body.append(Data(("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(id).bin\"\r\n"
             + "Content-Type: application/octet-stream\r\n\r\n").utf8))
-        body.append(data)
-        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
         return body
+    }
+
+    /// multipart の本文のうち、ファイルの中身より後。
+    static func multipartTail(boundary: String) -> Data {
+        Data("\r\n--\(boundary)--\r\n".utf8)
+    }
+
+    /// multipart の本文を一時ファイルに書く（ファイルの中身は 1MB ずつ写すので、メモリに全部は載せない）。
+    /// 書いたファイルの場所を返す（使い終わったら消す）。
+    static func writeMultipartFile(id: String, key: String, source: URL, boundary: String) throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("home-sync-upload-\(UUID().uuidString).multipart")
+        guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        do {
+            let output = try FileHandle(forWritingTo: url)
+            defer { try? output.close() }
+            let input = try FileHandle(forReadingFrom: source)
+            defer { try? input.close() }
+            try output.write(contentsOf: multipartHead(id: id, key: key, boundary: boundary))
+            while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty {
+                try output.write(contentsOf: chunk)
+            }
+            try output.write(contentsOf: multipartTail(boundary: boundary))
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
+        return url
+    }
+
+    /// ファイルの大きさ（バイト。読めなければ 0）。
+    static func fileSize(_ url: URL) -> Int {
+        ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? 0
     }
 
     func uploadBlob(_ key: String, _ data: Data) async throws {
@@ -275,5 +356,33 @@ struct HomeSyncClient: HomeSyncAPI {
 
     func deleteBlob(_ key: String) async throws {
         try await delete("blobs", HomeSyncRecordID.blob(key))
+    }
+
+    func uploadBlobFile(_ key: String, fileURL: URL) async throws {
+        let id = HomeSyncRecordID.blob(key)
+        if try await get("blobs", id) != nil { return }
+        let boundary = "printnote\(UInt32.random(in: 0...UInt32.max))"
+        let bodyURL = try Self.writeMultipartFile(id: id, key: key, source: fileURL, boundary: boundary)
+        defer { try? FileManager.default.removeItem(at: bodyURL) }
+        // 大きなファイルは、遅い回線（VPN）でも送り切れるよう長く待つ（uploadBlob と同じ目安）。
+        let request = HomeHTTPRequest(method: "POST", path: "/api/collections/blobs/records",
+                                      headers: [Self.keyHeader: self.key],
+                                      contentType: "multipart/form-data; boundary=\(boundary)",
+                                      timeout: TimeInterval(180 + Self.fileSize(fileURL) / (64 * 1024)))
+        let r = try await transport.send(request, bodyFile: bodyURL)
+        if r.ok { return }
+        if try await get("blobs", id) != nil { return }
+        throw Self.failure("ファイルの送信", r)
+    }
+
+    func downloadBlobFile(_ key: String, to destination: URL) async throws -> Bool {
+        let id = HomeSyncRecordID.blob(key)
+        guard let record = try await get("blobs", id),
+              let file = SyncJSON.string(record["file"]), !file.isEmpty else { return false }
+        let request = HomeHTTPRequest(method: "GET", path: "/api/files/blobs/\(id)/\(file)",
+                                      headers: [Self.keyHeader: self.key], timeout: 15 * 60)
+        let r = try await transport.download(request, to: destination)
+        guard r.ok else { throw Self.failure("ファイルの取得", r) }
+        return true
     }
 }

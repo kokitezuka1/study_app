@@ -1,7 +1,8 @@
 import Foundation
 
 // 「授業でわからなかったこと」の記録（今のアプリの data/class_questions.dart）。
-// 端末に置き、家のサーバーの kv `classQuestion:{id}` で全端末にそろえる（同期はコーディネーターがつなぐ）。
+// 端末に置き、家のサーバーの kv `classQuestion:{id}` で全端末にそろえる（`Sync/StudyKvSyncBridges.swift` の
+// ClassQuestionSyncBridge がつなぐ）。
 // 家のサーバーの予定づくりが、まだ解決していないものを振り返りのタスクにする。
 
 /// 授業でわからなかったこと1件。JSON は id・text・subject・date・note_id・page・resolved・at。
@@ -67,15 +68,32 @@ struct ClassQuestion: Equatable, Identifiable, Sendable {
 @MainActor
 final class ClassQuestionStore {
     static let defaultsKey = "classQuestions"
+    /// まだ家のサーバーへ送っていない kv のキー（アプリを閉じても残す。端末ごと）。
+    static let unsentKey = "classQuestionsUnsent"
+
+    /// アプリで1つの置き場（同期はこれにつなぐ）。
+    static let shared = ClassQuestionStore()
 
     private let defaults: UserDefaults
     private var all: [String: ClassQuestion] = [:]
     /// まだ家のサーバーへ送っていない kv（`classQuestion:{id}`）。
-    private(set) var pendingKeys: Set<String> = []
+    private(set) var pendingKeys: Set<String> = [] {
+        didSet {
+            if pendingKeys.isEmpty {
+                defaults.removeObject(forKey: Self.unsentKey)
+            } else {
+                defaults.set(pendingKeys.sorted(), forKey: Self.unsentKey)
+            }
+        }
+    }
     var onChange: (() -> Void)?
+    /// この端末で記録・解決したときに呼ぶ（同期がつなぐ。サーバーから届いた値では呼ばない）。
+    var onLocalSave: (@MainActor () -> Void)?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        // didSet は init の中では呼ばれないので、そのまま入れる。
+        pendingKeys = Set(defaults.stringArray(forKey: Self.unsentKey) ?? [])
         if let data = defaults.data(forKey: Self.defaultsKey),
            let map = (try? JSONDecoder().decode(JSONValue.self, from: data))?.objectValue {
             for value in map.values {
@@ -142,5 +160,6 @@ final class ClassQuestionStore {
         let map = JSONValue.object(all.mapValues(\.json))
         if let data = try? JSONEncoder().encode(map) { defaults.set(data, forKey: Self.defaultsKey) }
         onChange?()
+        if send { onLocalSave?() }
     }
 }

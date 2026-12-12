@@ -1740,6 +1740,11 @@ extension NoteEditorViewController {
     @objc private func noteChangedElsewhere(_ notification: Notification) {
         let changedID = (notification.userInfo?["noteID"] as? String) ?? (notification.userInfo?["id"] as? String)
         guard changedID == document.id else { return }
+        if notification.userInfo?["pdf"] as? Bool == true {
+            // 同期で PDF の背景（PDF か対応表）が届いた: 読み直して敷く。
+            pdfBackgrounds = PDFPageBackgrounds.load(pdfURL: store.pdfURL(noteID: document.id),
+                                                     pageMapURL: store.pageMapURL(noteID: document.id))
+        }
         store.flush()
         guard let fresh = try? store.load(id: document.id) else { return }
         replaceDocument(with: fresh)
@@ -1815,7 +1820,7 @@ extension NoteEditorViewController {
             },
             currentPageIndex: { [unowned self] in self.currentPageIndex },
             cardStore: AppServices.shared?.cards.store,
-            classQuestions: ClassQuestionStore(),
+            classQuestions: ClassQuestionStore.shared,
             openSettings: { [weak self] in self?.present(NoteAI.makeSettings(), animated: true) }
         )
         present(AIStudyViewController.make(context: context), animated: true)
