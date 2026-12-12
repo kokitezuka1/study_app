@@ -275,7 +275,7 @@ final class CircleAskSiriViewController: UIViewController {
         guard #available(iOS 18.2, *) else { return }
         let activity = NSUserActivity(activityType: "com.kokitezuka.printnote.notes.circle-ask")
         activity.title = title
-        activity.appEntityIdentifier = EntityIdentifier(for: CircledAreaEntity.self, identifier: entity.id)
+        activity.appEntityIdentifier = EntityIdentifier(for: entity)
         userActivity = activity
         activity.becomeCurrent()
     }

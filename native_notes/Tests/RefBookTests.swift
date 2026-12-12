@@ -281,13 +281,14 @@ final class RefBookTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = RefBookStore(defaults: defaults)
-        var saves = 0
-        store.onLocalSave = { saves += 1 }
+        // 閉じた変数を書き換えると Swift 6 で Sendable の誤りになるので、数は箱に入れる。
+        let saves = SaveCounter()
+        store.onLocalSave = { saves.count += 1 }
 
         XCTAssertNil(store.takeUnsentKv())
         store.upsert(RefBook(id: "a", name: "A", noteId: "n", splitPercent: 52.5, rtl: false,
                              entries: [RefBookEntry(3, 1, 0, manual: true)]))
-        XCTAssertEqual(saves, 1)
+        XCTAssertEqual(saves.count, 1)
         XCTAssertTrue(store.hasUnsentKv)
         let value = try XCTUnwrap(store.takeUnsentKv())
         XCTAssertFalse(store.hasUnsentKv)
@@ -385,6 +386,12 @@ final class RefBookTests: XCTestCase {
         XCTAssertEqual(link.label(bookName: nil), "文法書 p.42（登録が消えた本）")
         XCTAssertEqual(RefBookLinkStore.entryKey(kind: .kanbun, title: "未"), "kanbun|未")
     }
+}
+
+/// 保存の知らせの数（onLocalSave から数える）。
+@MainActor
+private final class SaveCounter {
+    var count = 0
 }
 
 /// ページの id の数字を、そのまま画像の幅にして返す（文字認識の偽物が読む）。

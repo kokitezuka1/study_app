@@ -241,7 +241,7 @@ final class NoteAITests: XCTestCase {
         let service = NoteAIChatService(client: client, renderer: tempRenderer())
         let doc = document(pages: 2)
         let history = [AIChatMessage(role: "user", text: "前の質問"), AIChatMessage(role: "model", text: "前の答え")]
-        let answer = try await service.ask(document: doc, history: history, question: "太陽王は？") { _ in }
+        let answer = try await service.ask(document: doc, history: history, question: "太陽王は？", onPartial: { _ in })
         XCTAssertEqual(answer, "ルイ14世です(2ページ目より)")
 
         let bodies = fake.sentBodies
