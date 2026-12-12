@@ -154,7 +154,7 @@ final class AgendaViewController: UITableViewController {
     @objc private func dataChanged() {
         guard !reloadScheduled else { return }
         reloadScheduled = true
-        DispatchQueue.main.async { [weak self] in
+        Task { @MainActor [weak self] in
             guard let self else { return }
             self.reloadScheduled = false
             self.updateBarItems()
@@ -482,7 +482,7 @@ final class AgendaViewController: UITableViewController {
         cell.contentConfiguration = config
     }
 
-    private func smallButton(_ title: String, action: @escaping () -> Void) -> UIButton {
+    private func smallButton(_ title: String, action: @escaping @MainActor () -> Void) -> UIButton {
         var config = UIButton.Configuration.tinted()
         config.title = title
         config.buttonSize = .small
@@ -887,11 +887,11 @@ final class AgendaItemDetailViewController: UITableViewController {
 /// 予定を作り直すときの要望欄（閉じても下書きを残す）。
 final class AgendaRequestViewController: UIViewController, UIAdaptivePresentationControllerDelegate {
     private let textView = UITextView()
-    private let onSubmit: (String) -> Void
-    private let onCancel: (String) -> Void
+    private let onSubmit: @MainActor (String) -> Void
+    private let onCancel: @MainActor (String) -> Void
     private var submitted = false
 
-    init(title: String, draft: String, onSubmit: @escaping (String) -> Void, onCancel: @escaping (String) -> Void) {
+    init(title: String, draft: String, onSubmit: @escaping @MainActor (String) -> Void, onCancel: @escaping @MainActor (String) -> Void) {
         self.onSubmit = onSubmit
         self.onCancel = onCancel
         super.init(nibName: nil, bundle: nil)

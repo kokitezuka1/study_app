@@ -7,8 +7,8 @@ final class AgendaCheckCell: UITableViewCell {
     private let checkButton = UIButton(type: .system)
     private let listView = UIListContentView(configuration: .subtitleCell())
     private let actionButton = UIButton(configuration: .tinted())
-    private var onToggle: (() -> Void)?
-    private var onAction: (() -> Void)?
+    private var onToggle: (@MainActor () -> Void)?
+    private var onAction: (@MainActor () -> Void)?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -55,7 +55,7 @@ final class AgendaCheckCell: UITableViewCell {
         var actionTint: UIColor = .tintColor
     }
 
-    func configure(_ m: Model, onToggle: (() -> Void)?, onAction: (() -> Void)? = nil) {
+    func configure(_ m: Model, onToggle: (@MainActor () -> Void)?, onAction: (@MainActor () -> Void)? = nil) {
         self.onToggle = onToggle
         self.onAction = onAction
         let symbol = m.checked ? "checkmark.circle.fill" : "circle"
