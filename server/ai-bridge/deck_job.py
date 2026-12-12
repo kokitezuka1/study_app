@@ -389,7 +389,59 @@ def make_cards(deck: str, part: str, title: str, style: str, where: str, text: s
             # (教材を読み直して中身が変われば、build_material が作り直す)。
             print(f"{deck} [{part}] カードにできない: {answer.strip()[:160]!r}", flush=True)
             return []
-    cards, seen, section = [], set(), ""
+    return shape_cards(deck, part, raws, book, text, page_range)
+
+
+# 本の問題番号で数える種類(本の問題1問=1枚)。これ以外(見返しの単語・発音など)は、
+# 同じ数字でも問題番号とは別の通し番号なので、番号・id を分ける。
+PROBLEM_KINDS = ("", "choice", "fill", "error", "order", "qa")
+PAGE_HEAD_RE = re.compile(r"^#{1,3}\s*p\.\s*(\d{1,4})\s*$", re.M)
+
+
+def page_blocks(text: str) -> list[tuple[int, str]]:
+    """「## p.20」の見出しで区切った (ページ, そのページの文字)。見出しが無ければ []。"""
+    heads = list(PAGE_HEAD_RE.finditer(text))
+    return [(int(m.group(1)), text[m.end(): heads[i + 1].start() if i + 1 < len(heads) else len(text)])
+            for i, m in enumerate(heads)]
+
+
+def _squash(s: str) -> str:
+    return re.sub(r"[\s（）()【】「」『』、。,.　]+", "", s)
+
+
+def locate_page(blocks: list[tuple[int, str]], no: str, front: str, answer: str = "") -> int | None:
+    """教材の「## p.N」から、カードが載っているページを探す。1つに決まらなければ None。
+
+    手がかりの順: 行の頭の問題番号 → 問題文の書き出し → 答えの語(一問一答は答えが教材の太字)。
+    """
+    if not blocks:
+        return None
+    if no.isdigit():
+        # 行の頭に問題番号(「563 」「563.」「(563)」など)があるページ。
+        pat = re.compile(rf"(?m)^\s*[（(]?0*{no}(?!\d)[)）.．:：]?(?=\s|$|[^\d])")
+        hits = [page for page, body in blocks if pat.search(body)]
+        if len(hits) == 1:
+            return hits[0]
+    squashed = [(page, _squash(body)) for page, body in blocks]
+    keys = [_squash(front)[:12], _squash(re.sub(r"[（(][^）)]*[）)]", "", answer))[:12]]
+    for key, least in zip(keys, (6, 2)):
+        if len(key) >= least:
+            hits = [page for page, body in squashed if key in body]
+            if len(hits) == 1:
+                return hits[0]
+    return None
+
+
+def shape_cards(deck: str, part: str, raws: list, book: bool, text: str = "",
+                page_range: tuple[int, int] | None = None) -> list[dict]:
+    """AIが出したカードを、番号・id・ページを整えてアプリに出す形にする。
+
+    ページはAIの答えより、教材の「## p.N」の見出しを信じる(2026-12-12)。前は範囲の外の
+    ページを部分の最初のページにしていたため、見返しの単語112枚がまとめて「p.610」になった。
+    """
+    blocks = page_blocks(text)
+    known_pages = {page for page, _ in blocks}
+    cards, seen, section, last_page = [], set(), "", 0
     for n, raw in enumerate(raws, start=1):
         if not isinstance(raw, dict):
             continue
@@ -397,13 +449,27 @@ def make_cards(deck: str, part: str, title: str, style: str, where: str, text: s
         section = str(raw.get("section") or "").strip() or section
         raw["section"] = section
         given = str(raw.get("no") or "").strip()
-        no = given if book and given else str(n)
-        card_id = f"{deck}:{no}" if book and given else f"{deck}:{part}:{n}"
+        kind = str(raw.get("kind") or "").strip()[:10]
+        if book and given and given.isdigit() and kind not in PROBLEM_KINDS:
+            # 見返しの単語の「7」と問題7を同じカード(同じ覚え具合)にしない。
+            no, card_id = f"{kind}-{given}", f"{deck}:{kind}:{given}"
+        elif book and given:
+            no, card_id = given, f"{deck}:{given}"
+        else:
+            no, card_id = str(n), f"{deck}:{part}:{n}"
         card = clean_card(card_id, raw, no)
         if card is None or card["id"] in seen:
             continue
-        if page_range and not page_range[0] <= card["page"] <= page_range[1]:
-            card["page"] = page_range[0]
+        found = locate_page(blocks, given, card["front"], card["answer"])
+        if found is not None:
+            card["page"] = found
+        elif blocks and card["page"] not in known_pages:
+            # 教材に無いページ。前のカードのページ(並びは教材の順)にする。分からなければ 0。
+            card["page"] = last_page
+        elif page_range and not page_range[0] <= card["page"] <= page_range[1]:
+            card["page"] = last_page or page_range[0]
+        if card["page"]:
+            last_page = card["page"]
         seen.add(card["id"])
         cards.append(card)
     return cards
