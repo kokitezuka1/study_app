@@ -5,7 +5,9 @@ import UIKit
 enum ExternalConfirmationPresenter {
     static func topViewController() -> UIViewController? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let windows = scenes.flatMap(\.windows)
+        // iPad の複数ウインドウでは、操作中のウインドウに出す。
+        let active = scenes.filter { $0.activationState == .foregroundActive }
+        let windows = (active.isEmpty ? scenes : active).flatMap(\.windows)
         var top = (windows.first { $0.isKeyWindow } ?? windows.first)?.rootViewController
         while let presented = top?.presentedViewController, !presented.isBeingDismissed {
             top = presented

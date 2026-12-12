@@ -22,6 +22,12 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     private let store: DocumentStore
     private(set) var document: StudyDocument
+    /// 別のウインドウで同じノートを開いた時の、共通の版とのつながり（Windows/OpenNoteRegistry.swift）。
+    private var openSession: OpenNoteSession?
+    /// 別のウインドウの版を読み直している間（保存し直さない）。
+    private var applyingOtherWindowEdit = false
+    /// このノートが消された（もう保存しない）。
+    private var noteWasDeleted = false
     /// 全ページで1つの元に戻す履歴（ページをまたいで、描いた順に戻る）。
     private let inkUndoManager = UndoManager()
     /// ペンケース・消しゴムの設定（Pens/PenToolbox.swift。保存もそこ）。
@@ -166,6 +172,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        startOpenNoteSession()
         view.backgroundColor = .systemGroupedBackground
         title = document.title
         navigationItem.largeTitleDisplayMode = .never
@@ -199,6 +206,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         // 同期・秘書がこのノートを書き換えたら、ファイルから読み直す。
         NotificationCenter.default.addObserver(self, selector: #selector(noteChangedElsewhere(_:)), name: .homeSyncNoteDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(noteChangedElsewhere(_:)), name: .secretaryDidEditNote, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(noteChangedElsewhere(_:)), name: .noteFileDidChangeOutsideEditor, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(noteWasDeletedElsewhere(_:)), name: .documentStoreDidDeleteNote, object: nil)
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -1017,9 +1026,13 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     /// 内容が変わった時。更新日時を直し、保存を予定し、ボタンの状態を直す。
     private func documentDidChange() {
-        document.updatedAt = Date()
-        store.scheduleSave(document)
-        AppServices.shared?.sync.noteSaved(document.id)
+        guard !noteWasDeleted else { return }
+        if !applyingOtherWindowEdit {
+            document.updatedAt = Date()
+            // 別のウインドウが同じノートを書いていたら、ページごとに合わせた版を保存する。
+            store.scheduleSave(openSession?.commit(document) ?? document)
+            AppServices.shared?.sync.noteSaved(document.id)
+        }
         updateUndoButtons()
         if isShowingSearch {
             searchPanel?.refresh()
@@ -2302,4 +2315,51 @@ extension NoteEditorViewController: SystemToolPickerHost {
     }
 
     func systemPickerCircleAsk() { startCircleAsk() }
+}
+
+// MARK: - 別のウインドウ（iPad の複数ウインドウ）
+
+extension NoteEditorViewController {
+    /// 開いた時に、共通の版に登録する。別のウインドウが先に開いていれば、その最新の版から始める。
+    private func startOpenNoteSession() {
+        guard openSession == nil else { return }
+        let session = OpenNoteSession(document: document)
+        session.onOtherWindowChange = { [weak self] in self?.adoptOtherWindowEdit() }
+        openSession = session
+        document = session.document
+    }
+
+    /// 別のウインドウが同じノートを書いた: 最新の版を読み直す（元に戻す履歴は捨てる）。
+    private func adoptOtherWindowEdit() {
+        guard !noteWasDeleted, isViewLoaded else { return }
+        // 書きかけの文字は、先にこの画面の変更として確定する（合わせてから読み直す）。
+        endTextEditing()
+        guard let latest = openSession?.adoptLatest() else { return }
+        applyingOtherWindowEdit = true
+        defer { applyingOtherWindowEdit = false }
+        replaceDocument(with: latest)
+        // replaceDocument が入れ替えない項目も、最新の版にそろえる。
+        document.group = latest.group
+        document.syncEnabled = latest.syncEnabled
+        document.createdAt = latest.createdAt
+        document.updatedAt = latest.updatedAt
+    }
+
+    /// 別のウインドウ・同期などでこのノートが消された: 保存をやめて、この画面を閉じる。
+    @objc private func noteWasDeletedElsewhere(_ notification: Notification) {
+        guard (notification.userInfo?["noteID"] as? String) == document.id, !noteWasDeleted else { return }
+        noteWasDeleted = true
+        openSession?.close()
+        OpenNoteRegistry.shared.forget(document.id)
+        if presentedViewController != nil { dismiss(animated: false) }
+        guard let navigation = navigationController,
+              let index = navigation.viewControllers.firstIndex(of: self), index > 0 else { return }
+        navigation.setViewControllers(Array(navigation.viewControllers.prefix(index)), animated: true)
+    }
+
+    /// ウインドウが裏へ回る時: 書きかけの文字を確定して、保存の予定に入れる。
+    func commitPendingEdits() {
+        guard isViewLoaded else { return }
+        endTextEditing()
+    }
 }

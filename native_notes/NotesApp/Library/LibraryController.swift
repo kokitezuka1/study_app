@@ -65,7 +65,8 @@ final class LibraryController {
     init(store: DocumentStore, cards: CardLibrary? = nil) {
         self.store = store
         self.cards = cards
-        folders = FolderStore(directory: store.directory.appendingPathComponent("library", isDirectory: true))
+        // フォルダの保存は、同じ保存先のウインドウ同士で1つを使う（別のウインドウの変更を古い中身で上書きしないため）。
+        folders = Self.sharedFolderStore(for: store)
         sort = LibrarySort(rawValue: UserDefaults.standard.string(forKey: Self.sortKey) ?? "") ?? .updatedDesc
         groupsBySubject = UserDefaults.standard.bool(forKey: Self.subjectSectionsKey)
         loadDocuments()
@@ -75,9 +76,43 @@ final class LibraryController {
         folderObserver = NotificationCenter.default.addObserver(forName: .secretaryDidEditFolders, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.notify() }
         }
+        // iPad の別のウインドウの本棚が変えたら、こちらも読み直す（読み直した知らせは、ほかの本棚へは回さない）。
+        libraryObserver = NotificationCenter.default.addObserver(forName: .libraryDidChange, object: nil, queue: .main) { [weak self] note in
+            let sender = note.object as? LibraryController
+            let relayed = (note.userInfo?[LibraryController.relayedKey] as? Bool) ?? false
+            MainActor.assumeIsolated { self?.otherLibraryDidChange(sender, relayed: relayed) }
+        }
     }
 
     private var folderObserver: NSObjectProtocol?
+    private var libraryObserver: NSObjectProtocol?
+    nonisolated private static let relayedKey = "relayed"
+
+    /// 保存先ごとに1つのフォルダの保存（ウインドウごとの本棚が同じものを使う）。
+    private static var folderStores: [URL: FolderStore] = [:]
+
+    private static func sharedFolderStore(for store: DocumentStore) -> FolderStore {
+        let directory = store.directory.appendingPathComponent("library", isDirectory: true)
+        if let existing = folderStores[directory] { return existing }
+        let made = FolderStore(directory: directory)
+        folderStores[directory] = made
+        return made
+    }
+
+    /// 別のウインドウの本棚が変わった。
+    private func otherLibraryDidChange(_ sender: LibraryController?, relayed: Bool) {
+        guard let sender, sender !== self, !relayed, sender.store === store else { return }
+        loadDocuments()
+        NotificationCenter.default.post(name: .libraryDidChange, object: self, userInfo: [Self.relayedKey: true])
+    }
+
+    /// ファイルを書き換えたノートを、ほかのウインドウで開いている編集画面に知らせる（古い版で上書きしないよう読み直す）。
+    private func announceEdited(_ ids: [String]) {
+        let open = OpenNoteRegistry.shared.openNoteIDs
+        for id in ids where open.contains(id) {
+            NotificationCenter.default.post(name: .noteFileDidChangeOutsideEditor, object: self, userInfo: ["noteID": id])
+        }
+    }
 
     var tree: FolderTree { folders.tree }
 
@@ -220,6 +255,7 @@ final class LibraryController {
             }
         }
         guard !changed.isEmpty else { return }
+        announceEdited(changed)
         if let sync = AppServices.shared?.sync {
             for id in changed {
                 if enabled { sync.noteSaved(id) } else { sync.noteSyncTurnedOff(id) }
@@ -268,6 +304,7 @@ final class LibraryController {
     func updateInfo(id: String, title: String, subject: String) {
         store.flushAndWait()
         try? LibraryFileEditor.setInfo(title: title, subject: subject, at: fileURL(id: id))
+        announceEdited([id])
         reload()
     }
 
@@ -367,6 +404,7 @@ final class LibraryController {
         for (id, group) in groups {
             try? LibraryFileEditor.setGroup(group, at: fileURL(id: id))
         }
+        announceEdited(Array(groups.keys))
         let undoTree: FolderTree? = newTree == nil ? nil : beforeTree
         let undoMove = folderMove?.reversed
         undoManager.registerUndo(withTarget: self) { target in
@@ -386,6 +424,7 @@ final class LibraryController {
         for (id, date) in states {
             try? LibraryFileEditor.setTrashed(date, at: fileURL(id: id))
         }
+        announceEdited(Array(states.keys))
         undoManager.registerUndo(withTarget: self) { target in
             target.applyTrash(before, actionName: actionName)
         }
@@ -401,6 +440,7 @@ final class LibraryController {
         for (id, favorite) in states {
             try? LibraryFileEditor.setFavorite(favorite, at: fileURL(id: id))
         }
+        announceEdited(Array(states.keys))
         undoManager.registerUndo(withTarget: self) { target in
             target.applyFavorites(before, actionName: actionName)
         }

@@ -114,17 +114,24 @@ final class LibraryActions {
             subtitle: localOnly ? "いまはこの端末だけにあります" : nil,
             image: UIImage(systemName: localOnly ? "icloud" : "icloud.slash")
         ) { [weak self] _ in self?.setLocalOnly(id, !localOnly) }
+        var openGroup: [UIMenuElement] = [
+            UIAction(title: "開く", image: UIImage(systemName: "doc.text")) { [weak self] _ in self?.openNote(id) },
+        ]
+        // iPad の複数ウインドウ: 新しいウインドウで開く（同じノートを2つのウインドウで開いても、変更は1つにまとまる）。
+        if NotesWindowRouter.shared.canOpenNewWindows {
+            openGroup.append(UIAction(title: "新しいウインドウで開く", image: UIImage(systemName: "macwindow.badge.plus")) { _ in
+                NotesWindowRouter.shared.openInNewWindow(noteID: id)
+            })
+        }
+        openGroup.append(UIAction(title: "名前と教科を変更", image: UIImage(systemName: "pencil")) { [weak self] _ in
+            self?.editInfo(id)
+        })
+        openGroup.append(UIAction(
+            title: note.isFavorite ? "お気に入りから外す" : "お気に入りに追加",
+            image: UIImage(systemName: note.isFavorite ? "star.slash" : "star")
+        ) { [weak self] _ in self?.library.setFavorite(noteIDs: [id], !note.isFavorite) })
         return UIMenu(children: [
-            UIMenu(options: .displayInline, children: [
-                UIAction(title: "開く", image: UIImage(systemName: "doc.text")) { [weak self] _ in self?.openNote(id) },
-                UIAction(title: "名前と教科を変更", image: UIImage(systemName: "pencil")) { [weak self] _ in
-                    self?.editInfo(id)
-                },
-                UIAction(
-                    title: note.isFavorite ? "お気に入りから外す" : "お気に入りに追加",
-                    image: UIImage(systemName: note.isFavorite ? "star.slash" : "star")
-                ) { [weak self] _ in self?.library.setFavorite(noteIDs: [id], !note.isFavorite) },
-            ]),
+            UIMenu(options: .displayInline, children: openGroup),
             UIMenu(options: .displayInline, children: [
                 UIAction(title: "複製", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
                     self?.library.duplicate(id: id)

@@ -49,6 +49,10 @@ targets:
         LSSupportsOpeningDocumentsInPlace: false
         NSUserActivityTypes:
           - com.kokitezuka.printnote.notes.circle-ask
+          - com.kokitezuka.printnote.notes.open-note
+        # iPad の複数ウインドウ（Stage Manager・Split View）。SwiftUI の WindowGroup がウインドウを作る。
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
