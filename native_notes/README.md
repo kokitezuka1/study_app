@@ -435,3 +435,15 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 | 共通（新） | `connections.version`・`connections.shared.address`・`connections.shared.backupAddress`・`connections.shared.rootCertificatePEM`・`connections.mode.<sync/ai/secretary/homeServer>` | `com.kokitezuka.printnote.connections` / `sharedServerKey`・`sharedAIToken` |
 
 - 新しいファイル: `ConnectionModels.swift`（共通と個別の決まり）・`ConnectionSettingsStore.swift`（読み書き）・`ConnectionChecker.swift`（確かめ）・`ConnectionsSettingsViewController.swift`（画面）、テスト `Tests/ConnectionSettingsTests.swift`。設定の一番上の階層は「つなぐ先」1行にした。秘書の置き場所の名前（`SecretaryConnectionSettings.urlKey` など3つ）を private から外した。
+## 外からの操作（ショートカット・Siri・Apple Intelligence・printnote://）
+
+この端末の中で、ほかのアプリや Siri からノートを読んだり書いたりする口（NotesApp/Intents/、詳しくは docs/SHORTCUTS-API.md）。
+
+- 中身は秘書と同じ命令の表（`SecretaryActionRegistry.standard()`）を名前で呼ぶ。秘書に命令が増えると、外からも同じ名前で使える。
+- ショートカット（App Intents）: 「ノートの命令を実行」（名前＋JSON、エージェント向け）・「ノートの命令の一覧」・ノートを作る・文字を足す・探す・文字を読む・開く・単語カードを足す・予定を足す（カードと予定は命令があるときだけ）。`NoteEntity` は題・教科・フォルダで選べる。Siri の言い方は `PrintNoteShortcuts`。
+- リンク: `printnote://open?note=ID&page=N`、`printnote://action?name=…&args=<JSON>&x-success=…&x-error=…&x-cancel=…`（x-callback-url。結果は result・data、失敗は errorMessage・errorCode）。読み方は `ExternalURL.parse`（純粋な関数）。
+- 設定「外からの書き込み」: しない / 毎回確認（既定）/ 許可する。許可するでも消す系は確かめる。リンクからの書き込みは設定にかかわらず必ず確かめ、リンクで結果を返すときは読むだけでも確かめる。ロックしたノートは外から読まない・変えない。
+- 書く前に触るものの控えを取り（秘書の `SecretarySnapshots` と同じ形）、「外からの変更」（Application Support/External/actions.json、最大300件）に残す。1件ずつ元に戻せ、戻したことも戻せる。同じノートをあとで変えていたら新しいほうから。
+- 画面: 設定 > 外からの操作（`ExternalAccessSettingsViewController`）、その中の「外からの変更」（`ExternalActionLogViewController`）。
+- 新しいファイル: `Intents/ExternalAccessPolicy.swift`・`ExternalActionLog.swift`・`ExternalActionRunner.swift`・`ExternalURL.swift`・`ExternalConfirmationPresenter.swift`・`ExternalNoteCatalog.swift`・`NoteAppIntents.swift`・`ExternalAccessSettingsViewController.swift`・`ExternalActionLogViewController.swift`、`Tests/ExternalAPITests.swift`、`docs/SHORTCUTS-API.md`。`xcodegen generate` が要る。
+- まだ: Siri の日本語の言い方は、開発の言語が日本語（project.yml の `options.developmentLanguage: ja`）でないと日本語の Siri に届かない。Apple Intelligence の「アプリの意図の型」（`@AssistantIntent` のスキーマ）にはまだ合わせていない。
