@@ -91,8 +91,8 @@ struct PageTemplate: Equatable, Sendable {
     /// 白い白紙は画像を作らない（今の白紙ページと同じく img は空）。
     var needsImage: Bool { !(style == .blank && paper == .white) }
 
-    static func load(_ defaults: UserDefaults = .standard) -> PageTemplate {
-        guard let dict = defaults.dictionary(forKey: defaultsKey) else { return PageTemplate() }
+    static func load(_ defaults: UserDefaults = .standard, key: String = PageTemplate.defaultsKey) -> PageTemplate {
+        guard let dict = defaults.dictionary(forKey: key) else { return PageTemplate() }
         var t = PageTemplate()
         if let s = dict["style"] as? String, let style = PageTemplateStyle(rawValue: s) { t.style = style }
         if let p = dict["paper"] as? String, let paper = PagePaper(rawValue: p) { t.paper = paper }
@@ -100,8 +100,8 @@ struct PageTemplate: Equatable, Sendable {
         return t
     }
 
-    func save(_ defaults: UserDefaults = .standard) {
-        defaults.set(["style": style.rawValue, "paper": paper.rawValue, "spacing": spacingMm], forKey: Self.defaultsKey)
+    func save(_ defaults: UserDefaults = .standard, key: String = PageTemplate.defaultsKey) {
+        defaults.set(["style": style.rawValue, "paper": paper.rawValue, "spacing": spacingMm], forKey: key)
     }
 }
 

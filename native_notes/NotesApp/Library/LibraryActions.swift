@@ -95,6 +95,13 @@ final class LibraryActions {
                 self?.exportPDF?(id, sourceView)
             })
         }
+        // 今のアプリと同じ「この端末だけに保存」（sync）の切り替え。
+        let localOnly = note.isLocalOnly
+        let syncToggle = UIAction(
+            title: localOnly ? "ほかの端末とも同期する" : "この端末だけに保存",
+            subtitle: localOnly ? "いまはこの端末だけにあります" : nil,
+            image: UIImage(systemName: localOnly ? "icloud" : "icloud.slash")
+        ) { [weak self] _ in self?.setLocalOnly(id, !localOnly) }
         return UIMenu(children: [
             UIMenu(options: .displayInline, children: [
                 UIAction(title: "開く", image: UIImage(systemName: "doc.text")) { [weak self] _ in self?.openNote(id) },
@@ -113,7 +120,7 @@ final class LibraryActions {
                 UIAction(title: "フォルダに移動…", image: UIImage(systemName: "folder")) { [weak self] _ in
                     self?.pickFolderForNotes([id])
                 },
-            ] + share),
+            ] + share + [syncToggle]),
             UIMenu(options: .displayInline, children: [
                 UIAction(title: "ゴミ箱に入れる", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
                     self?.library.moveToTrash(noteIDs: [id])
@@ -222,6 +229,57 @@ final class LibraryActions {
         presenter?.present(alert, animated: true)
     }
 
+    /// 「この端末だけに保存」にする・同期に戻す。この端末だけにする時は、ほかの端末から消えるので確かめる。
+    func setLocalOnly(_ id: String, _ localOnly: Bool) {
+        guard localOnly else {
+            library.setSyncEnabled(noteIDs: [id], true)
+            return
+        }
+        let name = library.document(id: id)?.title ?? "ノート"
+        let alert = UIAlertController(
+            title: "「\(name)」をこの端末だけに保存しますか？",
+            message: "家のサーバーとほかの端末からは、このノートが消えます。この端末のノートはそのまま残ります。あとで「ほかの端末とも同期する」で戻せます。",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        let ok = UIAlertAction(title: "この端末だけに保存", style: .default) { [weak self] _ in
+            self?.library.setSyncEnabled(noteIDs: [id], false)
+        }
+        alert.addAction(ok)
+        alert.preferredAction = ok
+        presenter?.present(alert, animated: true)
+    }
+
+    /// 選んだものを消す。ノートはゴミ箱へ、フォルダは削除（中身は一つ上へ）。フォルダがあるときだけ確かめる。
+    /// 元に戻すは1回で両方戻る（同じ操作の中で書くので、本棚の UndoManager が1つにまとめる）。
+    func deleteSelection(_ selection: LibrarySelection, completion: (@MainActor () -> Void)? = nil) {
+        guard !selection.isEmpty else { return }
+        let run: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            if !selection.folders.isEmpty { self.library.deleteFolders(selection.folders) }
+            if !selection.notes.isEmpty { self.library.moveToTrash(noteIDs: selection.notes) }
+            completion?()
+        }
+        guard !selection.folders.isEmpty else {
+            run()
+            return
+        }
+        var parts: [String] = []
+        if selection.folders.count == 1 {
+            parts.append("「\(FolderTree.nameOf(selection.folders[0]))」")
+        } else {
+            parts.append("\(selection.folders.count)個のフォルダ")
+        }
+        if !selection.notes.isEmpty { parts.append("ノート\(selection.notes.count)冊") }
+        let inside = selection.folders.reduce(0) { $0 + library.count(for: .folder($1)) }
+        var message = "フォルダの中のノート\(inside)冊とフォルダは、一つ上に移ります（ノートは消えません）。"
+        if !selection.notes.isEmpty { message += "選んだノートはゴミ箱に入ります。" }
+        let alert = UIAlertController(title: parts.joined(separator: "と") + "を削除しますか？", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        alert.addAction(UIAlertAction(title: "削除", style: .destructive) { _ in run() })
+        presenter?.present(alert, animated: true)
+    }
+
     func confirmDeletePermanently(_ ids: [String]) {
         guard !ids.isEmpty else { return }
         let title: String
@@ -259,19 +317,35 @@ final class LibraryActions {
         guard !ids.isEmpty else { return }
         let current = ids.count == 1 ? library.document(id: ids[0])?.group : nil
         let title = ids.count == 1 ? "「\(library.document(id: ids[0])?.title ?? "")」の移動先" : "\(ids.count)冊の移動先"
-        presentPicker(title: title, current: current, exclude: nil) { [weak self] target in
+        presentPicker(title: title, current: current, excludes: []) { [weak self] target in
             self?.library.move(noteIDs: ids, to: target)
         }
     }
 
     func pickFolderDestination(for path: String) {
-        presentPicker(title: "「\(FolderTree.nameOf(path))」の移動先", current: FolderTree.parentOf(path), exclude: path) { [weak self] target in
+        presentPicker(title: "「\(FolderTree.nameOf(path))」の移動先", current: FolderTree.parentOf(path), excludes: [path]) { [weak self] target in
             self?.library.moveFolder(path, into: target)
         }
     }
 
-    private func presentPicker(title: String, current: String?, exclude: String?, completion: @escaping @MainActor (String) -> Void) {
-        let picker = LibraryFolderPickerViewController(library: library, current: current, exclude: exclude, completion: completion)
+    /// 選んだフォルダとノートの移動先（選んだフォルダとその中へは移せない）。
+    func pickDestination(for selection: LibrarySelection) {
+        guard !selection.isEmpty else { return }
+        if selection.folders.isEmpty {
+            pickFolderForNotes(selection.notes)
+            return
+        }
+        if selection.notes.isEmpty, selection.folders.count == 1 {
+            pickFolderDestination(for: selection.folders[0])
+            return
+        }
+        presentPicker(title: "\(selection.count)項目の移動先", current: nil, excludes: selection.folders) { [weak self] target in
+            self?.library.move(selection, to: target)
+        }
+    }
+
+    private func presentPicker(title: String, current: String?, excludes: [String], completion: @escaping @MainActor (String) -> Void) {
+        let picker = LibraryFolderPickerViewController(library: library, current: current, excludes: excludes, completion: completion)
         picker.title = title
         let nav = UINavigationController(rootViewController: picker)
         nav.modalPresentationStyle = .formSheet
@@ -288,15 +362,16 @@ final class LibraryActions {
 final class LibraryFolderPickerViewController: UITableViewController {
     private let library: LibraryController
     private let current: String?
-    private let exclude: String?
+    /// 移すフォルダ（自分とその中へは移せないので、選べなくする）。
+    private let excludes: [String]
     private let completion: @MainActor (String) -> Void
     /// 「フォルダなし」を先頭に、木の順（親の下に子）で並べたフォルダ。
     private var rows: [String] = []
 
-    init(library: LibraryController, current: String?, exclude: String?, completion: @escaping @MainActor (String) -> Void) {
+    init(library: LibraryController, current: String?, excludes: [String], completion: @escaping @MainActor (String) -> Void) {
         self.library = library
         self.current = current
-        self.exclude = exclude
+        self.excludes = excludes.filter { !$0.isEmpty }
         self.completion = completion
         super.init(style: .insetGrouped)
     }
@@ -332,8 +407,7 @@ final class LibraryFolderPickerViewController: UITableViewController {
     }
 
     private func isExcluded(_ path: String) -> Bool {
-        guard let exclude else { return false }
-        return !path.isEmpty && FolderTree.isWithin(path, exclude)
+        !path.isEmpty && excludes.contains { FolderTree.isWithin(path, $0) }
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
@@ -375,7 +449,7 @@ final class LibraryFolderPickerViewController: UITableViewController {
     /// 新しいフォルダを（移すものと同じ場所に）作って、そこへ移す。
     private func createAndMove() {
         let parent: String
-        if let exclude { parent = FolderTree.parentOf(exclude) } else { parent = library.shownScope.folderForNewNotes }
+        if let first = excludes.first { parent = FolderTree.parentOf(first) } else { parent = library.shownScope.folderForNewNotes }
         let alert = UIAlertController(title: "新しいフォルダ", message: nil, preferredStyle: .alert)
         alert.addTextField { $0.placeholder = "名前" }
         alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))

@@ -155,12 +155,15 @@ final class LibraryController {
     // MARK: ノート
 
     /// 新しいノートを folder に作る（題名は「ノート 月/日」。同じ名前があれば「(2)」）。
-    func createNote(in folder: String) throws -> StudyDocument {
+    /// template と imageKey があれば、1ページ目をその用紙にする（画像は先に作っておく）。
+    func createNote(in folder: String, template: PageTemplate? = nil, imageKey: String? = nil) throws -> StudyDocument {
         let base = LibraryOperations.newNoteTitle()
-        var document = StudyDocument.blank(
-            title: LibraryOperations.uniqueTitle(base, existing: (documents + trash).map(\.title))
+        let document = LibraryOperations.newNote(
+            title: LibraryOperations.uniqueTitle(base, existing: (documents + trash).map(\.title)),
+            folder: folder,
+            template: template,
+            imageKey: imageKey
         )
-        document.group = folder
         try store.saveImported(document, rawJSON: nil)
         loadDocuments()
         notify()
@@ -199,6 +202,30 @@ final class LibraryController {
         var states: [String: Date?] = [:]
         for id in noteIDs where byID[id] != nil { states.updateValue(nil, forKey: id) }
         applyTrash(states, actionName: "ゴミ箱から戻す")
+    }
+
+    /// 「この端末だけに保存」を切り替える（今のアプリの setSyncEnabled）。元に戻すには入れない（家のサーバーにも及ぶため）。
+    /// オフにすると家のサーバーとほかの端末から消し（この端末には残す）、オンにすると全部を送り直す。
+    func setSyncEnabled(noteIDs: [String], _ enabled: Bool) {
+        store.flushAndWait()
+        let now = Date()
+        var changed: [String] = []
+        for id in noteIDs {
+            guard let doc = byID[id], doc.syncEnabled != enabled else { continue }
+            do {
+                try LibraryFileEditor.setSync(enabled, now: now, at: fileURL(id: id))
+                changed.append(id)
+            } catch {
+                continue
+            }
+        }
+        guard !changed.isEmpty else { return }
+        if let sync = AppServices.shared?.sync {
+            for id in changed {
+                if enabled { sync.noteSaved(id) } else { sync.noteSyncTurnedOff(id) }
+            }
+        }
+        reload()
     }
 
     /// 完全に消す（元に戻せない）。
@@ -298,6 +325,31 @@ final class LibraryController {
     func setFolderFavorite(_ path: String, _ favorite: Bool) {
         var newTree = tree
         newTree.setFavorite(path, favorite)
+        apply(tree: newTree, groups: [:], folderMove: nil, actionName: favorite ? "お気に入りに追加" : "お気に入りから外す")
+    }
+
+    // MARK: 選んだものをまとめて（一覧の「選択」）
+
+    /// 選んだフォルダとノートを、まとめて target へ移す（元に戻すは1回で戻る）。
+    func move(_ selection: LibrarySelection, to target: String) {
+        guard let change = LibraryOperations.moveItems(selection, into: target, tree: tree, documents: documents) else { return }
+        let treeChanged = change.tree != tree
+        apply(tree: treeChanged ? change.tree : nil, groups: change.groups, folderMove: nil, actionName: "移動")
+    }
+
+    /// 選んだフォルダをまとめて消す（中身は一つ上へ。元に戻すは1回で戻る）。
+    func deleteFolders(_ paths: [String]) {
+        guard !paths.isEmpty else { return }
+        let change = LibraryOperations.deleteFolders(paths, tree: tree, documents: documents)
+        apply(tree: change.tree, groups: change.groups, folderMove: nil, actionName: "フォルダの削除")
+    }
+
+    /// 選んだフォルダをまとめてお気に入りにする・外す。
+    func setFoldersFavorite(_ paths: [String], _ favorite: Bool) {
+        guard !paths.isEmpty else { return }
+        var newTree = tree
+        for path in paths { newTree.setFavorite(path, favorite) }
+        guard newTree != tree else { return }
         apply(tree: newTree, groups: [:], folderMove: nil, actionName: favorite ? "お気に入りに追加" : "お気に入りから外す")
     }
 

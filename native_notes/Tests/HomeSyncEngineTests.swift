@@ -377,6 +377,91 @@ final class HomeSyncEngineTests: XCTestCase {
         XCTAssertNil(b.local.document(noteID))
     }
 
+    // MARK: この端末だけに保存（sync: false）
+
+    private func localOnly(_ doc: JSONObject?) -> JSONObject? {
+        guard var doc else { return nil }
+        doc["sync"] = .bool(false)
+        return doc
+    }
+
+    func testLocalOnlyNoteIsNeverSent() async {
+        let server = FakeHomeServer()
+        let a = device("dA", server)
+        a.local.put(noteID, localOnly(sampleNote))
+        a.local.writeBlob("bg.png", Data([1]))
+        await a.engine.initialSync()
+        await a.engine.schedulePush(noteID)
+        await a.engine.flushPushes()
+        let notes = await server.count("notes")
+        let pages = await server.count("pages")
+        let blobSent = await a.engine.isBlobOnServer("bg.png")
+        XCTAssertEqual(notes, 0)
+        XCTAssertEqual(pages, 0)
+        XCTAssertFalse(blobSent, "この端末だけのノートの画像も送らない")
+    }
+
+    func testTurningSyncOffRemovesTheServerCopyButKeepsTheLocalOne() async {
+        let server = FakeHomeServer()
+        let a = device("dA", server)
+        let b = device("dB", server)
+        a.local.put(noteID, sampleNote)
+        await a.engine.initialSync()
+        await b.engine.initialSync()
+        XCTAssertNotNil(b.local.document(noteID))
+
+        // 本棚の「この端末だけに保存」と同じ: ファイルに sync: false を書いてから、サーバーの分を消す（画像は残す）。
+        a.local.put(noteID, localOnly(a.local.document(noteID)))
+        await a.engine.removeRemote(noteID, imageKeys: [])
+        let note = await server.record("notes", HomeSyncRecordID.note(noteID))
+        XCTAssertEqual(note?["deleted"], .bool(true))
+        await a.engine.pullNow()
+        XCTAssertNotNil(a.local.document(noteID), "この端末のノートは残る")
+        XCTAssertEqual(strokeIDs(a.local.document(noteID)), ["s1"])
+
+        await b.engine.pullNow()
+        XCTAssertNil(b.local.document(noteID), "ほかの端末からは消える（今のアプリと同じ）")
+    }
+
+    func testLocalOnlyCopyIgnoresChangesFromOtherDevices() async {
+        let server = FakeHomeServer()
+        let a = device("dA", server)
+        let b = device("dB", server)
+        a.local.put(noteID, sampleNote)
+        await a.engine.initialSync()
+        await b.engine.initialSync()
+
+        // B だけ「この端末だけに保存」にした（ここでは B のサーバーの分は消さずに、受け取らないことだけを見る）。
+        b.local.put(noteID, localOnly(b.local.document(noteID)))
+        editStrokes(a) { $0.append(["id": .string("sA"), "pts": .array([])]) }
+        await a.engine.schedulePush(noteID)
+        await a.engine.flushPushes()
+        await b.engine.pullNow()
+        XCTAssertEqual(strokeIDs(b.local.document(noteID)), ["s1"], "この端末だけのノートには、ほかの端末の変更を混ぜない")
+        XCTAssertEqual(b.local.document(noteID)?["sync"], .bool(false))
+    }
+
+    func testTurningSyncBackOnSendsTheNoteAgain() async {
+        let server = FakeHomeServer()
+        let a = device("dA", server)
+        a.local.put(noteID, sampleNote)
+        await a.engine.initialSync()
+        a.local.put(noteID, localOnly(a.local.document(noteID)))
+        await a.engine.removeRemote(noteID, imageKeys: [])
+
+        var doc = a.local.document(noteID)
+        doc?["sync"] = .bool(true)
+        doc?["updated"] = .string("2026-12-12T00:00:00.000Z")
+        a.local.put(noteID, doc)
+        await a.engine.schedulePush(noteID)
+        await a.engine.flushPushes()
+        let note = await server.record("notes", HomeSyncRecordID.note(noteID))
+        XCTAssertEqual(note?["deleted"], .bool(false))
+        let b = device("dB", server)
+        await b.engine.initialSync()
+        XCTAssertEqual(strokeIDs(b.local.document(noteID)), ["s1"])
+    }
+
     func testPushFailureIsRetriedAndThenClears() async {
         let server = FakeHomeServer()
         let a = device("dA", server)
