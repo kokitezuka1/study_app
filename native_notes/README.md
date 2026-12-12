@@ -403,3 +403,17 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 選んだ物について聞く口 `CircleAsk.ask(pageID:rect:host:sourceRect:)` もある（囲む面を出さない）。PencilKit の投げ縄の標準メニューには自分の項目を足せない（iOS 18 に公開の口が無い）ので、投げ縄からは「長押し→AIに聞く→囲む」にした。テキストボックス・画像の長押しメニューにつなぐ時はこの口を使う。
 - 編集画面とのつなぎは `CircleAskHost`（点→ページの点、ページの大きさ、枠の絵、枠の中の文字、文脈、テキストボックスを貼る、カードを足す、出す画面）。
 - 新しいファイル: `CircleAsk/CircleAsk.swift`（入口）、`CircleAsk/CircleAskModels.swift`（口・形・枠の計算・枠の中の文字）、`CircleAsk/CircleAskPrompt.swift`（依頼文・問い合わせ）、`CircleAsk/CircleAskImaging.swift`（描く・薄くする・Vision）、`CircleAsk/CircleAskOverlayView.swift`、`CircleAsk/CircleAskViewController.swift`、テスト `Tests/CircleAskTests.swift`（`xcodegen generate` が要る）。
+## Apple Pencil Pro を握ったときのパレット（PencilPalette）
+
+メモ・フリーボードと同じく、Apple Pencil Pro を握る（スクイーズ）と、ペン先のすぐ近くに道具のパレットが出て、そのままペンシルで道具を選べる。
+- パレット: すりガラスのカプセル（1列に入らない狭い画面では2列の角丸）に 44pt のボタン。元に戻す・やり直す ／ ペン（最大5本。色の丸に、右下へペンの種類の小さな記号）／ 消しゴム・投げ縄・暗記マーカー（今の色）・テキスト ／ 囲んで質問。今の道具は色付きの丸で示す。
+- 置き場所: ホバーしているペン先（`hoverPose.location`）の上に出す。ペンのお尻の向き（`azimuthUnitVector`。手のある側）と反対へ少しずらすので、ペン先と手にかからない。上に入らなければ下、どちらも入らなければ画面に収める（バーの下からはみ出さない）。ホバーしていない時は、最後にペンシルが触れた所か、見えている所の真ん中。
+- 出方: ペン先から飛び出すような短いばね（「視差効果を減らす」がオンなら薄く出るだけ）。出た時と選んだ時に手ごたえ（`UICanvasFeedbackGenerator`。Pencil Pro はペンの中で震える）。
+- 閉じる: 道具を選ぶ・外をタップ・描き始める・スクロール・もう一度握る・VoiceOver の戻る。元に戻す・やり直すは続けて押せるように閉じない。
+- ペンが6本以上ある時は、今のペンと最近使ったペンを5本選ぶ（並びはペンケースの順のまま。指が場所を覚えられるように）。
+- 「インクの属性を表示」（システムの設定）では、ペンの列の下に太さ（ペンの設定と同じ平方根の目盛り・よく使う3つの太さ）と濃さのスライダー。「カラーパレットを表示」ではペンの列だけ。
+- 決め方（`PencilSqueezeRouter`）: 握ったときは離した時（`.ended`）だけ動く。システムの設定（設定 > Apple Pencil）とアプリの設定「握ったときの動き」（システムの設定に合わせる・いつもパレット・消しゴムに切り替え・ひとつ前の道具）を合わせる。システムが「ショートカットを実行」の時は、システムが動かすのでアプリは何もしない。ダブルタップも同じ形で「ダブルタップの動き」（システムに合わせる・消しゴム・ひとつ前・パレット・何もしない）。消しゴムに切り替えは、消しゴムの時なら前の道具へ戻す。
+- ひとつ前の道具: 使った道具の履歴（`PencilToolHistory`）から。履歴が無ければ、消しゴムからは最初のペン、ほかからは消しゴム（今までの動きと同じ）。
+- 設定の画面: `PencilSettingsViewController`（角丸のリスト。いまのシステムの設定を説明に出す）。設定は UserDefaults の `pencilSqueezeAction`・`pencilTapAction`（この端末だけ）。
+- 新しいファイル: `PencilPalette/PencilSqueezeRouter.swift`（決め方・設定・履歴）、`PencilPalette/PencilPaletteLayout.swift`（中身の形・置き場所の計算）、`PencilPalette/PencilPaletteView.swift`（見た目）、`PencilPalette/PencilPaletteController.swift`（`PencilPaletteHost` とつなぎ・タッチの見張り）、`PencilPalette/PencilSettingsViewController.swift`、テスト `Tests/PencilPaletteTests.swift`（`xcodegen generate` が要る）。
+- まだ: 弧（ペン先の周りの円弧）の並べ方、パレットの中の色の追加・編集（ペンの設定の画面で）、`prefersHoverToolPreview` のホバー中の道具の見本、「囲んで質問」そのもの（エディタ側に作る。パレットは `pencilStartCircleAsk()` を呼ぶだけ）。
