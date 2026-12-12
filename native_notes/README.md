@@ -332,6 +332,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - ノートの単語帳（`VocabularyViewController`、今のアプリの `vocabulary_screen.dart`）: 単語・読み・意味・例文と元のページ。＋で追加、タップで編集、スワイプ・長押しで削除（下の「元に戻す」・⌘Z）。… から「カードにしてめくる」（束 `vocab-<ノートid>`、カード id は `束:0:<単語id>` なので学びのたねにも書き出せる）。保存はノートの `vocabulary`（今のアプリと同じキー）。
 - キーボードで答える（`TypedAnswerViewController`、今のアプリの `typed_answer_screen.dart`）: 題ごとの入力欄（自動修正なし）、英作文・和文英訳の語数、書きかけを `typedDraft:<id>` に残す、空欄の確認、提出。問題の中身と提出は呼ぶ側が渡す（「問題」の段でつなぐ）。
 - 新しいファイル: `Cards/WeakPoints.swift`、`Cards/WeakPointCharts.swift`、`Cards/WeakPointDashboardViewController.swift`、`Cards/WeakPointExport.swift`、`Cards/QuizProgress.swift`、`Cards/StickerQuizViewController.swift`、`Cards/NoteVocabulary.swift`、`Cards/VocabularyViewController.swift`、`Cards/TypedAnswerViewController.swift`、`Tests/WeakPointTests.swift`、`Tests/QuizProgressTests.swift`。`xcodegen generate` が要る。
+- ゴミ箱・消したノート: 付箋・AI 問題・暗記の記録は集めない（ゴミ箱かどうかは本棚と同じ `isTrashed`）。ノートの AI のカードの束（`chat-<ノートid>`）も、元のノートがゴミ箱にある・もう無い時は一覧・数・単語帳別に出さない（`WeakSourceFilter`）。開く前にファイルの印を見直し、出ている間に本棚・同期・秘書でノートが変われば読み直す。消されたノートには暗記の答えを書かない（よみがえらないように）。テストは `Tests/WeakPointTrashTests.swift`。
 - まだ: 編集画面からの暗記・単語帳の入口（つなぎ方は下の通り、編集画面の担当がつなぐ）、AI 問題を解く画面、教科横断の「今日の復習」の暗記、家のサーバーとの同期。
 
 ## まとめのブランチ（duet/native-notes-all）
