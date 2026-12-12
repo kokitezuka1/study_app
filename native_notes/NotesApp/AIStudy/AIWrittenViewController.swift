@@ -38,7 +38,7 @@ final class AIWrittenViewController: UIViewController, UITextViewDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemGroupedBackground
+        view.backgroundColor = AIStudyStyle.background
         navigationItem.largeTitleDisplayMode = .never
         scroll.alwaysBounceVertical = true
         scroll.keyboardDismissMode = .interactive

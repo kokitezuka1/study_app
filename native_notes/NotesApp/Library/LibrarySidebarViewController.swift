@@ -1,7 +1,7 @@
 import UIKit
 
 /// 本棚のサイドバー（メモ・ファイル・フリーボードと同じ、サイドバーの見た目のリスト）。
-/// すべて・お気に入り・未分類・ゴミ箱 ／ 学習（単語帳・苦手・予定と課題）／ 秘書 ／ フォルダ。
+/// すべて・お気に入り・未分類・ゴミ箱 ／ 学習（今日の復習・単語帳・苦手・予定と課題）／ 秘書 ／ フォルダ。
 /// アプリの「場所」はすべてここに置く（一覧の上のバーには、新規と「⋯」だけを置く）。
 /// 上のバー: 左に設定、右に「すべてを検索」と新しいフォルダ。
 /// ノートやフォルダをドラッグして行に落とすと、移動・ゴミ箱・お気に入り。行の長押しでフォルダのメニュー。
@@ -10,6 +10,7 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
     enum Section: Hashable { case library, study, assistant, folders }
     enum Item: Hashable {
         case scope(LibraryScope)
+        case todayReview
         case decks
         case weakPoints
         case agenda
@@ -201,6 +202,10 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
                 }
             }
             cell.accessibilityIdentifier = "sidebar-\(scope)"
+        case .todayReview:
+            content.text = "今日の復習"
+            content.image = UIImage(systemName: "sun.max")
+            cell.accessibilityIdentifier = "sidebar-todayReview"
         case .decks:
             content.text = "単語帳"
             content.image = UIImage(systemName: "rectangle.on.rectangle.angled")
@@ -291,7 +296,7 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
     private func applySnapshots(animated: Bool) {
         guard let dataSource else { return }
         let libraryItems: [Item] = [.scope(.all), .scope(.favorites), .scope(.unfiled), .scope(.trash)]
-        var studyItems: [Item] = []
+        var studyItems: [Item] = [.todayReview]
         if library.cards != nil { studyItems += [.decks, .weakPoints] }
         if AppServices.shared?.agenda != nil { studyItems.append(.agenda) }
         var assistantItems: [Item] = [.agent]
