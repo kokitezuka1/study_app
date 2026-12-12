@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import PencilKit
 
 /// 線以外の絵を重ねる口。座標は「ページの画像ピクセル座標」（左上が原点、y は下向き）。
 /// 渡される context はその座標で描ける状態になっている。
@@ -112,7 +113,7 @@ enum NotePDFExporter {
                 context.saveGState()
                 context.translateBy(x: 0, y: height)
                 context.scaleBy(x: scale, y: -scale)
-                drawStrokes(page.strokes, in: context)
+                drawInk(page.strokes, width: page.imageWidth, height: page.imageHeight, in: context)
                 layers.images?(page, context)
                 layers.texts?(page, context)
                 layers.studyMarks?(page, context)
@@ -125,30 +126,55 @@ enum NotePDFExporter {
         context.closePDF()
     }
 
-    /// 線を描く（ページの画像ピクセル座標の中）。太さは画像ピクセル単位（Stroke.width と同じ）。
-    static func drawStrokes(_ strokes: [Stroke], in context: CGContext) {
-        for stroke in strokes {
-            guard let first = stroke.points.first else { continue }
-            let color = ARGB.components(stroke.color)
-            context.saveGState()
-            context.setStrokeColor(red: color.red, green: color.green, blue: color.blue, alpha: color.alpha)
-            context.setLineWidth(CGFloat(stroke.width))
-            context.setLineCap(.round)
-            context.setLineJoin(.round)
-            if stroke.isMarker {
-                context.setBlendMode(.multiply)
+    /// 線の画像の倍率（ページの画像ピクセル1つに対して、書き出す画素の数）。画面の見た目を保つため2倍以上。
+    static let inkScale: CGFloat = 2
+
+    /// 線を描く（ページの画像ピクセル座標の中）。画面と同じ見た目にするため、PencilKit の PKDrawing を
+    /// 画像にして重ねる。描き方は InkBridge（画面と同じ PKStroke）と同じ。
+    static func drawInk(_ strokes: [Stroke], width: Double, height: Double, in context: CGContext) {
+        guard !strokes.isEmpty else { return }
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        let drawing = InkBridge.drawing(from: strokes)
+        let image = drawing.image(from: rect, scale: inkScale)
+        guard let cgImage = image.cgImage else { return }
+        drawUpright(cgImage, in: rect, in: context)
+    }
+
+    /// 画像を、ページの画像座標（左上が原点・y が下向き）の rect に、向きを正しくして描く。
+    static func drawUpright(_ image: CGImage, in rect: CGRect, in context: CGContext) {
+        context.saveGState()
+        // y が下向きの座標で CGImage をそのまま描くと上下が逆になるので、rect の中で向きを戻す。
+        context.translateBy(x: rect.minX, y: rect.maxY)
+        context.scaleBy(x: 1, y: -1)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: rect.width, height: rect.height))
+        context.restoreGState()
+    }
+
+    /// 貼った画像（ImageNote）を描く層。画像のファイルは `directory`（Documents/notes/images）から読む。
+    static func imageLayer(directory: URL) -> NotePageDrawing {
+        { page, context in
+            for note in page.imageNotes {
+                guard let image = ImageStore.loadThumbnail(at: directory.appendingPathComponent(note.imageKey)) else {
+                    continue
+                }
+                context.saveGState()
+                // rect の中心で回転させ（時計回り・度）、枠の中に描く。
+                context.translateBy(x: note.rect.midX, y: note.rect.midY)
+                context.rotate(by: CGFloat(note.rotation) * .pi / 180)
+                let local = CGRect(x: -note.rect.width / 2, y: -note.rect.height / 2,
+                                   width: note.rect.width, height: note.rect.height)
+                drawUpright(image, in: local, in: context)
+                context.restoreGState()
             }
-            context.beginPath()
-            context.move(to: first)
-            for point in stroke.points.dropFirst() {
-                context.addLine(to: point)
-            }
-            // 点が1つだけの線も、丸い点として残す。
-            if stroke.points.count == 1 {
-                context.addLine(to: first)
-            }
-            context.strokePath()
-            context.restoreGState()
+        }
+    }
+
+    /// PDF の背景。`pageMap` は「ページの id → PDF のページ番号」。該当しないページは白地のまま。
+    /// 書き出しの裏のキューでだけ呼ばれる（PDFPageImporter は1つの書き出しだけが使う）。
+    static func pdfBackground(importer: PDFPageImporter, pageMap: [String: Int]) -> NoteBackground {
+        { page in
+            guard let index = pageMap[page.id] else { return nil }
+            return try? importer.renderImage(pageAt: index, pixelsPerPoint: Double(inkScale))
         }
     }
 }

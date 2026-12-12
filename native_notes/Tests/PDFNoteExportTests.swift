@@ -178,3 +178,62 @@ final class PDFNoteExportTests: XCTestCase {
         XCTAssertEqual(error as? NotePDFExporter.ExportError, .noPages)
     }
 }
+
+extension PDFNoteExportTests {
+    /// 書き出した1ページを描き直し、赤い画素の数と、赤い画素の縦の平均位置（上から）を返す。
+    fileprivate func redInk(in page: PDFPage) throws -> (count: Int, meanRow: Double) {
+        let box = page.bounds(for: .mediaBox)
+        let width = Int(box.width * 2), height = Int(box.height * 2)
+        let image = try XCTUnwrap(page.thumbnail(of: CGSize(width: width, height: height), for: .mediaBox).cgImage)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let context = try XCTUnwrap(CGContext(
+            data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var count = 0
+        var rowSum = 0.0
+        for row in 0..<height {
+            for column in 0..<width {
+                let i = (row * width + column) * 4
+                if pixels[i] > 180, pixels[i + 1] < 100, pixels[i + 2] < 100 {
+                    count += 1
+                    rowSum += Double(row)
+                }
+            }
+        }
+        return (count, count == 0 ? 0 : rowSum / Double(count))
+    }
+
+    /// 書き出した PDF の1ページに、線の画素（画面と同じく PencilKit で描いた線）が写っている。
+    func testExportedPageContainsInkPixels() throws {
+        var document = StudyDocument.blank(title: "線の画素")
+        document.pages = [.blank(), .blank()]
+        // 1ページ目: 赤い太い線を、上の方に横に引く（画像座標 y=200 → PDF の点 96 → 描き直し画像で 192 付近）。
+        document.pages[0].strokes = [
+            Stroke(id: "red", color: 0xFFFF0000, width: 20, isMarker: false,
+                   points: [CGPoint(x: 200, y: 200), CGPoint(x: 1000, y: 200)]),
+        ]
+        // 2ページ目は白紙（線が無いと、赤い画素は無いはず）。
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ink-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let finished = expectation(description: "書き出し完了")
+        let box = ResultBox()
+        NotePDFExporter.start(document: document, to: url) { value in
+            box.result = value
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 60)
+        guard case .success? = box.result else { return XCTFail("書き出しに失敗: \(String(describing: box.result))") }
+
+        let out = try XCTUnwrap(PDFDocument(url: url))
+        let inked = try redInk(in: try XCTUnwrap(out.page(at: 0)))
+        XCTAssertGreaterThan(inked.count, 2000, "線の画素が写っていない")
+        XCTAssertEqual(inked.meanRow, 192, accuracy: 25, "線が上の方（画像の y=200 付近）に写っていない")
+
+        let blank = try redInk(in: try XCTUnwrap(out.page(at: 1)))
+        XCTAssertEqual(blank.count, 0, "線の無いページに赤が写っている")
+    }
+}

@@ -13,6 +13,8 @@ final class DocumentStore {
     let directory: URL
     /// 貼った画像のファイル（directory/images）。
     let images: ImageStore
+    /// 読み込んだ PDF（Documents/notes/pdf）。ノートごとに `<id>.pdf` と、ページ対応の `<id>.pages.json`。
+    let pdfDirectory: URL
     private let writeQueue = DispatchQueue(label: "notes.store.write", qos: .utility)
     private var pending: StudyDocument?
     private var saveTask: Task<Void, Never>?
@@ -21,6 +23,8 @@ final class DocumentStore {
         self.directory = directory
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         self.images = try ImageStore(directory: directory.appendingPathComponent("images", isDirectory: true))
+        self.pdfDirectory = directory.appendingPathComponent("pdf", isDirectory: true)
+        try FileManager.default.createDirectory(at: pdfDirectory, withIntermediateDirectories: true)
     }
 
     static func defaultDirectory() throws -> URL {
@@ -31,6 +35,29 @@ final class DocumentStore {
 
     private func fileURL(_ id: String) -> URL {
         directory.appendingPathComponent("\(id).json")
+    }
+
+    /// ノートの PDF（背景）の場所。
+    func pdfURL(noteID: String) -> URL {
+        Self.pdfFile(in: pdfDirectory, noteID: noteID)
+    }
+
+    /// ページの id → PDF のページ番号（0始まり）の対応表の場所。
+    func pageMapURL(noteID: String) -> URL {
+        Self.pageMapFile(in: pdfDirectory, noteID: noteID)
+    }
+
+    nonisolated static func pdfFile(in directory: URL, noteID: String) -> URL {
+        directory.appendingPathComponent("\(noteID).pdf")
+    }
+
+    nonisolated static func pageMapFile(in directory: URL, noteID: String) -> URL {
+        directory.appendingPathComponent("\(noteID).pages.json")
+    }
+
+    /// 同じ id のノートが既にあるか。
+    func exists(id: String) -> Bool {
+        FileManager.default.fileExists(atPath: fileURL(id).path)
     }
 
     // MARK: 読む・作る・消す
@@ -79,6 +106,18 @@ final class DocumentStore {
             images.delete(keys: document.pages.flatMap { $0.imageNotes.map(\.imageKey) })
         }
         try FileManager.default.removeItem(at: fileURL(id))
+        // ノートの PDF と対応表も消す（無くてもよい）。
+        try? FileManager.default.removeItem(at: pdfURL(noteID: id))
+        try? FileManager.default.removeItem(at: pageMapURL(noteID: id))
+    }
+
+    /// 読み込んだノートを書く。`rawJSON` があれば、その内容をそのまま書く（今のアプリの項目を残すため）。
+    func saveImported(_ document: StudyDocument, rawJSON: Data?) throws {
+        if let rawJSON {
+            try rawJSON.write(to: fileURL(document.id), options: .atomic)
+        } else {
+            try writeNow(document)
+        }
     }
 
     // MARK: 書く

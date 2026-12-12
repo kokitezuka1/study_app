@@ -49,7 +49,12 @@ final class InkBridge {
 
     // MARK: 変換（ひとつずつ）
 
-    static func makePKStroke(_ stroke: Stroke) -> PKStroke? {
+    /// Stroke の並び → PKDrawing（PDF の書き出しで、画面と同じ線を描くために使う。裏のキューから呼べる）。
+    nonisolated static func drawing(from strokes: [Stroke]) -> PKDrawing {
+        PKDrawing(strokes: strokes.compactMap(makePKStroke))
+    }
+
+    nonisolated static func makePKStroke(_ stroke: Stroke) -> PKStroke? {
         guard !stroke.points.isEmpty else { return nil }
         let ink = PKInk(stroke.isMarker ? .marker : .pen, color: uiColor(stroke.color))
         let width = CGFloat(stroke.width)
@@ -70,7 +75,7 @@ final class InkBridge {
         return PKStroke(ink: ink, path: path, transform: .identity, mask: nil)
     }
 
-    static func stroke(from pk: PKStroke, id: String) -> Stroke {
+    nonisolated static func stroke(from pk: PKStroke, id: String) -> Stroke {
         let transform = pk.transform
         let points = pk.path.map { $0.location.applying(transform) }
         let pressures = pk.path.map { Double($0.force) }
@@ -89,12 +94,12 @@ final class InkBridge {
 
     // MARK: 色
 
-    static func uiColor(_ argb: Int) -> UIColor {
+    nonisolated static func uiColor(_ argb: Int) -> UIColor {
         let c = ARGB.components(argb)
         return UIColor(red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
     }
 
-    static func argb(from color: UIColor) -> Int {
+    nonisolated static func argb(from color: UIColor) -> Int {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
         color.getRed(&r, green: &g, blue: &b, alpha: &a)
         func byte(_ value: CGFloat) -> Int {
