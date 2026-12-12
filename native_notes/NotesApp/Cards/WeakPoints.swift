@@ -331,9 +331,43 @@ struct NoteWeakData: Equatable, Sendable {
     }
 
     /// ゴミ箱に入れたノート（今のアプリの trashed）。集計に入れない。
+    /// 本棚と同じ決め方にする（読める時刻が入っていればゴミ箱。読めない値は Dart と同じく入っていない）。
     static func isTrashed(_ document: StudyDocument) -> Bool {
-        if case .string(let s)? = document.extra["trashed"], !s.isEmpty { return true }
-        return false
+        document.isTrashed
+    }
+}
+
+/// 苦手の記録に入れるものの選び分け。ゴミ箱のノート・消したノートから来たものは、一覧にも数にも入れない。
+/// - ノート（付箋・AI 問題・暗記の記録）: ゴミ箱のノートは外す。消したノートはファイルが無いので、もともと入らない。
+/// - 単語帳: ノートの AI で作った束（`chat-ノートid`）は、そのノートがゴミ箱にある・もう無い時は外す。
+///   ほかの単語帳はノートと関係が無いので、そのまま。
+enum WeakSourceFilter {
+    /// ノートの AI のカードの束なら、元のノートの id（`AICardDeck.deckID(noteID:)` の逆）。
+    static func sourceNoteID(deckID: String) -> String? {
+        let prefix = AICardDeck.deckID(noteID: "")
+        guard deckID.hasPrefix(prefix) else { return nil }
+        let id = String(deckID.dropFirst(prefix.count))
+        return id.isEmpty ? nil : id
+    }
+
+    /// 集計に入れるノートと単語帳。`knowsNotes` が false（ノートの置き場が無い）の時は、
+    /// 元のノートを確かめられないので、ノートの束も外さない。
+    static func sources(documents: [StudyDocument], decks: [DeckWeakData], knowsNotes: Bool = true)
+        -> (documents: [StudyDocument], decks: [DeckWeakData]) {
+        let live = documents.filter { !NoteWeakData.isTrashed($0) }
+        guard knowsNotes else { return (live, decks) }
+        let liveIDs = Set(live.map(\.id))
+        let keptDecks = decks.filter { deck in
+            guard let note = sourceNoteID(deckID: deck.info.id) else { return true }
+            return liveIDs.contains(note)
+        }
+        return (live, keptDecks)
+    }
+
+    /// 苦手の1つから、ノートを開いて（付箋を記録して）よいか。ノートの物は、そのノートが集計に入っている時だけ。
+    static func canOpenNote(of item: WeakItem, liveNoteIDs: Set<String>) -> Bool {
+        guard let note = item.noteID else { return false }
+        return liveNoteIDs.contains(note)
     }
 }
 

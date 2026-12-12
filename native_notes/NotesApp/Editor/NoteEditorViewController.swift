@@ -1391,16 +1391,21 @@ extension NoteEditorViewController: PageListDelegate {
         change(&changed)
         guard changed.pages != beforePages || changed.extra != beforeExtra else { return }
         applyPages(changed.pages, extra: changed.extra, focus: focus)
-        registerPagesUndo(pages: beforePages, extra: beforeExtra, redoPages: changed.pages, redoExtra: changed.extra, actionName: actionName)
+        // extra は、この操作が変えたキーだけを戻す・やり直す（後でほかの所が書いた項目は消さない）。
+        registerPagesUndo(
+            pages: beforePages, extraPatch: ExtraUndoPatch(from: changed.extra, to: beforeExtra),
+            redoPages: changed.pages, redoExtraPatch: ExtraUndoPatch(from: beforeExtra, to: changed.extra),
+            actionName: actionName
+        )
         updateUndoButtons()
     }
 
-    private func registerPagesUndo(pages: [StudyPage], extra: [String: FlutterJSON], redoPages: [StudyPage], redoExtra: [String: FlutterJSON], actionName: String) {
+    private func registerPagesUndo(pages: [StudyPage], extraPatch: ExtraUndoPatch, redoPages: [StudyPage], redoExtraPatch: ExtraUndoPatch, actionName: String) {
         inkUndoManager.registerUndo(withTarget: self) { target in
             target.endTextEditing()
             target.syncAfterUndoOrRedo()
-            target.applyPages(pages, extra: extra, focus: nil)
-            target.registerPagesUndo(pages: redoPages, extra: redoExtra, redoPages: pages, redoExtra: extra, actionName: actionName)
+            target.applyPages(pages, extra: extraPatch.applied(to: target.document.extra), focus: nil)
+            target.registerPagesUndo(pages: redoPages, extraPatch: redoExtraPatch, redoPages: pages, redoExtraPatch: extraPatch, actionName: actionName)
         }
         inkUndoManager.setActionName(actionName)
     }

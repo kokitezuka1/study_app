@@ -15,6 +15,19 @@ enum WeakNoteLoader {
             .filter { !NoteWeakData.isTrashed($0) }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
+
+    /// ノートが今もあって、ゴミ箱に入っていないか（開く直前に、ファイルの印だけを見て確かめる）。
+    /// ファイルの名前は DocumentStore と同じ `<id>.json`。
+    nonisolated static func isAvailable(noteID: String, directory: URL) -> Bool {
+        struct Mark: Decodable {
+            var trashed: FlutterJSON?
+        }
+        let url = directory.appendingPathComponent("\(noteID).json")
+        guard let data = try? Data(contentsOf: url),
+              let mark = try? JSONDecoder().decode(Mark.self, from: data) else { return false }
+        if case .string(let text)? = mark.trashed, NoteJSON.parseDate(text) != nil { return false }
+        return true
+    }
 }
 
 /// 苦手の記録（今のアプリの弱点ダッシュボード）。単語帳のカード・ノートの付箋・AI 問題の苦手を、
@@ -55,6 +68,10 @@ final class WeakPointDashboardViewController: UITableViewController {
     private var sections: [(kind: Section, title: String?, rows: [Row])] = []
     private var showAllItems = false
     private var loaded = false
+    /// 読み直しの番号（古い読み込みの結果で、新しい結果を上書きしないため）。
+    private var loadGeneration = 0
+    /// ほかの所でノートが変わった時の読み直し（続けて来たら、まとめて1回にする）。
+    private var reloadTask: Task<Void, Never>?
     /// 最後に保存を頼んだノート（DocumentStore は1冊ずつしか待たないので、別のノートの前に送り出す）。
     private var lastSavedNoteID: String?
     private lazy var actionsItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: nil)
@@ -79,6 +96,20 @@ final class WeakPointDashboardViewController: UITableViewController {
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "chart")
         refreshControl = UIRefreshControl()
         refreshControl?.addAction(UIAction { [weak self] _ in self?.load() }, for: .valueChanged)
+        // 本棚（ゴミ箱に入れる・消す）・同期・秘書でノートが変わったら、出ている間は読み直す。
+        for name in [Notification.Name.libraryDidChange, .homeSyncNoteDidChange, .secretaryDidEditNote] {
+            NotificationCenter.default.addObserver(self, selector: #selector(notesChangedElsewhere), name: name, object: nil)
+        }
+    }
+
+    @objc private func notesChangedElsewhere() {
+        guard loaded else { return }
+        reloadTask?.cancel()
+        reloadTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled, let self, self.viewIfLoaded?.window != nil else { return }
+            self.load()
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -94,6 +125,8 @@ final class WeakPointDashboardViewController: UITableViewController {
     // MARK: 読む
 
     private func load() {
+        loadGeneration += 1
+        let generation = loadGeneration
         let decks = DeckWeakData.all(from: library.store)
         guard let store = notes else {
             apply(documents: [], decks: decks)
@@ -110,15 +143,18 @@ final class WeakPointDashboardViewController: UITableViewController {
             let docs = await Task.detached(priority: .userInitiated) {
                 WeakNoteLoader.load(directory: directory)
             }.value
-            self?.apply(documents: docs, decks: decks)
+            guard let self, generation == self.loadGeneration else { return }
+            self.apply(documents: docs, decks: decks)
         }
     }
 
     private func apply(documents docs: [StudyDocument], decks: [DeckWeakData]) {
         loaded = true
         refreshControl?.endRefreshing()
-        documents = Dictionary(docs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        report = WeakPointReport.build(notes: docs.map { NoteWeakData(document: $0) }, decks: decks)
+        // ゴミ箱・消したノートと、そのノートの AI のカードの束は入れない（一覧にも数にも）。
+        let sources = WeakSourceFilter.sources(documents: docs, decks: decks, knowsNotes: notes != nil)
+        documents = Dictionary(sources.documents.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        report = WeakPointReport.build(notes: sources.documents.map { NoteWeakData(document: $0) }, decks: sources.decks)
         rebuild()
     }
 
@@ -310,6 +346,11 @@ final class WeakPointDashboardViewController: UITableViewController {
     // MARK: 開く・めくる
 
     private func open(_ item: WeakItem) {
+        if item.kind != .card, !isNoteStillAvailable(item) {
+            // 読んだ後でゴミ箱に入った・消されたノート。開かずに、一覧を読み直す。
+            load()
+            return
+        }
         switch item.kind {
         case .card:
             if let deck = item.deckID { studyWeakCards(deckID: deck, only: item.cardID) }
@@ -322,6 +363,13 @@ final class WeakPointDashboardViewController: UITableViewController {
         case .ai:
             if let onOpenNote, let note = item.noteID { onOpenNote(note, nil) }
         }
+    }
+
+    /// ノートの苦手（付箋・AI 問題）の元のノートが、今もゴミ箱の外にあるか。
+    private func isNoteStillAvailable(_ item: WeakItem) -> Bool {
+        guard WeakSourceFilter.canOpenNote(of: item, liveNoteIDs: Set(documents.keys)) else { return false }
+        guard let store = notes, let noteID = item.noteID else { return true }
+        return WeakNoteLoader.isAvailable(noteID: noteID, directory: store.directory)
     }
 
     /// 単語帳の苦手なカードをめくる（only があればそのカードから）。
@@ -362,6 +410,11 @@ final class WeakPointDashboardViewController: UITableViewController {
     /// 付箋への答えをノートに記録して保存する。
     private func record(_ target: StickerQuizTarget, grade: ReviewGrade) {
         guard let store = notes, var doc = documents[target.noteID] else { return }
+        // 読んだ後で消されたノートには書かない（書くと、消したノートがよみがえる）。
+        guard store.exists(id: target.noteID) else {
+            documents.removeValue(forKey: target.noteID)
+            return
+        }
         guard NoteStickerReview.record(&doc, pageID: target.page.id, stickerID: target.sticker.id, grade: grade) != nil else { return }
         documents[target.noteID] = doc
         if let last = lastSavedNoteID, last != doc.id { store.flush() }
