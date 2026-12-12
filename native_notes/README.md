@@ -293,3 +293,14 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - つなぎ方（外枠で）: `let env = SecretaryEnvironment.bootstrap(store: store)`、一覧や編集画面で `Secretary.installDock(in: vc, environment: env)`（または `Secretary.present(from: vc, environment: env)`）。命令 `open` は `env.openHandler = { args in ... }` で画面を開く。秘書がノートを書き換えたら `.secretaryDidEditNote`（`userInfo["id"]`）が来るので、開いている編集画面は読み直す。
 - まだ無いもの: 単語カード・予定・目標・PDF・目次・フォルダの命令、小さな秘書の窓、声での入力、長い命令の途中の知らせ。
 - 新しいファイル: `NotesApp/Secretary/*.swift`、`Tests/SecretaryTests.swift`。`xcodegen generate` が要る。
+## 段3: 古文・漢文・参考書・学習ガイド（`NotesApp/Kobun/`）
+
+- 古典文法（助動詞・敬語・識別・助詞の41項目）と漢文の句形（再読文字など8分類・54項目）の辞典。中身は今のアプリの `kobun_grammar.dart`・`kanbun_grammar.dart` と同じで、`Kobun/Resources/*.json` に入れてある。Dart 側を直したら `python3 tools/kobun_to_json.py` で作り直す。
+- 一覧は設定アプリのような角丸のリスト。何も打っていないときは分類ごと、打つと近い順（見出しの一致 → 見出しの一部 → 検索語 → 表の中身。カタカナ・ひらがな、空白の違いは見ない。今のアプリの `searchKobunEntries` と同じ点数）。右上のメニューで分類を絞る。
+- 項目の画面: 活用表・意味の表を画像ではなく文字で描く（ダークモード・文字の大きさに合う。列が多くて入らない幅は横にスクロール）。下のツールバーの「表を貼る」（今のアプリと同じ見た目の白地の表の画像）と「文字で貼る」（テキストボックス）。右上から文字・画像のコピーと共有。
+- 引く関数: `KobunDictionary.conjugation(of: "ず")`（接続・型・6つの活用形・補助活用）、`formsMatching("ぬる")`（どの助動詞の何形か）、`entry(named:)`、`search(_:category:)`。
+- 参考書: PDF を取り込んだノートを参考書に登録し、本のページ番号で選んだページ（見開きは左右の片方）を今のノートに貼る。ページ番号は Vision で端末の中で読み、本のページ ↔ PDF のページの対応表をつくる（読めないページは前後から推定、抜けたページは「なし」、見開きの左右の番号で右開きの本も見分ける）。半ページずつずらす・手で直す・予備の対応・見開きの中央の位置・対応表の一覧と修正。古典のノート（名前かフォルダに「古典」「古文」）だけで出す。
+- 参考書の保存は今のアプリの kv `refBooks`（`{"books": [...], "updated": ...}`。行は `[本, PDF, 側, 印]`）と同じ形で UserDefaults に置く。同期は `RefBookStore.kvValue` / `applyKv(_:)`（同期の段でつなぐ）。最後に使った本は端末ごと。低電力モードでは対応表づくりを止める。
+- 学習ガイド: ノートの `studyGuides`（今のアプリが AI で作って保存したもの）を一覧で読み、Markdown（見出し・箇条書き・番号・引用・コード・表・太字など）を文字で組んで出す。削除もできる。AI で新しく作るのはまだ（AI の段で）。
+- 入口: `KobunTools.menu(...)`（古典文法・漢文の句形・参考書・学習ガイドのメニュー）、`KobunGrammarViewController.make(kind:handlers:)`、`RefBookPasteViewController.make(...)`、`StudyGuideListViewController.make(document:onDelete:)`。
+- テスト: `Tests/KobunTests.swift`（辞典・活用・検索・貼る形・学習ガイド）、`Tests/RefBookTests.swift`（ページ番号・対応表・場所・保存）。`xcodegen generate` が要る。
