@@ -146,7 +146,7 @@ enum SecretarySnapshots {
             }
         case "outline":
             try edit("note") { d in
-                d.outline = (p["list"]?.array ?? []).compactMap { o in
+                d.outline = (p["list"]?.array ?? []).compactMap { (o: SecretaryJSON) -> OutlineEntry? in
                     guard let page = o["page"]?.string else { return nil }
                     return OutlineEntry(id: o["id"]?.string ?? "", pageID: page, title: o["title"]?.string ?? "")
                 }

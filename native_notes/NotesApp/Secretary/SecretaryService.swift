@@ -50,7 +50,7 @@ final class SecretaryService {
     }
 
     /// 端末の中の写しの置き場所（Application Support/secretary/cache.json）。
-    static func defaultCacheURL() -> URL? {
+    nonisolated static func defaultCacheURL() -> URL? {
         guard let base = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                       appropriateFor: nil, create: true) else { return nil }
         let dir = base.appendingPathComponent("secretary", isDirectory: true)
@@ -111,7 +111,7 @@ final class SecretaryService {
 
     /// `{"messages":[...]}` でも配列そのものでも、1通ずつ取り出す。
     nonisolated static func parseMessages(_ doc: SecretaryJSON?) -> [SecretaryMessage] {
-        let list = doc?["messages"] ?? doc
+        let list = doc?["messages"] ?? doc?["items"] ?? doc
         return (list?.array ?? []).compactMap(SecretaryMessage.init(json:))
     }
 

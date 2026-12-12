@@ -81,6 +81,7 @@ final class SecretaryActionCenter {
     private var foreground = true
     private var observers: [NSObjectProtocol] = []
     private var started = false
+    private var localSerial = 0
 
     init(transport: SecretaryTransport, repo: SecretaryNoteRepository, registry: SecretaryActionRegistry,
          clock: @escaping () -> Date = Date.init) {
@@ -403,7 +404,8 @@ final class SecretaryActionCenter {
         guard let i = history.firstIndex(where: { $0.id == recordID }), let token = history[i].inverseToken,
               !history[i].undone, let handler = registry.handlers["restore_snapshot"],
               let def = registry.definition("restore_snapshot") else { return nil }
-        let localID = "local-\(transport.device)-\(Int64(clock().timeIntervalSince1970 * 1000))"
+        localSerial += 1
+        let localID = "local-\(transport.device)-\(Int64(clock().timeIntervalSince1970 * 1000))-\(localSerial)"
         do {
             let plan = try await handler(context(localID), ["token": .string(token)])
             let newToken = try await writeSnapshot(token: localID, action: def.name, capture: plan.capture)
