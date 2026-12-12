@@ -28,7 +28,10 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private let inkUndoManager = UndoManager()
     private var pens: [PenSettings]
     private var activePen = 0
-    private var isEraserOn = false
+    /// いまの道具の種類。ペンは activePen のペンを使う。
+    private enum ToolKind { case pen, eraser, lasso }
+    private var toolKind: ToolKind = .pen
+    private var isRulerOn = false
 
     private let toolbar = UIToolbar()
     private let scrollView = UIScrollView()
@@ -40,6 +43,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private var committedZoom: CGFloat = 1
     private var penItems: [UIBarButtonItem] = []
     private var eraserItem = UIBarButtonItem()
+    private var lassoItem = UIBarButtonItem()
+    private var rulerItem = UIBarButtonItem()
     private var undoItem = UIBarButtonItem()
     private var redoItem = UIBarButtonItem()
 
@@ -131,6 +136,16 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             primaryAction: UIAction(title: "消しゴム") { [weak self] _ in self?.selectEraser() }
         )
         eraserItem.accessibilityIdentifier = "eraser"
+        lassoItem = UIBarButtonItem(
+            image: UIImage(systemName: "lasso"),
+            primaryAction: UIAction(title: "投げ縄") { [weak self] _ in self?.selectLasso() }
+        )
+        lassoItem.accessibilityIdentifier = "lasso"
+        rulerItem = UIBarButtonItem(
+            image: UIImage(systemName: "ruler"),
+            primaryAction: UIAction(title: "定規") { [weak self] _ in self?.toggleRuler() }
+        )
+        rulerItem.accessibilityIdentifier = "ruler"
         undoItem = UIBarButtonItem(
             image: UIImage(systemName: "arrow.uturn.backward"),
             primaryAction: UIAction(title: "元に戻す") { [weak self] _ in self?.undo() }
@@ -143,7 +158,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         redoItem.accessibilityIdentifier = "redo"
 
         toolbar.items = penItems + [
-            UIBarButtonItem.flexibleSpace(), eraserItem,
+            UIBarButtonItem.flexibleSpace(), eraserItem, lassoItem, rulerItem,
             UIBarButtonItem.flexibleSpace(), undoItem, redoItem,
         ]
 
@@ -245,6 +260,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         )
         view.delegate = self
         view.acceptsFingerInk = Self.fingerInkForTesting
+        view.isRulerOn = isRulerOn
         pageContainer.addSubview(view)
         pageViews.append(view)
         return view
@@ -264,17 +280,32 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     // MARK: 道具
 
     private var currentTool: InkTool {
-        isEraserOn ? .eraser : .pen(pens[activePen])
+        switch toolKind {
+        case .pen: .pen(pens[activePen])
+        case .eraser: .eraser
+        case .lasso: .lasso
+        }
     }
 
     private func selectPen(_ index: Int) {
         activePen = index
-        isEraserOn = false
+        toolKind = .pen
         refreshTool()
     }
 
     private func selectEraser() {
-        isEraserOn = true
+        toolKind = .eraser
+        refreshTool()
+    }
+
+    private func selectLasso() {
+        toolKind = .lasso
+        refreshTool()
+    }
+
+    /// 定規の入れ・切り。道具は変えない（ペンでも投げ縄でも使える）。
+    private func toggleRuler() {
+        isRulerOn.toggle()
         refreshTool()
     }
 
@@ -283,11 +314,15 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         let tool = currentTool
         for page in pageViews {
             page.tool = tool
+            page.isRulerOn = isRulerOn
         }
         for (index, item) in penItems.enumerated() {
-            item.tintColor = (!isEraserOn && activePen == index) ? .systemBlue : .label
+            item.tintColor = (toolKind == .pen && activePen == index) ? .systemBlue : .label
         }
-        eraserItem.tintColor = isEraserOn ? .systemBlue : .label
+        eraserItem.tintColor = toolKind == .eraser ? .systemBlue : .label
+        lassoItem.tintColor = toolKind == .lasso ? .systemBlue : .label
+        rulerItem.tintColor = isRulerOn ? .systemBlue : .label
+        rulerItem.accessibilityValue = isRulerOn ? "オン" : "オフ"
     }
 
     private func penMenu(_ index: Int) -> UIMenu {
@@ -392,8 +427,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private func performPencilAction(_ action: UIPencilPreferredAction) {
         switch action {
         case .switchEraser, .switchPrevious:
-            // 今のペン⇔消しゴムを切り替える。
-            isEraserOn.toggle()
+            // 今のペン⇔消しゴムを切り替える（投げ縄のときは消しゴムへ）。
+            toolKind = toolKind == .eraser ? .pen : .eraser
             refreshTool()
         default:
             break

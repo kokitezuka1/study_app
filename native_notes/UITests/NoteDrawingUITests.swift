@@ -155,6 +155,42 @@ final class NoteDrawingUITests: XCTestCase {
         attachScreenshot(app, name: "zoom-3x")
     }
 
+    /// 投げ縄と定規のボタンで道具を切り替えても、線は増えず・消えない（投げ縄は囲んだ線だけを選ぶ）。
+    /// 定規を入れた状態でも、ペンで線が描ける。
+    /// 注意: XCUITest は囲む（閉じた輪の）ドラッグを作れないので、囲んで動かす操作は実機・手作業で確かめる。
+    func testLassoAndRulerButtonsSwitchToolsWithoutDrawingOrDeleting() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestTempStore", "-UITestFingerInk"]
+        app.launch()
+
+        openNewNote(in: app)
+        let page = pageElement(in: app)
+        drawLine(in: app, on: page, from: (0.20, 0.20), to: (0.80, 0.22))
+        XCTAssertEqual(page.value as? String, "1")
+
+        let lasso = app.buttons["lasso"]
+        XCTAssertTrue(lasso.waitForExistence(timeout: 5), "投げ縄ボタンが無い")
+        lasso.tap()
+        // 投げ縄の道具で指を引いても、線は描かれず消えもしない。
+        drawLine(in: app, on: page, from: (0.20, 0.60), to: (0.80, 0.65))
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertEqual(page.value as? String, "1", "投げ縄のときに線が増えた、または消えた")
+
+        let ruler = app.buttons["ruler"]
+        XCTAssertTrue(ruler.exists, "定規ボタンが無い")
+        XCTAssertEqual(ruler.value as? String, "オフ", "最初は定規がオフ")
+        ruler.tap()
+        XCTAssertEqual(ruler.value as? String, "オン", "定規を入れられていない")
+
+        app.buttons["pen1"].tap()
+        drawLine(in: app, on: page, from: (0.20, 0.40), to: (0.80, 0.42))
+        XCTAssertEqual(page.value as? String, "2", "定規を入れた状態でペンの線が描けない")
+
+        ruler.tap()
+        XCTAssertEqual(ruler.value as? String, "オフ", "定規を切れていない")
+        attachScreenshot(app, name: "lasso-ruler")
+    }
+
     // MARK: 補助
 
     private func openNewNote(in app: XCUIApplication) {

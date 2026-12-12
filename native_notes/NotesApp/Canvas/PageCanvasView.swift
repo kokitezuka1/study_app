@@ -11,6 +11,8 @@ struct PenSettings: Codable, Equatable, Sendable {
 enum InkTool: Equatable, Sendable {
     case pen(PenSettings)
     case eraser
+    /// 投げ縄（囲んだ線を選んで、動かす・コピー・削除。PencilKit の標準の操作）。
+    case lasso
 }
 
 @MainActor
@@ -41,6 +43,10 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     private(set) var strokes: [Stroke]
     var tool: InkTool {
         didSet { canvas?.tool = makePKTool() }
+    }
+    /// 定規（PencilKit の isRulerActive）。載せるキャンバスにも、載せた後の切り替えにも効く。
+    var isRulerOn = false {
+        didSet { canvas?.isRulerActive = isRulerOn }
     }
     /// テスト用。指の動きも描く（DEBUG ビルドで起動引数 -UITestFingerInk のときだけ true にする）。
     var acceptsFingerInk = false
@@ -103,6 +109,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         undoManager.enableUndoRegistration()
 
         canvas.tool = makePKTool()
+        canvas.isRulerActive = isRulerOn
         canvas.delegate = self
         addSubview(canvas)
         self.canvas = canvas
@@ -157,6 +164,8 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         case .eraser:
             // 線ごと消す（今と同じ）。
             return PKEraserTool(.vector)
+        case .lasso:
+            return PKLassoTool()
         }
     }
 
