@@ -82,7 +82,7 @@ final class PartialCollector: @unchecked Sendable {
 }
 
 final class NoteAITests: XCTestCase {
-    private let settings = AIServerSettings(baseURL: "https://home.example:3212/", alternateURL: "", token: " secret-word ", rootCertificatePEM: "")
+    private let settings = AIServerSettings(baseURL: "https://home.example/", alternateURL: "", token: " secret-word ", rootCertificatePEM: "")
 
     private func line(_ text: String, x: CGFloat = 100, y: CGFloat) -> TextLine {
         let chars = text.enumerated().map { i, _ in CGRect(x: x + CGFloat(i) * 20, y: y, width: 20, height: 30) }
@@ -132,7 +132,7 @@ final class NoteAITests: XCTestCase {
         let text = try await AITranslationService(client: client).translate(text: "Hello", to: "日本語")
         XCTAssertEqual(text, "訳文")
         let request = try XCTUnwrap(fake.requests.first)
-        XCTAssertEqual(request.url?.absoluteString, "https://home.example:3212/ai/generate")
+        XCTAssertEqual(request.url?.absoluteString, "https://home.example/ai/generate")
         XCTAssertEqual(request.httpMethod, "POST")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer secret-word")
         let body = try XCTUnwrap(fake.sentBodies.first)

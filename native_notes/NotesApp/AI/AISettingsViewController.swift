@@ -52,7 +52,7 @@ final class AISettingsViewController: UITableViewController, UITextFieldDelegate
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         switch section {
-        case 0: "AI 中継（/ai/generate）のアドレス。例: https://192.168.0.10:3212。予備のアドレスは、最初のアドレスにつながらないときに試します。"
+        case 0: "AI 中継（/ai/generate）のアドレス。例: https://（自宅サーバーのアドレス）:（ポート）。予備のアドレスは、最初のアドレスにつながらないときに試します。"
         case 1: "AI 中継の合言葉。この端末のキーチェーンに保存します。"
         default: "サーバーが自己署名の証明書を使っていて、端末に証明書を入れていないときだけ貼り付けます。"
         }

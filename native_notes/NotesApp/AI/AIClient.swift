@@ -18,7 +18,7 @@ import UniformTypeIdentifiers
 
 /// 自宅サーバーの AI 中継への接続設定（端末ごと）。
 struct AIServerSettings: Equatable, Sendable {
-    /// 例: https://192.168.0.10:3212（本人が入れる。既定は空）。
+    /// 例: https://（自宅サーバーのアドレス）（本人が入れる。既定は空）。
     var baseURL = ""
     /// もう1つのアドレス（家の LAN と VPN など）。つながらなければこちらを試す。空なら使わない。
     var alternateURL = ""
