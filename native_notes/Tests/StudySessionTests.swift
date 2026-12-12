@@ -115,12 +115,13 @@ final class StudySessionTests: XCTestCase {
         XCTAssertEqual(o["redo"], .array([.string("d|d:0:a")]))
         XCTAssertEqual(o["missed"], .array([.string("d:0:a")]))
 
-        // 範囲に新しいカード e が入っていても、続きのあとに足す。
+        // 範囲に新しいカード e が入っていても、続きのあとに足す。答えた b がまだ範囲にあれば、それも後ろに
+        // 足す（今のアプリと同じ。今日の復習なら、答えたカードは範囲から外れるので出ない）。
         let items = (list + cards("e")).map { StudySession.Item(deck: "d", card: $0) }
         var r = try XCTUnwrap(StudySession(items: items, resume: saved, now: now.addingTimeInterval(60)))
         XCTAssertTrue(r.resumed)
         XCTAssertEqual(ids(r), "c")
-        XCTAssertEqual(r.queue.map(\.card.id), ["d:0:c", "d:0:d", "d:0:e"])
+        XCTAssertEqual(r.queue.map(\.card.id), ["d:0:c", "d:0:d", "d:0:b", "d:0:e"])
         XCTAssertEqual(r.waiting.map(\.card.id), ["d:0:a"])
         XCTAssertEqual(r.missed, ["d:0:a"])
         r.grade(.good, before: CardProgress())
