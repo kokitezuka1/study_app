@@ -13,6 +13,8 @@ enum InkTool: Equatable, Sendable {
     case eraser
     /// 投げ縄（囲んだ線を選んで、動かす・コピー・削除。PencilKit の標準の操作）。
     case lasso
+    /// 暗記マーカー（ペンでなぞると、その色の帯の付箋になる。線は描かない）。
+    case marker(color: Int)
 }
 
 @MainActor
@@ -24,6 +26,12 @@ protocol PageCanvasDelegate: AnyObject {
     func pageCanvas(_ page: PageCanvasView, didChangeImagesFrom before: [ImageNote])
     /// 画像を選んだ時（ほかのページの選択は外してほしい）。
     func pageCanvasDidSelectImage(_ page: PageCanvasView)
+    /// 暗記マーカーの付箋が変わった時（作った・消した・色を変えた・前後）。before は変わる前。
+    func pageCanvas(_ page: PageCanvasView, didChangeStickersFrom before: [MarkerSticker])
+    /// 付箋をタップして、中身を見せる／隠すを切り替える時（見せている集合は editor が持つ）。
+    func pageCanvas(_ page: PageCanvasView, didToggleRevealOf stickerID: String)
+    /// 付箋を選んだ時（ほかのページの選択は外してほしい）。
+    func pageCanvasDidSelectSticker(_ page: PageCanvasView)
 }
 
 /// PencilKit の描く面。元に戻す履歴は、ノート全体で1つの UndoManager を共有する
@@ -67,18 +75,39 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     /// 画像の大きさの最小（画像座標）。
     static let minImageWidth: CGFloat = 24
 
+    /// 暗記マーカーの帯の太さ（ページの幅に対する割合。Dart の markerStickerWidth と同じ 0.022）。
+    static let markerWidthRatio: Double = 0.022
+    /// 帯を作るのに要る、画面上の最短の長さ（pt）。これより短いなぞりは帯にしない（Dart と同じ）。
+    static let minMarkerLength: CGFloat = 6
+    /// 付箋の上で指がどれだけ近ければ触れたとみなすか（pt）。
+    static let stickerTouchSlop: CGFloat = 6
+
     let pageID: String
     let imageSize: CGSize
     private(set) var strokes: [Stroke]
     var tool: InkTool {
-        didSet { canvas?.tool = makePKTool() }
+        didSet {
+            canvas?.tool = makePKTool()
+            // 暗記マーカーのときは、ペンシルをキャンバスに渡さない（帯は下の指とペンシルの動きで作る）。
+            canvas?.isUserInteractionEnabled = !isMarkerTool
+        }
+    }
+    var isMarkerTool: Bool {
+        if case .marker = tool { return true }
+        return false
     }
     /// 定規（PencilKit の isRulerActive）。載せるキャンバスにも、載せた後の切り替えにも効く。
     var isRulerOn = false {
         didSet { canvas?.isRulerActive = isRulerOn }
     }
     /// テスト用。指の動きも描く（DEBUG ビルドで起動引数 -UITestFingerInk のときだけ true にする）。
-    var acceptsFingerInk = false
+    /// 暗記マーカーのなぞりも、指で受けるようにする。
+    var acceptsFingerInk = false {
+        didSet {
+            let types: [UITouch.TouchType] = acceptsFingerInk ? [.pencil, .direct] : [.pencil]
+            markerGesture?.allowedTouchTypes = types.map { NSNumber(value: $0.rawValue) }
+        }
+    }
     /// 画像のファイルを置いてある場所（読み込みに使う）。
     var imageStore: ImageStore?
     weak var delegate: PageCanvasDelegate?
@@ -92,6 +121,26 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     private(set) var selectedImageID: String?
     /// 画像の移動・大きさ変えの途中（終わったら1回の変更として知らせる）。
     private var imageDrag: ImageDrag?
+
+    /// 暗記マーカーの付箋（後ろほど前面）。
+    private(set) var stickers: [MarkerSticker]
+    /// 中身を見せている付箋（editor が持つ集合の写し）。
+    private(set) var revealedStickerIDs: Set<String> = []
+    private(set) var selectedStickerID: String?
+    /// 付箋の層（線の上。触れない）。帯・四角形の見た目、選んだ付箋の光、なぞり途中の帯を載せる。
+    private let stickerLayer = UIView()
+    private let selectionGlowLayer = CAShapeLayer()
+    private let markerDraftLayer = CAShapeLayer()
+    private var stickerShapes: [CAShapeLayer] = []
+    /// 付箋ごとの触れる範囲（確かめ用の accessibility。見た目は CAShapeLayer）。
+    private var stickerAccessibilityViews: [String: UIView] = [:]
+    /// 暗記マーカーでなぞっている途中の点（画像座標）。
+    private var markerDraft: [CGPoint]?
+    /// 長押しのメニューが何の操作か（画像か付箋か）。
+    private enum MenuTarget { case image, sticker }
+    private var menuTarget: MenuTarget = .image
+    /// 暗記マーカーのなぞり（ペンシルは線にならず、ここで帯になる）。
+    private(set) var markerGesture: ImagePanGestureRecognizer!
 
     /// 画像を載せる層（線の下）。
     private let imageLayer = UIView()
@@ -120,12 +169,13 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         let startRect: CGRect
     }
 
-    init(pageID: String, imageSize: CGSize, strokes: [Stroke], tool: InkTool, imageNotes: [ImageNote] = []) {
+    init(pageID: String, imageSize: CGSize, strokes: [Stroke], tool: InkTool, imageNotes: [ImageNote] = [], stickers: [MarkerSticker] = []) {
         self.pageID = pageID
         self.imageSize = imageSize
         self.strokes = strokes
         self.tool = tool
         self.imageNotes = imageNotes
+        self.stickers = stickers
         super.init(frame: .zero)
 
         backgroundColor = .white
@@ -140,6 +190,19 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
 
         imageLayer.isUserInteractionEnabled = false
         addSubview(imageLayer)
+        stickerLayer.isUserInteractionEnabled = false
+        stickerLayer.layer.addSublayer(selectionGlowLayer)
+        selectionGlowLayer.fillColor = nil
+        selectionGlowLayer.lineCap = .round
+        selectionGlowLayer.lineJoin = .round
+        selectionGlowLayer.isHidden = true
+        markerDraftLayer.fillColor = nil
+        markerDraftLayer.lineCap = .round
+        markerDraftLayer.lineJoin = .round
+        markerDraftLayer.compositingFilter = "multiplyBlendMode"
+        markerDraftLayer.strokeColor = UIColor.black.withAlphaComponent(0.45).cgColor
+        stickerLayer.layer.addSublayer(markerDraftLayer)
+        addSubview(stickerLayer)
         selectionFrame.isUserInteractionEnabled = false
         selectionFrame.layer.borderColor = UIColor.systemBlue.cgColor
         selectionFrame.layer.borderWidth = 1.5
@@ -153,6 +216,12 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         pan.delegate = self
         moveGesture = pan
         addGestureRecognizer(makeGesture(pan))
+        // 暗記マーカーのなぞり。ペンシルで描く（指は、テスト用の -UITestFingerInk のときだけ）。
+        let marker = ImagePanGestureRecognizer(target: self, action: #selector(handleMarkerPan(_:)))
+        marker.maximumNumberOfTouches = 1
+        marker.delegate = self
+        markerGesture = marker
+        addGestureRecognizer(makeGesture(marker, touches: [.pencil]))
         let press = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         press.minimumPressDuration = 0.5
         press.allowableMovement = 12
@@ -166,9 +235,9 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         fatalError("init(coder:) は使わない")
     }
 
-    /// 指だけを受ける（Apple Pencil は PencilKit に渡す）。
-    private func makeGesture<G: UIGestureRecognizer>(_ gesture: G) -> G {
-        gesture.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+    /// 指だけを受ける（Apple Pencil は PencilKit に渡す）。暗記マーカーのなぞりだけは、ペンシルを受ける。
+    private func makeGesture<G: UIGestureRecognizer>(_ gesture: G, touches: [UITouch.TouchType] = [.direct]) -> G {
+        gesture.allowedTouchTypes = touches.map { NSNumber(value: $0.rawValue) }
         return gesture
     }
 
@@ -177,8 +246,10 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         pageAccessibility.frame = bounds
         imageLayer.frame = bounds
         selectionFrame.frame = bounds
+        stickerLayer.frame = bounds
         layoutCanvas()
         layoutImages()
+        layoutStickers()
     }
 
     // MARK: キャンバスの出し入れ
@@ -207,7 +278,9 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         canvas.tool = makePKTool()
         canvas.isRulerActive = isRulerOn
         canvas.delegate = self
-        insertSubview(canvas, aboveSubview: imageLayer)
+        canvas.isUserInteractionEnabled = !isMarkerTool
+        // 線は画像の上、付箋の下（付箋は線の上に載る）。
+        insertSubview(canvas, belowSubview: stickerLayer)
         self.canvas = canvas
         bringSubviewToFront(selectionFrame)
         layoutCanvas()
@@ -263,6 +336,9 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
             return PKEraserTool(.vector)
         case .lasso:
             return PKLassoTool()
+        case .marker:
+            // 暗記マーカーのときはキャンバスが触れない（isUserInteractionEnabled = false）。道具は使われない。
+            return PKLassoTool()
         }
     }
 
@@ -304,6 +380,10 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     func selectImage(_ id: String?) {
         guard selectedImageID != id else { return }
         selectedImageID = id
+        if id != nil, selectedStickerID != nil {
+            selectedStickerID = nil
+            layoutStickers()
+        }
         layoutImages()
         if id != nil {
             delegate?.pageCanvasDidSelectImage(self)
@@ -442,18 +522,241 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         delegate?.pageCanvas(self, didChangeImagesFrom: before)
     }
 
+    // MARK: 暗記マーカー（段2c）
+
+    /// 帯の太さ（画像座標）。Dart の markerStickerWidth（ページの幅 × 0.022）と同じ。
+    var markerWidth: Double { Double(imageSize.width) * Self.markerWidthRatio }
+
+    /// 付箋を見せている／隠しているの写しを、editor から受け取る。
+    func setRevealedStickerIDs(_ ids: Set<String>) {
+        guard ids != revealedStickerIDs else { return }
+        revealedStickerIDs = ids
+        layoutStickers()
+    }
+
+    /// 付箋を全部差し替える（読み込み・元に戻す・やり直しで使う。知らせない）。
+    func setStickers(_ list: [MarkerSticker]) {
+        stickers = list
+        if let id = selectedStickerID, !list.contains(where: { $0.id == id }) {
+            selectedStickerID = nil
+        }
+        layoutStickers()
+    }
+
+    /// 付箋の枠（この枠の pt）。確かめ用。
+    func stickerViewFrame(id: String) -> CGRect? {
+        stickerAccessibilityViews[id]?.frame
+    }
+
+    /// 点（この枠の pt）にある一番手前の付箋の id。
+    func stickerID(at point: CGPoint) -> String? {
+        let k = pointsPerImageUnit
+        guard k > 0 else { return nil }
+        let p = CGPoint(x: point.x / k, y: point.y / k)
+        let tolerance = Self.stickerTouchSlop / k
+        return stickers.last(where: { $0.contains(p, tolerance: tolerance) })?.id
+    }
+
+    /// 付箋を選ぶ（nil で選びを外す）。画像の選びは外す。
+    func selectSticker(_ id: String?) {
+        guard selectedStickerID != id else { return }
+        selectedStickerID = id
+        if id != nil { selectImage(nil) }
+        layoutStickers()
+        if id != nil { delegate?.pageCanvasDidSelectSticker(self) }
+    }
+
+    /// なぞった点（画像座標）から、暗記マーカーの帯を1本作る。作った帯を選び、1回の変更として知らせる。
+    /// 帯は隠れた状態で作る（Dart と同じ）。
+    func addMarkerBand(points: [CGPoint], color: Int) {
+        let before = stickers
+        let band = MarkerSticker.band(points: points, width: markerWidth, color: color)
+        stickers.append(band)
+        selectedStickerID = band.id
+        selectImage(nil)
+        layoutStickers()
+        delegate?.pageCanvasDidSelectSticker(self)
+        delegate?.pageCanvas(self, didChangeStickersFrom: before)
+    }
+
+    /// 選んだ付箋の色を変える（1回の変更として知らせる）。
+    func setSelectedStickerColor(_ color: Int) {
+        guard let id = selectedStickerID, let index = stickers.firstIndex(where: { $0.id == id }),
+              stickers[index].color != color else { return }
+        let before = stickers
+        stickers[index].color = color
+        layoutStickers()
+        delegate?.pageCanvas(self, didChangeStickersFrom: before)
+    }
+
+    /// 選んだ付箋を消す（1回の変更として知らせる）。
+    func deleteSelectedSticker() {
+        guard let id = selectedStickerID else { return }
+        let before = stickers
+        stickers.removeAll { $0.id == id }
+        selectedStickerID = nil
+        layoutStickers()
+        delegate?.pageCanvas(self, didChangeStickersFrom: before)
+    }
+
+    /// 付箋の見た目（帯・四角形）を、いまの大きさで作り直す。見せている付箋は多重（multiply）で重ねる。
+    private func layoutStickers() {
+        stickerShapes.forEach { $0.removeFromSuperlayer() }
+        stickerShapes = []
+        stickerAccessibilityViews.values.forEach { $0.removeFromSuperview() }
+        stickerAccessibilityViews = [:]
+        guard bounds.width > 0 else { return }
+        let k = pointsPerImageUnit
+        selectionGlowLayer.frame = stickerLayer.bounds
+        markerDraftLayer.frame = stickerLayer.bounds
+
+        for sticker in stickers {
+            let revealed = revealedStickerIDs.contains(sticker.id)
+            let path = stickerPath(sticker, scale: k)
+            let base = InkBridge.uiColor(sticker.color)
+            let shape = CAShapeLayer()
+            shape.frame = stickerLayer.bounds
+            shape.path = path
+            shape.lineCap = .round
+            shape.lineJoin = .round
+            if sticker.isBand {
+                shape.fillColor = nil
+                shape.lineWidth = CGFloat(sticker.maskWidth ?? 0) * k
+                shape.strokeColor = (revealed ? base.withAlphaComponent(0.38) : base).cgColor
+            } else {
+                shape.fillColor = (revealed ? base.withAlphaComponent(0.38) : base).cgColor
+                shape.strokeColor = nil
+            }
+            if revealed { shape.compositingFilter = "multiplyBlendMode" }
+            stickerLayer.layer.insertSublayer(shape, below: markerDraftLayer)
+            stickerShapes.append(shape)
+
+            // 確かめ用の要素（見た目ではなく、位置と「隠れている／見えている」を伝える）。
+            let view = UIView(frame: path.boundingBoxOfPath)
+            view.isUserInteractionEnabled = false
+            view.isAccessibilityElement = true
+            view.accessibilityIdentifier = "markerBand"
+            view.accessibilityValue = revealed ? "見えている" : "隠れている"
+            stickerLayer.addSubview(view)
+            stickerAccessibilityViews[sticker.id] = view
+        }
+
+        // 選んだ付箋の光（その付箋の縁より少し外まで、半透明の青で囲む）。
+        if let id = selectedStickerID, let sticker = stickers.first(where: { $0.id == id }) {
+            let glowWidth = CGFloat(sticker.maskWidth ?? 0) * k + 6
+            selectionGlowLayer.path = stickerPath(sticker, scale: k)
+            selectionGlowLayer.lineWidth = glowWidth
+            selectionGlowLayer.strokeColor = UIColor.systemBlue.withAlphaComponent(0.45).cgColor
+            selectionGlowLayer.isHidden = false
+        } else {
+            selectionGlowLayer.path = nil
+            selectionGlowLayer.isHidden = true
+        }
+    }
+
+    /// 付箋の形（この枠の pt）。帯は中心線、四角形は枠。
+    private func stickerPath(_ sticker: MarkerSticker, scale k: CGFloat) -> CGPath {
+        guard let mask = sticker.mask, !mask.isEmpty else {
+            return CGPath(rect: viewRect(for: sticker.rect), transform: nil)
+        }
+        let path = CGMutablePath()
+        let points = mask.map { CGPoint(x: ($0.x + sticker.rect.minX) * k, y: ($0.y + sticker.rect.minY) * k) }
+        path.move(to: points[0])
+        if points.count == 1 {
+            path.addLine(to: points[0])
+        } else {
+            for p in points.dropFirst() { path.addLine(to: p) }
+        }
+        return path
+    }
+
+    /// 暗記マーカーでなぞった点から、帯の下書きを描く（画面の pt）。
+    private func drawMarkerDraft(color: Int, scale k: CGFloat) {
+        guard let points = markerDraft, !points.isEmpty else {
+            markerDraftLayer.path = nil
+            return
+        }
+        let path = CGMutablePath()
+        let first = CGPoint(x: points[0].x * k, y: points[0].y * k)
+        path.move(to: first)
+        if points.count == 1 {
+            path.addLine(to: first)
+        } else {
+            for p in points.dropFirst() { path.addLine(to: CGPoint(x: p.x * k, y: p.y * k)) }
+        }
+        markerDraftLayer.path = path
+        markerDraftLayer.lineWidth = CGFloat(markerWidth) * k
+        markerDraftLayer.strokeColor = InkBridge.uiColor(color).withAlphaComponent(0.45).cgColor
+    }
+
+    private func cancelMarkerDraft() {
+        markerDraft = nil
+        markerDraftLayer.path = nil
+    }
+
+    /// なぞりが終わった時。短すぎる（画面で6pt未満）なぞりは帯にしない（Dart と同じ）。
+    private func finishMarkerDraft(color: Int) {
+        let k = pointsPerImageUnit
+        let points = markerDraft ?? []
+        cancelMarkerDraft()
+        guard k > 0, points.count >= 1 else { return }
+        var length: CGFloat = 0
+        for i in stride(from: 1, to: points.count, by: 1) {
+            length += hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
+        }
+        if length * k >= Self.minMarkerLength {
+            addMarkerBand(points: points, color: color)
+        }
+    }
+
     // MARK: ジェスチャー
 
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
         guard gesture.state == .ended else { return }
-        selectImage(imageID(at: gesture.location(in: self)))
+        let point = gesture.location(in: self)
+        // 付箋は画像より上に載るので、先に調べる。タップで、その付箋だけ見せる・隠す。
+        if let id = stickerID(at: point) {
+            delegate?.pageCanvas(self, didToggleRevealOf: id)
+            return
+        }
+        let image = imageID(at: point)
+        if image == nil, selectedStickerID != nil { selectSticker(nil) }
+        selectImage(image)
+    }
+
+    @objc private func handleMarkerPan(_ gesture: ImagePanGestureRecognizer) {
+        guard case .marker(let color) = tool else { return }
+        let k = pointsPerImageUnit
+        guard k > 0 else { return }
+        switch gesture.state {
+        case .began:
+            markerDraft = [CGPoint(x: gesture.startLocation.x / k, y: gesture.startLocation.y / k)]
+            drawMarkerDraft(color: color, scale: k)
+        case .changed:
+            let p = gesture.location(in: self)
+            markerDraft?.append(CGPoint(x: p.x / k, y: p.y / k))
+            drawMarkerDraft(color: color, scale: k)
+        case .ended:
+            finishMarkerDraft(color: color)
+        case .cancelled, .failed:
+            cancelMarkerDraft()
+        default:
+            break
+        }
     }
 
     @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began else { return }
         let point = gesture.location(in: self)
-        guard let id = imageID(at: point) else { return }
-        selectImage(id)
+        if let id = stickerID(at: point) {
+            menuTarget = .sticker
+            selectSticker(id)
+        } else if let id = imageID(at: point) {
+            menuTarget = .image
+            selectImage(id)
+        } else {
+            return
+        }
         editMenu?.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
     }
 
@@ -501,6 +804,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === markerGesture { return isMarkerTool }
         guard gestureRecognizer === moveGesture else { return true }
         return dragMode(at: moveGesture.startLocation) != nil
     }
@@ -508,7 +812,21 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     // MARK: 長押しのメニュー（削除・前面・背面）
 
     func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]) -> UIMenu? {
-        UIMenu(children: [
+        if menuTarget == .sticker {
+            let current = stickers.first(where: { $0.id == selectedStickerID })?.color
+            let colors = MarkerPalette.colors.map { preset in
+                UIAction(title: preset.name, state: current == preset.argb ? .on : .off) { [weak self] _ in
+                    self?.setSelectedStickerColor(preset.argb)
+                }
+            }
+            return UIMenu(children: [
+                UIMenu(title: "色", image: UIImage(systemName: "paintpalette"), children: colors),
+                UIAction(title: "削除", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                    self?.deleteSelectedSticker()
+                },
+            ])
+        }
+        return UIMenu(children: [
             UIAction(title: "削除", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
                 self?.deleteSelectedImage()
             },
