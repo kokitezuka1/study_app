@@ -1,13 +1,15 @@
 import UIKit
 
 /// 本棚のサイドバー（メモ・ファイル・フリーボードと同じ、サイドバーの見た目のリスト）。
-/// すべて・お気に入り・未分類・ゴミ箱 ／ 学習（今日の復習・単語帳・苦手・予定と課題）／ 秘書 ／ フォルダ。
-/// アプリの「場所」はすべてここに置く（一覧の上のバーには、新規と「⋯」だけを置く）。
-/// 上のバー: 左に設定、右に「すべてを検索」と新しいフォルダ。
+/// 並びは今のアプリ（Flutter のライブラリ）のサイドメニューと同じ:
+/// 「学習」（予定と課題・秘書・今日の復習・単語帳・苦手・エージェント）／「ライブラリ」（すべて・お気に入り・未分類・ゴミ箱）／
+/// 「フォルダ」（見出しの「＋」で新しいフォルダ、見出しを押すとたたむ）。
+/// 上のバー: 大きな題名「プリントノート」と、右に設定（サイドバーを隠すボタンはシステムのもの）。
+/// アプリ全体の検索は、一覧の検索の欄の右の印に移した（今のアプリと同じ）。
 /// ノートやフォルダをドラッグして行に落とすと、移動・ゴミ箱・お気に入り。行の長押しでフォルダのメニュー。
 @MainActor
 final class LibrarySidebarViewController: UICollectionViewController, UICollectionViewDragDelegate, UICollectionViewDropDelegate {
-    enum Section: Hashable { case library, study, assistant, folders }
+    enum Section: Hashable { case study, library, folders }
     enum Item: Hashable {
         case scope(LibraryScope)
         case todayReview
@@ -34,8 +36,25 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
     /// 開いているフォルダ（道筋）。
     private var expanded: Set<String> = []
     private var foldersExpanded = true
+    /// 「フォルダ」の見出しの「＋」（テーマを変えた時に色を付け直す）。
+    private weak var folderAddButton: UIButton?
     /// ドットのテーマで番号を付ける行の順（フォルダ以外。applySnapshots で作り直す）。
     private var numberedItems: [Item] = []
+
+    /// 「ライブラリ」の行（今のアプリと同じ順）。
+    static var libraryItems: [Item] { [.scope(.all), .scope(.favorites), .scope(.unfiled), .scope(.trash)] }
+
+    /// 「学習」の行の順。今のアプリのサイドメニューの「今日の予定・秘書・問題・カード」に合わせ、
+    /// 予定と課題（予定・問題・受講予定表）→ 秘書 → 今日の復習 → 単語帳（カード）→ 苦手 → エージェント（Swift だけ）。
+    static func studyItems(hasCards: Bool, hasAgenda: Bool, hasSecretary: Bool) -> [Item] {
+        var items: [Item] = []
+        if hasAgenda { items.append(.agenda) }
+        if hasSecretary { items.append(.secretary) }
+        items.append(.todayReview)
+        if hasCards { items += [.decks, .weakPoints] }
+        items.append(.agent)
+        return items
+    }
 
     init(library: LibraryController, compact: Bool) {
         self.library = library
@@ -50,29 +69,16 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "プリントノート"
+        // 今のアプリと同じく、いちばん上に太い題名（サイドバーでも大きな題名にする）。
         navigationController?.navigationBar.prefersLargeTitles = true
-        navigationItem.largeTitleDisplayMode = isCompact ? .always : .never
+        navigationItem.largeTitleDisplayMode = .always
         collectionView.setCollectionViewLayout(makeLayout(), animated: false)
         collectionView.accessibilityIdentifier = "librarySidebar"
         collectionView.dragDelegate = self
         collectionView.dropDelegate = self
         collectionView.dragInteractionEnabled = true
 
-        let newFolder = UIBarButtonItem(
-            image: UIImage(systemName: "folder.badge.plus"),
-            primaryAction: UIAction(title: "新しいフォルダ") { [weak self] _ in
-                self?.actions.askNewFolder(parent: "", openAfter: true)
-            }
-        )
-        newFolder.accessibilityIdentifier = "newFolderButton"
-        newFolder.accessibilityLabel = "新しいフォルダ"
-        let search = UIBarButtonItem(
-            image: UIImage(systemName: "magnifyingglass"),
-            primaryAction: UIAction(title: "すべてを検索") { [weak self] _ in self?.presentGlobalSearch() }
-        )
-        search.accessibilityIdentifier = "globalSearchButton"
-        search.accessibilityLabel = "すべてを検索"
-        navigationItem.rightBarButtonItems = [newFolder, search]
+        // 今のアプリと同じく、設定は題名の行の右に置く（新しいフォルダは「フォルダ」の見出しの「＋」、検索は一覧へ）。
         let settings = UIBarButtonItem(
             image: UIImage(systemName: "gearshape"),
             primaryAction: UIAction(title: "設定") { [weak self] _ in
@@ -82,7 +88,7 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         )
         settings.accessibilityIdentifier = "settingsButton"
         settings.accessibilityLabel = "設定"
-        navigationItem.leftBarButtonItem = settings
+        navigationItem.rightBarButtonItem = settings
 
         configureDataSource()
         applySnapshots(animated: false)
@@ -96,9 +102,10 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         guard isViewLoaded else { return }
         collectionView.collectionViewLayout.invalidateLayout()
         applySnapshots(animated: false)
+        refreshSectionHeaders()
     }
 
-    /// アプリ全体の検索。見つけたノートは、いま見えている側に開く。
+    /// アプリ全体の検索。見つけたノートは、いま見えている側に開く（一覧の検索の欄の右の印と同じ）。
     func presentGlobalSearch() {
         let navigation = (splitViewController as? LibrarySplitViewController)?.currentNavigation ?? navigationController
         AppNavigation.presentGlobalSearch(from: self, store: library.store, cards: library.cards, navigation: navigation)
@@ -127,7 +134,8 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
             var config = UICollectionLayoutListConfiguration(appearance: self.isCompact ? .insetGrouped : .sidebar)
             if DotTheme.isOn { config.backgroundColor = DotTheme.background }
             let section = self.dataSource?.sectionIdentifier(for: sectionIndex)
-            config.headerMode = section == .folders ? .firstItemInSection : .none
+            // 「学習」「ライブラリ」は見出しだけ、「フォルダ」は見出しの行でたたむ（今のアプリと同じ）。
+            config.headerMode = section == .folders ? .firstItemInSection : .supplementary
             config.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
                 self?.swipeActions(at: indexPath)
             }
@@ -142,11 +150,34 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
             self?.configure(cell, item: item)
         }
         let headerRegistration = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [weak self] cell, _, _ in
-            var content = (self?.isCompact ?? false) ? UIListContentConfiguration.groupedHeader() : UIListContentConfiguration.sidebarHeader()
-            content.text = "フォルダ"
-            cell.contentConfiguration = content
-            cell.accessories = [.outlineDisclosure(options: .init(style: .header))]
+            guard let self else { return }
+            cell.contentConfiguration = self.headerContent(title: "フォルダ")
+            // 今のアプリと同じく、「フォルダ」の見出しの右に「＋」（新しいフォルダ）と、たたむ印。
+            let add = UIButton(type: .system)
+            add.setImage(UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)), for: .normal)
+            add.tintColor = DotTheme.isOn ? DotTheme.textSecondary : nil
+            add.accessibilityIdentifier = "sidebarNewFolderButton"
+            add.accessibilityLabel = "新しいフォルダ"
+            add.frame = CGRect(x: 0, y: 0, width: 32, height: 32)
+            self.folderAddButton = add
+            add.addAction(UIAction { [weak self] _ in
+                self?.actions.askNewFolder(parent: "", openAfter: true)
+            }, for: .primaryActionTriggered)
+            cell.accessories = [
+                .customView(configuration: .init(
+                    customView: add,
+                    placement: .trailing(displayed: .always),
+                    maintainsFixedSize: true
+                )),
+                .outlineDisclosure(options: .init(style: .header)),
+            ]
             cell.accessibilityIdentifier = "sidebarFoldersHeader"
+        }
+        let sectionHeaderRegistration = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
+            elementKind: UICollectionView.elementKindSectionHeader
+        ) { [weak self] header, _, indexPath in
+            guard let self else { return }
+            header.contentConfiguration = self.sectionHeaderContent(at: indexPath)
         }
         dataSource = UICollectionViewDiffableDataSource<Section, Item>(collectionView: collectionView) { collectionView, indexPath, item in
             if item == .foldersHeader {
@@ -154,8 +185,38 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
             }
             return collectionView.dequeueConfiguredReusableCell(using: cellRegistration, for: indexPath, item: item)
         }
+        dataSource.supplementaryViewProvider = { collectionView, _, indexPath in
+            collectionView.dequeueConfiguredReusableSupplementary(using: sectionHeaderRegistration, for: indexPath)
+        }
         dataSource.sectionSnapshotHandlers.willExpandItem = { [weak self] item in self?.setExpanded(item, true) }
         dataSource.sectionSnapshotHandlers.willCollapseItem = { [weak self] item in self?.setExpanded(item, false) }
+    }
+
+    /// 見出しの文字（「学習」「ライブラリ」「フォルダ」）。ドットのテーマでは灰色の字。
+    private func headerContent(title: String) -> UIListContentConfiguration {
+        var content = isCompact ? UIListContentConfiguration.groupedHeader() : UIListContentConfiguration.sidebarHeader()
+        content.text = title
+        if DotTheme.isOn { content.textProperties.color = DotTheme.textSecondary }
+        return content
+    }
+
+    private func sectionHeaderContent(at indexPath: IndexPath) -> UIListContentConfiguration {
+        let section = dataSource?.sectionIdentifier(for: indexPath.section)
+        return headerContent(title: section == .study ? "学習" : "ライブラリ")
+    }
+
+    /// 見えている「学習」「ライブラリ」の見出しを付け直す（テーマを変えた時）。
+    private func refreshSectionHeaders() {
+        for indexPath in collectionView.indexPathsForVisibleSupplementaryElements(ofKind: UICollectionView.elementKindSectionHeader) {
+            guard let header = collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader, at: indexPath)
+                as? UICollectionViewListCell else { continue }
+            header.contentConfiguration = sectionHeaderContent(at: indexPath)
+        }
+        if let indexPath = dataSource?.indexPath(for: .foldersHeader),
+           let cell = collectionView.cellForItem(at: indexPath) as? UICollectionViewListCell {
+            cell.contentConfiguration = headerContent(title: "フォルダ")
+        }
+        folderAddButton?.tintColor = DotTheme.isOn ? DotTheme.textSecondary : nil
     }
 
     private func setExpanded(_ item: Item, _ value: Bool) {
@@ -295,28 +356,22 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
 
     private func applySnapshots(animated: Bool) {
         guard let dataSource else { return }
-        let libraryItems: [Item] = [.scope(.all), .scope(.favorites), .scope(.unfiled), .scope(.trash)]
-        var studyItems: [Item] = [.todayReview]
-        if library.cards != nil { studyItems += [.decks, .weakPoints] }
-        if AppServices.shared?.agenda != nil { studyItems.append(.agenda) }
-        var assistantItems: [Item] = [.agent]
-        if AppServices.shared?.secretary != nil { assistantItems.append(.secretary) }
-        numberedItems = libraryItems + studyItems + assistantItems
+        // 今のアプリのサイドメニューと同じ順: 学習 → ライブラリ → フォルダ。
+        let libraryItems = Self.libraryItems
+        let studyItems = Self.studyItems(
+            hasCards: library.cards != nil,
+            hasAgenda: AppServices.shared?.agenda != nil,
+            hasSecretary: AppServices.shared?.secretary != nil
+        )
+        numberedItems = studyItems + libraryItems
+
+        var studySnapshot = NSDiffableDataSourceSectionSnapshot<Item>()
+        studySnapshot.append(studyItems)
+        dataSource.apply(studySnapshot, to: .study, animatingDifferences: animated)
 
         var librarySnapshot = NSDiffableDataSourceSectionSnapshot<Item>()
         librarySnapshot.append(libraryItems)
         dataSource.apply(librarySnapshot, to: .library, animatingDifferences: animated)
-
-        if !studyItems.isEmpty {
-            var studySnapshot = NSDiffableDataSourceSectionSnapshot<Item>()
-            studySnapshot.append(studyItems)
-            dataSource.apply(studySnapshot, to: .study, animatingDifferences: animated)
-        }
-        do {
-            var assistantSnapshot = NSDiffableDataSourceSectionSnapshot<Item>()
-            assistantSnapshot.append(assistantItems)
-            dataSource.apply(assistantSnapshot, to: .assistant, animatingDifferences: animated)
-        }
 
         var folderSnapshot = NSDiffableDataSourceSectionSnapshot<Item>()
         folderSnapshot.append([.foldersHeader])

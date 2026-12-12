@@ -21,6 +21,61 @@ final class AppleDesignTests: XCTestCase {
         XCTAssertTrue(NotesListViewController.filter(notes, by: "化学").isEmpty)
     }
 
+    func testSearchAlsoMatchesSubjectAndFolderLikeTheOriginalApp() {
+        var english = note("長文 1")
+        english.subject = "英語"
+        var chemistry = note("プリント")
+        chemistry.group = "理科/化学"
+        let notes = [english, chemistry, note("ほか")]
+        XCTAssertEqual(NotesListViewController.filter(notes, by: "英語").map(\.title), ["長文 1"])
+        XCTAssertEqual(NotesListViewController.filter(notes, by: "化学").map(\.title), ["プリント"])
+        XCTAssertEqual(NotesListViewController.filter(notes, by: "理科").map(\.title), ["プリント"])
+        XCTAssertTrue(NotesListViewController.filter(notes, by: "数学").isEmpty)
+    }
+
+    // MARK: ホームのボタンの並び（今のアプリと同じ）
+
+    func testTopBarMatchesTheOriginalLibraryBar() {
+        // 並べ替え・選択・新しいフォルダ・その他 ｜ 新規ノート（いちばん右）。
+        XCTAssertEqual(NotesListViewController.topBarButtons(for: .all, compactWidth: false),
+                       [.sort, .select, .newFolder, .more, .newNote])
+        XCTAssertEqual(NotesListViewController.topBarButtons(for: .folder("数学"), compactWidth: false),
+                       [.sort, .select, .newFolder, .more, .newNote])
+        // 幅の狭い時は、新しいフォルダは新規の長押しの中だけ。
+        XCTAssertEqual(NotesListViewController.topBarButtons(for: .all, compactWidth: true),
+                       [.sort, .select, .more, .newNote])
+        // フォルダを持てない場所には、新しいフォルダを出さない。
+        XCTAssertEqual(NotesListViewController.topBarButtons(for: .favorites, compactWidth: false),
+                       [.sort, .select, .more, .newNote])
+        XCTAssertEqual(NotesListViewController.topBarButtons(for: .unfiled, compactWidth: false),
+                       [.sort, .select, .more, .newNote])
+        // ゴミ箱: 新規の代わりに「空にする」。
+        XCTAssertEqual(NotesListViewController.topBarButtons(for: .trash, compactWidth: false),
+                       [.select, .more, .emptyTrash])
+        // 新規ノートはいつもいちばん右。
+        for scope: LibraryScope in [.all, .favorites, .unfiled, .folder("a")] {
+            for compact in [false, true] {
+                XCTAssertEqual(NotesListViewController.topBarButtons(for: scope, compactWidth: compact).last, .newNote)
+            }
+        }
+    }
+
+    func testSidebarOrderMatchesTheOriginalSideMenu() {
+        // 学習（予定→秘書→復習→カード→苦手→エージェント）、次にライブラリ。
+        XCTAssertEqual(
+            LibrarySidebarViewController.studyItems(hasCards: true, hasAgenda: true, hasSecretary: true),
+            [.agenda, .secretary, .todayReview, .decks, .weakPoints, .agent]
+        )
+        XCTAssertEqual(
+            LibrarySidebarViewController.studyItems(hasCards: false, hasAgenda: false, hasSecretary: false),
+            [.todayReview, .agent]
+        )
+        XCTAssertEqual(
+            LibrarySidebarViewController.libraryItems,
+            [.scope(.all), .scope(.favorites), .scope(.unfiled), .scope(.trash)]
+        )
+    }
+
     // MARK: 1ページ目の絵
 
     func testThumbnailKeepsThePageAspectAndDrawsInk() throws {
