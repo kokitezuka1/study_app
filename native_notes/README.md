@@ -749,6 +749,14 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 - 開いた時刻は `Editor/LastPageMemory.swift` の `NoteOpenedMemory`（UserDefaults `notes.openedAt`、新しい60冊まで）。`LibrarySplitViewController` がノートの画面を出した時に覚える。
 - 選び方・文は `Library/HomeLayout.swift`（`HomeNow`・`HomeRecent`・`HomeTop`・`HomeText.relative`）、絵は `Library/TodayDashboardView.swift`（`HomeRecentNoteCardView`）、つなぎは `List/NotesListViewController+Today.swift`。試験は `Tests/HomeLayoutTests.swift` の `HomeNowRecentTests`。新しいファイルは無い。
 
+## 時間割に合わせて授業のノートを前に出す（duet/timetable-notes。Swift だけ、本人の頼み。`docs/OLD-HOME-LAYOUT.md` の 7）
+- 授業中はその授業の、休み時間・1時間目の前は次の授業のノートを、ホームの「今からやること」のいちばん上（「次の授業」「授業中」の1行。上限3件の外）と「最近開いたノート」の先頭（表紙に札、見出しに「3限 数学Ⅱ の前」）に出す。前に出すのは4冊まで。最後の授業の後・日曜・時間割の無い曜日・合うノートが無い時は今までどおり。
+- 時間割の元: アプリには授業の時間割のデータが無かった（「受講予定表」はスタディサプリの講座、家のサーバーの予定 `/ai/agenda` は勉強の項目で授業の時刻・教科は来ない）。そこで、本棚の「⋯」›「時間割と授業のノート…」で1週の時間割（月〜土の教科・コマの時刻）を入れてもらう。「カレンダーの授業も使う」を入れると、その日のカレンダー（端末に入れた Google カレンダーなど）の授業の予定（題名が教科名、20〜150分）があればそちらを使う（時間割の変更のため。読むだけ。許可は入れた時にだけ求める）。
+- ノートとの合わせ方（確かな順）: 自分で決めた「教科ごとに使うノート」（ノート・フォルダ。あればそれだけ）→ ノートの教科 → フォルダの名前 → 題名 → その教科の授業の時間（10分前から）に2回以上開いた記録。教科名のゆれは小さな言い換えの表でそろえる（数学Ⅱ・数II・数学2、英語コミュニケーション・英コミュ、世界史探究・世界史 など。段の無い「数学」は「数学Ⅱ」に弱く合う）。
+- 次の授業を出す時: 「休み時間はいつも」（既定。1時間目の前は60分前から）・15分前から・30分前から・60分前から。
+- 本棚が見えている間は、分の変わり目ごとに上の2つの欄を見直し、変わった時だけ描き直す（「今」「まもなく」が古くならない）。
+- 選び方は `Library/HomeLayout.swift`（`SubjectName`・`WeeklyTimetable`・`ClassTimetableResolver`・`HomeClassClock`・`HomeClassBoost`・`HomeClassPick`）、設定・開いた記録・カレンダーは `Library/ClassTimetableStore.swift`（`HomeClassPreference`・`NoteOpenLog`・`ClassCalendarSource`・`HomeClassCollector`）、設定の画面は `Library/ClassNotesSettingsViewController.swift`。開いた1回ずつの記録 `NoteOpenLog`（UserDefaults `notes.openLog`、300件）は `NoteOpenedMemory.record` が一緒に書く。試験は `Tests/HomeClassNotesTests.swift`。新しいファイルがあるので `xcodegen generate` が要る（`NSCalendarsFullAccessUsageDescription` も足した）。
+
 ## 学びのたねと合わせる（duet/manabi-sync、`docs/MANABI-SYNC.md`）
 
 - 親はノートアプリ。ノートで作った束（`chat-`・`vocab-`・`grading-`、source が chat / note / grading / manabi）はカード id ごとに合わせる（重ならない・両方で変わったら `edited` の新しいほう・同じならノート・消したものは前にそろえた指紋で見分ける）。本の束は今までどおり届いた形のまま。

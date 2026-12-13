@@ -150,6 +150,8 @@ struct HomeNowItem: Equatable, Sendable {
         case review
         /// 授業でわからなかったこと（いちばん古いもの）。
         case classQuestion(noteID: String, page: Int?)
+        /// 今の授業・次の授業で使いそうなノート（時間割から。HomeClassBoost）。
+        case classNote(noteID: String)
     }
 
     /// 並べる順（小さいほど上）。
@@ -389,6 +391,8 @@ struct HomeRecentNote: Equatable, Sendable {
     var updatedAt: Date
     /// ロックしたノート（絵を出さない）。
     var isLocked = false
+    /// 授業に合わせて前に出したノートの札（「授業中」「次の授業」。出していなければ空）。
+    var classBadge = ""
 }
 
 /// 「最近開いたノート」の選び方。開いた記録（NoteOpenedMemory）の新しい順。
@@ -396,9 +400,17 @@ struct HomeRecentNote: Equatable, Sendable {
 enum HomeRecent {
     static let limit = 10
 
+    /// boosted は授業に合わせて前に出すノート（HomeClassBoost が選んだ順）。その札が classBadge。
     static func select(documents: [StudyDocument], openedAt: [String: Date], lockedIDs: Set<String>,
+                       boosted: [String] = [], classBadge: String = "",
                        limit: Int = HomeRecent.limit) -> [HomeRecentNote] {
         let live = documents.filter { !$0.isTrashed }
+        let byID = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var seen = Set<String>()
+        let front = boosted.compactMap { id -> StudyDocument? in
+            guard let note = byID[id], seen.insert(id).inserted else { return nil }
+            return note
+        }
         let opened = live.compactMap { note -> (StudyDocument, Date)? in
             guard let date = openedAt[note.id] else { return nil }
             return (note, date)
@@ -407,11 +419,13 @@ enum HomeRecent {
         .map { $0.0 }
         let rest = live.filter { openedAt[$0.id] == nil }
             .sorted { a, b in a.updatedAt != b.updatedAt ? a.updatedAt > b.updatedAt : a.id < b.id }
-        return (opened + rest).prefix(max(0, limit)).map { note in
+        let ordered = front + (opened + rest).filter { !seen.contains($0.id) }
+        return ordered.prefix(max(0, limit)).map { note in
             HomeRecentNote(
                 id: note.id, title: note.title, subject: note.subject,
                 openedAt: openedAt[note.id], updatedAt: note.updatedAt,
-                isLocked: lockedIDs.contains(note.id)
+                isLocked: lockedIDs.contains(note.id),
+                classBadge: seen.contains(note.id) ? classBadge : ""
             )
         }
     }
@@ -425,6 +439,8 @@ struct HomeTop: Equatable, Sendable {
     var now: [HomeNowItem]?
     /// 最近開いたノート。空なら欄を出さない。
     var recent: [HomeRecentNote] = []
+    /// 授業に合わせてノートを前に出した時の、最近開いたノートの見出しの添え書き（「3限 数学Ⅱ の前」）。
+    var classLabel: String?
 }
 
 /// ホームの欄を出す・隠す（この端末だけ。「今日」の欄は TodayDashboardPreference）。
@@ -461,5 +477,644 @@ extension HomeText {
     static func recentSubtitle(_ note: HomeRecentNote, now: Date, calendar: Calendar = .current) -> String {
         if let opened = note.openedAt { return relative(opened, now: now, calendar: calendar) }
         return "更新 " + relative(note.updatedAt, now: now, calendar: calendar)
+    }
+}
+
+// MARK: - 授業に合わせたノート（本人の頼み。docs/OLD-HOME-LAYOUT.md の 7）
+//
+// その日の時間割と今の時刻から、今の授業（始まり〜終わりの間）か次の授業（休み時間・1時間目の前）を決め、
+// その教科で使いそうなノートを「最近開いたノート」の先頭と「今からやること」のいちばん上に出す。
+// 時間割は、この端末で入れる1週の時間割（ClassTimetableStore）と、入れていればカレンダーの授業の予定。
+// ノートとの合わせ方は、確かな順に: 自分で決めた「教科ごとに使うノート」（あればそれだけ）→ ノートの教科
+// → フォルダの名前 → 題名 → その教科の授業の時間に開いた記録。
+
+/// 教科名のゆれをそろえる（数学Ⅱ・数II・数学2、英語コミュニケーション・英コミュ、世界史探究・世界史 など）。
+enum SubjectName {
+    /// 1つの教科の言い方の束。keepsLevel は「Ⅱ・B」などの段を残すか（数学Ⅱ と 数学B は別の授業）。
+    private struct Alias: Sendable {
+        var canonical: String
+        var variants: [String]
+        var keepsLevel: Bool
+    }
+
+    /// 小さな言い換えの表（字はそろえた後の形。長い言い方から先に当てる）。
+    private static let aliases: [Alias] = [
+        Alias(canonical: "数学", variants: ["数学", "数"], keepsLevel: true),
+        Alias(canonical: "英語コミュニケーション",
+              variants: ["英語コミュニケーション", "コミュニケーション英語", "英コミュ", "コミュ英語", "コミュ英"], keepsLevel: true),
+        Alias(canonical: "論理表現", variants: ["論理表現", "英語表現", "論表", "英表"], keepsLevel: true),
+        Alias(canonical: "英語", variants: ["英語"], keepsLevel: true),
+        Alias(canonical: "情報", variants: ["情報"], keepsLevel: true),
+        Alias(canonical: "世界史", variants: ["世界史探究", "世界史", "世探"], keepsLevel: false),
+        Alias(canonical: "日本史", variants: ["日本史探究", "日本史", "日探"], keepsLevel: false),
+        Alias(canonical: "地理", variants: ["地理探究", "地理", "地探"], keepsLevel: false),
+        Alias(canonical: "歴史総合", variants: ["歴史総合", "歴総"], keepsLevel: false),
+        Alias(canonical: "政治経済", variants: ["政治経済", "政経"], keepsLevel: false),
+        Alias(canonical: "現代文", variants: ["現代文", "現文"], keepsLevel: false),
+        Alias(canonical: "論理国語", variants: ["論理国語", "論国"], keepsLevel: false),
+        Alias(canonical: "文学国語", variants: ["文学国語", "文国"], keepsLevel: false),
+        Alias(canonical: "古典", variants: ["古典探究", "古典", "古探", "古文", "漢文"], keepsLevel: false),
+        Alias(canonical: "化学基礎", variants: ["化学基礎", "化基"], keepsLevel: false),
+        Alias(canonical: "化学", variants: ["化学"], keepsLevel: false),
+        Alias(canonical: "物理基礎", variants: ["物理基礎", "物基"], keepsLevel: false),
+        Alias(canonical: "物理", variants: ["物理"], keepsLevel: false),
+        Alias(canonical: "生物基礎", variants: ["生物基礎", "生基"], keepsLevel: false),
+        Alias(canonical: "生物", variants: ["生物"], keepsLevel: false),
+        Alias(canonical: "地学基礎", variants: ["地学基礎", "地基"], keepsLevel: false),
+        Alias(canonical: "地学", variants: ["地学"], keepsLevel: false),
+        Alias(canonical: "保健体育", variants: ["保健体育", "保体"], keepsLevel: false),
+        Alias(canonical: "総合的な探究の時間", variants: ["総合的な探究の時間", "総合的な探究", "総探"], keepsLevel: false),
+    ]
+
+    /// (言い方, 束) を長い言い方の順に。
+    private static let sortedVariants: [(String, Alias)] = aliases
+        .flatMap { alias in alias.variants.map { ($0, alias) } }
+        .sorted { a, b in a.0.count != b.0.count ? a.0.count > b.0.count : a.0 < b.0 }
+
+    /// 字のゆれをそろえる: 全角→半角・Ⅱ→II（NFKC）、【授業】（演習）などの括弧を除き、空白・中点を除き、
+    /// 「I・II・III」を 1・2・3 にして、英字は小文字にする。
+    static func normalize(_ raw: String) -> String {
+        let folded = raw.precomposedStringWithCompatibilityMapping
+        let stripped = removingBracketed(folded)
+        let dropped: Set<Character> = [" ", "\u{3000}", "\t", "\n", "・", "/", "-", "_", ".", "、", "。", ":"]
+        let chars = Array(stripped.filter { !dropped.contains($0) })
+        var out = ""
+        var index = 0
+        while index < chars.count {
+            let c = chars[index]
+            if c == "I" {
+                var end = index
+                while end < chars.count, chars[end] == "I" { end += 1 }
+                let run = end - index
+                let before: Character? = index > 0 ? chars[index - 1] : nil
+                let after: Character? = end < chars.count ? chars[end] : nil
+                if run <= 3, !isASCIILetter(before), !isASCIILetter(after) {
+                    out.append(String(run))
+                    index = end
+                    continue
+                }
+            }
+            out.append(c)
+            index += 1
+        }
+        return out.lowercased()
+    }
+
+    /// そろえた教科名（言い換えの表に当てる。当たらなければ normalize したもの）。
+    static func canonical(_ raw: String) -> String {
+        let n = normalize(raw)
+        guard !n.isEmpty else { return "" }
+        if let hit = aliasHit(n) { return hit }
+        return n
+    }
+
+    /// 言い換えの表に当たる教科名か（カレンダーの予定の題名が授業かを見分ける）。
+    static func isKnownSubject(_ raw: String) -> Bool {
+        aliasHit(normalize(raw)) != nil
+    }
+
+    private static func aliasHit(_ n: String) -> String? {
+        for (variant, alias) in sortedVariants where n.hasPrefix(variant) {
+            let rest = String(n.dropFirst(variant.count))
+            if rest.isEmpty { return alias.canonical }
+            if isLevel(rest) { return alias.keepsLevel ? alias.canonical + rest : alias.canonical }
+        }
+        return nil
+    }
+
+    /// 段（「2」「b」「2b」など）を除いた教科名（数学2 → 数学）。段の無い名前はそのまま。
+    static func family(_ canonical: String) -> String {
+        var chars = Array(canonical)
+        var removed = 0
+        while removed < 2, let last = chars.last, levelCharacters.contains(last), chars.count > 1 {
+            let before = chars[chars.count - 2]
+            // 英字の単語の終わり（music の c など）は段ではない。
+            if isASCIILetter(before), !levelCharacters.contains(before) { break }
+            chars.removeLast()
+            removed += 1
+        }
+        return chars.isEmpty ? canonical : String(chars)
+    }
+
+    /// 合い方。
+    enum Match: Int, Comparable, Sendable {
+        case unrelated = 0
+        /// 片方に段が無い同じ教科（数学 と 数学Ⅱ）、または片方が他方の頭（化学 と 化学基礎、数学 と 数学演習）。
+        case family = 1
+        /// 同じ教科（数Ⅱ と 数学2）。
+        case exact = 2
+
+        static func < (lhs: Match, rhs: Match) -> Bool { lhs.rawValue < rhs.rawValue }
+    }
+
+    /// そろえた教科名どうしの合い方。
+    static func match(_ a: String, _ b: String) -> Match {
+        guard !a.isEmpty, !b.isEmpty else { return .unrelated }
+        if a == b { return .exact }
+        let fa = family(a)
+        let fb = family(b)
+        // 段どうしが違う（数学a と 数学2）ものは別の授業。
+        guard fa == a || fb == b else { return .unrelated }
+        if fa == fb { return .family }
+        let (short, long) = fa.count <= fb.count ? (fa, fb) : (fb, fa)
+        if short.count >= 2, long.hasPrefix(short) { return .family }
+        return .unrelated
+    }
+
+    /// 題名（そろえた形）にこの教科の言い方が入っているか。2文字以上の言い方だけを見る。
+    static func titleMentions(_ normalizedTitle: String, subject canonical: String) -> Bool {
+        guard !normalizedTitle.isEmpty, !canonical.isEmpty else { return false }
+        var words: Set<String> = [canonical]
+        let fam = family(canonical)
+        let level = String(canonical.dropFirst(fam.count))
+        words.insert(fam)
+        for alias in aliases where alias.canonical == fam || alias.canonical == canonical {
+            for variant in alias.variants {
+                words.insert(variant)
+                if alias.keepsLevel, !level.isEmpty { words.insert(variant + level) }
+            }
+        }
+        return words.contains { $0.count >= 2 && normalizedTitle.contains($0) }
+    }
+
+    // MARK: 小道具
+
+    private static let levelCharacters: Set<Character> = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c"]
+
+    private static func isLevel(_ text: String) -> Bool {
+        !text.isEmpty && text.count <= 2 && text.allSatisfy { levelCharacters.contains($0) }
+    }
+
+    private static func isASCIILetter(_ c: Character?) -> Bool {
+        guard let c, c.isASCII else { return false }
+        return c.isLetter
+    }
+
+    /// 括弧（【】・()・（）・[]・〔〕・<>。「」は除かない）で囲んだところを除く。閉じていない括弧は、そこから先を残す。
+    static func removingBracketed(_ text: String) -> String {
+        let pairs: [Character: Character] = ["【": "】", "(": ")", "（": "）", "[": "]", "［": "］", "〔": "〕", "<": ">"]
+        var out = ""
+        var pending = ""
+        var closer: Character?
+        for c in text {
+            if let close = closer {
+                pending.append(c)
+                if c == close {
+                    closer = nil
+                    pending = ""
+                }
+            } else if let close = pairs[c] {
+                closer = close
+                pending = String(c)
+            } else {
+                out.append(c)
+            }
+        }
+        return out + pending
+    }
+}
+
+/// 授業の1コマ。
+struct ClassPeriod: Equatable, Sendable {
+    /// 何限か（1から。カレンダーの予定で分からなければ 0）。
+    var period: Int
+    /// 時間割に書いた教科名（出す時はこのまま）。
+    var subject: String
+    /// 0 時からの分。
+    var start: Int
+    var end: Int
+
+    /// 「3限」、何限か分からなければ「10:45」。
+    var label: String {
+        period > 0 ? "\(period)限" : Self.clock(start)
+    }
+
+    /// 「10:45〜11:35」。
+    var timeText: String { "\(Self.clock(start))〜\(Self.clock(end))" }
+
+    /// 0 時からの分を「8:40」の形に。
+    static func clock(_ minutes: Int) -> String {
+        let m = max(0, minutes)
+        let rest = m % 60
+        return "\(m / 60):" + (rest < 10 ? "0\(rest)" : "\(rest)")
+    }
+}
+
+/// この端末で入れる1週の時間割（月〜土。コマの時刻は全部の曜日で同じ）。
+struct WeeklyTimetable: Equatable, Sendable, Codable {
+    /// 1コマの時刻（0 時からの分）。
+    struct Bell: Equatable, Sendable, Codable {
+        var start: Int
+        var end: Int
+    }
+
+    static let weekdayNames = ["月", "火", "水", "木", "金", "土"]
+    /// 決めていない時のコマの時刻（50分・休み10分・昼休み45分）。
+    static let defaultBells: [Bell] = [
+        Bell(start: 8 * 60 + 40, end: 9 * 60 + 30),
+        Bell(start: 9 * 60 + 40, end: 10 * 60 + 30),
+        Bell(start: 10 * 60 + 40, end: 11 * 60 + 30),
+        Bell(start: 11 * 60 + 40, end: 12 * 60 + 30),
+        Bell(start: 13 * 60 + 15, end: 14 * 60 + 5),
+        Bell(start: 14 * 60 + 15, end: 15 * 60 + 5),
+        Bell(start: 15 * 60 + 15, end: 16 * 60 + 5),
+    ]
+    static let maxPeriods = 8
+
+    var bells: [Bell] = WeeklyTimetable.defaultBells
+    /// 曜日ごとのコマの教科（0 が月曜 … 5 が土曜）。空の字は空きコマ。
+    var days: [[String]] = Array(repeating: [], count: WeeklyTimetable.weekdayNames.count)
+
+    init(bells: [Bell] = WeeklyTimetable.defaultBells, days: [[String]] = []) {
+        self.bells = bells
+        self.days = days
+        normalizeShape()
+    }
+
+    private enum CodingKeys: String, CodingKey { case bells, days }
+
+    /// 壊れた値は読み飛ばす（決めていない時の形に戻す）。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let bells = (try? c.decodeIfPresent([Bell].self, forKey: .bells)) ?? nil
+        self.bells = (bells ?? WeeklyTimetable.defaultBells).filter { $0.end > $0.start }
+        days = ((try? c.decodeIfPresent([[String]].self, forKey: .days)) ?? nil) ?? []
+        normalizeShape()
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(bells, forKey: .bells)
+        try c.encode(days, forKey: .days)
+    }
+
+    /// 曜日の数を6つに、コマの数を時刻の数にそろえる。
+    private mutating func normalizeShape() {
+        if bells.count > Self.maxPeriods { bells = Array(bells.prefix(Self.maxPeriods)) }
+        var shaped: [[String]] = []
+        for index in 0..<Self.weekdayNames.count {
+            var row = index < days.count ? days[index] : []
+            if row.count > bells.count { row = Array(row.prefix(bells.count)) }
+            while row.count < bells.count { row.append("") }
+            shaped.append(row)
+        }
+        days = shaped
+    }
+
+    /// 教科を1つも入れていないか。
+    var isEmpty: Bool {
+        days.allSatisfy { row in row.allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty } }
+    }
+
+    /// Calendar の weekday（1 = 日曜 … 7 = 土曜）から days の番号（日曜は nil）。
+    static func dayIndex(weekday: Int) -> Int? {
+        (2...7).contains(weekday) ? weekday - 2 : nil
+    }
+
+    func subject(day: Int, period: Int) -> String {
+        guard days.indices.contains(day), days[day].indices.contains(period) else { return "" }
+        return days[day][period]
+    }
+
+    mutating func setSubject(_ subject: String, day: Int, period: Int) {
+        guard days.indices.contains(day), days[day].indices.contains(period) else { return }
+        days[day][period] = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// コマの数を変える（増やす時は前のコマの 10分後から 50分）。
+    mutating func setPeriodCount(_ count: Int) {
+        let target = min(max(1, count), Self.maxPeriods)
+        while bells.count > target { bells.removeLast() }
+        while bells.count < target {
+            let start = (bells.last?.end ?? 8 * 60 + 30) + 10
+            bells.append(Bell(start: start, end: start + 50))
+        }
+        normalizeShape()
+    }
+
+    mutating func setBell(_ bell: Bell, period: Int) {
+        guard bells.indices.contains(period), bell.end > bell.start else { return }
+        bells[period] = bell
+    }
+
+    /// その曜日の授業（空きコマは除く）。weekday は Calendar の weekday。
+    func periods(weekday: Int) -> [ClassPeriod] {
+        guard let day = Self.dayIndex(weekday: weekday) else { return [] }
+        var out: [ClassPeriod] = []
+        for (index, bell) in bells.enumerated() {
+            let subject = self.subject(day: day, period: index).trimmingCharacters(in: .whitespaces)
+            guard !subject.isEmpty else { continue }
+            out.append(ClassPeriod(period: index + 1, subject: subject, start: bell.start, end: bell.end))
+        }
+        return out
+    }
+
+    /// 入れてある教科（重なりを除き、出てきた順）。
+    var subjects: [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for row in days {
+            for subject in row {
+                let trimmed = subject.trimmingCharacters(in: .whitespaces)
+                guard !trimmed.isEmpty, seen.insert(SubjectName.canonical(trimmed)).inserted else { continue }
+                out.append(trimmed)
+            }
+        }
+        return out
+    }
+}
+
+/// カレンダーの予定1つ（その日の 0 時からの分）。
+struct ClassCalendarEvent: Equatable, Sendable {
+    var title: String
+    var start: Int
+    var end: Int
+    var isAllDay = false
+}
+
+/// その日の授業の決め方: カレンダーに授業の予定があればそれ（時間割の変更が入るため）、無ければ1週の時間割。
+enum ClassTimetableResolver {
+    /// 授業とみなす予定の長さ（分）。
+    static let classMinutes = 20...150
+
+    /// 予定の題名から教科名を取り出す（【授業】・「3限」・（教室）などを除く）。教科でなければ空。
+    static func subject(fromEventTitle title: String, knownSubjects: Set<String>) -> String {
+        // 出す時は書いたままの字（数学Ⅱ）を使うので、ここでは字をそろえない。
+        var text = SubjectName.removingBracketed(title)
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 頭の「第3限」「3限目」「3時間目」を除く。
+        if let range = text.range(of: #"^第?[0-9０-９]+\s*(限目?|時間目|時限)\s*"#, options: .regularExpression) {
+            text.removeSubrange(range)
+        }
+        if let range = text.range(of: #"\s*(の)?授業$"#, options: .regularExpression) {
+            text.removeSubrange(range)
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "" }
+        let canonical = SubjectName.canonical(text)
+        if SubjectName.isKnownSubject(text) || knownSubjects.contains(canonical) { return text }
+        return ""
+    }
+
+    /// 予定の題名の頭の「3限」から何限か（無ければ nil）。
+    static func periodNumber(inTitle title: String) -> Int? {
+        let text = title.precomposedStringWithCompatibilityMapping
+        guard let range = text.range(of: #"[0-9]+(?=(限|時間目|時限))"#, options: .regularExpression) else { return nil }
+        return Int(text[range])
+    }
+
+    /// カレンダーの予定から、その日の授業。knownSubjects はそろえた教科名（時間割・ノートの教科）。
+    static func periods(fromCalendar events: [ClassCalendarEvent], knownSubjects: Set<String>,
+                        bells: [WeeklyTimetable.Bell]) -> [ClassPeriod] {
+        var out: [ClassPeriod] = []
+        for event in events where !event.isAllDay && classMinutes.contains(event.end - event.start) {
+            let name = Self.subject(fromEventTitle: event.title, knownSubjects: knownSubjects)
+            guard !name.isEmpty else { continue }
+            var period = periodNumber(inTitle: event.title) ?? 0
+            if period == 0, let index = bells.firstIndex(where: { abs($0.start - event.start) <= 10 }) {
+                period = index + 1
+            }
+            out.append(ClassPeriod(period: period, subject: name, start: event.start, end: event.end))
+        }
+        return out.sorted { $0.start != $1.start ? $0.start < $1.start : $0.period < $1.period }
+    }
+
+    /// その日の授業: カレンダーに授業があればそれ、無ければ1週の時間割の曜日の分。
+    static func periods(weekly: WeeklyTimetable, weekday: Int, calendarEvents: [ClassCalendarEvent],
+                        knownSubjects: Set<String>) -> [ClassPeriod] {
+        let fromCalendar = periods(fromCalendar: calendarEvents, knownSubjects: knownSubjects, bells: weekly.bells)
+        return fromCalendar.isEmpty ? weekly.periods(weekday: weekday) : fromCalendar
+    }
+}
+
+/// 今の授業・次の授業。
+struct HomeClassFocus: Equatable, Sendable {
+    var period: ClassPeriod
+    /// 授業中か（false は次の授業）。
+    var isCurrent: Bool
+
+    /// 「3限 数学Ⅱ の授業中」「3限 数学Ⅱ の前」。
+    var label: String {
+        "\(period.label) \(period.subject) " + (isCurrent ? "の授業中" : "の前")
+    }
+
+    /// ノートの表紙・今からやることの札。
+    var badge: String { isCurrent ? "授業中" : "次の授業" }
+}
+
+/// 今の時刻から、どの授業に合わせるか。
+enum HomeClassClock {
+    /// 次の授業を出し始める時の選び方（分前）。0 は「休み時間はいつも」（1時間目の前だけは firstClassLead 分前から）。
+    static let leadChoices = [0, 15, 30, 60]
+    /// 「休み時間はいつも」の時、1時間目の何分前から出すか。
+    static let firstClassLead = 60
+
+    /// 授業中ならその授業。そうでなければ次の授業（lead 分前から。0 なら休み時間はいつも）。
+    /// 最後の授業が終わった後・授業の無い日は nil。
+    static func focus(periods: [ClassPeriod], nowMinutes: Int, leadMinutes: Int) -> HomeClassFocus? {
+        let classes = periods
+            .filter { !$0.subject.trimmingCharacters(in: .whitespaces).isEmpty && $0.end > $0.start }
+            .sorted { $0.start < $1.start }
+        if let current = classes.first(where: { $0.start <= nowMinutes && nowMinutes < $0.end }) {
+            return HomeClassFocus(period: current, isCurrent: true)
+        }
+        guard let next = classes.first(where: { $0.start > nowMinutes }) else { return nil }
+        let inBreak = classes.contains { $0.start <= nowMinutes }
+        let lead: Int
+        if leadMinutes > 0 {
+            lead = leadMinutes
+        } else {
+            lead = inBreak ? Int.max : firstClassLead
+        }
+        guard next.start - nowMinutes <= lead else { return nil }
+        return HomeClassFocus(period: next, isCurrent: false)
+    }
+}
+
+/// ノートを開いた1回（NoteOpenLog）。
+struct NoteOpenEvent: Equatable, Sendable {
+    var noteID: String
+    var at: Date
+}
+
+/// 自分で決めた「教科ごとに使うノート」（あれば自動の合わせ方より先に、それだけを出す）。
+struct ClassNoteMapping: Equatable, Sendable, Codable {
+    struct Entry: Equatable, Sendable, Codable {
+        var noteIDs: [String] = []
+        /// フォルダの道筋（中のフォルダのノートも入る）。
+        var folders: [String] = []
+
+        var isEmpty: Bool { noteIDs.isEmpty && folders.isEmpty }
+
+        func contains(_ note: StudyDocument) -> Bool {
+            if noteIDs.contains(note.id) { return true }
+            return folders.contains { folder in
+                !folder.isEmpty && (note.group == folder || note.group.hasPrefix(folder + FolderTree.separator))
+            }
+        }
+    }
+
+    /// そろえた教科名 → 使うノート。
+    var entries: [String: Entry] = [:]
+
+    func entry(for subject: String) -> Entry? {
+        guard let entry = entries[SubjectName.canonical(subject)], !entry.isEmpty else { return nil }
+        return entry
+    }
+
+    mutating func set(_ entry: Entry, for subject: String) {
+        let key = SubjectName.canonical(subject)
+        guard !key.isEmpty else { return }
+        entries[key] = entry.isEmpty ? nil : entry
+    }
+}
+
+/// 今の授業・次の授業で使いそうなノートの選び方。
+enum HomeClassBoost {
+    /// 前に出すノートの数（残りの「最近開いたノート」も見えるように）。
+    static let maxNotes = 4
+    /// 開いた記録だけで合わせる時に要る回数。
+    static let minHistoryOpens = 2
+    /// 授業の何分前に開いたものまで、その授業の記録とみなすか。
+    static let historyLeadMinutes = 10
+
+    /// 合わせ方（小さいほど確か）。
+    enum Signal: Int, Comparable, Sendable {
+        case mapping = 0
+        case subject = 1
+        case subjectFamily = 2
+        case folder = 3
+        case folderFamily = 4
+        case title = 5
+        case history = 6
+
+        static func < (lhs: Signal, rhs: Signal) -> Bool { lhs.rawValue < rhs.rawValue }
+    }
+
+    /// 1冊がこの教科にどう合うか（合わなければ nil）。opens はこの教科の授業の時間に開いた回数。
+    static func signal(note: StudyDocument, subject canonical: String, opens: Int) -> Signal? {
+        switch SubjectName.match(SubjectName.canonical(note.subject), canonical) {
+        case .exact: return .subject
+        case .family: return .subjectFamily
+        case .unrelated: break
+        }
+        var best = SubjectName.Match.unrelated
+        for component in note.group.split(separator: Character(FolderTree.separator)) {
+            best = max(best, SubjectName.match(SubjectName.canonical(String(component)), canonical))
+        }
+        if best == .exact { return .folder }
+        if best == .family { return .folderFamily }
+        if SubjectName.titleMentions(SubjectName.normalize(note.title), subject: canonical) { return .title }
+        if opens >= minHistoryOpens { return .history }
+        return nil
+    }
+
+    /// 教科ごと・ノートごとの、その教科の授業の時間（始まる10分前から終わりまで）に開いた回数。
+    /// 1週の時間割で見る（カレンダーの昔の予定は読まない）。キーはそろえた教科名。
+    static func historyCounts(events: [NoteOpenEvent], timetable: WeeklyTimetable,
+                              calendar: Calendar = .current) -> [String: [String: Int]] {
+        var out: [String: [String: Int]] = [:]
+        var periodsByWeekday: [Int: [ClassPeriod]] = [:]
+        for event in events where !event.noteID.isEmpty {
+            let weekday = calendar.component(.weekday, from: event.at)
+            let periods: [ClassPeriod]
+            if let cached = periodsByWeekday[weekday] {
+                periods = cached
+            } else {
+                periods = timetable.periods(weekday: weekday)
+                periodsByWeekday[weekday] = periods
+            }
+            guard !periods.isEmpty else { continue }
+            let minutes = HomeNow.minutes(of: event.at, calendar: calendar)
+            guard let period = periods.first(where: { $0.start - historyLeadMinutes <= minutes && minutes < $0.end }) else { continue }
+            let key = SubjectName.canonical(period.subject)
+            out[key, default: [:]][event.noteID, default: 0] += 1
+        }
+        return out
+    }
+
+    /// 開いた記録をまとめる（開いた1回ずつの記録と、ノートごとの最後に開いた時刻。同じ時刻は1回に数える）。
+    static func mergedEvents(log: [NoteOpenEvent], openedAt: [String: Date]) -> [NoteOpenEvent] {
+        var seen = Set<String>()
+        var out: [NoteOpenEvent] = []
+        for event in log + openedAt.map({ NoteOpenEvent(noteID: $0.key, at: $0.value) }) {
+            let key = "\(event.noteID)@\(Int(event.at.timeIntervalSince1970))"
+            if seen.insert(key).inserted { out.append(event) }
+        }
+        return out
+    }
+
+    /// 前に出すノートの id（確かな合わせ方の順、同じ合わせ方なら授業の時間に開いた回数・最後に開いた時刻・更新日の順）。
+    /// 自分で決めたノートがあれば、それだけ（自動の合わせ方は使わない）。
+    static func noteIDs(for subject: String, documents: [StudyDocument], mapping: ClassNoteMapping,
+                        history: [String: [String: Int]], openedAt: [String: Date],
+                        limit: Int = HomeClassBoost.maxNotes) -> [String] {
+        let canonical = SubjectName.canonical(subject)
+        guard !canonical.isEmpty, limit > 0 else { return [] }
+        let live = documents.filter { !$0.isTrashed }
+        let opens = history[canonical] ?? [:]
+        var scored: [(note: StudyDocument, signal: Signal)] = []
+        if let entry = mapping.entry(for: subject) {
+            scored = live.filter { entry.contains($0) }.map { (note: $0, signal: Signal.mapping) }
+        } else {
+            for note in live {
+                if let found = Self.signal(note: note, subject: canonical, opens: opens[note.id] ?? 0) {
+                    scored.append((note: note, signal: found))
+                }
+            }
+        }
+        let distantPast = Date(timeIntervalSince1970: 0)
+        return scored
+            .sorted { a, b in
+                if a.signal != b.signal { return a.signal < b.signal }
+                let oa = opens[a.note.id] ?? 0
+                let ob = opens[b.note.id] ?? 0
+                if oa != ob { return oa > ob }
+                let da = openedAt[a.note.id] ?? distantPast
+                let db = openedAt[b.note.id] ?? distantPast
+                if da != db { return da > db }
+                if a.note.updatedAt != b.note.updatedAt { return a.note.updatedAt > b.note.updatedAt }
+                return a.note.id < b.note.id
+            }
+            .prefix(limit)
+            .map { $0.note.id }
+    }
+
+    /// 「今からやること」のいちばん上の行（「次の授業」・「授業中」）。
+    static func nowItem(focus: HomeClassFocus, noteID: String, noteTitle: String, otherCount: Int) -> HomeNowItem {
+        var detail = [focus.label, focus.period.timeText]
+        if otherCount > 0 { detail.append("ほか\(otherCount)冊") }
+        return HomeNowItem(
+            kind: .classNote(noteID: noteID),
+            urgency: .now,
+            title: noteTitle.isEmpty ? "無題のノート" : noteTitle,
+            subject: focus.period.subject,
+            detail: detail.joined(separator: " ・ "),
+            badge: focus.badge,
+            actionTitle: "開く",
+            symbol: "book.closed"
+        )
+    }
+}
+
+/// 授業に合わせて選んだもの（今の授業・次の授業と、前に出すノート）。
+struct HomeClassPick: Equatable, Sendable {
+    var focus: HomeClassFocus
+    var noteIDs: [String]
+
+    /// 時間割・今の時刻・ノートから選ぶ（UI に触らない）。ノートが1冊も合わなければ nil。
+    static func make(periods: [ClassPeriod], nowMinutes: Int, leadMinutes: Int, documents: [StudyDocument],
+                     mapping: ClassNoteMapping, history: [String: [String: Int]], openedAt: [String: Date]) -> HomeClassPick? {
+        guard let focus = HomeClassClock.focus(periods: periods, nowMinutes: nowMinutes, leadMinutes: leadMinutes) else { return nil }
+        let ids = HomeClassBoost.noteIDs(for: focus.period.subject, documents: documents, mapping: mapping,
+                                         history: history, openedAt: openedAt)
+        guard !ids.isEmpty else { return nil }
+        return HomeClassPick(focus: focus, noteIDs: ids)
+    }
+
+    /// 「今からやること」の上に足す（授業の行は数の上限の外。同じノートを指す行があっても二重にはしない）。
+    static func prepend(_ item: HomeNowItem?, to items: [HomeNowItem]) -> [HomeNowItem] {
+        guard let item else { return items }
+        return [item] + items
     }
 }

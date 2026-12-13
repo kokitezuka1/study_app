@@ -27,6 +27,7 @@ targets:
         CFBundleDisplayName: ノート試作
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
+        NSCalendarsFullAccessUsageDescription: 時間割の授業の予定を読み、今の授業・次の授業のノートをホームに出すために使います（書き込みはしません）
         NSCameraUsageDescription: ノートに写真を貼るためにカメラを使います
         NSFaceIDUsageDescription: ロックしたノートを開くときに Face ID を使います
         NSMicrophoneUsageDescription: 授業を録音してノートに残すためにマイクを使います

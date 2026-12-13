@@ -3,7 +3,8 @@ import UIKit
 /// 本棚のホーム（「すべて」の上の「今日」の欄。Library/TodayDashboardView.swift）を、一覧につなぐ所。
 /// 今のアプリのホームと同じく、今日の一言・予定への影響の知らせ・今日の面（iPhone は今日のタスクと復習）・目標を出し、
 /// 押した所から、予定・今日の復習・単語帳・問題・目標の画面を開く。
-/// その上の Swift だけの欄（今からやること・最近開いたノート。Library/HomeLayout.swift の HomeNow・HomeRecent）もここでつなぐ。
+/// その上の Swift だけの欄（今からやること・最近開いたノート。Library/HomeLayout.swift の HomeNow・HomeRecent）と、
+/// 時間割に合わせて前に出すノート（HomeClassBoost・Library/ClassTimetableStore.swift）もここでつなぐ。
 extension NotesListViewController {
     /// 「今日」の欄を出すか: 「すべて」の一覧で、探していない時。「⋯」で隠せる（今日・今からやること・最近開いたノートを全部隠した時）。
     /// ノートもフォルダも無い時は、今のアプリと同じく「最初のノートを作成」だけを出す（isEmpty）。
@@ -43,8 +44,9 @@ extension NotesListViewController {
         )
     }
 
-    /// 欄に値と押した時の動きを入れる。
-    func configureTodayDashboardView(_ view: TodayDashboardView, with dashboard: TodayDashboard) {
+    /// 欄に値と押した時の動きを入れる。出した上の2つの欄の中身を返す（1分ごとの見直しで、変わったかを比べる）。
+    @discardableResult
+    func configureTodayDashboardView(_ view: TodayDashboardView, with dashboard: TodayDashboard) -> HomeTop {
         view.onOpen = { [weak self] destination in self?.openTodayDestination(destination) }
         view.onToggleItem = { [weak self] id in self?.toggleTodayAgendaItem(id) }
         view.onRebuildAgenda = { [weak self] in
@@ -70,34 +72,61 @@ extension NotesListViewController {
             }
             self.library.thumbnails.render(note) { image in setImage(image) }
         }
+        let top = collectHomeTop(dashboard: dashboard)
         view.apply(
             dashboard,
             brief: collectHomeBrief(),
             layout: currentHomeLayout(),
             showsGoal: AppServices.shared?.agenda != nil,
-            top: collectHomeTop(dashboard: dashboard)
+            top: top
         )
+        return top
     }
 
     // MARK: 今からやること・最近開いたノート（Swift だけ）
 
     /// 上の2つの欄の中身（隠した欄は空にする）。
+    /// 時間割で今の授業・次の授業が決まり、その教科のノートがあれば（HomeClassCollector）、
+    /// 「今からやること」のいちばん上に1行（「次の授業」「授業中」）、「最近開いたノート」の先頭にそのノートを出す。
     func collectHomeTop(dashboard: TodayDashboard, now: Date = Date()) -> HomeTop {
         var top = HomeTop()
         top.showsToday = !TodayDashboardPreference.isHidden()
-        if !HomeSectionPreference.isNowHidden() {
-            let items = collectHomeNow(dashboard: dashboard, now: now)
+        let nowHidden = HomeSectionPreference.isNowHidden()
+        let recentHidden = HomeSectionPreference.isRecentHidden()
+        let openedAt = NoteOpenedMemory.all()
+        let documents = library.documents
+        let pick = nowHidden && recentHidden ? nil : HomeClassCollector.pick(documents: documents, openedAt: openedAt, now: now)
+        if !nowHidden {
+            var classItem: HomeNowItem?
+            if let pick, let first = pick.noteIDs.first, let note = library.document(id: first) {
+                classItem = HomeClassBoost.nowItem(
+                    focus: pick.focus, noteID: note.id, noteTitle: note.title, otherCount: pick.noteIDs.count - 1
+                )
+            }
+            let items = HomeClassPick.prepend(classItem, to: collectHomeNow(dashboard: dashboard, now: now))
             // 予定の置き場が無く、やることも無い時は、欄ごと出さない（いつも「ありません」になるため）。
             top.now = items.isEmpty && AppServices.shared?.agenda == nil ? nil : items
         }
-        if !HomeSectionPreference.isRecentHidden() {
+        if !recentHidden {
             top.recent = HomeRecent.select(
-                documents: library.documents,
-                openedAt: NoteOpenedMemory.all(),
-                lockedIDs: NoteLockStore().lockedIDs()
+                documents: documents,
+                openedAt: openedAt,
+                lockedIDs: NoteLockStore().lockedIDs(),
+                boosted: pick?.noteIDs ?? [],
+                classBadge: pick?.focus.badge ?? ""
             )
+            if let pick, top.recent.contains(where: { !$0.classBadge.isEmpty }) {
+                top.classLabel = pick.focus.label
+            }
         }
         return top
+    }
+
+    /// 「時間割と授業のノート」の設定をシートで出す（本棚の「⋯」から）。
+    func presentClassNotesSettings() {
+        let navigation = UINavigationController(rootViewController: ClassNotesSettingsViewController(library: library))
+        navigation.modalPresentationStyle = .formSheet
+        present(navigation, animated: true)
     }
 
     /// 今からやることを選ぶ（復習の数は「今日」の欄で数えたものを使う）。
@@ -146,6 +175,9 @@ extension NotesListViewController {
             } else {
                 AppNavigation.presentAgenda(from: self)
             }
+        case .classNote(let noteID):
+            // 授業のノート: 最近開いたノートと同じく、前に見ていたページから開く。
+            openNote(noteID)
         }
     }
 

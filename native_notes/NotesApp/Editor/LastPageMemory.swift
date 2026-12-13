@@ -54,10 +54,13 @@ enum NoteOpenedMemory {
             raw = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
         }
         defaults.set(raw, forKey: defaultsKey)
+        // 開いた1回ずつの記録（授業の時間に開いたノートを覚える。Library/ClassTimetableStore.swift）。
+        NoteOpenLog.record(noteID: noteID, at: date, defaults: defaults)
     }
 
     /// 記録を消す（ノートを完全に消した時など）。
     static func forget(noteID: String, defaults: UserDefaults = .standard) {
+        NoteOpenLog.forget(noteID: noteID, defaults: defaults)
         guard var raw = defaults.dictionary(forKey: defaultsKey), raw[noteID] != nil else { return }
         raw.removeValue(forKey: noteID)
         defaults.set(raw, forKey: defaultsKey)

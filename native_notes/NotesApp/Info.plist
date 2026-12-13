@@ -80,6 +80,8 @@
 	<string>1</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>時間割の授業の予定を読み、今の授業・次の授業のノートをホームに出すために使います（書き込みはしません）</string>
 	<key>NSCameraUsageDescription</key>
 	<string>ノートに写真を貼るためにカメラを使います</string>
 	<key>NSFaceIDUsageDescription</key>

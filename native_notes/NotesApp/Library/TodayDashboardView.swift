@@ -15,6 +15,8 @@ import UIKit
 /// （今すぐやる 1〜3 件。予定の項目は左の丸で済みに、右のボタンで開く・解く・復習）と「最近開いたノート」
 /// （横に流れる表紙。押すと前に見ていたページから開き、長押しで本棚と同じメニュー。ロックしたノートは絵を出さない）。
 /// その下に今日の一言と「今日」の欄。どの欄も「⋯」で隠せる（HomeTop・HomeSectionPreference）。
+/// 時間割に合わせたノート（HomeClassBoost）は、今からやることのいちばん上の1行と、最近開いたノートの先頭（表紙に「授業中」
+/// 「次の授業」の札、見出しに「3限 数学Ⅱ の前」）に出す。
 @MainActor
 final class TodayDashboardView: UIView {
     /// 押した所の行き先。
@@ -109,7 +111,9 @@ final class TodayDashboardView: UIView {
             addSection("今からやること", content: nowCard(now))
         }
         if !top.recent.isEmpty {
-            addSection("最近開いたノート", content: recentRow(top.recent))
+            // 授業に合わせてノートを前に出した時は、見出しに「3限 数学Ⅱ の前」を添える。
+            let title = top.classLabel.map { "最近開いたノート ・ \($0)" } ?? "最近開いたノート"
+            addSection(title, content: recentRow(top.recent))
         }
         guard top.showsToday else { return }
         if brief.hasBrief {
@@ -1045,6 +1049,33 @@ final class HomeRecentNoteCardView: UIView, UIContextMenuInteractionDelegate {
             ])
         }
 
+        if !note.classBadge.isEmpty {
+            // 授業に合わせて前に出したノートの札（「授業中」「次の授業」）を、表紙の左上に。
+            let badgeLabel = UILabel()
+            badgeLabel.text = note.classBadge
+            badgeLabel.font = UIFont.preferredFont(forTextStyle: .caption2).withWeight(.semibold)
+            badgeLabel.textColor = .white
+            badgeLabel.translatesAutoresizingMaskIntoConstraints = false
+            let badge = UIView()
+            badge.backgroundColor = dot ? DotTheme.accent : UIColor.tintColor
+            badge.layer.cornerRadius = 6
+            badge.layer.cornerCurve = .continuous
+            badge.isUserInteractionEnabled = false
+            badge.isAccessibilityElement = false
+            badge.translatesAutoresizingMaskIntoConstraints = false
+            badge.addSubview(badgeLabel)
+            paper.addSubview(badge)
+            NSLayoutConstraint.activate([
+                badgeLabel.topAnchor.constraint(equalTo: badge.topAnchor, constant: 2),
+                badgeLabel.bottomAnchor.constraint(equalTo: badge.bottomAnchor, constant: -2),
+                badgeLabel.leadingAnchor.constraint(equalTo: badge.leadingAnchor, constant: 6),
+                badgeLabel.trailingAnchor.constraint(equalTo: badge.trailingAnchor, constant: -6),
+                badge.topAnchor.constraint(equalTo: paper.topAnchor, constant: 6),
+                badge.leadingAnchor.constraint(equalTo: paper.leadingAnchor, constant: 6),
+                badge.trailingAnchor.constraint(lessThanOrEqualTo: paper.trailingAnchor, constant: -6),
+            ])
+        }
+
         let titleLabel = UILabel()
         titleLabel.text = note.title.isEmpty ? "無題のノート" : note.title
         titleLabel.font = UIFont.preferredFont(forTextStyle: .footnote).withWeight(.semibold)
@@ -1080,6 +1111,7 @@ final class HomeRecentNoteCardView: UIView, UIContextMenuInteractionDelegate {
         isAccessibilityElement = true
         accessibilityTraits = .button
         var spoken = [titleLabel.text ?? ""]
+        if !note.classBadge.isEmpty { spoken.append(note.classBadge) }
         if note.isLocked { spoken.append("ロック") }
         if !note.subject.isEmpty { spoken.append(note.subject) }
         spoken.append(subtitle)
