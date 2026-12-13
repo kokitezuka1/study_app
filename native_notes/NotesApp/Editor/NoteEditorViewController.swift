@@ -875,11 +875,17 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     }
 
     private func markerMenu() -> UIMenu {
-        UIMenu(title: "暗記マーカー", children: MarkerPalette.colors.map { preset in
+        let colors: [UIMenuElement] = MarkerPalette.colors.map { preset in
             UIAction(title: preset.name, image: Self.swatch(preset.argb), state: markerColor == preset.argb ? .on : .off) { [weak self] _ in
                 self?.selectMarkerColor(preset.argb)
             }
-        })
+        }
+        // 形（なぞって帯・四角で囲む）。選んだら暗記マーカーの道具にする（Cards/MarkerShape.swift）。
+        let shape = MarkerShapeMode.menu { [weak self] in
+            guard let self else { return }
+            self.selectMarkerColor(self.markerColor)
+        }
+        return UIMenu(title: "暗記マーカー", children: colors + [shape])
     }
 
     /// 定規の入れ・切り。道具は変えない（ペンでも投げ縄でも使える）。
@@ -1909,7 +1915,9 @@ extension NoteEditorViewController {
             UIAction(title: "ノートの単語帳", image: UIImage(systemName: "character.book.closed")) { [weak self] _ in
                 guard let self else { return }
                 self.present(VocabularyViewController.make(
-                    document: self.document, currentPageID: pageID, cardLibrary: AppServices.shared?.cards
+                    document: self.document, currentPageID: pageID, cardLibrary: AppServices.shared?.cards,
+                    textIndex: self.aiTextIndex,
+                    onMarkSticker: { [weak self] pageID, rect in self?.addVocabularyMarker(pageID: pageID, rect: rect) }
                 ) { [weak self] entries in
                     guard let self else { return }
                     NoteVocabulary.write(entries, into: &self.document)
@@ -2052,14 +2060,22 @@ extension NoteEditorViewController {
         endTextEditing()
         syncAfterUndoOrRedo()
         store.flush()
-        guard let quiz = StickerQuizViewController.forNote(document, weakOnly: weakOnly, store: store, onAnswer: { [weak self] pageID, stickerID, grade in
+        let onAnswer: (String, String, ReviewGrade) -> Void = { [weak self] pageID, stickerID, grade in
             guard let self else { return }
             NoteStickerReview.record(&self.document, pageID: pageID, stickerID: stickerID, grade: grade)
             if let page = self.document.pages.first(where: { $0.id == pageID }) {
                 self.pageViews.first { $0.pageID == pageID }?.setStickers(page.stickers)
             }
             self.documentDidChange()
-        }) else {
+        }
+        // すべて: 続きから・前回×だった付箋だけを選ぶシート（StickerQuizStart）。
+        if !weakOnly, StickerQuizStart.present(from: self, sourceItem: moreItem, document: document, store: store,
+                                               onAnswer: onAnswer, push: { [weak self] quiz in
+                                                   self?.navigationController?.pushViewController(quiz, animated: true)
+                                               }) {
+            return
+        }
+        guard let quiz = StickerQuizViewController.forNote(document, weakOnly: weakOnly, store: store, onAnswer: onAnswer) else {
             let alert = UIAlertController(title: weakOnly ? "苦手な暗記マーカーはありません" : "暗記マーカーがありません",
                                           message: nil, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "閉じる", style: .default))

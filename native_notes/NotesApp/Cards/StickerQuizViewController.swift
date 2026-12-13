@@ -18,13 +18,18 @@ struct StickerQuizTarget: Equatable, Sendable, Identifiable {
         return "付箋 \(n)"
     }
 
-    /// ノートの中の付箋を問題にする。weakOnly なら1回でもまちがえた付箋だけ（今のアプリの「苦手だけ」）。
+    /// ノートの中の付箋を問題にする。weakOnly なら1回でもまちがえた付箋だけ（苦手だけ）。
     static func targets(in document: StudyDocument, weakOnly: Bool) -> [StickerQuizTarget] {
+        targets(in: document, scope: weakOnly ? .weak : .all)
+    }
+
+    /// ノートの中の付箋を、選び方（すべて・前回×だった・苦手）に合わせて問題にする。
+    static func targets(in document: StudyDocument, scope: StickerQuizScope) -> [StickerQuizTarget] {
         var out: [StickerQuizTarget] = []
         for (i, page) in document.pages.enumerated() {
             for s in page.stickers {
                 let r = StickerRecord(sticker: s)
-                if weakOnly, !WeakPointScore.isWeak(wrong: r.wrong) { continue }
+                guard scope.includes(r) else { continue }
                 out.append(StickerQuizTarget(noteID: document.id, noteTitle: document.title, pageIndex: i,
                                              page: page, sticker: s, record: r))
             }
@@ -343,7 +348,9 @@ final class StickerQuizViewController: UIViewController {
         contentUnavailableConfiguration = nil
         contentStack.isHidden = false
         let done = session.answeredCount
-        positionLabel.text = "\(min(done + 1, session.round.count)) / \(session.round.count)"
+        // ×の数も出す（今のアプリと同じ）。
+        let wrongText = session.wrong.isEmpty ? "" : "　× \(session.wrong.count)"
+        positionLabel.text = "\(min(done + 1, session.round.count)) / \(session.round.count)" + wrongText
         progressView.setProgress(session.round.isEmpty ? 0 : Float(done) / Float(session.round.count), animated: true)
         placeLabel.text = "\(target.noteTitle) · \(target.pageIndex + 1)ページ · \(target.label)"
         revealButton.isHidden = session.revealed
@@ -491,20 +498,34 @@ extension StickerQuizViewController {
                         progressStore: QuizProgressStore = .shared,
                         onAnswer: @escaping (_ pageID: String, _ stickerID: String, _ grade: ReviewGrade) -> Void)
         -> StickerQuizViewController? {
-        let targets = StickerQuizTarget.targets(in: document, weakOnly: weakOnly)
+        let scope: StickerQuizScope = weakOnly ? .weak : .all
+        let targets = StickerQuizTarget.targets(in: document, scope: scope)
         guard !targets.isEmpty else { return nil }
-        let key = QuizProgress.keyForNote(document.id, weak: weakOnly)
+        let key = QuizProgress.keyForNote(document.id, scope: scope)
         if progressStore.read(key) == nil,
            let recent = QuizProgress.fromReviews(NoteReviewRecord.all(in: document.extra), targets: targets.map(\.id), now: Date()) {
             progressStore.write(key, recent)
         }
+        return make(targets: targets, scope: scope, noteID: document.id, store: store, progressStore: progressStore,
+                    onAnswer: onAnswer)
+    }
+
+    /// 決めた付箋で暗記の画面を作る（続きの保存はノートと選び方ごとのキー）。保存の消し方・組み立ては呼ぶ側で。
+    static func make(targets: [StickerQuizTarget], scope: StickerQuizScope, noteID: String, store: DocumentStore,
+                     progressStore: QuizProgressStore,
+                     onAnswer: @escaping (_ pageID: String, _ stickerID: String, _ grade: ReviewGrade) -> Void)
+        -> StickerQuizViewController {
         let quiz = StickerQuizViewController(
             targets: targets, imageDirectory: store.images.directory, pdfDirectory: store.pdfDirectory,
-            progressKey: key, progressStore: progressStore
+            progressKey: QuizProgress.keyForNote(noteID, scope: scope), progressStore: progressStore
         ) { target, grade in
             onAnswer(target.page.id, target.sticker.id, grade)
         }
-        quiz.title = weakOnly ? "苦手だけ暗記" : "暗記"
+        switch scope {
+        case .all: quiz.title = "暗記"
+        case .lastWrong: quiz.title = "前回×だった付箋"
+        case .weak: quiz.title = "苦手だけ暗記"
+        }
         return quiz
     }
 }

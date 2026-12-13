@@ -4,6 +4,8 @@ import UIKit
 /// キーボード: 1〜4 で評価、スペースで答え（答えが出ていれば「正解」）、→ 正解、← もう一度、⌘Z 取り消し、esc 閉じる。
 /// 選択問題は、答えを見ると正解の選択肢が緑になる。「書いて答える」をオンにすると下に書く枠が出て、
 /// 答えを見たときに書いた文字を端末の中で読み、正解と合っていそうかを出す（今のアプリと同じ）。
+/// 「キーボードで答える」をオンにすると入力欄が出て、return で答えを見て、打った答えと正解を照らす。
+/// 1枚にかけた時間（60秒で頭打ち）を、その日・その束の「カードをやった時間」に足す（家のサーバーへ送る）。
 @MainActor
 final class StudyViewController: UIViewController {
     private let library: CardLibrary
@@ -24,6 +26,16 @@ final class StudyViewController: UIViewController {
         set { UserDefaults.standard.set(newValue, forKey: Self.writeKey) }
     }
     static let writeKey = "cards.write"
+    private let typeStack = UIStackView()
+    private let answerField = UITextField()
+    private let typeResultLabel = UILabel()
+    private var typeMode: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.typeKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.typeKey) }
+    }
+    static let typeKey = "cards.type"
+    /// 今のカードを出した時刻（カードをやった時間を測る）。
+    private var cardShownAt = Date()
     /// 読み取りの途中で別のカードへ進んだら、結果を捨てるための番号。
     private var readingToken = 0
     private let divider = UIView()
@@ -36,6 +48,10 @@ final class StudyViewController: UIViewController {
     private lazy var writeItem = UIBarButtonItem(
         image: UIImage(systemName: "hand.draw"),
         primaryAction: UIAction(title: "書いて答える") { [weak self] _ in self?.toggleWrite() }
+    )
+    private lazy var typeItem = UIBarButtonItem(
+        image: UIImage(systemName: "keyboard"),
+        primaryAction: UIAction(title: "キーボードで答える") { [weak self] _ in self?.toggleType() }
     )
     private lazy var undoItem = UIBarButtonItem(
         image: UIImage(systemName: "arrow.uturn.backward"),
@@ -60,9 +76,13 @@ final class StudyViewController: UIViewController {
         navigationItem.largeTitleDisplayMode = .never
         undoItem.accessibilityLabel = "取り消す"
         writeItem.accessibilityIdentifier = "writeToggle"
-        navigationItem.rightBarButtonItems = [undoItem, writeItem]
-        updateWriteItem()
+        typeItem.accessibilityIdentifier = "typeToggle"
+        navigationItem.rightBarButtonItems = [undoItem, writeItem, typeItem]
+        // 書く枠と入力欄は、どちらか一方だけ。
+        if writeMode && typeMode { typeMode = false }
         buildLayout()
+        updateWriteItem()
+        updateTypeItem()
         render(animated: false)
     }
 
@@ -70,7 +90,8 @@ final class StudyViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        becomeFirstResponder()
+        cardShownAt = Date()
+        focusAnswerFieldOrSelf()
     }
 
     // MARK: 組み立て
@@ -160,8 +181,31 @@ final class StudyViewController: UIViewController {
         top.axis = .vertical
         top.spacing = 8
 
+        answerField.borderStyle = .roundedRect
+        answerField.font = .preferredFont(forTextStyle: .title3)
+        answerField.adjustsFontForContentSizeCategory = true
+        answerField.placeholder = "答えを入力して return"
+        answerField.autocorrectionType = .no
+        answerField.autocapitalizationType = .none
+        answerField.spellCheckingType = .no
+        answerField.smartQuotesType = .no
+        answerField.smartDashesType = .no
+        answerField.returnKeyType = .done
+        answerField.clearButtonMode = .whileEditing
+        answerField.accessibilityIdentifier = "typedAnswer"
+        answerField.addAction(UIAction { [weak self] _ in self?.typedReturn() }, for: .editingDidEndOnExit)
+        typeResultLabel.font = .preferredFont(forTextStyle: .subheadline)
+        typeResultLabel.adjustsFontForContentSizeCategory = true
+        typeResultLabel.numberOfLines = 0
+        typeResultLabel.textAlignment = .center
+        typeResultLabel.isHidden = true
+        typeStack.axis = .vertical
+        typeStack.spacing = 8
+        typeStack.addArrangedSubview(answerField)
+        typeStack.addArrangedSubview(typeResultLabel)
+
         let content = contentStack
-        for v in [top, cardView, answerPad, bottom] { content.addArrangedSubview(v) }
+        for v in [top, cardView, typeStack, answerPad, bottom] { content.addArrangedSubview(v) }
         content.axis = .vertical
         content.spacing = 20
         content.translatesAutoresizingMaskIntoConstraints = false
@@ -220,7 +264,9 @@ final class StudyViewController: UIViewController {
             let revealed = session.revealed
             updateChoices(card, revealed: revealed)
             hintLabel.isHidden = revealed
-            hintLabel.text = writeMode ? "下に答えを書いてから、タップして答えを見る" : "思い出したら、タップして答えを見る"
+            hintLabel.text = writeMode ? "下に答えを書いてから、タップして答えを見る"
+                : typeMode ? "答えを入力して return（タップでも答えを見られる）" : "思い出したら、タップして答えを見る"
+            answerField.isEnabled = !revealed
             divider.isHidden = !revealed
             answerLabel.isHidden = !revealed
             answerLabel.text = card.answer
@@ -316,6 +362,7 @@ final class StudyViewController: UIViewController {
         session.reveal()
         render(animated: true)
         readHandwritingIfNeeded()
+        judgeTypedAnswerIfNeeded()
     }
 
     private func grade(_ grade: ReviewGrade) {
@@ -323,10 +370,15 @@ final class StudyViewController: UIViewController {
         let before = store.stateOf(item.deck, item.card.id)
         store.answer(item.deck, item.card.id, grade: grade)
         session.grade(grade, before: before)
+        let now = Date()
+        let spent = Int((now.timeIntervalSince(cardShownAt) * 1000).rounded())
+        StudyLogStore.shared.addStudyTime(deck: item.deck, millis: max(0, spent), at: now)
+        cardShownAt = now
         saveResume()
         UISelectionFeedbackGenerator().selectionChanged()
         resetPad()
         render(animated: true)
+        focusAnswerFieldOrSelf()
     }
 
     private func undo() {
@@ -334,7 +386,9 @@ final class StudyViewController: UIViewController {
         store.restore(rating.item.deck, rating.item.card.id, to: rating.before)
         saveResume()
         resetPad()
+        cardShownAt = Date()
         render(animated: true)
+        focusAnswerFieldOrSelf()
     }
 
     // MARK: 選択肢
@@ -363,9 +417,14 @@ final class StudyViewController: UIViewController {
 
     private func toggleWrite() {
         writeMode.toggle()
+        if writeMode && typeMode {
+            typeMode = false
+            updateTypeItem()
+        }
         updateWriteItem()
         resetPad()
         render(animated: false)
+        focusAnswerFieldOrSelf()
     }
 
     private func updateWriteItem() {
@@ -379,6 +438,76 @@ final class StudyViewController: UIViewController {
         readingToken += 1
         answerPad.clear()
         answerPad.showFooter(nil)
+        answerField.text = nil
+        typeResultLabel.text = nil
+        typeResultLabel.isHidden = true
+    }
+
+    // MARK: キーボードで答える
+
+    private func toggleType() {
+        typeMode.toggle()
+        if typeMode && writeMode {
+            writeMode = false
+            updateWriteItem()
+        }
+        updateTypeItem()
+        resetPad()
+        render(animated: false)
+        focusAnswerFieldOrSelf()
+    }
+
+    private func updateTypeItem() {
+        let on = typeMode
+        typeItem.image = UIImage(systemName: on ? "keyboard.fill" : "keyboard")
+        typeItem.accessibilityLabel = on ? "キーボードで答える: オン" : "キーボードで答える: オフ"
+        typeStack.isHidden = !on
+    }
+
+    /// 入力欄が出ていてまだ答えを見ていなければ入力欄へ、そうでなければ画面自身へ（1〜4 の評価キーのため）。
+    private func focusAnswerFieldOrSelf() {
+        guard isViewLoaded, view.window != nil else { return }
+        if typeMode, session.current != nil, !session.revealed {
+            answerField.isEnabled = true
+            answerField.becomeFirstResponder()
+        } else {
+            if answerField.isFirstResponder { answerField.resignFirstResponder() }
+            becomeFirstResponder()
+        }
+    }
+
+    /// 入力欄で return: 答えを見る（キーボードを閉じ、評価のキーが効くようにする）。
+    private func typedReturn() {
+        if session.revealed {
+            becomeFirstResponder()
+            return
+        }
+        reveal()
+        becomeFirstResponder()
+    }
+
+    /// 答えを見たとき、打った答えと正解を照らす。
+    private func judgeTypedAnswerIfNeeded() {
+        guard typeMode, let card = session.current?.card else { return }
+        let typed = (answerField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if answerField.isFirstResponder { answerField.resignFirstResponder() }
+        guard !typed.isEmpty else {
+            typeResultLabel.isHidden = true
+            return
+        }
+        typeResultLabel.isHidden = false
+        switch TypedAnswer.judge(typed, card: card) {
+        case true?:
+            typeResultLabel.text = "入力: \(typed)　合っていそう"
+            typeResultLabel.textColor = .systemGreen
+        case false?:
+            typeResultLabel.text = "入力: \(typed)　違うかも"
+            typeResultLabel.textColor = .systemOrange
+        case nil:
+            typeResultLabel.text = "入力: \(typed)"
+            typeResultLabel.textColor = .secondaryLabel
+        }
+        becomeFirstResponder()
     }
 
     /// 答えを見たとき、書いた文字を読んで正解と照らす。
@@ -423,7 +552,10 @@ final class StudyViewController: UIViewController {
         var seen: Set<String> = []
         let items = session.history.map(\.item).filter { missed.contains($0.card.id) && seen.insert($0.card.id).inserted }
         session = StudySession(items: items)
+        resetPad()
+        cardShownAt = Date()
         render(animated: true)
+        focusAnswerFieldOrSelf()
     }
 
     private func close() {
@@ -438,6 +570,11 @@ final class StudyViewController: UIViewController {
     // MARK: キーボード
 
     override var keyCommands: [UIKeyCommand]? {
+        // 入力欄に打っている間は、スペースや数字を文字として通す（閉じるだけ残す）。
+        if answerField.isFirstResponder {
+            let esc = UIKeyCommand(title: "閉じる", action: #selector(escapePressed), input: UIKeyCommand.inputEscape)
+            return [esc]
+        }
         var list: [UIKeyCommand] = [
             UIKeyCommand(title: "答えを見る・正解", action: #selector(spacePressed), input: " "),
             UIKeyCommand(title: "取り消す", action: #selector(undoPressed), input: "z", modifierFlags: .command),

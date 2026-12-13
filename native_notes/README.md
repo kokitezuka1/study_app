@@ -227,7 +227,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 小さなデータ（kv）の受け口（`Sync/StudyKvSyncBridges.swift`・`Sync/AgendaSyncBridge.swift`）: 授業でわからなかったこと `classQuestion:{id}`、暗記の途中経過 `quiz:{キー}`、フォルダ `library:folders`、予定まわり（`agenda:`・`agendaChecks:`・`diaryStatus`・`brief:`・`briefChange:`・`studyGoals`・`goalCoach`・`sapuri:schedule`・`sapuri:selfReport`。届いたものは `AgendaHub.receiveKV`、合わせた値を返されたら送り返す）。予定の側の `AgendaRemote` は `HomeSyncAgendaRemote`（kv は同期の表、問題は `assignments`、予定づくりは AI 中継の `/ai/agenda`）。どれも今のアプリと同じく、つないだ後にこの端末で変えた分だけを送る。受け口を増やしたので、kv の受信の位置を1回だけ最初に戻す（`kvHandlersVersion`）。
 - 録音（`Sync/RecordingSyncBridge.swift`、`recording_sync.dart` と同じ）: 情報は kv `recording:{id}`、文字起こし・要約は kv `recordingInsight:{id}`、音声は blob `recordings/{ファイル名}`。音声を置いてから情報を書く。送るのも取るのもファイルのまま（`uploadBlobFile`・`downloadBlobFile`、URLSession の upload(fromFile:)・download）。他の端末の音声は再生・文字起こしのときに取る（`RecordingStore.fetchRemoteFile`）。前からあった録音もつないだ後に1回送る。
 - ノートの PDF 背景（`Sync/PDFBackgroundSyncBridge.swift`、このアプリだけ。今のアプリは PDF を画像にするので相当するものが無い）: PDF は blob `pdf/<ノートid>.pdf`（1回だけ置く）、対応表は kv `pdfPages:<ノートid>` = `{pages: {ページid: 番号}, pdf: キー}`。受け取った側は対応表をすぐ書き、PDF はノートを開いたとき・前もって取る条件のときに取って、開いている編集画面が背景を読み直す。
-- まだ無いもの: 裏での（アプリを閉じている間の）ダウンロード、AI の設定の受け取り（今のアプリは組み込みで、同期では送らない）、`lookupWord:`・`cardTime:` の kv。グループの4択（`groupQuiz:{id}`）は `Sync/GroupQuizSyncBridge.swift` でつないだ（kv の受け取り口の版を "3" にした）。
+- まだ無いもの: 裏での（アプリを閉じている間の）ダウンロード、AI の設定の受け取り（今のアプリは組み込みで、同期では送らない）。`lookupWord:`・`cardTime:` の kv は `Sync/StudyLogSyncBridge.swift` で送る（下の「覚える・解くの残り」）。グループの4択（`groupQuiz:{id}`）は `Sync/GroupQuizSyncBridge.swift` でつないだ（kv の受け取り口の版を "3" にした）。
 - 新しいファイル: `Sync/` の `HLC.swift`・`DocCRDT.swift`・`SyncJSON.swift`・`HomeSyncAPI.swift`・`HomeSyncTransport.swift`・`HomeSyncStorage.swift`・`HomeSyncEngine.swift`・`HomeSyncConfig.swift`・`CardSyncBridge.swift`・`StudyKvSyncBridges.swift`・`AgendaSyncBridge.swift`・`RecordingSyncBridge.swift`・`PDFBackgroundSyncBridge.swift`・`HomeSyncController.swift`・`HomeSyncSettingsViewController.swift`、テスト `Tests/HomeSyncHLCTests.swift`・`Tests/DocCRDTTests.swift`・`Tests/HomeSyncEngineTests.swift`・`Tests/HomeSyncAPITests.swift`・`Tests/HomeSyncBridgeTests.swift`（`xcodegen generate` が要る）。つなぎ方（`PrintNoteNotesApp`・編集画面・一覧）はまだ入れていない。
 ## 段3-7: 録音
 
@@ -595,3 +595,15 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
   - ZIP は外の部品を使わない。書くのは圧縮なし（UTF-8 の名前）、読むのは圧縮なしと deflate（iOS の Compression）。ZIP64・暗号は読めない。
 - ノートのタブはまだ（編集画面の作りを大きく変えるので今回は入れない）。
 - 新しいファイル: 上の `Library/TodayDashboard*.swift`・`Library/NoteExport*.swift`・`List/NotesListViewController+Today.swift`・`PDF/NoteExportOptions.swift`・`PDF/NotePNGExporter.swift`・`Import/ZipArchive.swift`・`Import/RawNoteArchive.swift`、テスト `Tests/ZipArchiveTests.swift`・`Tests/LibraryExtrasTests.swift`。`xcodegen generate` が要る。
+
+## 覚える・解くの残り（duet/memorize）
+
+- 暗記モードの始め方（`Cards/StickerQuizStart.swift`）: 「暗記マーカーをめくる」で今のアプリの `_startQuiz` と同じシート（続きから・さっきの記録から・すべての付箋・前回×だった付箋だけ）。途中の保存のキーは今のアプリと同じ `quizProgress:<ノート>:all|weak`（weak＝前回×だった付箋＝付箋の `lw`）。前からの「苦手だけめくる」（1回でもまちがえた付箋）は別のキー `:ng` にした。4段階の評価と FSRS は `fsrs.dart`・`srs.dart` と同じ式であることを確かめた（変更なし）。
+- 四角の付箋（`Cards/MarkerShape.swift`）: 暗記マーカーのメニューの「形」で「なぞって帯にする／四角で囲む」（端末ごとに覚える）。四角はドラッグの2点から作り、ページの外は切り、画面で10pt未満の辺なら作らない（今のアプリの付箋と同じ）。キャンバスは `PageCanvasView` のなぞりの所に少し足しただけ。
+- ノートの単語帳の場所探し（`Cards/VocabularyLocator.swift`）: 単語帳の…「ページで探して追加」で、ノート内検索と同じ文字の配置（PDF の文字・写真と手書きの読み取り・テキストボックス）から語句を探す。まだ読んでいないページは読んでから（画面の上に進み具合）。見つけた所を選ぶと場所（`sourceRect`。余白は今のアプリと同じ）ごと単語帳に入れ、暗記マーカーで隠すか意味を書くかを聞く。長押しの「ページで場所を探す」「暗記マーカーで隠す」も。帯を置くのは `Editor/NoteEditorViewController+Memorize.swift`（元に戻せる）。
+- 採点で×だった問題の束（`Cards/GradingMistakes.swift`）: 問題の画面の「×だった n 問を単語帳に入れる」で、教科ごとの束 `grading-<教科>`（`mistakes: true`・部分 `main`）に入れる。表は問題の名前と番号（問題文の Markdown から番号の所を読めればその文）、裏は模範解答・直した答え（無ければ解答の文から）、ポイントは講評・ミス・弱点。次の日から出る。同じ問題は入れ直さない。束はこの端末の単語帳に入る（束の目次は同期しない、AI の束と同じ）。
+- キーボードで答える（`Cards/TypedAnswer.swift`）: カードをめくる画面の右上のキーボードの印で入力欄を出す（書く枠とはどちらか一方）。return で答えを見て、打った答えを手書きと同じ `AnswerJudge` で照らす（選択問題は番号でも、全角の数字でも）。打っている間はスペースや数字のキーを文字として通す。
+- 勉強の小さな記録（`Cards/StudyLog.swift`・`Sync/StudyLogSyncBridge.swift`）: カードを1枚答えるたびにかかった時間（60秒で頭打ち）をその日・束ごとに足し、kv `cardTime:{yyyyMMdd}:{端末}`（`{date, decks, titles, totalMs, updated}`）で送る。調べた英単語（1〜6語の英語だけ）は kv `lookupWord:{語}`（`{word, context, at, date, count}`）。どちらも送るだけで受け取らないので、kv の受け口の版（`kvHandlersVersion`）は変えていない。調べる入口は、選んだ文の翻訳（`NoteAI.makeTranslation`）と単語帳の「ページで探して追加」。
+- 文字の読み取りの言語（`Model/RecognitionLanguage.swift`）: 設定の「書く」に「文字の読み取りの言語」（端末に合わせる・日本語・英語・中国語・韓国語。今のアプリの `documentLanguage` と同じ対応）。`PageTextIndex` が Vision に渡す言語をこれで決める。もう読んだページは読み直さない。定規の単位とサイドバーの位置は、このアプリの定規（PencilKit）に目盛りの数字が無く、サイドバーも無いので入れていない。
+- 長い処理の知らせ（`Platform/ActivityStrip.swift`）: `ActivityCenter.shared.begin("…", progress:)` → `update` → `finish` で、画面の上に文字と細い帯を出す（触れない薄いウインドウなのでシートの上にも出る。長さがわからない間は光が流れる。ドット（黒）では点の列）。今は単語帳のページ探しで使う。
+- テスト `Tests/MemorizeExtrasTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。
