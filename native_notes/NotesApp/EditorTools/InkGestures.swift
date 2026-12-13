@@ -140,6 +140,8 @@ protocol InkStrokeEffectsHandling: AnyObject {
     func strokeFinished(_ stroke: PKStroke, at index: Int, pen: PenSettings, on page: PageCanvasView) -> Bool
     /// 図形に直した線を、線の種類に合わせて分けたもの（実線ならそのまま1本）。
     func patterned(_ stroke: PKStroke, pen: PenSettings?) -> [PKStroke]
+    /// 図形に直した線（画像座標・今のアプリの形）を、キャンバスの `index` 番目に置いた時。`created` はその線の作った時刻。
+    func shapeSnapped(_ shape: Stroke, at index: Int, created: Date, on page: PageCanvasView)
 }
 
 /// こすって消す・丸で囲んで選ぶ・線の種類を受け持つ。EditorToolsController が持つ。
@@ -198,6 +200,8 @@ final class InkGestureController: NSObject, InkStrokeEffectsHandling {
     func strokeFinished(_ stroke: PKStroke, at index: Int, pen: PenSettings, on page: PageCanvasView) -> Bool {
         circle = nil
         guard let canvas = page.canvas else { return false }
+        // 定規（目盛りの定規・三角定規・分度器）の辺に沿って描いた線は、辺にぴったり沿わせる（RulerOverlay.swift）。
+        if tools?.ruler?.snapStrokeIfNeeded(stroke, at: index, pen: pen, on: page) == true { return true }
         let points = stroke.path.map { $0.location.applying(stroke.transform) }
         let created = stroke.path.creationDate
 
@@ -236,6 +240,10 @@ final class InkGestureController: NSObject, InkStrokeEffectsHandling {
     func patterned(_ stroke: PKStroke, pen: PenSettings?) -> [PKStroke] {
         guard let pen else { return [stroke] }
         return InkPatternSplitter.split(stroke, pattern: InkPatternStore.pattern(forPen: pen.id))
+    }
+
+    func shapeSnapped(_ shape: Stroke, at index: Int, created: Date, on page: PageCanvasView) {
+        tools?.snappedShapeDidPlace(shape, at: index, created: created, on: page)
     }
 
     /// 書いたばかりの線（最後の線）を外し、前の線のうち `removing` の番号のものも外して、`appending` を足す。

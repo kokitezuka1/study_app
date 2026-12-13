@@ -69,6 +69,10 @@ final class EditorToolsController: NSObject {
     private var lassoSettings = LassoSettings.load()
     /// 色を作る画面の受け手（画面が閉じるまで持っておく）。
     private var colorRelay: ColorPickRelay?
+    /// ページの上に置く定規（目盛りの定規・三角定規・分度器。RulerOverlay.swift）。
+    private(set) var ruler: RulerController?
+    /// 「描いて止める」で直した図形のつまみ（SnappedShapeEditing.swift）。
+    private var snappedShapes: SnappedShapeEditor?
 
     /// ドラッグの途中の形。
     private enum Drag {
@@ -181,6 +185,24 @@ final class EditorToolsController: NSObject {
         hoverIndicator = hover
         NotificationCenter.default.addObserver(self, selector: #selector(toolbarLayoutChanged),
                                                name: EditorToolbarLayout.didChange, object: nil)
+        let ruler = RulerController(editor: editor)
+        ruler.install()
+        self.ruler = ruler
+        let snapped = SnappedShapeEditor(editor: editor)
+        snapped.install()
+        snappedShapes = snapped
+    }
+
+    /// 「描いて止める」で図形に直した線を置いた（InkGestures.swift から）。つまみで動かせるようにする。
+    func snappedShapeDidPlace(_ shape: Stroke, at index: Int, created: Date, on page: PageCanvasView) {
+        // 図形の道具で置いた図形のつまみとは、同時に出さない。
+        endShapeEditing()
+        snappedShapes?.begin(shape: shape, at: index, created: created, on: page)
+    }
+
+    /// 定規のボタンの長押しの中身（種類・単位・しまう）。
+    func rulerMenuElements() -> [UIMenuElement] {
+        ruler?.menuElements() ?? []
     }
 
     @objc private func toolbarLayoutChanged() {
@@ -209,6 +231,7 @@ final class EditorToolsController: NSObject {
 
     /// ふつうの道具（ペン・消しゴムなど）を選んだ時（編集画面の toolKind が変わった時）。
     func regularToolSelected() {
+        snappedShapes?.end()
         guard overlayTool != nil else { return }
         resetTransientState()
         overlayTool = nil
@@ -228,6 +251,8 @@ final class EditorToolsController: NSObject {
             if tool == .shape { barItem.image = UIImage(systemName: shapeKind.symbolName) }
         }
         hoverIndicator?.hide()
+        // 目盛りの定規は、定規を出していて「Apple の定規」でない時だけ出す（Apple の定規は PencilKit が出す）。
+        ruler?.setShown(editor.systemPickerRulerOn)
         pagesDidUpdate()
     }
 
@@ -237,6 +262,7 @@ final class EditorToolsController: NSObject {
         draftLayer.isHidden = true
         laserView.clear()
         endShapeEditing()
+        snappedShapes?.end()
         clearSelection()
     }
 
@@ -257,6 +283,8 @@ final class EditorToolsController: NSObject {
         liveText?.pagesDidUpdate()
         redrawHandles()
         redrawSelection()
+        ruler?.updateScale()
+        snappedShapes?.redraw()
     }
 
     /// ページの絵の一番上の飾り（無ければ作る）。
@@ -280,6 +308,7 @@ final class EditorToolsController: NSObject {
     @objc private func undoOrRedoHappened() {
         // 元に戻すと、置いた図形や選んだものが無くなっていることがある。つまみと枠は消す。
         endShapeEditing()
+        snappedShapes?.end()
         clearSelection()
     }
 

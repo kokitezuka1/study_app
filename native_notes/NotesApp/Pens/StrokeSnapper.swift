@@ -234,7 +234,7 @@ final class StrokeSnapper {
         let snapped = PKStrokesBox(strokes: effects?.patterned(shaped, pen: pen) ?? [shaped])
         let created = last.path.creationDate
         let actionName = shape == nil ? "直線" : "図形"
-        Task { @MainActor [weak page] in
+        Task { @MainActor [weak self, weak page] in
             // その間に線が変わっていたら（元に戻した・次の線を描いた）置き換えない。
             guard let page, let canvas = page.canvas else { return }
             var updated = canvas.drawing
@@ -242,6 +242,10 @@ final class StrokeSnapper {
                   let current = updated.strokes.last, current.path.creationDate == created else { return }
             updated.strokes.replaceSubrange((updated.strokes.count - 1)..., with: snapped.strokes)
             page.replaceDrawing(updated, actionName: actionName)
+            // 1本の線のままの図形なら、つまみで動かせるようにする（EditorTools/SnappedShapeEditing.swift）。
+            if snapped.strokes.count == 1 {
+                self?.effects?.shapeSnapped(replacement, at: begin, created: created, on: page)
+            }
         }
         return true
     }
