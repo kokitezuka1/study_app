@@ -151,6 +151,19 @@ final class NoteExportCoordinator {
         case .pdf:
             let url = run.folder.appendingPathComponent(name + ".pdf")
             try? FileManager.default.removeItem(at: url)
+            if options.usesAnnotationExport {
+                // 書き込みを PDF の注釈として残す（PDF のページはベクターのまま）。
+                var vectorPages: NotePDFVectorPages?
+                if options.includeBackground, let pageMap = Self.pageMap(at: store.pageMapURL(noteID: id)) {
+                    vectorPages = NotePDFVectorPages(url: store.pdfURL(noteID: id), pageMap: pageMap)
+                }
+                return NotePDFAnnotationExporter.start(
+                    document: prepared, to: url, layers: layers, background: background,
+                    vectorPages: vectorPages, writesAnnotations: options.includeAnnotations
+                ) { [weak self] result in
+                    Task { @MainActor in self?.exportFinished(result.map { [$0] }) }
+                }
+            }
             return NotePDFExporter.start(document: prepared, to: url, layers: layers, background: background) { [weak self] result in
                 Task { @MainActor in self?.exportFinished(result.map { [$0] }) }
             }

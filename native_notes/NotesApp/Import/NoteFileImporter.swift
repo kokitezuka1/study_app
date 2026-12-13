@@ -38,8 +38,10 @@ enum NoteFileImporter {
     }
 
     /// 選んだファイルから新しいノートを作って保存し、そのノートを返す。重い読み込みは裏で行う。
+    /// `inkMode` が `.editable` なら、PDF の書き込み（注釈）を線・テキストボックスにする（NotePDFAnnotations）。
     @MainActor
-    static func importFiles(_ urls: [URL], into store: DocumentStore) async throws -> StudyDocument {
+    static func importFiles(_ urls: [URL], into store: DocumentStore,
+                            inkMode: PDFInkImportMode = .background) async throws -> StudyDocument {
         let noteFiles = urls.filter { [Kind.flutterJSON, .pdf].contains(kind(of: $0)) }
         guard let noteURL = noteFiles.first else { throw ImportError.noNoteFile }
         guard noteFiles.count == 1 else { throw ImportError.multipleNoteFiles }
@@ -58,7 +60,8 @@ enum NoteFileImporter {
                 isPDF: isPDF,
                 imageURLs: imageURLs,
                 imageDirectory: imageDirectory,
-                pdfDirectory: pdfDirectory
+                pdfDirectory: pdfDirectory,
+                inkMode: inkMode
             )
         }.value
 
@@ -83,7 +86,8 @@ enum NoteFileImporter {
         isPDF: Bool,
         imageURLs: [URL],
         imageDirectory: URL,
-        pdfDirectory: URL
+        pdfDirectory: URL,
+        inkMode: PDFInkImportMode
     ) throws -> Prepared {
         let keys = copyImages(imageURLs, into: imageDirectory)
 
@@ -96,9 +100,24 @@ enum NoteFileImporter {
                 title: noteURL.deletingPathExtension().lastPathComponent,
                 id: id
             )
-            document.pages = mapped.map(\.page)
-
-            try FileManager.default.copyItem(at: noteURL, to: DocumentStore.pdfFile(in: pdfDirectory, noteID: id))
+            let pdfFile = DocumentStore.pdfFile(in: pdfDirectory, noteID: id)
+            // 書き込みを線にする時は、取り出した注釈を除いた PDF を背景にする（二重に見えないように）。
+            var marks: [Int: PDFImportedMarks] = [:]
+            if inkMode == .editable, let extracted = NotePDFAnnotations.extractAndStrip(source: noteURL, destination: pdfFile) {
+                marks = extracted
+            } else {
+                // 書けなかった時の作りかけは消してから、元の PDF をそのまま写す。
+                try? FileManager.default.removeItem(at: pdfFile)
+                try FileManager.default.copyItem(at: noteURL, to: pdfFile)
+            }
+            document.pages = mapped.map { item in
+                var page = item.page
+                if let index = item.pdfPageIndex, let found = marks[index] {
+                    page.strokes = found.strokes
+                    page.textNotes = found.texts
+                }
+                return page
+            }
             let pageMap = Dictionary(uniqueKeysWithValues: mapped.compactMap { item in
                 item.pdfPageIndex.map { (item.page.id, $0) }
             })

@@ -22,12 +22,22 @@ struct NoteExportOptions: Equatable, Sendable {
     var includeAnnotations = true
     /// ページの背景（PDF・プリントの写真・罫線などのテンプレート）を含める。外すと白地。
     var includeBackground = true
+    /// PDF で、書き込み（線・テキスト）を絵に焼き込まず「PDF の注釈」として残す。PDF のページはそのまま（ベクター）。
+    /// ほかの iPad・GoodNotes・ファイルアプリのマークアップで消せる（NotePDFAnnotationExporter）。PNG では使わない。
+    var keepsInkAsAnnotations = false
 
-    init(format: NoteExportFormat = .pdf, pageIndexes: [Int]? = nil, includeAnnotations: Bool = true, includeBackground: Bool = true) {
+    init(format: NoteExportFormat = .pdf, pageIndexes: [Int]? = nil, includeAnnotations: Bool = true, includeBackground: Bool = true,
+         keepsInkAsAnnotations: Bool = false) {
         self.format = format
         self.pageIndexes = pageIndexes
         self.includeAnnotations = includeAnnotations
         self.includeBackground = includeBackground
+        self.keepsInkAsAnnotations = keepsInkAsAnnotations
+    }
+
+    /// 注釈として残す書き出しを使うか（PDF の時だけ）。
+    var usesAnnotationExport: Bool {
+        format == .pdf && keepsInkAsAnnotations
     }
 
     /// 今までの「PDFで書き出す」（全部・書き込みと背景を含める）。
