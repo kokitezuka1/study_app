@@ -157,6 +157,18 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     /// 元に戻す履歴の線がこの座標で残るので、キャンバスを載せている間は変えない。
     private(set) var inkScale: CGFloat = 1
     var isAttached: Bool { canvas != nil }
+    /// 解き直し（自分の書き込みを隠す。Editor/PageModeController.swift）。線・貼った画像・テキスト・暗記マーカーを隠し、
+    /// 背景（プリント・PDF）だけを見せる。隠している間はページに触れても何もしない（スクロール・拡大・レーザーは外側が受ける）。
+    var hidesOwnWriting = false {
+        didSet {
+            guard hidesOwnWriting != oldValue else { return }
+            canvas?.isHidden = hidesOwnWriting
+            imageLayer.isHidden = hidesOwnWriting
+            textLayer.isHidden = hidesOwnWriting
+            stickerLayer.isHidden = hidesOwnWriting
+            isUserInteractionEnabled = !hidesOwnWriting
+        }
+    }
 
     private(set) var imageNotes: [ImageNote]
     private(set) var selectedImageID: String?
@@ -433,6 +445,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         canvas.isRulerActive = isRulerOn
         canvas.delegate = self
         canvas.isUserInteractionEnabled = !isMarkerTool && !isTextTool && tool != .overlay
+        canvas.isHidden = hidesOwnWriting
         // 線は画像の上、テキストと付箋の下（付箋は線の上に載る）。
         insertSubview(canvas, belowSubview: textLayer)
         self.canvas = canvas

@@ -42,6 +42,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     }
     /// レーザーペン・図形・あとで質問・コピー＆貼り付け・ショートカットなど（EditorTools/）。
     lazy var editorTools = EditorToolsController(editor: self)
+    /// ページのめくり方（縦・横・見開き・右とじ）・プレゼンテーション・解き直し・複製して読む（Editor/PageModeController.swift）。
+    lazy var pageModes = PageModeController(editor: self)
     private var isRulerOn = false
     /// 暗記マーカーの色（次に作る帯の色）。今のアプリと同じく、ノートを開いている間だけ覚える。
     private var markerColor = MarkerPalette.defaultColor
@@ -167,8 +169,11 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             UIKeyCommand(title: "囲んで質問", action: #selector(circleAskKeyPressed), input: "a", modifierFlags: [.command, .shift]),
             UIKeyCommand(title: "エージェントに頼む", action: #selector(agentKeyPressed), input: "j", modifierFlags: .command),
             UIKeyCommand(title: "ライブラリに戻る", action: #selector(backToLibraryKeyPressed), input: "[", modifierFlags: .command),
-        ] + editorTools.keyCommands
+        ] + editorTools.keyCommands + pageModes.keyCommands
     }
+
+    /// プレゼンテーションの間は、上の時刻などの帯も隠す。
+    override var prefersStatusBarHidden: Bool { pageModes.isPresenting }
 
     /// 選んだもののコピー・貼り付け（⌘C・⌘V。EditorTools/）。
     override func copy(_ sender: Any?) { editorTools.copySelection(cut: false) }
@@ -276,6 +281,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         setBackSwipeEnabled(true)
         navigationController?.setToolbarHidden(true, animated: animated)
         WeakHeatmap.editorWillDisappear(self)
+        pageModes.editorWillDisappear()
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
@@ -309,7 +315,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     /// 外側のスクロールビューの拡大の範囲。確定の拡大率を基準にした相対の値にする。
     private func applyZoomLimits() {
-        scrollView.minimumZoomScale = Self.minZoom / committedZoom
+        scrollView.minimumZoomScale = pageModes.minimumZoom / committedZoom
         scrollView.maximumZoomScale = Self.maxZoom / committedZoom
     }
 
@@ -493,37 +499,40 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     // MARK: ページ
 
-    /// ページを縦に並べる。幅は画面に合わせ（拡大率ぶん大きく）、高さは画像の縦横比のまま。
+    /// ページを並べる。縦スクロールは、幅を画面に合わせ（拡大率ぶん大きく）、高さは画像の縦横比のまま縦につなぐ。
+    /// 横めくり・見開きは、画面1つぶんの枠を横に並べる（計算は Editor/PageLayoutMode.swift）。
     /// 余白・すき間も拡大率ぶん大きくするので、拡大した絵と同じ配置になる。
     /// 拡大の途中（外側のスクロールビューが zoomScale を持っている間）は、終わってから並べ直す。
     private func relayoutPages() {
         guard scrollView.zoomScale == 1 else { return }
-        let s = committedZoom
-        let contentWidth = max(scrollView.bounds.width * s, 1)
-        let inset = Self.sideInset * s
-        let gap = Self.pageGap * s
-        let width = max(contentWidth - 2 * inset, 1)
-        var y = inset
-        for page in pageViews {
-            let height = width * page.imageSize.height / page.imageSize.width
-            page.frame = CGRect(x: inset, y: y, width: width, height: height)
-            page.layoutIfNeeded()
-            y += height + gap
+        let viewport = scrollView.bounds.size
+        let mode = pageModes.effectiveMode(for: viewport)
+        // 横めくり・見開きは、ページが画面に収まる大きさより小さくしない。
+        if mode.isPaged, committedZoom < 1 {
+            committedZoom = 1
         }
-        // ボタンの大きさは拡大率で変えない（文字の大きさはシステムのまま）。真ん中に置く。
-        let buttonSize = addPageButton.intrinsicContentSize
-        let buttonTop = y + 12 * s
-        addPageButton.frame = CGRect(
-            x: (contentWidth - buttonSize.width) / 2,
-            y: buttonTop,
-            width: buttonSize.width,
-            height: buttonSize.height
+        applyZoomLimits()
+        // 画面の回転・めくり方の変更などで枠が変わる時は、見ていたページの枠に合わせ直す（並べ直す前に覚える）。
+        let anchor = pageModes.needsAnchor(mode: mode, viewport: viewport, pageCount: pageViews.count) ? currentPageIndex : nil
+        // ボタンの大きさは拡大率で変えない（文字の大きさはシステムのまま）。
+        let layout = pageModes.layout(
+            mode: mode, viewport: viewport, safeArea: view.safeAreaInsets, zoom: committedZoom,
+            pageSizes: pageViews.map { $0.imageSize }, buttonSize: addPageButton.intrinsicContentSize
         )
-        y = buttonTop + buttonSize.height + inset
-        let size = CGSize(width: contentWidth, height: y)
-        pageContainer.frame = CGRect(origin: .zero, size: size)
-        scrollView.contentSize = size
+        for (page, frame) in zip(pageViews, layout.pageFrames) {
+            page.frame = frame
+            page.layoutIfNeeded()
+        }
+        addPageButton.isHidden = layout.buttonFrame == .zero
+        addPageButton.frame = layout.buttonFrame
+        pageContainer.frame = CGRect(origin: .zero, size: layout.contentSize)
+        scrollView.contentSize = layout.contentSize
         centerContent()
+        if let anchor {
+            scrollView.contentOffset = layout.offset(
+                forSlot: layout.slot(forPage: anchor), current: scrollView.contentOffset, viewportWidth: viewport.width
+            )
+        }
         updateVisiblePages()
     }
 
@@ -537,7 +546,9 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     /// 画面に見えているページ（上下に1画面ぶんの余裕）にだけ PencilKit のキャンバスを載せる。
     private func updateVisiblePages() {
         let margin = scrollView.bounds.height
-        let visible = pageContainer.convert(scrollView.bounds, from: scrollView).insetBy(dx: 0, dy: -margin)
+        // 横めくり・見開きは、左右に1画面ぶんの余裕（次・前のページをめくる前に載せておく）。
+        let marginX = pageModes.pagedLayout == nil ? 0 : scrollView.bounds.width
+        let visible = pageContainer.convert(scrollView.bounds, from: scrollView).insetBy(dx: -marginX, dy: -margin)
         for page in pageViews {
             if page.frame.intersects(visible) {
                 page.attachCanvas(undoManager: inkUndoManager)
@@ -548,6 +559,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         updatePDFBackgrounds(visible: visible)
         updateImageBackgrounds(visible: visible)
         editorTools.pagesDidUpdate()
+        pageModes.pagesDidUpdate()
     }
 
     /// 見えているページ（上下に1画面ぶんの余裕）に、ページの背景画像を敷く。外れたページの背景は外す（メモリのため）。
@@ -1244,6 +1256,12 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         applyZoomLimits()
         relayoutPages()
         scrollView.contentOffset = visibleOffset
+        pageModes.zoomDidEnd()
+    }
+
+    /// 横めくり・見開きでは、指を離したら枠（1ページ・見開き）ごとに止める。
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        pageModes.snapTarget(velocity: velocity, target: targetContentOffset)
     }
 }
 
@@ -1276,6 +1294,11 @@ extension NoteEditorViewController: PageListDelegate {
     func scrollToPage(at index: Int, animated: Bool) {
         guard pageViews.indices.contains(index) else { return }
         view.layoutIfNeeded()
+        // 横めくり・見開きは、そのページの枠へ。
+        if pageModes.scroll(toPage: index, animated: animated) {
+            showPageNumber(index: index)
+            return
+        }
         let page = pageViews[index]
         let top = page.frame.minY * scrollView.zoomScale - Self.sideInset * committedZoom
         let maxY = max(scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom, -scrollView.adjustedContentInset.top)
@@ -1700,6 +1723,11 @@ extension NoteEditorViewController: NoteSearchDelegate {
         let rect = rects[within]
         currentSearchMatch = (page.id, rect)
         applySearchHighlights()
+        // 横めくり・見開きで拡大していなければ、ページ全体が見えるので、そのページの枠へめくるだけ。
+        if pageModes.pagedLayout?.snapsToSlots == true {
+            scrollToPage(at: index, animated: true)
+            return
+        }
         view.layoutIfNeeded()
         let pageView = pageViews[index]
         let target = pageView.convert(pageView.viewRect(for: rect), to: scrollView).insetBy(dx: -60, dy: -120)
@@ -1957,6 +1985,8 @@ extension NoteEditorViewController {
                 UIAction(title: "機能を探す…", subtitle: "名前で探して、そのまま使う（⌘K）", image: UIImage(systemName: "magnifyingglass.circle")) { [weak self] _ in
                     self?.showFeatureFinder()
                 },
+                // めくり方・プレゼンテーション・解き直し（「ページ」の長押しと同じ。機能を探すには「ページ」の側だけ出す）。
+                UIMenu(title: "ページの表示", image: UIImage(systemName: "book.pages"), children: pageModes.menuElements()),
             ]))
         }
         elements += [
@@ -1996,7 +2026,7 @@ extension NoteEditorViewController {
             UIAction(title: "ページへ移動…", image: UIImage(systemName: "arrow.right.doc.on.clipboard")) { [weak self] _ in
                 self?.goToPageKeyPressed()
             },
-        ] + editorTools.pageMenuElements()
+        ] + editorTools.pageMenuElements() + pageModes.menuElements()
     }
 
     // MARK: 右の並び・機能を探す

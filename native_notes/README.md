@@ -595,3 +595,14 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
   - ZIP は外の部品を使わない。書くのは圧縮なし（UTF-8 の名前）、読むのは圧縮なしと deflate（iOS の Compression）。ZIP64・暗号は読めない。
 - ノートのタブはまだ（編集画面の作りを大きく変えるので今回は入れない）。
 - 新しいファイル: 上の `Library/TodayDashboard*.swift`・`Library/NoteExport*.swift`・`List/NotesListViewController+Today.swift`・`PDF/NoteExportOptions.swift`・`PDF/NotePNGExporter.swift`・`Import/ZipArchive.swift`・`Import/RawNoteArchive.swift`、テスト `Tests/ZipArchiveTests.swift`・`Tests/LibraryExtrasTests.swift`。`xcodegen generate` が要る。
+## ページの見せ方（めくり方・プレゼンテーション・複製して読む・解き直し）（duet/page-modes）
+
+- 置き場所: 「ページ」の長押しの下の段と、「⋯ › ページの表示」（同じ中身）。
+- めくり方（`Editor/PageLayoutMode.swift` が計算と保存、`Editor/PageModeController.swift` が画面への当て方）: 縦スクロール（今までどおり）・横めくり（1ページずつ画面に合わせ、指で左右にめくる）・見開き（横向きの画面で2ページを綴じ目に寄せて並べる。縦向きの時は1ページずつ）。とじ方は左とじ・右とじ（右とじは次のページが左。見開きでは若いページが右）。ノートごとの値は今のアプリと同じ `pageTurn`（horizontal・vertical・twoPage）と `rtl`、決めていないノートはこの端末の既定（`notes.editor.pageTurnDefault`。前のアプリの既定は横めくりだったが、このアプリは縦スクロールのまま）。めくり方・とじ方の変更は元に戻せる。
+- 作り方: 編集画面を作り直さず、ページの枠の位置だけを変える。横めくり・見開きは、画面1つぶん（× 拡大率）の枠を横に並べ、指を離したら枠ごとに止める（`scrollViewWillEndDragging`。拡大している間は自由に動かし、画面に収まる大きさに戻ったら近い枠に止める。縮小は画面に収まる大きさまで）。スクロールは今までどおり指だけなので、Apple Pencil の線を取られない。最後の枠（右とじは左の端）に「ページを追加」。左右の矢印キーでもめくる。
+- プレゼンテーション: バーと時刻の帯を隠して1ページずつ（縦スクロールのノートも。見開きは見開きのまま）。Apple Pencil はレーザーペンになり（終えると前の道具に戻す）、下に前後のボタン・ページ番号・終了。esc でも終える。
+- 解き直し: 線・貼った画像・テキスト・暗記マーカーを隠して、プリント・PDF の背景だけを見せる（`PageCanvasView.hidesOwnWriting`。隠している間はページに触れても何もしない。図形などの道具はやめ、レーザーペンは使える）。上に「解き直し中」と終了。保存しない（開き直すと戻る。今のアプリと同じ）。
+- 複製して読む: このノート・ほかのノートを新しいウインドウで開く（iPad の複数ウインドウ。`NotesWindowRouter.openInNewWindow`。同じノートの変更は1つにまとまる）。複数ウインドウが使えない端末では出さない。1つの画面の中で並べるのと、同じページから開くのはまだ。
+- まだ: ハイライトの重ね方（PencilKit のマーカーの描き方は変えられない）。
+- 編集画面への手入れは小さく: `relayoutPages` が並べ方の計算を呼ぶ形に（縦スクロールの計算も `PageLayoutMath.vertical` に移した。中身は同じ）、`scrollToPage`・ノート内検索の移動・拡大の下限・見えているページの余裕（横は左右に1画面）・`scrollViewWillEndDragging`・キーボード・`prefersStatusBarHidden`・メニュー2か所。
+- テスト `Tests/PageLayoutModeTests.swift`（各めくり方の枠・右とじの並び・止まる枠・保存のキー）。新しいファイルがあるので `xcodegen generate` が要る。
