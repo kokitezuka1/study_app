@@ -181,10 +181,11 @@ final class PageDecorationView: UIView {
                 .withTintColor(.white, renderingMode: .alwaysOriginal)
             if let symbol {
                 let icon = CALayer()
-                let renderer = UIGraphicsImageRenderer(size: symbol.size)
+                let format = UIGraphicsImageRendererFormat.preferred()
+                let renderer = UIGraphicsImageRenderer(size: symbol.size, format: format)
                 icon.contents = renderer.image { _ in symbol.draw(at: .zero) }.cgImage
                 icon.contentsGravity = .center
-                icon.contentsScale = renderer.format.scale
+                icon.contentsScale = format.scale
                 icon.frame = badge.bounds
                 badge.addSublayer(icon)
             }

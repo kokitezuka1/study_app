@@ -7,6 +7,7 @@
 # - Apple ID 無しでも動かせるよう、Mac では「Sign to Run Locally」（その Mac だけで動く仮の署名）にする。
 #   それで組み立てられない時は、Xcode › 設定 › アカウントで Apple ID を入れ、下の [sdk=macosx*] の4行を消して作り直す。
 # - 見た目は iPad と同じ（Mac 用に描き直さない「Scale Interface to Match iPad」）。
+# - Mac では LSSupportsOpeningDocumentsInPlace が NO だと組み立てられないので、Mac の作りだけ YES にする。
 # - App Group・共有シートの拡張・entitlements は足さない（Mac ではサンドボックス無しで動く）。
 include:
   - project.yml
@@ -21,3 +22,6 @@ targets:
         "CODE_SIGN_STYLE[sdk=macosx*]": Manual
         "DEVELOPMENT_TEAM[sdk=macosx*]": ""
         "PROVISIONING_PROFILE_SPECIFIER[sdk=macosx*]": ""
+    info:
+      properties:
+        LSSupportsOpeningDocumentsInPlace: true
