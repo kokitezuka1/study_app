@@ -50,6 +50,10 @@ targets:
           - CFBundleTypeName: テキスト
             LSHandlerRank: Alternate
             LSItemContentTypes: [public.plain-text]
+          # 元データの zip（今のアプリの「生データの書き出し」）。「このアプリで開く」・共有シートから取り込む。
+          - CFBundleTypeName: ノートの zip
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.zip-archive]
         LSSupportsOpeningDocumentsInPlace: false
         NSUserActivityTypes:
           - com.kokitezuka.printnote.notes.circle-ask

@@ -12,8 +12,8 @@ import Foundation
 /// 何冊もの zip（選んだノート・本棚の全部）は、1冊ずつ `notes/<番号>-<題名>/` の中に同じ形で入れる。
 /// 読むときは `document.json` のある場所ごとに1冊として読む（どちらの形も読める）。
 ///
-/// 読み込むと、ノートの id・画像のキーはすべて新しくする（同じ zip を何度読んでも、今のノートを上書きしない）。
-/// ゴミ箱の印は外す。フォルダ（group）・お気に入り・教科はそのまま。
+/// 読み込むと、画像のキーはすべて新しくする。ノートの id は、安全な時だけ zip のまま使う（RawNoteArchiveImport.swift）。
+/// ゴミ箱の印は外す。フォルダ（group）・お気に入り・教科はそのまま。形は docs/OLD-ZIP-FORMAT.md。
 /// 入れないもの: 録音・ノートの履歴・ロック・単語帳（カード）。
 ///
 /// 画像のファイル名について: このアプリの画像のキーは拡張子つき（「abc.jpg」）なので、`images/abc.jpg.jpg` のように
@@ -41,6 +41,13 @@ enum RawNoteArchive {
         var document: StudyDocument
         /// 保存する JSON（id と画像のキーを付け替えたもの）。
         var json: Data
+        /// zip の中のノートの id（無ければ ""）。
+        var originalID: String = ""
+        /// 何を取り込み、何を取り込めなかったか。
+        var summary = NoteSummary(title: "")
+        /// まだ置き場所に移していない PDF の背景と対応表（置き換える時は、保存の直前に移す）。
+        var stagedPDF: URL?
+        var stagedPageMap: URL?
     }
 
     static let documentName = "document.json"
@@ -108,111 +115,7 @@ enum RawNoteArchive {
     }
 
     // MARK: 読み込む
-
-    /// zip を読み、画像・PDF を置き場へ写し、保存する JSON を作る（ノートの JSON の保存は呼ぶ側）。
-    /// 重いので裏で呼ぶ。
-    nonisolated static func prepareImport(entries: [ZipArchive.Entry], into locations: Locations) throws -> [ImportedNote] {
-        var byName: [String: Data] = [:]
-        for entry in entries where !entry.name.hasPrefix("__MACOSX/") {
-            byName[entry.name] = entry.data
-        }
-        // document.json のある場所ごとに1冊。
-        let prefixes = byName.keys
-            .filter { $0 == documentName || $0.hasSuffix("/" + documentName) }
-            .map { String($0.dropLast(documentName.count)) }
-            .sorted()
-        guard !prefixes.isEmpty else { throw ArchiveError.noDocument }
-        var notes: [ImportedNote] = []
-        for prefix in prefixes {
-            if let note = try? importNote(prefix: prefix, files: byName, into: locations) {
-                notes.append(note)
-            }
-        }
-        guard !notes.isEmpty else { throw ArchiveError.unreadableDocument }
-        return notes
-    }
-
-    nonisolated static func prepareImport(url: URL, into locations: Locations) throws -> [ImportedNote] {
-        try prepareImport(entries: ZipArchive.read(url: url), into: locations)
-    }
-
-    /// 1冊を読む。
-    nonisolated private static func importNote(prefix: String, files: [String: Data], into locations: Locations) throws -> ImportedNote {
-        guard let json = files[prefix + documentName],
-              var object = (try JSONSerialization.jsonObject(with: json)) as? [String: Any] else {
-            throw ArchiveError.unreadableDocument
-        }
-        let fileManager = FileManager.default
-        // 画像: images/<古いキー>.<拡張子> → 新しいキー（拡張子つき）。
-        var keyMap: [String: String] = [:]
-        let imagePrefix = prefix + "images/"
-        for (name, data) in files where name.hasPrefix(imagePrefix) {
-            let file = String(name.dropFirst(imagePrefix.count))
-            guard !file.isEmpty, !file.contains("/") else { continue }
-            let oldKey: String
-            let ext: String
-            if let dot = file.lastIndex(of: "."), dot != file.startIndex {
-                oldKey = String(file[..<dot])
-                ext = String(file[file.index(after: dot)...]).lowercased()
-            } else {
-                oldKey = file
-                ext = imageExtension(data)
-            }
-            let newKey = NoteID.make() + "." + (ext.isEmpty ? imageExtension(data) : ext)
-            try data.write(to: locations.images.appendingPathComponent(newKey), options: .atomic)
-            keyMap[oldKey] = newKey
-        }
-
-        let newID = NoteID.make()
-        object["id"] = newID
-        object.removeValue(forKey: StudyDocument.trashedKey)
-        if var pages = object["pages"] as? [[String: Any]] {
-            for index in pages.indices {
-                var page = pages[index]
-                let oldImage = page["img"] as? String ?? ""
-                if let mapped = keyMap[oldImage] { page["img"] = mapped }
-                if let original = page["originalImageKey"] as? String, let mapped = keyMap[original] {
-                    page["originalImageKey"] = mapped
-                }
-                if var notes = page["imageNotes"] as? [[String: Any]] {
-                    for n in notes.indices {
-                        if let key = notes[n]["imageKey"] as? String, let mapped = keyMap[key] { notes[n]["imageKey"] = mapped }
-                    }
-                    page["imageNotes"] = notes
-                }
-                // 文字の配置: 入っていれば新しいキーで置き、無ければ印を外す（後で作り直される）。
-                if let layout = page["tlk"] as? String {
-                    if isSafeKey(layout), let data = files[prefix + "blobs/" + layout] {
-                        let newLayout: String
-                        if let mapped = keyMap[oldImage], layout == "txl-" + oldImage {
-                            newLayout = "txl-" + mapped
-                        } else {
-                            newLayout = "txl-" + NoteID.make()
-                        }
-                        try data.write(to: locations.images.appendingPathComponent(newLayout), options: .atomic)
-                        page["tlk"] = newLayout
-                    } else {
-                        page.removeValue(forKey: "tlk")
-                    }
-                }
-                pages[index] = page
-            }
-            object["pages"] = pages
-        }
-
-        let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-        let bundle = try FlutterNoteImporter.read(data)
-
-        // PDF の背景（ページの id は変えないので、ページ対応はそのまま使える）。
-        if let pdf = files[prefix + "pdf/background.pdf"] {
-            try? fileManager.createDirectory(at: locations.pdf, withIntermediateDirectories: true)
-            try pdf.write(to: DocumentStore.pdfFile(in: locations.pdf, noteID: newID), options: .atomic)
-            if let map = files[prefix + "pdf/pages.json"] {
-                try map.write(to: DocumentStore.pageMapFile(in: locations.pdf, noteID: newID), options: .atomic)
-            }
-        }
-        return ImportedNote(document: bundle.document, json: data)
-    }
+    // 読み込みは RawNoteArchiveImport.swift（zip を調べる・1冊ずつ作る・取り込めなかったものを数える）。
 
     // MARK: 中身を調べる
 
