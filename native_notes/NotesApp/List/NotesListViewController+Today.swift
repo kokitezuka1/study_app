@@ -3,8 +3,9 @@ import UIKit
 /// 本棚のホーム（「すべて」の上の「今日」の欄。Library/TodayDashboardView.swift）を、一覧につなぐ所。
 /// 今のアプリのホームと同じく、今日の一言・予定への影響の知らせ・今日の面（iPhone は今日のタスクと復習）・目標を出し、
 /// 押した所から、予定・今日の復習・単語帳・問題・目標の画面を開く。
+/// その上の Swift だけの欄（今からやること・最近開いたノート。Library/HomeLayout.swift の HomeNow・HomeRecent）もここでつなぐ。
 extension NotesListViewController {
-    /// 「今日」の欄を出すか: 「すべて」の一覧で、探していない時。「⋯」で隠せる。
+    /// 「今日」の欄を出すか: 「すべて」の一覧で、探していない時。「⋯」で隠せる（今日・今からやること・最近開いたノートを全部隠した時）。
     /// ノートもフォルダも無い時は、今のアプリと同じく「最初のノートを作成」だけを出す（isEmpty）。
     static func showsTodayDashboard(scope: LibraryScope, searching: Bool, hidden: Bool, isEmpty: Bool = false) -> Bool {
         scope == .all && !searching && !hidden && !isEmpty
@@ -55,12 +56,118 @@ extension NotesListViewController {
             // 閉じた知らせは予定の知らせ（agendaDataChanged）でも消えるが、すぐにも描き直す。
             self?.refreshTodayDashboard()
         }
+        view.onNowItem = { [weak self] item in self?.performHomeNowItem(item) }
+        view.onOpenRecent = { [weak self] id in self?.openNote(id) }
+        view.recentMenu = { [weak self] id, source in
+            guard let self, let note = self.library.document(id: id) else { return nil }
+            return self.actions.noteMenu(note, sourceView: source)
+        }
+        view.thumbnailProvider = { [weak self] id, setImage in
+            guard let self, let note = self.library.document(id: id) else { return }
+            if let image = self.library.thumbnails.cached(for: note) {
+                setImage(image)
+                return
+            }
+            self.library.thumbnails.render(note) { image in setImage(image) }
+        }
         view.apply(
             dashboard,
             brief: collectHomeBrief(),
             layout: currentHomeLayout(),
-            showsGoal: AppServices.shared?.agenda != nil
+            showsGoal: AppServices.shared?.agenda != nil,
+            top: collectHomeTop(dashboard: dashboard)
         )
+    }
+
+    // MARK: 今からやること・最近開いたノート（Swift だけ）
+
+    /// 上の2つの欄の中身（隠した欄は空にする）。
+    func collectHomeTop(dashboard: TodayDashboard, now: Date = Date()) -> HomeTop {
+        var top = HomeTop()
+        top.showsToday = !TodayDashboardPreference.isHidden()
+        if !HomeSectionPreference.isNowHidden() {
+            let items = collectHomeNow(dashboard: dashboard, now: now)
+            // 予定の置き場が無く、やることも無い時は、欄ごと出さない（いつも「ありません」になるため）。
+            top.now = items.isEmpty && AppServices.shared?.agenda == nil ? nil : items
+        }
+        if !HomeSectionPreference.isRecentHidden() {
+            top.recent = HomeRecent.select(
+                documents: library.documents,
+                openedAt: NoteOpenedMemory.all(),
+                lockedIDs: NoteLockStore().lockedIDs()
+            )
+        }
+        return top
+    }
+
+    /// 今からやることを選ぶ（復習の数は「今日」の欄で数えたものを使う）。
+    func collectHomeNow(dashboard: TodayDashboard, now: Date = Date()) -> [HomeNowItem] {
+        let hub = AppServices.shared?.agenda
+        let calendar = Calendar.current
+        let today = hub?.agenda.today ?? AgendaTime.dateKey(now, calendar: calendar)
+        let agendaService = hub?.agenda
+        let questions = hub?.classQuestions ?? ClassQuestionStore.shared
+        return HomeNow.select(
+            agenda: agendaService?.agenda(for: today),
+            isChecked: { agendaService?.isChecked(today, $0) ?? false },
+            assignments: hub?.assignments.items ?? [],
+            classQuestions: questions.open,
+            stickersDue: dashboard.stickersDue,
+            cardsDue: dashboard.cardsDue ?? 0,
+            today: today,
+            nowMinutes: HomeNow.minutes(of: now, calendar: calendar)
+        )
+    }
+
+    /// 今からやることの行・ボタン: 予定の項目はノート・問題が付いていればそれを、無ければ学習マネージャーのその時間帯を開く。
+    /// 問題は問題のノート（あれば）か問題の画面、復習は今日の復習、わからなかったことは記録したノートのページ。
+    func performHomeNowItem(_ item: HomeNowItem) {
+        let hub = AppServices.shared?.agenda
+        let store = library.store
+        switch item.kind {
+        case .agenda(_, let blockID, let noteID, let assignmentID):
+            if !assignmentID.isEmpty {
+                openHomeAssignment(assignmentID, noteID: "")
+                return
+            }
+            if !noteID.isEmpty, store.exists(id: noteID) {
+                openNote(noteID)
+                return
+            }
+            guard let hub else { return }
+            present(hub.makeRootViewController(showsDoneButton: true, focusBlock: blockID), animated: true)
+        case .assignment(let id, let noteID):
+            openHomeAssignment(id, noteID: noteID)
+        case .review:
+            openTodayDestination(.todayReview)
+        case .classQuestion(let noteID, let page):
+            if !noteID.isEmpty, store.exists(id: noteID) {
+                AppNavigation.openNote(id: noteID, store: store, in: navigationController, pageIndex: page)
+            } else {
+                AppNavigation.presentAgenda(from: self)
+            }
+        }
+    }
+
+    /// 問題を開く: 問題のノートがこの端末にあればそれを、無ければ学習マネージャーの上に問題の画面を積んで出す。
+    private func openHomeAssignment(_ id: String, noteID: String) {
+        let store = library.store
+        let hub = AppServices.shared?.agenda
+        let assignment = hub?.assignments.assignment(id: id)
+        let note = noteID.isEmpty ? (assignment?.noteId ?? "") : noteID
+        if !note.isEmpty, store.exists(id: note) {
+            openNote(note)
+            return
+        }
+        guard let hub else { return }
+        guard let assignment else {
+            // まだ一覧に無い（取り直す前）時は、問題の一覧を開く。
+            AppNavigation.presentAgenda(.assignments, from: self)
+            return
+        }
+        let navigation = hub.makeRootViewController(showsDoneButton: true)
+        navigation.pushViewController(AssignmentDetailViewController(hub: hub, assignment: assignment), animated: false)
+        present(navigation, animated: true)
     }
 
     /// 欄の押した所の画面を開く。
