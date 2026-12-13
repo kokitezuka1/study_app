@@ -53,6 +53,8 @@ final class EditorToolsController: NSObject {
     private var twoFingerTap: UITapGestureRecognizer?
     private var threeFingerTap: UITapGestureRecognizer?
     private let pencilWatcher = PencilActivityRecognizer()
+    /// 指のタップで元に戻した・やり直した時の小さな知らせ（EditorTools/UndoFeedback.swift）。
+    private let undoToast = EditorToastPresenter()
     private let fingerWatcher = PencilActivityRecognizer(touchTypes: [.direct])
     /// 指が触れ始めた時の線の数（指で描く設定で、タップの指が点を描いてしまったかを見る）。
     private var strokeCountAtFingerDown = 0
@@ -1154,12 +1156,21 @@ final class EditorToolsController: NSObject {
             sincePencil: pencilWatcher.sinceLastPencil, editingText: isEditingText,
             strokeAddedDuringTap: added
         )
+        // 何を戻したかを一瞬出す（指のタップは目に見えないため。手のひらで戻ってしまった時にも気づける）。
+        var shown: String?
         for step in steps {
             switch step {
-            case .undo: editor.pencilUndo()
-            case .redo: editor.pencilRedo()
+            case .undo:
+                guard editor.inkUndoManager.canUndo else { continue }
+                shown = UndoFeedbackText.message(.undo, actionName: editor.inkUndoManager.undoActionName)
+                editor.pencilUndo()
+            case .redo:
+                guard editor.inkUndoManager.canRedo else { continue }
+                shown = UndoFeedbackText.message(.redo, actionName: editor.inkUndoManager.redoActionName)
+                editor.pencilRedo()
             }
         }
+        if let shown { undoToast.show(shown, in: editor.view) }
     }
 
     /// 載っているキャンバスの線の数（全ページ）。

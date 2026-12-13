@@ -685,3 +685,13 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 - エージェントの「未設定」は、使うたびに `AISettingsStore.load` を読む（`HomeServerAgentModel`）。AI の設定を保存すると `AISettingsStore.didChange` で表示が変わる。
 - エージェントから解説役・編集役を呼ぶ命令 `Agent/AgentAIRoleTools.swift`: `explain_page`（読むだけ。`NoteAIChatService` で1ページを解説）、`rewrite_page`（変更。`NoteAIEditor` で1ページを直す。権限のモードに従って確かめ、ページの文字・付箋・アウトラインの控えを取るので履歴から戻せる。AI に頼むのは「実行」のあと。ページの増減・カード・問題・ノート名・マーカーは入れない）。
 - テスト `Tests/HomeServerConnectionTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。
+
+## 前の開発の失敗から直した細かい所（duet/polish-lessons、`docs/LESSONS.md`）
+
+- `docs/LESSONS.md` … Flutter 版と Swift 版の直しの記録・本人の声からまとめた失敗の一覧と、Swift 版でどこが避けているか。
+- 同期の知らせでノートを読み直す時、書きかけの文字を先に確定し、まだ書いていない変更があれば読み直さずに先に書いて送る（同期が混ぜた結果をもう一度知らせる）。ペンが触れている間は読み直さない（`NoteEditorViewController.reloadAfterOutsideChange`）。
+- `Editor/LastPageMemory.swift` … 最後に見ていたページ（id）を端末に覚え、次に開いた時そこから始める。検索などが頼んだページ（1ページ目も）が先。
+- `EditorTools/UndoFeedback.swift` … 2本指・3本指のタップで元に戻した・やり直した時、何を戻したかを上に一瞬出し、軽い触覚。
+- `Platform/FileErrorText.swift` … ファイル・作成・書き出し・読み込みの失敗を、生の英語ではなく「何が起きたか＋次の手」の日本語1文に。
+- 一覧の絵を幅 720 画素（前は 480）、ページ一覧を 540 画素（前は 360）に。覚える量は大きさ（96MB）で決める。名前を変えるとウインドウの名前も替わる。
+- テスト `Tests/PolishLessonsTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。

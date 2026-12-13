@@ -7,8 +7,11 @@ import UIKit
 /// 白地 → PDF の背景 → 手書き → 画像 → テキスト の順に描く（PDF の書き出しと同じ順・同じ描き方）。
 /// 裏の直列キューで描き、出来たらメインスレッドで返す。ノートの id と更新日時で覚えておく。
 final class NoteThumbnailRenderer: @unchecked Sendable {
-    /// 絵の幅（ピクセル）。一覧の1枚は 200 点前後なので、Retina で足りる大きさ。
-    static let pixelWidth: Double = 480
+    /// 絵の幅（ピクセル）。一覧の1枚は 185〜330 点（iPhone は3倍、iPad・Mac は2倍の画面）なので、
+    /// 引き伸ばしてぼやけない大きさにする（前は 480 で、本人の「画質が少し低い」の元になっていた）。
+    static let pixelWidth: Double = 720
+    /// 覚えておく絵の合計（バイト）。枚数ではなく大きさで決める（大きな絵を200枚覚えるとメモリを使いすぎる）。
+    static let cacheLimitBytes = 96 * 1024 * 1024
 
     private let queue = DispatchQueue(label: "notes.thumbnail", qos: .utility)
     private let cache = NSCache<NSString, RenderedThumbnail>()
@@ -21,6 +24,7 @@ final class NoteThumbnailRenderer: @unchecked Sendable {
         self.pdfURL = pdfURL
         self.pageMapURL = pageMapURL
         cache.countLimit = 200
+        cache.totalCostLimit = Self.cacheLimitBytes
     }
 
     /// 覚えている絵があれば返す（ノートが変わっていれば nil）。
@@ -42,7 +46,7 @@ final class NoteThumbnailRenderer: @unchecked Sendable {
                 ?? PageBackgroundImage.load(page, directory: imageDirectory, maxPixel: Int(Self.pixelWidth * 1.5))
             guard let image = Self.draw(page: page, background: background, imageDirectory: imageDirectory, usedArea: true) else { return }
             let rendered = RenderedThumbnail(image: image)
-            cache.setObject(rendered, forKey: key as NSString)
+            cache.setObject(rendered, forKey: key as NSString, cost: rendered.byteCost)
             Task { @MainActor in completion(rendered.image) }
         }
     }
@@ -108,5 +112,11 @@ final class RenderedThumbnail: @unchecked Sendable {
 
     init(image: UIImage) {
         self.image = image
+    }
+
+    /// 覚えておく時の重さ（だいたいのバイト数。幅×高さ×4）。
+    var byteCost: Int {
+        let pixels = image.size.width * image.scale * image.size.height * image.scale
+        return max(Int(pixels) * 4, 1)
     }
 }

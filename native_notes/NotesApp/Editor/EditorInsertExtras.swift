@@ -68,7 +68,7 @@ enum LibraryScanExtras {
                             }
                         } catch {
                             if let presenter {
-                                PageImageAlerts.show(on: presenter, title: "ノートを作れませんでした", message: error.localizedDescription)
+                                PageImageAlerts.show(on: presenter, title: "ノートを作れませんでした", message: FileErrorText.describe(error))
                             }
                         }
                     }

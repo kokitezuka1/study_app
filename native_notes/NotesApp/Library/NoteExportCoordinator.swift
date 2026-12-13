@@ -80,7 +80,7 @@ final class NoteExportCoordinator {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         } catch {
-            showMessage("書き出せませんでした: \(error.localizedDescription)")
+            showMessage(FileErrorText.message("書き出せませんでした", error))
             return
         }
         store.flushAndWait()
@@ -196,7 +196,7 @@ final class NoteExportCoordinator {
             }
             guard !finished.urls.isEmpty else {
                 if let failure = finished.failure {
-                    self.showMessage("書き出せませんでした: \(failure.localizedDescription)")
+                    self.showMessage(FileErrorText.message("書き出せませんでした", failure))
                 } else {
                     self.showMessage("書き出せるページがありませんでした。")
                 }
@@ -242,7 +242,7 @@ final class NoteExportCoordinator {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         } catch {
-            showMessage("zip を作れませんでした: \(error.localizedDescription)")
+            showMessage(FileErrorText.message("zip を作れませんでした", error))
             return
         }
         let url = folder.appendingPathComponent(RawNoteArchive.archiveName(titles: titles) + ".zip")
@@ -288,7 +288,7 @@ final class NoteExportCoordinator {
                 if (error as? RawNoteArchive.ArchiveError) == .nothingToExport {
                     self.showMessage("書き出せるノートがありませんでした。")
                 } else {
-                    self.showMessage("zip を作れませんでした: \(error.localizedDescription)")
+                    self.showMessage(FileErrorText.message("zip を作れませんでした", error))
                 }
             }
         }
@@ -327,7 +327,7 @@ final class NoteExportCoordinator {
         case ZipArchive.ZipError.checksumMismatch:
             return "zip の中身が壊れています。"
         default:
-            return "読み込めませんでした: \(error.localizedDescription)"
+            return FileErrorText.message("読み込めませんでした", error)
         }
     }
 

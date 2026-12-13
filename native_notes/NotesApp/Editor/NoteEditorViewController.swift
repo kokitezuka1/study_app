@@ -152,6 +152,12 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     /// スクロールの間だけ下に出す「3 / 12」。
     private let pageNumberBadge = PageNumberBadge()
     private var hidePageNumberTask: Task<Void, Never>?
+    /// 書いている最中に届いた「ほかの所の変更」を、手を離した後に読み直す予定（1つだけ）。
+    private var outsideReloadTask: Task<Void, Never>?
+    /// 開いた時のページが決まった（前に見ていたページへ移した・ほかの所が頼んだページへ移した）。
+    private var startPageChosen = false
+    /// 前に見ていたページへ移す予定を入れた（最初に出る時だけ）。
+    private var startPageScheduled = false
     /// ページ一覧（開いている間だけ）。
     private weak var pageList: PageListViewController?
     private lazy var pageThumbnails = PageThumbnailRenderer(
@@ -275,6 +281,11 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         setBackSwipeEnabled(false)
         // 狭い画面では書く道具を下のツールバーに出す（広い画面では出さない）。
         navigationController?.setToolbarHidden(!isCompactWidth, animated: animated)
+        // 前に見ていたページから始める（並べ終わってから。検索などが別のページを頼んだら、そちらが勝つ）。
+        if !startPageScheduled {
+            startPageScheduled = true
+            DispatchQueue.main.async { [weak self] in self?.restoreLastPage() }
+        }
         // 左上の戻るボタンは、フリーボードと同じく「＜」だけにして道具の場所を空ける。
         if let stack = navigationController?.viewControllers, stack.count >= 2,
            stack.last === self {
@@ -285,6 +296,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         endTextEditing()
+        rememberCurrentPage()
         pencilPalette.dismiss(animated: false)
         systemPicker.deactivate()
         store.flush()
@@ -985,6 +997,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         }
         document.title = trimmed
         self.title = trimmed
+        // ウインドウの名前（App スイッチャー・Stage Manager・Mac のウインドウ）も新しい名前にする。
+        view.window?.windowScene?.title = trimmed
         documentDidChange()
     }
 
@@ -1310,6 +1324,7 @@ extension NoteEditorViewController: PageListDelegate {
     /// そのページが画面の上に来るようにスクロールする。
     func scrollToPage(at index: Int, animated: Bool) {
         guard pageViews.indices.contains(index) else { return }
+        startPageChosen = true
         view.layoutIfNeeded()
         // 横めくり・見開きは、そのページの枠へ。
         if pageModes.scroll(toPage: index, animated: animated) {
@@ -1870,6 +1885,34 @@ extension NoteEditorViewController {
             // 同期で PDF の背景（PDF か対応表）が届いた: 読み直して敷く。
             pdfBackgrounds = PDFPageBackgrounds.load(pdfURL: store.pdfURL(noteID: document.id),
                                                      pageMapURL: store.pageMapURL(noteID: document.id))
+        }
+        reloadAfterOutsideChange(fromSync: notification.name == .homeSyncNoteDidChange)
+    }
+
+    /// ほかの所（同期・秘書）が書いたファイルを読み直す。前のアプリの失敗（受信で書いた文字・線が消えた）から:
+    /// - ペンが触れている間は入れ替えない（線が途中で消える）。手を離した少し後に読み直す。
+    /// - 同期からの知らせでは、書きかけの文字を先に確定する。手元にまだ書いていない変更があれば、
+    ///   読み直さずに先に書いて送る（同期が混ぜた結果を書き、もう一度知らせてくるので、その時に読む）。
+    private func reloadAfterOutsideChange(fromSync: Bool) {
+        guard !noteWasDeleted, isViewLoaded else { return }
+        outsideReloadTask?.cancel()
+        outsideReloadTask = nil
+        if pageViews.contains(where: { $0.isDrawing }) {
+            outsideReloadTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                guard !Task.isCancelled, let self else { return }
+                self.outsideReloadTask = nil
+                self.reloadAfterOutsideChange(fromSync: fromSync)
+            }
+            return
+        }
+        if fromSync {
+            endTextEditing()
+            if store.hasPendingSave(id: document.id) {
+                store.flush(id: document.id)
+                AppServices.shared?.sync.noteSaved(document.id)
+                return
+            }
         }
         store.flush()
         guard let fresh = try? store.load(id: document.id) else { return }
@@ -2501,6 +2544,26 @@ extension NoteEditorViewController {
     func commitPendingEdits() {
         guard isViewLoaded else { return }
         endTextEditing()
+        rememberCurrentPage()
+    }
+
+    /// 前に見ていたページへ移す（LastPageMemory。1ページ目・覚えていない時は動かさない）。
+    fileprivate func restoreLastPage() {
+        guard !startPageChosen, !noteWasDeleted else { return }
+        startPageChosen = true
+        guard let index = LastPageMemory.startIndex(
+            pageIDs: document.pages.map(\.id),
+            remembered: LastPageMemory.pageID(for: document.id)
+        ) else { return }
+        scrollToPage(at: index, animated: false)
+    }
+
+    /// 今見ているページを覚える（閉じる時・裏へ回る時）。
+    fileprivate func rememberCurrentPage() {
+        guard isViewLoaded, !noteWasDeleted, !document.pages.isEmpty else { return }
+        let index = currentPageIndex
+        guard document.pages.indices.contains(index) else { return }
+        LastPageMemory.save(noteID: document.id, pageID: document.pages[index].id, isFirstPage: index == 0)
     }
 }
 

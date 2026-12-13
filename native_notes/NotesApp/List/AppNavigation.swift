@@ -17,8 +17,9 @@ enum AppNavigation {
             let editor = NoteEditorViewController(store: store, document: document)
             navigation.pushViewController(editor, animated: true)
             let index = pageIndex ?? pageID.flatMap { pid in document.pages.firstIndex { $0.id == pid } }
-            if let index, index > 0 {
-                // 編集画面が並べ終わってから動かす。
+            if let index {
+                // 編集画面が並べ終わってから動かす。1ページ目でも動かす（前に見ていたページへ戻す動き
+                // ＝ Editor/LastPageMemory.swift より、頼まれたページを先にする）。
                 DispatchQueue.main.async { editor.scrollToPage(at: index, animated: false) }
             }
         }

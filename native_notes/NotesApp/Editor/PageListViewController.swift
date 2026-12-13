@@ -461,7 +461,8 @@ final class PageThumbnailCell: UICollectionViewCell {
 /// ページ一覧の小さな絵を、裏の直列キューで描いて覚えておく。ノートを開いている間だけ使う。
 /// 鍵は「ページの id と中身」なので、中身が変われば描き直す。
 final class PageThumbnailRenderer: @unchecked Sendable {
-    static let pixelWidth: Double = 360
+    /// 絵の幅（ピクセル）。ページ一覧の1枚は 160〜200 点なので、2〜3倍の画面で引き伸ばさない大きさ。
+    static let pixelWidth: Double = 540
 
     private let queue = DispatchQueue(label: "notes.page.thumbnail", qos: .userInitiated)
     private let cache = NSCache<NSString, RenderedThumbnail>()
@@ -477,6 +478,7 @@ final class PageThumbnailRenderer: @unchecked Sendable {
         self.pdfURL = pdfURL
         self.pageMapURL = pageMapURL
         cache.countLimit = 300
+        cache.totalCostLimit = NoteThumbnailRenderer.cacheLimitBytes
     }
 
     /// 絵を返す（覚えていればすぐ、無ければ描いてから。どちらもメインスレッド）。
@@ -494,7 +496,7 @@ final class PageThumbnailRenderer: @unchecked Sendable {
             guard let image = NoteThumbnailRenderer.draw(page: page, background: background, imageDirectory: imageDirectory,
                                                          pixelWidth: Self.pixelWidth, usedArea: true) else { return }
             let rendered = RenderedThumbnail(image: image)
-            cache.setObject(rendered, forKey: keyText as NSString)
+            cache.setObject(rendered, forKey: keyText as NSString, cost: rendered.byteCost)
             Task { @MainActor in completion(rendered.image) }
         }
     }

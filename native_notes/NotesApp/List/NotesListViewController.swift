@@ -1487,7 +1487,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 animated: true
             )
         } catch {
-            showMessage("ノートを作れませんでした: \(error.localizedDescription)")
+            showMessage(FileErrorText.message("ノートを作れませんでした", error))
         }
     }
 
@@ -1500,7 +1500,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 animated: true
             )
         } catch {
-            showMessage("ノートを作れませんでした: \(error.localizedDescription)")
+            showMessage(FileErrorText.message("ノートを作れませんでした", error))
         }
     }
 
@@ -1545,7 +1545,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             } catch NoteFileImporter.ImportError.multipleNoteFiles {
                 showMessage("ノートの JSON や PDF は、一度に1つだけ選んでください。")
             } catch {
-                showMessage("読み込めませんでした: \(error.localizedDescription)")
+                showMessage(FileErrorText.message("読み込めませんでした", error))
             }
         }
     }
