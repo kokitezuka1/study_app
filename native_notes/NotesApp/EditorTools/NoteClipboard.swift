@@ -43,10 +43,12 @@ enum NoteClipboard {
     // MARK: 選ぶ
 
     /// 囲み（画像座標の多角形）で選ぶ。囲みの点が3つ未満なら何も選ばない。
-    static func select(in page: StudyPage, polygon: [CGPoint]) -> NoteSelection {
+    /// - picks: 選ぶものの種類（囲んで選ぶの設定。LassoSettings.swift）。
+    static func select(in page: StudyPage, polygon: [CGPoint],
+                       picks: Set<LassoPickKind> = Set(LassoPickKind.allCases)) -> NoteSelection {
         guard polygon.count >= 3 else { return NoteSelection() }
         var selection = NoteSelection()
-        for (index, stroke) in page.strokes.enumerated() {
+        for (index, stroke) in page.strokes.enumerated() where picks.contains(.strokes) {
             // 図形（2点で決まる線）は、描いた輪郭の点で調べる。
             let outline = stroke.shape != nil && stroke.points.count >= 2
                 ? StrokeShapeGeometry.densePolyline(stroke, imageWidth: page.imageWidth) : stroke.points
@@ -54,9 +56,15 @@ enum NoteClipboard {
                 selection.strokeIndices.append(index)
             }
         }
-        selection.imageIDs = page.imageNotes.filter { pointInPolygon(polygon, center($0.rect)) }.map(\.id)
-        selection.textIDs = page.textNotes.filter { pointInPolygon(polygon, center($0.rect)) }.map(\.id)
-        selection.stickerIDs = page.stickers.filter { pointInPolygon(polygon, center($0.rect)) }.map(\.id)
+        if picks.contains(.images) {
+            selection.imageIDs = page.imageNotes.filter { pointInPolygon(polygon, center($0.rect)) }.map(\.id)
+        }
+        if picks.contains(.texts) {
+            selection.textIDs = page.textNotes.filter { pointInPolygon(polygon, center($0.rect)) }.map(\.id)
+        }
+        if picks.contains(.stickers) {
+            selection.stickerIDs = page.stickers.filter { pointInPolygon(polygon, center($0.rect)) }.map(\.id)
+        }
         return selection
     }
 

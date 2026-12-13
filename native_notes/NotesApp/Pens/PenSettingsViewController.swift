@@ -6,7 +6,7 @@ import UIKit
 @MainActor
 final class PenSettingsViewController: UITableViewController {
     private enum Section {
-        case preview, type, color, presets, size, opacity, shape, actions
+        case preview, type, color, presets, size, opacity, pattern, shape, actions
     }
 
     private let toolbox: PenToolbox
@@ -54,7 +54,7 @@ final class PenSettingsViewController: UITableViewController {
         title = pen.type.label
         sections = [.preview, .type, .color, .presets, .size]
         if pen.type.hasOpacity { sections.append(.opacity) }
-        sections += [.shape, .actions]
+        sections += [.pattern, .shape, .actions]
         tableView.reloadData()
     }
 
@@ -76,6 +76,7 @@ final class PenSettingsViewController: UITableViewController {
         case .presets: "よく使う色と太さ"
         case .size: "太さ"
         case .opacity: "濃さ"
+        case .pattern: "線の種類"
         case .shape: "補正"
         case .actions: nil
         }
@@ -84,6 +85,7 @@ final class PenSettingsViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         switch sections[section] {
         case .presets: "押すとその色・太さになります。長押しで、今の色・太さに入れ替えます。"
+        case .pattern: "破線・点線は、描き終えた線を短い線に分けて置きます（この端末のこのペンだけ）。"
         case .shape: "線を描き終えたところでペン先を少し止めると、直線・円・楕円・四角・三角・矢印などに直します。"
         default: nil
         }
@@ -137,6 +139,8 @@ final class PenSettingsViewController: UITableViewController {
                 text: "\(Int((pen.opacity * 100).rounded()))%", label: { [weak self] label in self?.opacityLabel = label },
                 action: #selector(opacityChanged(_:)), identifier: "penOpacity"
             )
+        case .pattern:
+            return patternCell()
         case .shape:
             if indexPath.row == 0 {
                 return switchCell(title: "描いて止めると図形に直す", isOn: pen.holdToShape, action: #selector(holdToShapeChanged(_:)))
@@ -421,6 +425,32 @@ final class PenSettingsViewController: UITableViewController {
             row.bottomAnchor.constraint(equalTo: margins.bottomAnchor),
         ])
         return cell
+    }
+
+    /// 線の種類（実線・破線・点線。EditorTools/InkPatterns.swift）。
+    private func patternCell() -> UITableViewCell {
+        let cell = UITableViewCell()
+        cell.selectionStyle = .none
+        let control = UISegmentedControl(items: InkPattern.allCases.map(\.label))
+        control.selectedSegmentIndex = InkPattern.allCases.firstIndex(of: InkPatternStore.pattern(forPen: penID)) ?? 0
+        control.addTarget(self, action: #selector(patternChanged(_:)), for: .valueChanged)
+        control.accessibilityIdentifier = "penPattern"
+        control.translatesAutoresizingMaskIntoConstraints = false
+        cell.contentView.addSubview(control)
+        let margins = cell.contentView.layoutMarginsGuide
+        NSLayoutConstraint.activate([
+            control.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
+            control.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
+            control.topAnchor.constraint(equalTo: margins.topAnchor),
+            control.bottomAnchor.constraint(equalTo: margins.bottomAnchor),
+        ])
+        return cell
+    }
+
+    @objc private func patternChanged(_ control: UISegmentedControl) {
+        let patterns = InkPattern.allCases
+        guard patterns.indices.contains(control.selectedSegmentIndex) else { return }
+        InkPatternStore.set(patterns[control.selectedSegmentIndex], forPen: penID)
     }
 
     private func switchCell(title: String, isOn: Bool, action: Selector) -> UITableViewCell {
