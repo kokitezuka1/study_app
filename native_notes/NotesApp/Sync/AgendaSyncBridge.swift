@@ -62,6 +62,11 @@ struct HomeSyncAgendaRemote: AgendaRemote {
 
     var isConnected: Bool { true }
 
+    /// 問題の開く・提出（同じサーバー・同じ合言葉。採点の依頼は AI 中継）。
+    var assignmentServer: (any AssignmentServer)? {
+        HomeSyncAssignmentServer(api: api, device: engine.device, aiSettings: aiSettings, makeAITransport: makeAITransport)
+    }
+
     func getKV(_ key: String) async throws -> JSONValue? {
         guard let record = try await api.get("kv", HomeSyncRecordID.kv(key)),
               record["deleted"] != .bool(true) else { return nil }

@@ -5,6 +5,8 @@ import SwiftUI
 @MainActor
 struct PrintNoteNotesApp: App {
     @Environment(\.scenePhase) private var scenePhase
+    /// ホーム画面のクイックアクションと裏での同期（Platform/AppDelegate.swift）。
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     private let store: DocumentStore
     private let cards: CardLibrary
 

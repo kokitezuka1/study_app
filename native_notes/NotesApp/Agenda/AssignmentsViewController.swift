@@ -117,16 +117,23 @@ final class AssignmentsViewController: UITableViewController {
     }
 }
 
-/// 問題1件: 範囲・状態・文章の問題（と、見てよいときは解答）・採点結果。ノートがこの端末にあれば開ける。
-/// PDF の問題を取り込んで問題ノートにする・提出する・キーボードで答えるのは、家のサーバーとの同期の段で。
+/// 問題1件: 範囲・状態・文章の問題（と、見てよいときは解答）・採点結果。
+/// 手書きで解く（問題のノートを作って開く）・キーボードで答える・解答をノートに加えて見る（Agenda/AssignmentNotes.swift）。
+/// 手書きの提出は、問題のノートの上のバーの「提出」から（Agenda/AssignmentEditorBar.swift）。
 final class AssignmentDetailViewController: UITableViewController {
     private let hub: AgendaHub
-    private let assignment: Assignment
+    private var assignment: Assignment
 
     private enum Row {
         case info(String, String)
         case text(String)
         case openNote
+        /// 問題のノートを作って開く（まだ無いとき）。
+        case solve
+        /// キーボードで答える（Cards/TypedAnswerViewController.swift）。
+        case typed
+        /// 解答をノートの最後に加えて、そのページを開く。自分で採点する問題は「解答確認済み」にもする。
+        case answers
         case resultItem(no: String, tag: String, correct: Bool, comment: String)
         case weak(String)
         /// ×だった問題を単語帳の束に入れる（Cards/GradingMistakes.swift）。
@@ -149,10 +156,21 @@ final class AssignmentDetailViewController: UITableViewController {
         super.viewDidLoad()
         navigationItem.largeTitleDisplayMode = .never
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "cell")
+        NotificationCenter.default.addObserver(self, selector: #selector(dataChanged), name: .agendaDataChanged, object: nil)
         build()
     }
 
+    /// 開いた・提出した・採点が届いたら、新しい内容で作り直す。
+    @objc private func dataChanged() {
+        guard let latest = hub.assignments.assignment(id: assignment.assignmentId), latest != assignment else { return }
+        assignment = latest
+        title = latest.displayTitle
+        build()
+        tableView.reloadData()
+    }
+
     private func build() {
+        sections = []
         let a = assignment
         var info: [Row] = [.info("種類", a.kindLabel), .info("状態", a.statusLabel)]
         if !a.subject.isEmpty { info.append(.info("教科", a.subject)) }
@@ -165,8 +183,24 @@ final class AssignmentDetailViewController: UITableViewController {
         }
         sections.append((nil, nil, info))
 
-        if !a.noteId.isEmpty, hub.documents?.exists(id: a.noteId) == true {
-            sections.append((nil, nil, [.openNote]))
+        let hasNote = hub.documents.flatMap { AssignmentNotes.note(of: a, store: $0) } != nil
+        let connected = hub.assignments.canSubmit
+        var actions: [Row] = []
+        if hasNote {
+            actions.append(.openNote)
+        } else if a.hasProblems, connected, hub.documents != nil {
+            actions.append(.solve)
+        }
+        if a.opensTyped, connected {
+            actions.append(.typed)
+        }
+        if a.hasAnswers, hasNote, a.selfGrade || a.status == "graded", a.selfGrade || connected {
+            actions.append(.answers)
+        }
+        if !actions.isEmpty {
+            let footer: String? = a.todo && !a.selfGrade && hasNote
+                ? "解き終わったら、ノートの上のバーの「提出」を押すと採点に送られます。" : nil
+            sections.append((nil, footer, actions))
         }
         if !a.weakTags.isEmpty {
             sections.append(("弱点", nil, a.weakTags.map { .weak($0) }))
@@ -189,8 +223,8 @@ final class AssignmentDetailViewController: UITableViewController {
         if !a.answersText.isEmpty, a.selfGrade || a.status == "graded" {
             sections.append(("解答", nil, [.text(a.answersText)]))
         }
-        if a.problemsText.isEmpty, !a.problemKey.isEmpty, a.noteId.isEmpty || hub.documents?.exists(id: a.noteId) != true {
-            sections.append((nil, "問題の PDF を取り込んで手書きで解くのは、家のサーバーとつないでからできます。", []))
+        if !connected, a.todo, !hasNote {
+            sections.append((nil, "問題を取り込んで解く・提出するのは、家のサーバーとつないでからできます。", []))
         }
     }
 
@@ -217,8 +251,23 @@ final class AssignmentDetailViewController: UITableViewController {
             config.text = PlainMarkdown.plain(text)
             config.textProperties.font = .preferredFont(forTextStyle: .body)
         case .openNote:
-            config.text = "解いたノートを開く"
+            config.text = assignment.todo ? "問題のノートを開く" : "解いたノートを開く"
             config.image = UIImage(systemName: "book")
+            config.textProperties.color = .tintColor
+            cell.selectionStyle = .default
+        case .solve:
+            config.text = "手書きで解く"
+            config.image = UIImage(systemName: "pencil.and.scribble")
+            config.textProperties.color = .tintColor
+            cell.selectionStyle = .default
+        case .typed:
+            config.text = assignment.todo ? "キーボードで答える" : "キーボードで答え直す"
+            config.image = UIImage(systemName: "keyboard")
+            config.textProperties.color = .tintColor
+            cell.selectionStyle = .default
+        case .answers:
+            config.text = assignment.selfGrade ? "解答を見る（ノートの最後に加える）" : "解答をノートの最後に加えて見る"
+            config.image = UIImage(systemName: "doc.text.magnifyingglass")
             config.textProperties.color = .tintColor
             cell.selectionStyle = .default
         case .resultItem(let no, let tag, let correct, let comment):
@@ -243,13 +292,84 @@ final class AssignmentDetailViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        if case .importMistakes = sections[indexPath.section].rows[indexPath.row] {
-            importMistakes()
-            return
+        switch sections[indexPath.section].rows[indexPath.row] {
+        case .importMistakes: importMistakes()
+        case .openNote, .solve: solve()
+        case .typed: answerTyped()
+        case .answers: showAnswers()
+        default: break
         }
-        guard case .openNote = sections[indexPath.section].rows[indexPath.row],
-              let store = hub.documents, let doc = try? store.load(id: assignment.noteId) else { return }
-        navigationController?.pushViewController(NoteEditorViewController(store: store, document: doc), animated: true)
+    }
+
+    /// 問題のノートを開く（無ければ家のサーバーから問題を取ってきて作る）。
+    private func solve() {
+        guard let store = hub.documents else { return }
+        let a = assignment
+        let service = hub.assignments
+        let progress = AssignmentNotes.showProgress("問題を用意しています…", on: self)
+        Task { [weak self] in
+            do {
+                let noteID = try await AssignmentNotes.open(a, service: service, store: store) { message in
+                    progress.message = message
+                }
+                AssignmentNotes.finish(progress) { [weak self] in
+                    guard let self else { return }
+                    AppNavigation.openNote(id: noteID, store: store, in: self.navigationController)
+                }
+            } catch {
+                AssignmentNotes.finish(progress) { [weak self] in
+                    guard let self else { return }
+                    AssignmentNotes.showError(error, on: self)
+                }
+            }
+        }
+    }
+
+    /// キーボードで答える（書きかけは端末に残る。提出すると採点待ちになる）。
+    private func answerTyped() {
+        let a = assignment
+        let service = hub.assignments
+        var handwrite: (() -> Void)?
+        if a.hasProblems, hub.documents != nil {
+            handwrite = { [weak self] in self?.solve() }
+        }
+        let typed = TypedAnswerViewController(
+            title: a.displayTitle, assignmentID: a.assignmentId, intro: a.typedIntro, items: a.typedItems,
+            translation: !a.translationItems.isEmpty, initialAnswers: a.typedAnswers,
+            onHandwrite: handwrite,
+            submit: { answers in
+                let latest = service.assignment(id: a.assignmentId) ?? a
+                try await service.submitTyped(latest, answers: answers)
+            }
+        )
+        navigationController?.pushViewController(typed, animated: true)
+    }
+
+    /// 解答をノートの最後に加えて、そのページを開く。
+    private func showAnswers() {
+        guard let store = hub.documents else { return }
+        let a = assignment
+        let service = hub.assignments
+        let progress = AssignmentNotes.showProgress("解答を用意しています…", on: self)
+        Task { [weak self] in
+            do {
+                let start: Int
+                if a.selfGrade {
+                    start = try await AssignmentNotes.showAnswersForSelfGrade(a, service: service, store: store)
+                } else {
+                    start = try await AssignmentNotes.appendAnswers(a, service: service, store: store)
+                }
+                AssignmentNotes.finish(progress) { [weak self] in
+                    guard let self else { return }
+                    AppNavigation.openNote(id: a.noteId, store: store, in: self.navigationController, pageIndex: start)
+                }
+            } catch {
+                AssignmentNotes.finish(progress) { [weak self] in
+                    guard let self else { return }
+                    AssignmentNotes.showError(error, on: self)
+                }
+            }
+        }
     }
 
     /// ×だった問題を、教科の「間違えた問題」の束に入れる（もう入っている問題は入れ直さない）。

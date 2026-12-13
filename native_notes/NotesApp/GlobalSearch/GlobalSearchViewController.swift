@@ -40,6 +40,8 @@ final class GlobalSearchViewController: UITableViewController, UISearchResultsUp
     private let openCard: ((String, String) -> Void)?
     private let index: GlobalSearchIndex
     private let ocr: GlobalSearchOCRRunner
+    /// 家のサーバーの AI で読む（ページの txt に書く。GlobalSearchAIRunner.swift）。
+    private let aiReader: GlobalSearchAIRunner
     private let recents: RecentSearches
     private let scopes: [GlobalSearchScope]
 
@@ -98,6 +100,7 @@ final class GlobalSearchViewController: UITableViewController, UISearchResultsUp
         let index = GlobalSearchIndex(directory: store.directory, pdfDirectory: store.pdfDirectory, ocrCache: cache)
         self.index = index
         self.ocr = GlobalSearchOCRRunner(store: store, index: index)
+        self.aiReader = GlobalSearchAIRunner(store: store, index: index)
         self.scopes = cards == nil ? [.all, .titles, .pages] : GlobalSearchScope.allCases
         super.init(style: .insetGrouped)
     }
@@ -159,6 +162,17 @@ final class GlobalSearchViewController: UITableViewController, UISearchResultsUp
             self?.updateToolbar()
             self?.refresh()
         }
+        aiReader.onProgress = { [weak self] done, total in
+            self?.ocrProgress = (done, total)
+            self?.updateToolbar()
+        }
+        aiReader.onNoteFinished = { [weak self] _ in self?.scheduleRefresh() }
+        aiReader.onFinish = { [weak self] in
+            self?.ocrProgress = nil
+            self?.updateToolbar()
+            self?.refresh()
+            self?.reportAIReading()
+        }
         rebuild()
         updateToolbar()
     }
@@ -183,6 +197,7 @@ final class GlobalSearchViewController: UITableViewController, UISearchResultsUp
         navigationController?.setToolbarHidden(wasToolbarHidden, animated: animated)
         if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true {
             ocr.cancel()
+            aiReader.cancel()
         }
     }
 
@@ -493,8 +508,11 @@ final class GlobalSearchViewController: UITableViewController, UISearchResultsUp
 
     // MARK: 下の帯・文字の読み取り
 
+    /// 端末か AI のどちらかで読み取っている。
+    private var isReading: Bool { ocr.isRunning || aiReader.isRunning }
+
     private func updateToolbar() {
-        if ocr.isRunning {
+        if isReading {
             ocrItem.image = UIImage(systemName: "stop.circle")
             ocrItem.accessibilityLabel = "読み取りを止める"
             ocrItem.isEnabled = true
@@ -509,8 +527,8 @@ final class GlobalSearchViewController: UITableViewController, UISearchResultsUp
     }
 
     private func statusText() -> String {
-        if let progress = ocrProgress, ocr.isRunning {
-            return "文字を読み取り中 \(progress.done) / \(progress.total)"
+        if let progress = ocrProgress, isReading {
+            return (aiReader.isRunning ? "AI で読み取り中 " : "文字を読み取り中 ") + "\(progress.done) / \(progress.total)"
         }
         if !isLoaded { return "読み込み中…" }
         if !trimmedQuery.isEmpty, results.query == trimmedQuery {
@@ -525,22 +543,44 @@ final class GlobalSearchViewController: UITableViewController, UISearchResultsUp
     }
 
     private func ocrButtonTapped() {
-        if ocr.isRunning {
+        if isReading {
             ocr.cancel()
+            aiReader.cancel()
             return
         }
         guard status.ocrPendingPages > 0 else { return }
         let sheet = UIAlertController(
             title: "手書きとプリントの文字を読み取る",
-            message: "まだ読み取っていないページが \(status.ocrPendingPages) ページあります。この端末の中で文字を読み取ると、本文からも検索できます（どこにも送りません）。",
+            message: "まだ読み取っていないページが \(status.ocrPendingPages) ページあります。文字を読み取ると、本文からも検索できます。"
+                + (AISettingsStore.load().hasAI
+                    ? "この端末で読むとどこにも送りません。AI で読むとページの絵を家のサーバーに送り、読んだ文字はノートに書かれて同期されます。"
+                    : "この端末の中で読みます（どこにも送りません）。"),
             preferredStyle: .actionSheet
         )
-        sheet.addAction(UIAlertAction(title: "読み取る", style: .default) { [weak self] _ in
+        sheet.addAction(UIAlertAction(title: "この端末で読み取る", style: .default) { [weak self] _ in
             guard let self else { return }
             self.ocr.start(noteIDs: self.status.ocrPendingNoteIDs, pageCount: self.status.ocrPendingPages)
         })
+        if AISettingsStore.load().hasAI {
+            // 今のアプリの「文字を取り込む」: 家のサーバーの AI が読み、ページに書く（ほかの端末にも同期で届く）。
+            sheet.addAction(UIAlertAction(title: "家のサーバーの AI で読み取る", style: .default) { [weak self] _ in
+                guard let self else { return }
+                self.aiReader.start(noteIDs: self.status.ocrPendingNoteIDs, pageCount: self.status.ocrPendingPages)
+            })
+        }
         sheet.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
         sheet.popoverPresentationController?.barButtonItem = ocrItem
         present(sheet, animated: true)
+    }
+
+    /// AI で読んだ後、読めなかったページ・開いていて飛ばしたノートがあれば知らせる。
+    private func reportAIReading() {
+        var lines: [String] = []
+        if aiReader.failures > 0 { lines.append("\(aiReader.failures)ページは読めませんでした（家のサーバーにつながっているか確かめてください）。") }
+        if aiReader.skippedOpen > 0 { lines.append("開いているノート \(aiReader.skippedOpen)冊は飛ばしました。閉じてからもう一度読み取れます。") }
+        guard !lines.isEmpty, presentedViewController == nil else { return }
+        let alert = UIAlertController(title: "AI での読み取りが終わりました", message: lines.joined(separator: "\n"), preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
     }
 }

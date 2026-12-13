@@ -247,7 +247,13 @@ final class RecordingDetailViewController: UIViewController, UITableViewDataSour
         switch selectedTab {
         case .summary:
             transcriptTable.isHidden = true
-            if insight.hasSummary {
+            if insights.stage(of: recording.id) == .summarizing {
+                summaryView.isHidden = true
+                var config = UIContentUnavailableConfiguration.loading()
+                config.text = "家のサーバーの Claude が要約しています…"
+                config.secondaryText = "長い録音は数分かかります。閉じても続きます。"
+                showEmpty(config)
+            } else if insight.hasSummary {
                 summaryView.text = plainFromMarkdown(insight.summary)
                 summaryView.isHidden = false
                 emptyView.isHidden = true
@@ -256,7 +262,18 @@ final class RecordingDetailViewController: UIViewController, UITableViewDataSour
                 var config = UIContentUnavailableConfiguration.empty()
                 config.image = UIImage(systemName: "text.badge.star")
                 config.text = "要約はまだありません"
-                config.secondaryText = "要約は家のサーバーの Claude が作ります。このアプリではまだ作れませんが、作った要約は同期で届くとここに出ます。"
+                if !insight.hasTranscript || insight.segments.isEmpty {
+                    config.secondaryText = error ?? "先に文字起こしすると、その文字起こしを家のサーバーの Claude が要点・用語・確認問題にまとめます。"
+                } else if !AISettingsStore.load().hasAI {
+                    config.secondaryText = "要約には、設定で AI（家のサーバー）をつないでください。ほかの端末で作った要約は、同期で届くとここに出ます。"
+                } else {
+                    config.secondaryText = error ?? "文字起こしを家のサーバーの Claude に送り、要点・くわしいまとめ・大事な用語・確認問題にまとめます。"
+                    var button = UIButton.Configuration.filled()
+                    button.title = "要約する"
+                    button.cornerStyle = .capsule
+                    config.button = button
+                    config.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.startSummary() }
+                }
                 showEmpty(config)
             }
         case .transcript:
@@ -322,7 +339,17 @@ final class RecordingDetailViewController: UIViewController, UITableViewDataSour
                 self?.addTextToNote()
             })
         }
-        let busy = insights.stage(of: target.id) == .transcribing
+        let busy = insights.stage(of: target.id) != .idle
+        var aiActions: [UIMenuElement] = []
+        if insight.hasTranscript, !insight.segments.isEmpty, AISettingsStore.load().hasAI {
+            aiActions.append(UIAction(
+                title: insight.hasSummary ? "要約し直す" : "要約する",
+                image: UIImage(systemName: "text.badge.star"),
+                attributes: busy ? .disabled : []
+            ) { [weak self] _ in
+                self?.startSummary()
+            })
+        }
         let transcribe = UIAction(
             title: insight.hasTranscript ? "文字起こしし直す" : "文字起こしする",
             image: UIImage(systemName: "captions.bubble"),
@@ -339,7 +366,7 @@ final class RecordingDetailViewController: UIViewController, UITableViewDataSour
         }
         return UIMenu(children: [
             UIMenu(options: .displayInline, children: editing),
-            UIMenu(options: .displayInline, children: textActions + [transcribe]),
+            UIMenu(options: .displayInline, children: textActions + [transcribe] + aiActions),
             UIMenu(options: .displayInline, children: [delete]),
         ])
     }
@@ -454,6 +481,13 @@ final class RecordingDetailViewController: UIViewController, UITableViewDataSour
 
     private func startTranscription() {
         insights.startTranscription(recording)
+    }
+
+    private func startSummary() {
+        selectedTab = .summary
+        segmented.selectedSegmentIndex = Tab.summary.rawValue
+        insights.startSummary(recording)
+        refresh()
     }
 
     private func currentText() -> String {

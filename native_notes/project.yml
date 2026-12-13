@@ -33,6 +33,9 @@ targets:
         NSSpeechRecognitionUsageDescription: 録音した授業を、この端末の中で文字起こしするために使います
         UIBackgroundModes:
           - audio
+          - fetch
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.kokitezuka.printnote.notes.sync
         CFBundleURLTypes:
           - CFBundleURLName: com.kokitezuka.printnote.notes
             CFBundleURLSchemes:

@@ -41,6 +41,8 @@ final class AppServices {
         MorningAudio.shared.saveNow()
         RecordingStore.shared.flush()
         sync.sceneDidEnterBackground()
+        // 閉じている間も、ときどき家のサーバーと送受信する（Platform/AppDelegate.swift）。
+        BackgroundRefresh.schedule()
     }
 
     func willEnterForeground() {
