@@ -1,4 +1,6 @@
+#if !targetEnvironment(macCatalyst)
 import BackgroundTasks
+#endif
 import UIKit
 
 // ホーム画面のクイックアクション（アイコンの長押し）と、裏での同期（BGAppRefreshTask）。
@@ -21,8 +23,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         if let item = options.shortcutItem {
             QuickActions.shared.handle(item)
         }
+        // 名前は nil のまま（SwiftUI の WindowGroup がウインドウを作る）。係はふつうのウインドウにだけ付ける。
         let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
-        configuration.delegateClass = QuickActionSceneDelegate.self
+        if connectingSceneSession.role == .windowApplication {
+            configuration.delegateClass = QuickActionSceneDelegate.self
+        }
         return configuration
     }
 }
@@ -191,35 +196,42 @@ enum BackgroundRefresh {
     /// 次に起こしてもらう、いちばん早い時刻までの間（秒）。
     static let interval: TimeInterval = 30 * 60
 
+    #if !targetEnvironment(macCatalyst)
     /// BGTask は Sendable でないので、メインアクターへ渡すための包み（終わりの知らせにだけ使う）。
     private struct TaskBox: @unchecked Sendable {
         let task: BGTask
     }
+    #endif
 
-    /// 起動の終わりまでに1回だけ呼ぶ（BGTaskScheduler の決まり）。
+    /// 起動の終わりまでに1回だけ呼ぶ（BGTaskScheduler の決まり）。Mac（Catalyst）では何もしない。
     @MainActor
     static func register() {
+        #if !targetEnvironment(macCatalyst)
         // メインのキューで受ける（同期の係はメインアクターにいる）。
         _ = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
             let box = TaskBox(task: task)
             let work = Task { @MainActor in
                 // 次の回を先に頼んでおく（今回が途中で止められても続くように）。
-                schedule()
+                BackgroundRefresh.schedule()
                 await HomeSyncController.shared?.syncNow()
                 box.task.setTaskCompleted(success: !Task.isCancelled)
             }
-            task.expirationHandler = {
+            // 時間切れの知らせはどのキューから来てもよいように、アクターに属さない形にする。
+            task.expirationHandler = { @Sendable in
                 work.cancel()
             }
         }
+        #endif
     }
 
-    /// 裏へ回るときに、次の同期を頼む（家のサーバーとつないでいなければ頼まない）。
+    /// 裏へ回るときに、次の同期を頼む（家のサーバーとつないでいなければ頼まない）。Mac（Catalyst）では何もしない。
     @MainActor
     static func schedule() {
+        #if !targetEnvironment(macCatalyst)
         guard HomeSyncController.shared?.engine != nil else { return }
         let request = BGAppRefreshTaskRequest(identifier: identifier)
         request.earliestBeginDate = Date(timeIntervalSinceNow: interval)
         try? BGTaskScheduler.shared.submit(request)
+        #endif
     }
 }
