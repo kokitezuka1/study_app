@@ -266,7 +266,7 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 ## 段3-AI: AIで学ぶ（4択・フラッシュカード・記述の添削・カードづくり・暗記マーカーの候補）
 
 - 今のアプリの `claude_service.dart`（問題づくり・採点）、`ai_quiz_screen` / `ai_flashcard_screen` / `ai_written_screen`、`marker_suggestion_service.dart`、`class_questions.dart` を移した。置き場は `NotesApp/AIStudy/`。
-- AI の呼び方は `AIStudyTransport`（`/ai/generate` と `/ai/marker-suggestions` と同じ中身: prompt・images（長辺1568px の JPEG）・json・schema・model（sonnet / haiku）・timeout）。コーディネーターがほかの AI の口につなぐ。同じ形で家のサーバーへ送る `HomeServerAIStudyTransport` もある（URL と合言葉は本人が設定で入れる。既定は空）。
+- AI の呼び方は `AIStudyTransport`（`/ai/generate` と `/ai/marker-suggestions` と同じ中身: prompt・images（長辺1568px の JPEG）・json・schema・model（sonnet / haiku）・timeout）。コーディネーターがほかの AI の口につなぐ。同じ形で家のサーバーへ送る `HomeServerAIStudyTransport` もある（送り方は `AIClient.send` と同じ。AI の設定・つなぐ先・組み込みの値を使い、ルート証明書と2つのアドレスも同じ）。
 - 依頼文と答えの読み取りは `AIStudyPrompts`（今のアプリと同じ文・同じ JSON の形。前後の文やコードブロックは無視して `{…}` を読む）。
 - 4択: 苦手な付箋（`ng` が1以上）のページの絵と、前に作って間違えたAI問題（10問まで）から5問。これまでの正答率で難しさを変える（80%以上で難しく、40%以下で易しく。5問未満は変えない）。解くときは4択（正解が緑・選んだ誤りが赤・解説）かフラッシュカード（タップで裏返し・できた／まちがえた）。横にめくる。結果の画面で間違えた問題だけやり直せる。
 - 記述: このページだけ／ノート全体から5問（模範解答・採点の要点つき）。添削は文字だけで AI に頼み、70点以上を正解にする。
@@ -672,6 +672,16 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
   2. リポジトリのいちばん上で `python3 native_notes/scripts/make-home-defaults.py`。Dart の定数（`homeServerDefaultUrl`・`homeServerUrls`・`homeServerDefaultAiToken`・`homeServerSyncKey`・`homeServerRootCertificate`。複数行の `r'''…'''` も読む）を読んで plist を書く。値は出さず「あり／なし」と件数だけ出す。Dart のファイルが無ければ何も書かずに止まる。書き先が git で無視されていなければ書かない。
   3. `cd native_notes && xcodegen generate`（`NotesApp` の下のファイルはあるものだけ取り込むので、plist を作ったあとに作り直す）。そのあと組み立てる。
 - ひな形 `scripts/HomeServerDefaults.example.plist`（値は空。`NotesApp` の外なのでアプリには入らない）。キー: `baseURL`・`alternateURLs`（文字の配列）・`aiToken`・`syncKey`・`rootCertificatePEM`。手で作るときはこれを `NotesApp/Resources/HomeServerDefaults.plist` に写して埋める。
-- 当てはめる所: AI（`AISettingsStore.load`。アドレスは今のアプリの `_bases` と同じく、入れたアドレスが組み込みの一覧にあれば一覧のほかのアドレスも試し、最後につながったものを先に。3つ目からは `AIServerSettings.extraURLs`）、同期（`HomeSyncController.effectiveConfig`・`syncKey`）、朝の音声・Podcast（`NotifyServerSettings.load`）、「つなぐ先」の確かめと「足りないもの」。ルート証明書は今のアプリと同じく、組み込みの証明書と貼り付けた証明書の両方を使う。秘書は使わない。
+- 当てはめる所: AI（`AISettingsStore.load`。アドレスは今のアプリの `_bases` と同じく、入れたアドレスが組み込みの一覧にあれば一覧のほかのアドレスも試し、最後につながったものを先に。3つ目からは `AIServerSettings.extraURLs`）、同期（`HomeSyncController.effectiveConfig`・`syncKey`）、朝の音声・Podcast（`NotifyServerSettings.load`）、「つなぐ先」の確かめと「足りないもの」。ルート証明書は今のアプリと同じく、組み込みの証明書と貼り付けた証明書の両方を使う。秘書も使う（今のアプリの秘書は同期と同じサーバー・合言葉なので）。
 - 設定の画面（`AISettingsViewController`・`HomeSyncSettingsViewController`・`HomeServerSettingsViewController`・「つなぐ先」）には保存した値だけを出し、空の欄は「組み込みの値を使っています」（詳細は「組み込み」）とだけ書く。合言葉は見せない。保存した値だけを読む `AISettingsStore.loadStored`・`NotifyServerSettings.loadStored`・`HomeSyncController.savedSyncKey` を足した（組み込みの値を保存に書き込まないため）。
 - テスト `Tests/HomeServerDefaultsTests.swift`（組み込みの値は差し込む。本物の plist は読まない）。組み込みの値がある Mac でも結果が変わらないよう、`NoteAITests` は `builtIn: .empty` を渡す。新しいファイルがあるので `xcodegen generate` が要る。
+
+## AI・自宅サーバーへのつなぎ方を1つに（`Settings/HomeServerConnection.swift`、duet/ai-wiring）
+
+- 今のアプリは、AI・Podcast・予定づくり・採点・秘書・朝の音声のどれもが、同じ1つの設定と同じ `HomeServerClient`（ルート証明書でも確かめる・家の LAN と VPN を順に試す）を使う。Swift 版も同じにした。
+- 値の決め方 `HomeServerSettingsResolver`: その機能の保存した値 → つなぐ先の共通の設定（一度でも保存したときだけ）→ 同じサーバー（アドレスが重なるか、アドレスの無い欄）のほかの機能の値 → 組み込みの値。だから「AIの設定」だけを入れれば、AI の機能・AI で学ぶ・目次・予定づくり・採点・Podcast・朝の音声（同期の合言葉があれば）・秘書（同期と同じサーバーと合言葉）がつながる。純粋な部分は `HomeServerResolution.resolve`。
+- 通信 `HomeServerSession`（証明書ごとに1つの URLSession。確かめ方は `HomeServerTrust`＝AIClient の送り口と同じ）と `HomeServerFallback.run`（つながらない・時間切れのときだけ次のアドレスへ。証明書の失敗では試さない。最後につながったアドレスは全部の機能で1つ `HomeServerAddresses.lastWorking`）。
+- 使う所: `AISettingsStore.load`（AIClient を使う全部）、`HomeServerAIStudyTransport`（`AIClient.send` に乗せた）、`NotifyHomeServerClient`（Podcast・朝の音声・秘書の音声）、`HomeKVSecretaryTransport`（`SecretaryConnectionSettings.makeTransport`）、`ConnectionChecker`（秘書・朝の音声の確かめも証明書と2つのアドレスで）。予定づくり・採点の AI は `URLSessionAITransport.shared` を使う。ヘッダーは今のアプリと同じ（AI は `Authorization: Bearer`、PocketBase・kv は `X-Printnote-Key`）。
+- エージェントの「未設定」は、使うたびに `AISettingsStore.load` を読む（`HomeServerAgentModel`）。AI の設定を保存すると `AISettingsStore.didChange` で表示が変わる。
+- エージェントから解説役・編集役を呼ぶ命令 `Agent/AgentAIRoleTools.swift`: `explain_page`（読むだけ。`NoteAIChatService` で1ページを解説）、`rewrite_page`（変更。`NoteAIEditor` で1ページを直す。権限のモードに従って確かめ、ページの文字・付箋・アウトラインの控えを取るので履歴から戻せる。AI に頼むのは「実行」のあと。ページの増減・カード・問題・ノート名・マーカーは入れない）。
+- テスト `Tests/HomeServerConnectionTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。

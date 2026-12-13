@@ -176,7 +176,7 @@ final class HomeServerDefaultsTests: XCTestCase {
 
     // MARK: つなぐ先
 
-    func testConnectionValuesFallBackExceptSecretary() {
+    func testConnectionValuesFallBack() {
         let ai = builtIn.applied(to: ConnectionValues(), for: .ai)
         XCTAssertEqual(ai.address, lan)
         XCTAssertEqual(ai.backupAddress, vpn)
@@ -187,8 +187,11 @@ final class HomeServerDefaultsTests: XCTestCase {
         XCTAssertEqual(sync.serverKey, "mine")
         XCTAssertEqual(sync.rootCertificatePEM, pem)
 
-        // 秘書は組み込みの値を使わない。
-        XCTAssertEqual(builtIn.applied(to: ConnectionValues(), for: .secretary), ConnectionValues())
+        // 秘書も、今のアプリと同じく同期と同じサーバー・合言葉なので、組み込みの値を使う。
+        let secretary = builtIn.applied(to: ConnectionValues(), for: .secretary)
+        XCTAssertEqual(secretary.address, lan)
+        XCTAssertEqual(secretary.serverKey, "built-sync")
+        XCTAssertEqual(secretary.aiToken, "", "秘書は AI の合言葉を使わない")
     }
 
     func testMissingCountsBuiltInValues() {
@@ -197,7 +200,8 @@ final class HomeServerDefaultsTests: XCTestCase {
         XCTAssertEqual(settings.missing(for: .ai, builtIn: builtIn), [])
         XCTAssertEqual(settings.missing(for: .sync, builtIn: builtIn), [])
         XCTAssertEqual(settings.missing(for: .homeServer, builtIn: builtIn), [])
-        XCTAssertEqual(settings.missing(for: .secretary, builtIn: builtIn), ["アドレス", "合言葉"])
+        XCTAssertEqual(settings.missing(for: .secretary, builtIn: builtIn), [])
+        XCTAssertEqual(settings.missing(for: .secretary), ["アドレス", "合言葉"])
     }
 
     func testPlaceholderNeverShowsTheValue() {

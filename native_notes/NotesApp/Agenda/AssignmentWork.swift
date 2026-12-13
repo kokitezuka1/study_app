@@ -192,7 +192,7 @@ struct HomeSyncAssignmentServer: AssignmentServer {
     let device: String
     var aiSettings: @Sendable () -> AIServerSettings = { AISettingsStore.load() }
     var makeAITransport: @Sendable (AIServerSettings) -> any AITransport = {
-        URLSessionAITransport(rootCertificatePEM: $0.rootCertificatePEM)
+        URLSessionAITransport.shared(rootCertificatePEM: $0.rootCertificatePEM)
     }
 
     static let collection = "assignments"

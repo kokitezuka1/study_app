@@ -133,9 +133,9 @@ struct HomeServerDefaults: Equatable, Sendable {
         return s
     }
 
-    /// 「つなぐ先」の値（確かめ・足りないものの表示に使う）。秘書は組み込みの値を使わないので、そのまま。
+    /// 「つなぐ先」の値（確かめ・足りないものの表示に使う）。
+    /// 秘書も、今のアプリと同じく同期と同じサーバー・合言葉なので、組み込みの値を使う。
     func applied(to values: ConnectionValues, for service: ConnectionService) -> ConnectionValues {
-        guard service != .secretary else { return values.limited(to: service) }
         var v = values.normalized
         let list = addresses(saved: [v.address] + v.backupList)
         v.address = list.first ?? ""

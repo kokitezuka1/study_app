@@ -20,20 +20,31 @@ extension AgentLanguageModel {
 
 /// 自宅サーバーの AI 中継（設定の画面で入れたアドレスと合言葉を使う。ここには何も書かない）。
 struct HomeServerAgentModel: AgentLanguageModel {
-    let client: AIClient
+    /// 使う設定（呼ぶたびに読む。AI の設定を入れたら、画面を開き直さなくても効く）。
+    private let settings: @Sendable () -> AIServerSettings
+    private let makeClient: @Sendable (AIServerSettings) -> AIClient
 
-    init(client: AIClient = AIClient()) {
-        self.client = client
+    /// 既定は AI の設定（AISettingsStore.load。空の欄は共通の設定・ほかの機能・組み込みの値）。
+    init(settings: @escaping @Sendable () -> AIServerSettings = { AISettingsStore.load() }) {
+        self.settings = settings
+        makeClient = { AIClient(settings: $0) }
     }
 
-    var isConfigured: Bool { client.settings.hasAI }
+    /// 決まった送り口で使う（テスト用）。
+    init(client: AIClient) {
+        let fixed = client.settings
+        settings = { fixed }
+        makeClient = { _ in client }
+    }
+
+    var isConfigured: Bool { settings().hasAI }
 
     func complete(_ prompt: String) async throws -> String {
         try await complete(prompt, images: [])
     }
 
     func complete(_ prompt: String, images: [Data]) async throws -> String {
-        try await client.generate(Self.request(prompt: prompt, images: images))
+        try await makeClient(settings()).generate(Self.request(prompt: prompt, images: images))
     }
 
     /// サーバーに送る依頼（ページの絵は images に JPEG で入れる。送るときに base64 になる）。

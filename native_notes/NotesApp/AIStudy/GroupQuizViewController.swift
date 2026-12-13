@@ -33,10 +33,7 @@ final class GroupQuizViewController: UITableViewController {
         self.documents = documents
         self.noteStore = noteStore
         self.store = store
-        transport = HomeServerAIStudyTransport {
-            let settings = AISettingsStore.load()
-            return AIStudyServerConfig(baseURL: settings.baseURL, token: settings.token)
-        }
+        transport = HomeServerAIStudyTransport()
         super.init(style: .insetGrouped)
     }
 

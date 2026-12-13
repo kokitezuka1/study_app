@@ -21,10 +21,7 @@ enum TocAI {
     /// アプリの AI の設定（設定 › AI、つなぐ先）を使う口。設定が無ければ nil。
     @MainActor
     static func defaultAsk() -> TocAsk? {
-        let transport = HomeServerAIStudyTransport {
-            let settings = AISettingsStore.load()
-            return AIStudyServerConfig(baseURL: settings.baseURL, token: settings.token)
-        }
+        let transport = HomeServerAIStudyTransport()
         return makeAsk(transport: transport)
     }
 }

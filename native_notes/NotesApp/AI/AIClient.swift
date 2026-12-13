@@ -12,8 +12,9 @@ import UniformTypeIdentifiers
 // 最後に `{"done": true, "text": …}`、失敗は `{"error": …}`）を読む。サーバーが会話を覚えていないと 409。
 //
 // サーバーのアドレス・合言葉・ルート証明書は、本人が設定で入れる。合言葉はキーチェーンに置く。
-// 入れていない欄は、アプリに組み込んだ値（HomeServerDefaults。無ければ空）を使う。
-// 単語帳・クイズなどほかの AI の機能も、この AIClient を共有して使う。
+// 入れていない欄は、「つなぐ先」の共通の設定・同じサーバーのほかの機能の値、それも無ければ
+// アプリに組み込んだ値（HomeServerDefaults。無ければ空）を使う（Settings/HomeServerConnection.swift）。
+// 単語帳・クイズ・暗記マーカーの候補・目次・予定づくり・採点などほかの AI の機能も、この AIClient を共有して使う。
 
 // MARK: - 設定
 
@@ -100,10 +101,24 @@ enum AISettingsStore {
     static let certificateKey = "notes.ai.rootCertificatePEM"
     static let tokenAccount = "aiToken"
 
-    /// 使う設定（保存した値。空の欄は組み込みの値）。
+    /// 保存したら知らせる（開いたままの画面が「未設定」の表示を読み直すため）。
+    static let didChange = Notification.Name("AISettingsStore.didChange")
+
+    /// 使う設定。AI の設定に入れた値が先。空の欄は「つなぐ先」の共通の設定・同じサーバーのほかの機能
+    /// （朝の音声・Podcast・同期・秘書）の値、それも無ければ組み込みの値（HomeServerSettingsResolver）。
+    /// だから AI を使う機能はどれも、この1つを読めば同じ値になる。
     static func load(defaults: UserDefaults = .standard, secrets: any AISecretStore = KeychainSecretStore.standard,
                      builtIn: HomeServerDefaults = .bundled) -> AIServerSettings {
-        builtIn.applied(to: loadStored(defaults: defaults, secrets: secrets))
+        HomeServerSettingsResolver(defaults: defaults, secrets: connectionSecrets(for: secrets),
+                                   aiSecrets: secrets, builtIn: builtIn)
+            .endpoint(for: .ai).aiSettings
+    }
+
+    /// ほかの置き場所の合言葉を読む口。本物のキーチェーンのときだけ（テストの偽物を渡したときは読まない）。
+    static func connectionSecrets(for secrets: any AISecretStore) -> (any ConnectionSecretStore)? {
+        if let wrapped = secrets as? ConnectionAISecrets { return wrapped.store }
+        if secrets is KeychainSecretStore { return KeychainConnectionSecretStore() }
+        return nil
     }
 
     /// 保存した値だけ（設定の画面と「つなぐ先」が使う。組み込みの値は混ぜない）。
@@ -121,6 +136,7 @@ enum AISettingsStore {
         defaults.set(AIServerSettings.clean(settings.alternateURL), forKey: alternateURLKey)
         defaults.set(settings.rootCertificatePEM.trimmingCharacters(in: .whitespacesAndNewlines), forKey: certificateKey)
         secrets.set(settings.token.trimmingCharacters(in: .whitespacesAndNewlines), for: tokenAccount)
+        NotificationCenter.default.post(name: didChange, object: nil)
     }
 }
 
@@ -258,13 +274,21 @@ protocol AITransport: Sendable {
     func stream(_ request: URLRequest, onLine: @Sendable (String) -> Void) async throws -> AIHTTPResponse
 }
 
-/// URLSession を使う本物。ルート証明書（PEM）があれば、それでもサーバーの証明書を確かめる。
+/// URLSession を使う本物。ルート証明書（PEM）があれば、それでもサーバーの証明書を確かめる（HomeServerTrust）。
 final class URLSessionAITransport: NSObject, AITransport, URLSessionDelegate, @unchecked Sendable {
-    private let anchors: [SecCertificate]
+    private static let cache = HomeServerSessionCache<URLSessionAITransport>()
+
+    /// 同じ証明書なら同じ送り口を使い回す（URLSession は delegate を持ち続けるので、毎回作ると残り続ける）。
+    static func shared(rootCertificatePEM: String) -> URLSessionAITransport {
+        let key = rootCertificatePEM.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cache.value(for: key) { URLSessionAITransport(rootCertificatePEM: key) }
+    }
+
+    private let trust: HomeServerTrust
     private var session: URLSession!
 
     init(rootCertificatePEM: String) {
-        anchors = Self.certificates(fromPEM: rootCertificatePEM)
+        trust = HomeServerTrust(rootCertificatePEM: rootCertificatePEM)
         super.init()
         let configuration = URLSessionConfiguration.ephemeral
         configuration.waitsForConnectivity = false
@@ -304,33 +328,13 @@ final class URLSessionAITransport: NSObject, AITransport, URLSessionDelegate, @u
     }
 
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              let trust = challenge.protectionSpace.serverTrust,
-              !anchors.isEmpty else { return (.performDefaultHandling, nil) }
-        SecTrustSetAnchorCertificates(trust, anchors as CFArray)
-        // 端末に入っているルート証明書も使い続ける。
-        SecTrustSetAnchorCertificatesOnly(trust, false)
-        var error: CFError?
-        if SecTrustEvaluateWithError(trust, &error) {
-            return (.useCredential, URLCredential(trust: trust))
-        }
-        return (.cancelAuthenticationChallenge, nil)
+        // 端末に入っているルート証明書も使い続ける（確かめ方は HomeServerTrust。前と同じ）。
+        trust.evaluate(challenge)
     }
 
     /// PEM（1つ以上の証明書）を読む。
     nonisolated static func certificates(fromPEM pem: String) -> [SecCertificate] {
-        var result: [SecCertificate] = []
-        let begin = "-----BEGIN CERTIFICATE-----", end = "-----END CERTIFICATE-----"
-        var rest = Substring(pem)
-        while let start = rest.range(of: begin), let stop = rest.range(of: end, range: start.upperBound..<rest.endIndex) {
-            let body = rest[start.upperBound..<stop.lowerBound].filter { !$0.isWhitespace }
-            if let data = Data(base64Encoded: String(body)),
-               let certificate = SecCertificateCreateWithData(nil, data as CFData) {
-                result.append(certificate)
-            }
-            rest = rest[stop.upperBound...]
-        }
-        return result
+        HomeServerTrust.certificates(fromPEM: pem)
     }
 }
 
@@ -344,11 +348,12 @@ final class AIClient: Sendable {
     let transport: any AITransport
 
     /// 最後につながったアドレス（家の LAN と VPN のどちらか。アプリを開いている間だけ覚える）。
-    private static let lastWorkingBase = AILockedValue<String?>(nil)
+    /// ほかの機能（朝の音声・秘書など）と1つを共有する（HomeServerAddresses）。
+    private static var lastWorkingBase: AILockedValue<String?> { HomeServerAddresses.lastWorking }
 
     init(settings: AIServerSettings = AISettingsStore.load(), transport: (any AITransport)? = nil) {
         self.settings = settings
-        self.transport = transport ?? URLSessionAITransport(rootCertificatePEM: settings.rootCertificatePEM)
+        self.transport = transport ?? URLSessionAITransport.shared(rootCertificatePEM: settings.rootCertificatePEM)
     }
 
     /// サーバーへの1回の問い合わせ（URL・合言葉・JSON の形）。
@@ -365,11 +370,42 @@ final class AIClient: Sendable {
         return request
     }
 
+    /// `/ai/generate` 以外の道（`/ai/marker-suggestions`・`/ai/agenda` など）への1回の問い合わせ。
+    /// 合言葉は generate と同じ `Authorization: Bearer`。本文があれば JSON として送る。
+    func urlRequest(base: String, method: String, path: String, body: Data?, timeoutInterval: TimeInterval) -> URLRequest? {
+        guard let url = URL(string: base + path) else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = timeoutInterval
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        }
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let token = settings.token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !token.isEmpty { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        return request
+    }
+
+    /// AI 中継のほかの道へ1回送る（アドレスの選び方・証明書・合言葉は generate と同じ）。
+    /// 4xx/5xx も例外にせず、そのまま返す（読み方は呼ぶ側が決める）。timeoutInterval は1回の問い合わせの待ち時間。
+    func send(method: String = "POST", path: String, body: Data?, timeoutInterval: TimeInterval) async throws -> AIHTTPResponse {
+        guard settings.hasAI else { throw AIError.notConfigured }
+        return try await perform(makeRequest: { base in
+            self.urlRequest(base: base, method: method, path: path, body: body, timeoutInterval: timeoutInterval)
+        }) { [transport] urlRequest in
+            try await transport.send(urlRequest)
+        }
+    }
+
     /// 返事の文章を全部受け取る（`_ask` と同じ）。
     func generate(_ request: AIGenerateRequest) async throws -> String {
         guard settings.hasAI else { throw AIError.notConfigured }
         let body = try request.bodyData()
-        let response = try await perform(body: body, stream: false, timeout: request.timeout) { [transport] urlRequest in
+        let timeout = request.timeout
+        let response = try await perform(makeRequest: { base in
+            self.urlRequest(base: base, body: body, stream: false, timeout: timeout)
+        }) { [transport] urlRequest in
             try await transport.send(urlRequest)
         }
         guard response.statusCode < 400 else {
@@ -386,7 +422,10 @@ final class AIClient: Sendable {
         streaming.stream = true
         let body = try streaming.bodyData()
         let collector = AIStreamCollector()
-        let response = try await perform(body: body, stream: true, timeout: request.timeout) { [transport] urlRequest in
+        let timeout = request.timeout
+        let response = try await perform(makeRequest: { base in
+            self.urlRequest(base: base, body: body, stream: true, timeout: timeout)
+        }) { [transport] urlRequest in
             collector.reset()
             return try await transport.stream(urlRequest) { line in
                 guard let event = AIStreamEvent.parse(line: line) else { return }
@@ -405,16 +444,15 @@ final class AIClient: Sendable {
         return collector.result
     }
 
+    /// アドレスを順に試す（つながらないときだけ次へ）。makeRequest はアドレスごとの問い合わせを作る。
     private func perform<T: Sendable>(
-        body: Data,
-        stream: Bool,
-        timeout: TimeInterval,
+        makeRequest: (String) -> URLRequest?,
         _ call: (URLRequest) async throws -> T
     ) async throws -> T {
         let bases = settings.bases(lastWorking: Self.lastWorkingBase.value)
         guard !bases.isEmpty else { throw AIError.notConfigured }
         for (index, base) in bases.enumerated() {
-            guard let request = urlRequest(base: base, body: body, stream: stream, timeout: timeout) else {
+            guard let request = makeRequest(base) else {
                 if index == bases.count - 1 { throw AIError.unreachable("URLが正しくありません") }
                 continue
             }

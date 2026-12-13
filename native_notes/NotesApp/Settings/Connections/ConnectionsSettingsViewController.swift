@@ -226,7 +226,7 @@ final class ConnectionsSettingsViewController: UITableViewController, UITextFiel
         for field in [addressField, backupField, serverKeyField, aiTokenField] {
             field.delegate = self
         }
-        // 空の欄は組み込みの値を使う（秘書は使わない）。値そのものは出さず、そう書くだけ。
+        // 空の欄は組み込みの値を使う。値そのものは出さず、そう書くだけ。
         let builtIn = HomeServerDefaults.bundled
         addressField.placeholder = HomeServerDefaults.fieldPlaceholder(builtIn.hasAddress, otherwise: "https://…")
         backupField.placeholder = HomeServerDefaults.fieldPlaceholder(
@@ -393,7 +393,7 @@ final class ConnectionsSettingsViewController: UITableViewController, UITextFiel
                 + "「合言葉」は同期・秘書・朝の音声に、「AIの合言葉」はAIとPodcastに使います。"
                 + "合言葉はこの端末のキーチェーンにだけ保存し、目のボタンを押した時だけ見えます。"
             if !HomeServerDefaults.bundled.isEmpty {
-                text += "空の欄は、アプリに組み込んだ値を使います（秘書を除く。欄を空にすると組み込みの値に戻ります）。"
+                text += "空の欄は、アプリに組み込んだ値を使います（欄を空にすると組み込みの値に戻ります）。"
             }
             if let errorText { text = errorText + "\n\n" + text }
             return text
@@ -510,8 +510,8 @@ final class ConnectionServiceViewController: UITableViewController {
     private var result: ConnectionCheckResult?
     private var checking = false
     private let sharedSwitch = UISwitch()
-    /// 空の欄に使う組み込みの値（秘書は使わない）。
-    private var builtIn: HomeServerDefaults { service == .secretary ? .empty : .bundled }
+    /// 空の欄に使う組み込みの値（秘書も、今のアプリと同じく同期と同じサーバーなので使う）。
+    private var builtIn: HomeServerDefaults { .bundled }
 
     init(service: ConnectionService, store: ConnectionSettingsStore, result: ConnectionCheckResult?) {
         self.service = service

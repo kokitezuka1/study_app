@@ -40,7 +40,7 @@ struct AgentContext {
         self.repo = repo ?? AgentContext.defaultRepository()
         self.history = history ?? AgentHistoryStore.shared
         self.model = model ?? HomeServerAgentModel()
-        self.registry = registry ?? { SecretaryActionRegistry.standard() }
+        self.registry = registry ?? { AgentAIRoleTools.registry() }
         self.mode = mode ?? { AgentSettings.mode() }
         self.prepare = prepare ?? { _ = AppServices.shared?.store.flushAndWait() }
         self.pageImages = pageImages ?? { noteID, pages in await AgentPageImages.render(noteID: noteID, pages: pages) }

@@ -6,9 +6,10 @@ import Security
 //
 // サーバーの URL・AI の合言葉・同期の合言葉は、どれも設定画面で本人が入れる値。
 // URL は UserDefaults、合言葉は Keychain に置く。コードに URL や合言葉を書かない。
-// 入れていない欄は、アプリに組み込んだ値（HomeServerDefaults。無ければ空）を使う。
-// 同期の担当が別に接続の仕組みを作ったら、`NotifyHomeServerClient` をそれに置き換えてよい
-// （朝の音声と Podcast が使うのは `request`・`kvRecordData`・`downloadBlob` だけ）。
+// 入れていない欄は、「つなぐ先」の共通の設定・同じサーバーのほかの機能（AI・同期・秘書）の値、
+// それも無ければアプリに組み込んだ値（HomeServerDefaults）を使う（HomeServerSettingsResolver）。
+// 通信は今のアプリの HomeServerClient と同じく、ルート証明書でも確かめ（HomeServerSession）、
+// 家の LAN と VPN のアドレスを順に試す（HomeServerFallback。最後につながったものを先に）。
 
 /// Keychain の汎用パスワードの読み書き（端末の中だけ・この端末を開けている時だけ読める）。
 enum NotifyKeychain {
@@ -58,6 +59,13 @@ struct NotifyServerSettings: Equatable, Sendable {
     var aiToken = ""
     /// 同期用の PocketBase に使う合言葉（X-Printnote-Key）。
     var syncKey = ""
+    /// 同じサーバーのほかのアドレス（家の LAN と VPN など。保存はしない。load が決める）。
+    var alternateURLs: [String] = []
+    /// 確かめに使うルート証明書（PEM。保存はしない。load が決める）。
+    var rootCertificatePEM = ""
+
+    /// 試すアドレス（いつものアドレスが先。空・重複・末尾の / は外す）。
+    var addresses: [String] { HomeServerDefaults.cleanList([baseURL] + alternateURLs) }
 
     var cleanBaseURL: String {
         var url = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -70,9 +78,9 @@ struct NotifyServerSettings: Equatable, Sendable {
     /// 朝の音声を取れるか（URL と同期の合言葉）。
     var hasSync: Bool { !cleanBaseURL.isEmpty && !syncKey.trimmingCharacters(in: .whitespaces).isEmpty }
 
-    /// 使う設定（保存した値。空の欄は組み込みの値）。
+    /// 使う設定（保存した値。空の欄は共通の設定・同じサーバーのほかの機能の値・組み込みの値）。
     static func load(_ defaults: UserDefaults = .standard, builtIn: HomeServerDefaults = .bundled) -> NotifyServerSettings {
-        builtIn.applied(to: loadStored(defaults))
+        HomeServerSettingsResolver(defaults: defaults, builtIn: builtIn).endpoint(for: .homeServer).notifySettings
     }
 
     /// 保存した値だけ（設定の画面が使う。組み込みの値は混ぜない）。
@@ -127,9 +135,10 @@ struct NotifyHomeServerClient: Sendable {
     var settings: NotifyServerSettings
     var transport: any NotifyHTTPTransport
 
-    init(settings: NotifyServerSettings = .load(), transport: any NotifyHTTPTransport = URLSession.shared) {
+    /// transport を省くと、設定のルート証明書でも確かめる自宅サーバー用の URLSession（HomeServerSession）を使う。
+    init(settings: NotifyServerSettings = .load(), transport: (any NotifyHTTPTransport)? = nil) {
         self.settings = settings
-        self.transport = transport
+        self.transport = transport ?? HomeServerSession.shared(rootCertificatePEM: settings.rootCertificatePEM)
     }
 
     /// PocketBase の行 ID（名前の SHA-1 の16進の先頭15文字。今のアプリの HomeSyncApi.recordId と同じ）。
@@ -148,30 +157,45 @@ struct NotifyHomeServerClient: Sendable {
         timeout: TimeInterval = 30,
         bearer: Bool = true
     ) async throws -> NotifyServerResponse {
-        let base = settings.cleanBaseURL
-        guard !base.isEmpty else { throw NotifyServerError(message: "サーバーのURLが未設定です") }
-        guard let url = URL(string: base + path), let scheme = url.scheme?.lowercased(),
-              scheme == "https" || scheme == "http" else {
-            throw NotifyServerError(message: "サーバーのURLが正しくありません")
-        }
-        var request = URLRequest(url: url, timeoutInterval: timeout)
-        request.httpMethod = method
-        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        let all = settings.addresses
+        guard !all.isEmpty else { throw NotifyServerError(message: "サーバーのURLが未設定です") }
+        let bases = all.filter { Self.isHTTPURL($0 + path) }
+        guard !bases.isEmpty else { throw NotifyServerError(message: "サーバーのURLが正しくありません") }
         let token = settings.aiToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        if bearer, !token.isEmpty {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        if let contentType { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
-        request.httpBody = body
+        let transport = self.transport
         do {
-            let (data, response) = try await transport.send(request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            return NotifyServerResponse(statusCode: status, data: data)
+            return try await HomeServerFallback.run(addresses: bases) { (base: String) -> NotifyServerResponse in
+                guard let url = URL(string: base + path) else { throw URLError(.badURL) }
+                var request = URLRequest(url: url, timeoutInterval: timeout)
+                request.httpMethod = method
+                for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+                if bearer, !token.isEmpty {
+                    request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                }
+                if let contentType { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
+                request.httpBody = body
+                let (data, response) = try await transport.send(request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                return NotifyServerResponse(statusCode: status, data: data)
+            }
         } catch let error as NotifyServerError {
             throw error
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError {
+            // 証明書・時間切れ・つながらないを、AI と同じ言い方で（今のアプリの HomeServerException と同じ文）。
+            throw NotifyServerError(message: AIClient.map(error).errorDescription
+                ?? "サーバーにつながりません（\(error.localizedDescription)）")
         } catch {
             throw NotifyServerError(message: "サーバーにつながりません（\(error.localizedDescription)）")
         }
+    }
+
+    /// http(s) で、ホストのある URL か。
+    static func isHTTPURL(_ text: String) -> Bool {
+        guard let url = URL(string: text), let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http", url.host?.isEmpty == false else { return false }
+        return true
     }
 
     private var syncHeaders: [String: String] {

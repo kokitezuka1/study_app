@@ -2,6 +2,7 @@ import Foundation
 
 // 「接続を確かめる」。機能ごとに、今までの通信の部分（同期の testConnection・AIClient の送り口・
 // 秘書の kv の通り道・朝の音声の NotifyHomeServerClient）で1回だけ軽く問い合わせ、✓/✕ と短い理由を返す。
+// どれもルート証明書でも確かめ、家の LAN と VPN のアドレスを順に試す（それぞれの機能と同じ）。
 // 合言葉は送るだけで、答えにも記録にも出さない。
 
 /// 1つの機能の確かめの結果。
@@ -103,9 +104,20 @@ enum ConnectionChecker {
         switch service {
         case .sync: return await checkSync(v)
         case .ai: return await checkAI(v)
-        case .secretary: return await checkSecretary(v)
-        case .homeServer: return await checkHomeServer(v)
+        case .secretary: return await checkSecretary(v, route: route(values, service: service, builtIn: builtIn))
+        case .homeServer: return await checkHomeServer(v, route: route(values, service: service, builtIn: builtIn))
         }
+    }
+
+    /// 秘書・朝の音声の確かめに使うアドレスとルート証明書（それぞれの機能が使うのと同じく、
+    /// 組み込みのアドレスも試し、入れた証明書・同じサーバーのほかの機能の証明書・組み込みの証明書で確かめる）。
+    static func route(_ values: ConnectionValues, service: ConnectionService,
+                      builtIn: HomeServerDefaults) -> (addresses: [String], rootCertificatePEM: String) {
+        let typed = values.normalized
+        let addresses = builtIn.addresses(saved: [typed.address] + typed.backupList)
+        let saved = HomeServerSettingsResolver(builtIn: builtIn).endpoint(for: service).rootCertificatePEM
+        let pem = [typed.rootCertificatePEM, saved].filter { !$0.isEmpty }.joined(separator: "\n")
+        return (addresses, builtIn.certificates(saved: pem))
     }
 
     private static func checkSync(_ v: ConnectionValues) async -> ConnectionCheckResult {
@@ -132,12 +144,15 @@ enum ConnectionChecker {
         return last
     }
 
-    private static func checkSecretary(_ v: ConnectionValues) async -> ConnectionCheckResult {
-        guard let url = SecretaryConnectionSettings.validURL(v.address) else {
+    private static func checkSecretary(_ v: ConnectionValues,
+                                       route: (addresses: [String], rootCertificatePEM: String)) async -> ConnectionCheckResult {
+        let urls = route.addresses.compactMap(SecretaryConnectionSettings.validURL)
+        guard !urls.isEmpty else {
             return ConnectionCheckResult(ok: false, message: "アドレスの形が正しくありません")
         }
-        let transport = HomeKVSecretaryTransport(baseURL: url, passphrase: v.serverKey,
-                                                 device: SecretaryConnectionSettings.deviceID)
+        let transport = HomeKVSecretaryTransport(baseURLs: urls, passphrase: v.serverKey,
+                                                 device: SecretaryConnectionSettings.deviceID,
+                                                 rootCertificatePEM: route.rootCertificatePEM)
         do {
             _ = try await transport.listKv(prefix: SecretaryService.prefix, limit: 1)
             return .connected
@@ -146,9 +161,11 @@ enum ConnectionChecker {
         }
     }
 
-    private static func checkHomeServer(_ v: ConnectionValues) async -> ConnectionCheckResult {
-        let client = NotifyHomeServerClient(settings: NotifyServerSettings(baseURL: v.address, aiToken: v.aiToken,
-                                                                           syncKey: v.serverKey))
+    private static func checkHomeServer(_ v: ConnectionValues,
+                                        route: (addresses: [String], rootCertificatePEM: String)) async -> ConnectionCheckResult {
+        let client = NotifyHomeServerClient(settings: NotifyServerSettings(
+            baseURL: route.addresses.first ?? v.address, aiToken: v.aiToken, syncKey: v.serverKey,
+            alternateURLs: Array(route.addresses.dropFirst()), rootCertificatePEM: route.rootCertificatePEM))
         let serverKey = v.serverKey
         var parts: [(label: String, result: ConnectionCheckResult)] = []
         if !serverKey.isEmpty {

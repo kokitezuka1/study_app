@@ -107,6 +107,10 @@ final class AgentViewController: UIViewController, UITableViewDataSource, UITabl
         observers.append(center.addObserver(forName: ThemeService.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.applyTheme() }
         })
+        // AI の設定を入れたら、「設定されていません」をすぐ消す。
+        observers.append(center.addObserver(forName: AISettingsStore.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateEmptyState() }
+        })
         updateTitle()
         applyTheme()
         engineChanged()

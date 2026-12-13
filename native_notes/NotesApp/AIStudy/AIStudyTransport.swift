@@ -5,8 +5,8 @@ import Foundation
 // 今のアプリ（study_app/lib/data/claude_service.dart・marker_suggestion_service.dart）は、
 // 家のサーバーの `/ai/generate` と `/ai/marker-suggestions` に JSON を POST している。
 // ここでは呼び方だけを決める（AIStudyTransport）。中身はコーディネーターが、ほかの手伝い（ai-chat）の
-// AI の口につなぐ。つなぐ前でも使えるよう、同じ形で家のサーバーへ送る HomeServerAIStudyTransport も置く。
-// サーバーの住所と合言葉は、本人が設定で入れる値（既定は空）。ここには何も書かない。
+// AI の口につなぐ。HomeServerAIStudyTransport は AIClient と同じ送り方（設定・証明書・2つのアドレス）で送る。
+// サーバーの住所と合言葉は、本人が設定で入れる値（AI の設定・つなぐ先。既定は空）。ここには何も書かない。
 
 /// どのモデルで答えさせるか（今のアプリの fast / light と同じ）。
 enum AIStudyModelTier: String, Sendable, Equatable {
@@ -121,29 +121,23 @@ protocol AIStudyTransport: Sendable {
     func markerSuggestions(_ request: AIMarkerSuggestionRequest) async throws -> JSONValue
 }
 
-/// 家のサーバーの住所と合言葉（本人が設定で入れる。既定は空）。
-struct AIStudyServerConfig: Sendable, Equatable {
-    var baseURL: String = ""
-    var token: String = ""
-
-    var isComplete: Bool {
-        !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-}
-
-/// 今のアプリと同じ形で家のサーバーへ送る口（URLSession は差し替えられる。テストでは使わない）。
-/// 設定は呼ぶたびに `config()` で読む（設定画面で変えたらすぐ効く）。
+/// 今のアプリと同じ形で家のサーバーへ送る口。
+/// 送り方（アドレスの選び方・ルート証明書・Bearer の合言葉）は AIClient と同じ（AIClient.send）。
+/// 設定は呼ぶたびに `settings()` で読む（設定画面で変えたらすぐ効く。既定は AI の設定 = AISettingsStore.load）。
 final class HomeServerAIStudyTransport: AIStudyTransport, @unchecked Sendable {
-    private let config: @Sendable () -> AIStudyServerConfig
-    private let session: URLSession
+    private let settings: @Sendable () -> AIServerSettings
+    private let makeTransport: @Sendable (AIServerSettings) -> (any AITransport)?
 
-    init(session: URLSession = .shared, config: @escaping @Sendable () -> AIStudyServerConfig) {
-        self.session = session
-        self.config = config
+    /// makeTransport はテスト用（nil を返すと、設定のルート証明書でも確かめる本物の送り口）。
+    init(
+        settings: @escaping @Sendable () -> AIServerSettings = { AISettingsStore.load() },
+        makeTransport: @escaping @Sendable (AIServerSettings) -> (any AITransport)? = { _ in nil }
+    ) {
+        self.settings = settings
+        self.makeTransport = makeTransport
     }
 
-    var isConfigured: Bool { config().isComplete }
+    var isConfigured: Bool { settings().hasAI }
 
     func generate(_ request: AIStudyRequest) async throws -> String {
         let json = try await post("/ai/generate", body: request.serverBody(), timeout: request.timeout + 30)
@@ -155,22 +149,20 @@ final class HomeServerAIStudyTransport: AIStudyTransport, @unchecked Sendable {
     }
 
     private func post(_ path: String, body: [String: Any], timeout: TimeInterval) async throws -> [String: JSONValue] {
-        let current = config()
-        guard current.isComplete else { throw AIStudyError.notConfigured }
-        var base = current.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        while base.hasSuffix("/") { base.removeLast() }
-        guard let url = URL(string: base + path) else { throw AIStudyError.notConfigured }
-        var request = URLRequest(url: url, timeoutInterval: timeout)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer " + current.token.trimmingCharacters(in: .whitespacesAndNewlines),
-                         forHTTPHeaderField: "Authorization")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await session.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 200
-        let decoded = (try? JSONDecoder().decode(JSONValue.self, from: data))?.objectValue ?? [:]
-        if status >= 400 {
-            let message = decoded["error"]?.stringValue ?? "AIの呼び出しに失敗しました(\(status))"
+        let current = settings()
+        guard current.hasAI else { throw AIStudyError.notConfigured }
+        let data = try JSONSerialization.data(withJSONObject: body)
+        let client = AIClient(settings: current, transport: makeTransport(current))
+        let response: AIHTTPResponse
+        do {
+            response = try await client.send(path: path, body: data, timeoutInterval: timeout)
+        } catch let error as AIError {
+            if error == .notConfigured { throw AIStudyError.notConfigured }
+            throw AIStudyError.server(error.errorDescription ?? "AIの呼び出しに失敗しました")
+        }
+        let decoded = (try? JSONDecoder().decode(JSONValue.self, from: response.body))?.objectValue ?? [:]
+        if response.statusCode >= 400 {
+            let message = decoded["error"]?.stringValue ?? "AIの呼び出しに失敗しました(\(response.statusCode))"
             throw AIStudyError.server(message)
         }
         return decoded

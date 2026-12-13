@@ -57,7 +57,7 @@ struct HomeSyncAgendaRemote: AgendaRemote {
     var aiSettings: @Sendable () -> AIServerSettings = { AISettingsStore.load() }
     /// AI 中継への送り口（テストでは差し替える）。
     var makeAITransport: @Sendable (AIServerSettings) -> any AITransport = {
-        URLSessionAITransport(rootCertificatePEM: $0.rootCertificatePEM)
+        URLSessionAITransport.shared(rootCertificatePEM: $0.rootCertificatePEM)
     }
 
     var isConnected: Bool { true }

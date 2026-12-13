@@ -1940,10 +1940,7 @@ extension NoteEditorViewController {
 
     /// AI の学習の画面にこのノートを渡す口。
     private func makeAIStudyContext() -> AIStudyContext {
-        let transport = HomeServerAIStudyTransport {
-            let settings = AISettingsStore.load()
-            return AIStudyServerConfig(baseURL: settings.baseURL, token: settings.token)
-        }
+        let transport = HomeServerAIStudyTransport()
         let imaging = AIStudyPageRenderer(
             imageDirectory: store.images.directory,
             pdfURL: store.pdfURL(noteID: document.id),

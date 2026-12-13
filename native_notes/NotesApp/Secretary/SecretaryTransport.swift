@@ -112,17 +112,31 @@ final class InMemorySecretaryTransport: SecretaryTransport, @unchecked Sendable 
 
 /// 家のサーバー（PocketBase の `kv` 表）に、今のアプリの同期と同じ形で読み書きする。
 /// サーバーの場所と合言葉は本人が設定で入れる（既定は空。空なら使わない）。
+/// 今のアプリと同じく、ルート証明書でも確かめ（HomeServerSession）、家の LAN と VPN のアドレスを順に試す。
 final class HomeKVSecretaryTransport: SecretaryTransport, @unchecked Sendable {
     let device: String
-    let baseURL: URL
+    /// 試すアドレス（いつものアドレスが先）。
+    let baseURLs: [URL]
     private let passphrase: String
-    private let session: URLSession
+    private let transport: any NotifyHTTPTransport
 
-    init(baseURL: URL, passphrase: String, device: String, session: URLSession = .shared) {
-        self.baseURL = baseURL
+    /// いつものアドレス。
+    var baseURL: URL { baseURLs[0] }
+
+    /// baseURLs は1つ以上。transport を省くと、rootCertificatePEM でも確かめる自宅サーバー用の URLSession。
+    init(baseURLs: [URL], passphrase: String, device: String, rootCertificatePEM: String = "",
+         transport: (any NotifyHTTPTransport)? = nil) {
+        precondition(!baseURLs.isEmpty, "アドレスが1つも無い")
+        self.baseURLs = baseURLs
         self.passphrase = passphrase
         self.device = device
-        self.session = session
+        self.transport = transport ?? HomeServerSession.shared(rootCertificatePEM: rootCertificatePEM)
+    }
+
+    convenience init(baseURL: URL, passphrase: String, device: String, rootCertificatePEM: String = "",
+                     transport: (any NotifyHTTPTransport)? = nil) {
+        self.init(baseURLs: [baseURL], passphrase: passphrase, device: device,
+                  rootCertificatePEM: rootCertificatePEM, transport: transport)
     }
 
     /// 行の id（キーから決まる英小文字と数字15文字。今のアプリの recordId と同じ）。
@@ -132,19 +146,37 @@ final class HomeKVSecretaryTransport: SecretaryTransport, @unchecked Sendable {
     }
 
     private func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: SecretaryJSON? = nil) async throws -> (Int, SecretaryJSON?) {
-        var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)
-        if !query.isEmpty { components?.queryItems = query }
-        guard let url = components?.url else { throw SecretaryTransportError.notConfigured }
-        var req = URLRequest(url: url, timeoutInterval: 20)
-        req.httpMethod = method
-        req.setValue(passphrase, forHTTPHeaderField: "X-Printnote-Key")
-        if let body {
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = body.canonicalData
+        // アドレスごとの URL（文字の形で覚える。最後につながったアドレスは、ほかの機能と共通）。
+        var urls: [String: URL] = [:]
+        for base in baseURLs {
+            var components = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)
+            if !query.isEmpty { components?.queryItems = query }
+            if let url = components?.url { urls[Self.addressKey(base)] = url }
         }
-        let (data, response) = try await session.data(for: req)
-        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        return (code, data.isEmpty ? nil : SecretaryJSON.parse(data))
+        guard !urls.isEmpty else { throw SecretaryTransportError.notConfigured }
+        let order = baseURLs.map(Self.addressKey).filter { urls[$0] != nil }
+        let passphrase = self.passphrase
+        let transport = self.transport
+        let bodyData = body?.canonicalData
+        let found = urls
+        return try await HomeServerFallback.run(addresses: order) { (key: String) -> (Int, SecretaryJSON?) in
+            guard let url = found[key] else { throw URLError(.badURL) }
+            var req = URLRequest(url: url, timeoutInterval: 20)
+            req.httpMethod = method
+            req.setValue(passphrase, forHTTPHeaderField: "X-Printnote-Key")
+            if let bodyData {
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.httpBody = bodyData
+            }
+            let (data, response) = try await transport.send(req)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            return (code, data.isEmpty ? nil : SecretaryJSON.parse(data))
+        }
+    }
+
+    /// アドレスの文字の形（末尾の / なし。HomeServerFallback が覚える形と同じ）。
+    nonisolated static func addressKey(_ url: URL) -> String {
+        HomeServerDefaults.cleanList([url.absoluteString]).first ?? url.absoluteString
     }
 
     private static func message(_ json: SecretaryJSON?) -> String {
@@ -256,12 +288,15 @@ enum SecretaryConnectionSettings {
         }
     }
 
-    /// 設定から通り道を作る。場所か合言葉が空・場所が https/http でなければ nil（端末の中だけで動く）。
-    static func makeTransport(session: URLSession = .shared) -> SecretaryTransport? {
-        guard let url = validURL(serverURL) else { return nil }
-        let key = passphrase
-        guard !key.isEmpty else { return nil }
-        return HomeKVSecretaryTransport(baseURL: url, passphrase: key, device: deviceID, session: session)
+    /// 設定から通り道を作る。場所か合言葉が無い・場所が https/http でなければ nil（端末の中だけで動く）。
+    /// 秘書の欄が空なら、今のアプリと同じく同期と同じサーバー・合言葉を使う
+    /// （共通の設定 → 同期 → 朝の音声 → AI の設定 → 組み込みの値。HomeServerSettingsResolver）。
+    static func makeTransport(resolver: HomeServerSettingsResolver = HomeServerSettingsResolver()) -> SecretaryTransport? {
+        let endpoint = resolver.endpoint(for: .secretary)
+        let urls = endpoint.addresses.compactMap(validURL)
+        guard !urls.isEmpty, endpoint.hasServerKey else { return nil }
+        return HomeKVSecretaryTransport(baseURLs: urls, passphrase: endpoint.serverKey, device: deviceID,
+                                        rootCertificatePEM: endpoint.rootCertificatePEM)
     }
 
     /// http(s) で、ホストのある URL だけ。
