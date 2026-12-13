@@ -735,3 +735,11 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 - 気をつけること: ほかのアプリでは見た目が少し違うことがある（線の太さが一定・ペンの質感が無い・freeText の文字の組み方）。注釈は PDF の中身より前に出るので、線が貼った画像の上に来ることがある。書き出した PDF はファイルアプリのマークアップで開け、注釈を消しゴムで消せる。元の PDF のリンク・フォームは、ページの中身として描くので押せなくなる。
 - 試験: `Tests/PDFAnnotationTests.swift`（座標の回転・注釈の形・書き出し → 取り込みで同じ線とテキスト・回したページ・ベクターのページの描き方）。
 - 新しいファイル: `PDF/NotePDFAnnotations.swift`・`PDF/NotePDFAnnotationExporter.swift`・`Import/PDFAnnotationImportPrompt.swift`・`Tests/PDFAnnotationTests.swift`。`xcodegen generate` が要る。
+
+## 学びのたねと合わせる（duet/manabi-sync、`docs/MANABI-SYNC.md`）
+
+- 親はノートアプリ。ノートで作った束（`chat-`・`vocab-`・`grading-`、source が chat / note / grading / manabi）はカード id ごとに合わせる（重ならない・両方で変わったら `edited` の新しいほう・同じならノート・消したものは前にそろえた指紋で見分ける）。本の束は今までどおり届いた形のまま。
+- `Cards/ManabiSync.swift`: 暗号化されたファイルの見分け（解かずに飛ばす）、合わせ方（`ManabiCardMerge`）、学びのたねの書き出しの読み込み（`ManabiImport`。decks.js・束の JSON・`{decks, progress}` のまとめ。覚え具合も入れる）。単語帳の読み込み（`DeckFileImport`）はこれを使う。
+- `Sync/ManabiSyncBridge.swift`: 設定 `manabi.sync.enabled`（既定オフ。単語帳の右上「学びのたね」メニュー）。オンのときだけ、ノートの束を家のサーバーの `decks`・`deck:{束}:{部分}` と合わせて送り、受け取るときも置き換えずに合わせる。基準は同期の状態フォルダの `manabi-sync.json`。`CardSyncBridge.deckInterceptor`・`HomeSyncController` から呼ぶ。
+- 学びのたねのリポジトリ・サーバーには書かない。暗号は解かない。決めてほしいことは `docs/MANABI-SYNC.md` の 7。
+- テスト `Tests/ManabiSyncTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。

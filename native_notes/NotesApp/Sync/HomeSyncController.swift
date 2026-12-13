@@ -50,6 +50,8 @@ final class HomeSyncController {
     let pdfDirectory: URL?
     let stateFolder: URL
     let cards: CardSyncBridge?
+    /// 学びのたねと合わせる束の受け渡し（単語帳の設定でオンにしたときだけ働く。最初はオフ）。
+    let manabi: ManabiSyncBridge?
     /// 参考書の kv `refBooks`（端末の参考書の一覧と同じもの）。
     private(set) lazy var refBooks = RefBookSyncBridge(store: .shared)
     /// 授業でわからなかったことの kv `classQuestion:{id}`。
@@ -95,6 +97,9 @@ final class HomeSyncController {
         self.pdfDirectory = pdfDirectory
         self.stateFolder = stateFolder
         self.cards = cards.map(CardSyncBridge.init(library:))
+        manabi = cards.map {
+            ManabiSyncBridge(library: $0, stateURL: stateFolder.appendingPathComponent("manabi-sync.json"), defaults: defaults)
+        }
         self.defaults = defaults
         self.builtIn = builtIn
         config = HomeSyncConfig.load(defaults)
@@ -152,6 +157,11 @@ final class HomeSyncController {
         let studyLog = self.studyLog
         let agenda = (agendaHub ?? AppServices.shared?.agenda).map { AgendaSyncBridge(hub: $0) }
         self.agenda = agenda
+        if let cards, let manabi {
+            // オフのあいだは intercept が何もしないので、今までどおり。
+            cards.deckInterceptor = { [weak manabi] key, value in manabi?.intercept(key: key, value: value) ?? false }
+            manabi.remote = HomeSyncManabiRemote(engine: engine, api: api)
+        }
         let recordings = RecordingSyncBridge(store: RecordingStore.shared, state: state)
         self.recordings = recordings
         let notesDirectory = self.notesDirectory
@@ -236,6 +246,8 @@ final class HomeSyncController {
     func stop() {
         cardsTask?.cancel()
         cardsTask = nil
+        cards?.deckInterceptor = nil
+        manabi?.remote = nil
         refBooks.store.onLocalSave = nil
         classQuestions.store.onLocalSave = nil
         agenda?.detach()
@@ -352,6 +364,7 @@ final class HomeSyncController {
         await groupQuizzes.flush(to: engine)
         await folders.flush(to: engine)
         await studyLog.flush(to: engine)
+        if let manabi { await manabi.flush() }
     }
 
     /// 単語帳が変わった（CardLibrary の保存と同じ時に呼ぶと、すぐ送る）。
@@ -365,6 +378,7 @@ final class HomeSyncController {
         guard let engine else { return }
         let pending = (cards?.hasPending ?? false) || refBooks.hasPending || classQuestions.hasPending
             || quizProgress.hasPending || groupQuizzes.hasPending || folders.hasPending || studyLog.hasPending
+            || (manabi?.hasPending ?? false)
         guard pending else { return }
         Task { await self.flushSmallKv(to: engine) }
     }
