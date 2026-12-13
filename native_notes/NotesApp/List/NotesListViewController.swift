@@ -48,7 +48,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     private var searchText = ""
     /// 編集画面から戻った時に、ディスクから読み直す。
     private var needsReloadOnAppear = false
-    private lazy var actions: LibraryActions = {
+    private(set) lazy var actions: LibraryActions = {
         let actions = LibraryActions(library: library, presenter: self)
         actions.openScope = { [weak self] scope in self?.open(scope) }
         actions.openNote = { [weak self] id in self?.openNote(id) }
@@ -317,9 +317,16 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         Self.showsTodayDashboard(
             scope: scope,
             searching: !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-            hidden: TodayDashboardPreference.isHidden(),
+            // 今日・今からやること・最近開いたノートを全部隠した時だけ、欄ごと出さない。
+            hidden: HomeSectionPreference.allHidden(),
             isEmpty: library.documents.isEmpty && library.folders(in: .all).isEmpty
         )
+    }
+
+    /// 「⋯」でホームの欄を出す・隠すを切り替えた時: 欄ごと出す・隠すが変われば組み直し、変わらなければ中身を描き直す。
+    private func homeSectionsDidChange() {
+        updateTodayDashboardVisibility()
+        refreshTodayDashboard()
     }
 
     /// 出すか・隠すかが変わったら、格子の組み方を替える。
@@ -775,7 +782,19 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             let hidden = TodayDashboardPreference.isHidden()
             here.append(UIAction(title: "「今日」の欄を表示", image: UIImage(systemName: "sun.max"), state: hidden ? .off : .on) { [weak self] _ in
                 TodayDashboardPreference.setHidden(!hidden)
-                self?.updateTodayDashboardVisibility()
+                self?.homeSectionsDidChange()
+            })
+            // Swift だけの欄（今からやること・最近開いたノート）も同じように出す・隠す。
+            let nowHidden = HomeSectionPreference.isNowHidden()
+            here.append(UIAction(title: "「今からやること」を表示", image: UIImage(systemName: "checklist"), state: nowHidden ? .off : .on) { [weak self] _ in
+                HomeSectionPreference.setNowHidden(!nowHidden)
+                self?.homeSectionsDidChange()
+            })
+            let recentHidden = HomeSectionPreference.isRecentHidden()
+            here.append(UIAction(title: "「最近開いたノート」を表示", image: UIImage(systemName: "clock.arrow.circlepath"),
+                                 state: recentHidden ? .off : .on) { [weak self] _ in
+                HomeSectionPreference.setRecentHidden(!recentHidden)
+                self?.homeSectionsDidChange()
             })
         }
         if case .folder(let path) = scope {
@@ -1415,7 +1434,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         return item
     }
 
-    private func openNote(_ id: String) {
+    func openNote(_ id: String) {
         guard let document = try? store.load(id: id) else {
             showMessage("ノートを開けませんでした。")
             return

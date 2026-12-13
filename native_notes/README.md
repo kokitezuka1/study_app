@@ -700,7 +700,7 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 
 - `docs/LESSONS.md` … Flutter 版と Swift 版の直しの記録・本人の声からまとめた失敗の一覧と、Swift 版でどこが避けているか。
 - 同期の知らせでノートを読み直す時、書きかけの文字を先に確定し、まだ書いていない変更があれば読み直さずに先に書いて送る（同期が混ぜた結果をもう一度知らせる）。ペンが触れている間は読み直さない（`NoteEditorViewController.reloadAfterOutsideChange`）。
-- `Editor/LastPageMemory.swift` … 最後に見ていたページ（id）を端末に覚え、次に開いた時そこから始める。検索などが頼んだページ（1ページ目も）が先。
+- `Editor/LastPageMemory.swift` … 最後に見ていたページ（id）を端末に覚え、次に開いた時そこから始める。検索などが頼んだページ（1ページ目も）が先。ノートを最後に開いた時刻（`NoteOpenedMemory`。ホームの「最近開いたノート」）もここ。
 - `EditorTools/UndoFeedback.swift` … 2本指・3本指のタップで元に戻した・やり直した時、何を戻したかを上に一瞬出し、軽い触覚。
 - `Platform/FileErrorText.swift` … ファイル・作成・書き出し・読み込みの失敗を、生の英語ではなく「何が起きたか＋次の手」の日本語1文に。
 - 一覧の絵を幅 720 画素（前は 480）、ページ一覧を 540 画素（前は 360）に。覚える量は大きさ（96MB）で決める。名前を変えるとウインドウの名前も替わる。
@@ -741,6 +741,13 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 - サイドバーの「学習」を今のアプリの順（今日の予定・秘書・問題・カード・受講予定表・今朝の音声、その後に今日の復習・苦手・エージェント）にし、残りの予定・秘書の知らせ・未提出・今日のカードの数を強調の色で出す。
 - iPhone・Slide Over でも最初の画面をホームにした（サイドバーの一覧は左上の戻るボタンから）。ノートもフォルダも無い時は「最初のノートを作成」と［新しいノート］。「今日」の欄を閉じる印は外した（「⋯」で隠すのは残す）。
 - 新しいファイル: `Library/HomeLayout.swift`・`Tests/HomeLayoutTests.swift`・`docs/OLD-HOME-LAYOUT.md`。`xcodegen generate` が要る。
+
+## ホームの「今からやること」「最近開いたノート」（duet/home-now-recent。Swift だけ、本人の頼み）
+- ホームのいちばん上（予定への影響の知らせの下、今日の一言・「今日」の欄の上）に2つの欄を足した。iPhone も同じ順（今からやること → 最近開いたノート → 今日の一言 → 今日のタスク …）。ノートもフォルダも無い時・探している時は出さない。どちらも「⋯」の「「今からやること」を表示」「「最近開いたノート」を表示」で隠せる（`HomeSectionPreference`。3つとも隠すと欄ごと出さない）。
+- 今からやること: 今ある値から今すぐやる 1〜3 件（`HomeNow.select`）。順は 今の時間帯・60分以内に始まる予定 → 遅れ（時間帯の終わり・取り組む日が過ぎた予定と問題）→ 今日の分（時刻の無い予定の次の項目・今日取り組む問題）→ 今日の予定の先の項目 → 今日の復習（暗記マーカー・カード）→ 授業でわからなかったこと。予定の項目は2つまで、予定に付いた問題・わからなかったことは二重に出さない。予定の項目は左の丸で済みに、右のボタン（開く・解く・復習・見直す）か行で、付いたノート・問題・学習マネージャーのその時間帯・今日の復習・記録したノートのページを開く。予定の置き場が無くやることも無い時は欄ごと出さない。
+- 最近開いたノート: 開いた時刻の新しい順に10冊まで横に流す（`HomeRecent.select`。記録の無いノートは更新日で補う。ゴミ箱は出さない）。表紙は `NoteThumbnailRenderer`、押すと前に見ていたページから開き（`LastPageMemory`）、長押し・右クリックで本棚と同じメニュー（`LibraryActions.noteMenu`）。ロックしたノートは絵を出さず鍵の印だけ（開く時は Face ID など）。
+- 開いた時刻は `Editor/LastPageMemory.swift` の `NoteOpenedMemory`（UserDefaults `notes.openedAt`、新しい60冊まで）。`LibrarySplitViewController` がノートの画面を出した時に覚える。
+- 選び方・文は `Library/HomeLayout.swift`（`HomeNow`・`HomeRecent`・`HomeTop`・`HomeText.relative`）、絵は `Library/TodayDashboardView.swift`（`HomeRecentNoteCardView`）、つなぎは `List/NotesListViewController+Today.swift`。試験は `Tests/HomeLayoutTests.swift` の `HomeNowRecentTests`。新しいファイルは無い。
 
 ## 学びのたねと合わせる（duet/manabi-sync、`docs/MANABI-SYNC.md`）
 

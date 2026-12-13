@@ -126,6 +126,8 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
         if let editor {
             // ホーム画面のクイックアクションの「最近のノート」。
             QuickActions.shared.noteOpened(id: editor.document.id, title: editor.document.title)
+            // ホームの「最近開いたノート」（Library/HomeLayout.swift の HomeRecent）。
+            NoteOpenedMemory.record(noteID: editor.document.id)
         }
     }
 

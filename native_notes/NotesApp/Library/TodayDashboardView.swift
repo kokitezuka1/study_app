@@ -10,6 +10,11 @@ import UIKit
 ///    （カード・暗記マーカー・問題）→ 目標の面。
 ///
 /// 並べ方の決まりは HomeLayout（Library/HomeLayout.swift）。ドットのテーマでは黒いタイルに点の数字、標準ではシステムの面と太い数字。
+///
+/// Swift だけの欄（本人の頼みで足した。docs/OLD-HOME-LAYOUT.md の 6）: いちばん上（知らせの下）に「今からやること」
+/// （今すぐやる 1〜3 件。予定の項目は左の丸で済みに、右のボタンで開く・解く・復習）と「最近開いたノート」
+/// （横に流れる表紙。押すと前に見ていたページから開き、長押しで本棚と同じメニュー。ロックしたノートは絵を出さない）。
+/// その下に今日の一言と「今日」の欄。どの欄も「⋯」で隠せる（HomeTop・HomeSectionPreference）。
 @MainActor
 final class TodayDashboardView: UIView {
     /// 押した所の行き先。
@@ -28,12 +33,21 @@ final class TodayDashboardView: UIView {
     var onRebuildAgenda: (@MainActor () -> Void)?
     /// 予定への影響の知らせの「閉じる」。
     var onDismissChange: (@MainActor () -> Void)?
+    /// 「今からやること」の行を押した（行・右のボタン）。
+    var onNowItem: (@MainActor (HomeNowItem) -> Void)?
+    /// 「最近開いたノート」の1枚を押した（ノートの id）。
+    var onOpenRecent: (@MainActor (String) -> Void)?
+    /// 「最近開いたノート」の長押しのメニュー（ノートの id と、元にする絵）。
+    var recentMenu: (@MainActor (String, UIView) -> UIMenu?)?
+    /// ノートの表紙の絵を頼む（出来たら2つ目の閉包で返す。覚えていればすぐ）。
+    var thumbnailProvider: (@MainActor (String, @escaping @MainActor @Sendable (UIImage) -> Void) -> Void)?
 
     private let stack = UIStackView()
     private var dashboard = TodayDashboard()
     private var brief = HomeBrief()
     private var layout = HomeLayout.make(windowWidth: 1200, contentWidth: 900)
     private var showsGoal = true
+    private var top = HomeTop()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -58,11 +72,13 @@ final class TodayDashboardView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
 
     /// 中身を描き直す。showsGoal は目標の面を出すか（予定の置き場が無い時は出さない）。
-    func apply(_ dashboard: TodayDashboard, brief: HomeBrief, layout: HomeLayout, showsGoal: Bool) {
+    /// top は上の2つの欄（今からやること・最近開いたノート）と、「今日」の欄を出すか。
+    func apply(_ dashboard: TodayDashboard, brief: HomeBrief, layout: HomeLayout, showsGoal: Bool, top: HomeTop = HomeTop()) {
         self.dashboard = dashboard
         self.brief = brief
         self.layout = layout
         self.showsGoal = showsGoal
+        self.top = top
         rebuild()
     }
 
@@ -84,8 +100,20 @@ final class TodayDashboardView: UIView {
             stack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        if !brief.isEmpty {
-            stack.addArrangedSubview(briefSection())
+        // 予定への影響の知らせは、いちばん上のまま。
+        if let reason = brief.changeReason {
+            stack.addArrangedSubview(changeBanner(reason))
+        }
+        // Swift だけの欄: 今からやること → 最近開いたノート（iPhone も同じ順）。
+        if let now = top.now {
+            addSection("今からやること", content: nowCard(now))
+        }
+        if !top.recent.isEmpty {
+            addSection("最近開いたノート", content: recentRow(top.recent))
+        }
+        guard top.showsToday else { return }
+        if brief.hasBrief {
+            stack.addArrangedSubview(briefCard())
         }
         switch layout.arrangement {
         case .phone:
@@ -248,20 +276,6 @@ final class TodayDashboardView: UIView {
     }
 
     // MARK: 今日の一言・知らせ
-
-    private func briefSection() -> UIView {
-        var parts: [UIView] = []
-        if let reason = brief.changeReason {
-            parts.append(changeBanner(reason))
-        }
-        if brief.hasBrief {
-            parts.append(briefCard())
-        }
-        let column = UIStackView(arrangedSubviews: parts)
-        column.axis = .vertical
-        column.spacing = 8
-        return column
-    }
 
     /// 予定への影響の知らせ（オレンジの地に、閉じる・予定を作り直す）。
     private func changeBanner(_ reason: String) -> UIView {
@@ -701,6 +715,185 @@ final class TodayDashboardView: UIView {
         return padded(button, top: 6, bottom: 6, leading: 10, trailing: 16)
     }
 
+    // MARK: 今からやること・最近開いたノート（Swift だけ）
+
+    /// 見出し（「復習」と同じ形）と中身を足す。前の欄との間を少し広く、見出しと中身の間を狭く。
+    private func addSection(_ title: String, content: UIView) {
+        if let last = stack.arrangedSubviews.last {
+            stack.setCustomSpacing(14, after: last)
+        }
+        let heading = sectionLabel(title)
+        stack.addArrangedSubview(heading)
+        stack.setCustomSpacing(8, after: heading)
+        stack.addArrangedSubview(content)
+        stack.setCustomSpacing(16, after: content)
+    }
+
+    /// 「今からやること」の面（1〜3行。無ければ「今やることはありません」）。
+    private func nowCard(_ items: [HomeNowItem]) -> UIView {
+        let column = UIStackView()
+        column.axis = .vertical
+        column.spacing = 0
+        if items.isEmpty {
+            let icon = UIImageView(image: UIImage(systemName: "checkmark.circle"))
+            icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .subheadline)
+            icon.tintColor = secondaryText
+            icon.setContentHuggingPriority(.required, for: .horizontal)
+            let text = label("今やることはありません", style: .subheadline, color: secondaryText)
+            text.numberOfLines = 0
+            let row = UIStackView(arrangedSubviews: [icon, text])
+            row.axis = .horizontal
+            row.alignment = .center
+            row.spacing = 8
+            column.addArrangedSubview(padded(row, top: 12, bottom: 12, leading: 16, trailing: 16))
+        }
+        let compact = layout.arrangement == .phone
+        for (index, item) in items.enumerated() {
+            if index > 0 { column.addArrangedSubview(separator(inset: 48)) }
+            column.addArrangedSubview(nowRow(item, compact: compact))
+        }
+        let card = surface(column)
+        card.accessibilityIdentifier = "home-now"
+        return card
+    }
+
+    /// 1行: 左に丸（予定の項目）か印、まん中に内容と札・教科・時刻、右にボタン（開く・解く・復習・見直す）。
+    /// 行を押しても右のボタンと同じ。
+    private func nowRow(_ item: HomeNowItem, compact: Bool) -> UIView {
+        let leading: UIView
+        if case .agenda(let itemID, _, _, _) = item.kind {
+            var check = UIButton.Configuration.plain()
+            check.image = UIImage(systemName: "circle")
+            check.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
+            check.baseForegroundColor = secondaryText
+            check.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 6)
+            let checkButton = UIButton(configuration: check, primaryAction: UIAction { [weak self] _ in self?.onToggleItem?(itemID) })
+            checkButton.accessibilityLabel = "「\(item.title)」を済みにする"
+            checkButton.accessibilityIdentifier = "home-now-check-\(itemID)"
+            checkButton.setContentHuggingPriority(.required, for: .horizontal)
+            checkButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+            leading = checkButton
+        } else {
+            let icon = UIImageView(image: UIImage(systemName: item.symbol))
+            icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
+            icon.tintColor = item.urgency == .overdue ? .systemRed : secondaryText
+            icon.contentMode = .center
+            icon.translatesAutoresizingMaskIntoConstraints = false
+            // 丸のボタンと同じくらいの幅にして、内容の左をそろえる。
+            icon.widthAnchor.constraint(equalToConstant: 38).isActive = true
+            icon.setContentHuggingPriority(.required, for: .horizontal)
+            leading = icon
+        }
+
+        let title = label(item.title.isEmpty ? "（名前なし）" : item.title, style: .subheadline, weight: .semibold)
+        title.lineBreakMode = .byTruncatingTail
+        title.numberOfLines = 1
+        var meta: [UIView] = []
+        if !item.badge.isEmpty {
+            let badge = pill(item.badge)
+            if item.urgency == .overdue {
+                badge.backgroundColor = UIColor.systemRed.withAlphaComponent(dot ? 0.3 : 0.15)
+            } else if item.urgency == .now {
+                badge.backgroundColor = accent.withAlphaComponent(dot ? 0.25 : 0.15)
+            }
+            meta.append(badge)
+        }
+        // 広い時は教科を札で、iPhone では2行目の字に入れる。
+        if !compact && !item.subject.isEmpty {
+            meta.append(pill(item.subject))
+        }
+        var detailParts: [String] = []
+        if compact && !item.subject.isEmpty { detailParts.append(item.subject) }
+        if !item.detail.isEmpty { detailParts.append(item.detail) }
+        let detail = label(detailParts.joined(separator: " ・ "), style: .caption1, color: secondaryText)
+        detail.lineBreakMode = .byTruncatingTail
+        detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        detail.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        meta.append(detail)
+        let metaRow = UIStackView(arrangedSubviews: meta)
+        metaRow.axis = .horizontal
+        metaRow.alignment = .center
+        metaRow.spacing = 6
+        let texts = UIStackView(arrangedSubviews: [title, metaRow])
+        texts.axis = .vertical
+        texts.alignment = .fill
+        texts.spacing = 4
+        let open = tappable(padded(texts, top: 9, bottom: 9, leading: 0, trailing: 8)) { [weak self] in
+            self?.onNowItem?(item)
+        }
+        open.isAccessibilityElement = true
+        var spoken: [String] = []
+        if !item.badge.isEmpty { spoken.append(item.badge) }
+        spoken.append(item.title)
+        if !item.subject.isEmpty { spoken.append(item.subject) }
+        if !item.detail.isEmpty { spoken.append(item.detail) }
+        open.accessibilityLabel = spoken.joined(separator: " ")
+        open.accessibilityHint = "\(item.actionTitle)"
+        open.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        open.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        var action = UIButton.Configuration.filled()
+        action.title = item.actionTitle
+        action.cornerStyle = .capsule
+        action.baseBackgroundColor = accent.withAlphaComponent(dot ? 0.25 : 0.15)
+        action.baseForegroundColor = dot ? DotTheme.text : accent
+        action.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12)
+        action.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var a = attributes
+            a.font = UIFont.preferredFont(forTextStyle: .footnote).withWeight(.semibold)
+            return a
+        }
+        let actionButton = UIButton(configuration: action, primaryAction: UIAction { [weak self] _ in self?.onNowItem?(item) })
+        actionButton.accessibilityLabel = "\(item.actionTitle)：\(item.title)"
+        actionButton.accessibilityIdentifier = "home-now-action"
+        actionButton.setContentHuggingPriority(.required, for: .horizontal)
+        actionButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let row = UIStackView(arrangedSubviews: [leading, open, actionButton])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 0
+        return padded(row, top: 0, bottom: 0, leading: 2, trailing: 12)
+    }
+
+    /// 「最近開いたノート」の横に流れる列。
+    private func recentRow(_ notes: [HomeRecentNote]) -> UIView {
+        let width = layout.recentCardWidth
+        let now = Date()
+        var cards: [UIView] = []
+        for note in notes {
+            let card = HomeRecentNoteCardView(
+                note: note, width: width, dot: dot, subtitle: HomeText.recentSubtitle(note, now: now)
+            )
+            card.onOpen = { [weak self] id in self?.onOpenRecent?(id) }
+            card.menuProvider = { [weak self] id, source in self?.recentMenu?(id, source) }
+            if !note.isLocked {
+                thumbnailProvider?(note.id, { [weak card] image in card?.setThumbnail(image) })
+            }
+            cards.append(card)
+        }
+        let row = UIStackView(arrangedSubviews: cards)
+        row.axis = .horizontal
+        row.alignment = .top
+        row.spacing = 14
+        let scroll = UIScrollView()
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.alwaysBounceHorizontal = true
+        scroll.alwaysBounceVertical = false
+        row.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(row)
+        // 紙の影が切れないよう、上下と左右に少し余白を取る。高さは中身に合わせる。
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 4),
+            row.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -4),
+            row.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 4),
+            row.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -4),
+            scroll.frameLayoutGuide.heightAnchor.constraint(equalTo: scroll.contentLayoutGuide.heightAnchor),
+        ])
+        scroll.accessibilityIdentifier = "home-recent"
+        return scroll
+    }
+
     // MARK: 目標
 
     /// 目標の面: 左に「目標」、右に「○○まで 8日」の札。押すと目標の日の画面。
@@ -787,4 +980,133 @@ final class TodayDashboardHeaderView: UICollectionReusableView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
+}
+
+/// 「最近開いたノート」の1枚（上に表紙の絵、下に題名と「5分前」など）。
+/// 押すと開き（前に見ていたページから。NoteEditorViewController が LastPageMemory で戻す）、長押し・右クリックで本棚と同じメニュー。
+/// ロックしたノートは絵を出さず、鍵の印だけにする。
+@MainActor
+final class HomeRecentNoteCardView: UIView, UIContextMenuInteractionDelegate {
+    let noteID: String
+    var onOpen: (@MainActor (String) -> Void)?
+    var menuProvider: (@MainActor (String, UIView) -> UIMenu?)?
+
+    private let paper = UIView()
+    private let thumbnail = UIImageView()
+
+    /// 表紙の縦横比（A4 縦に近い形）。
+    static let paperAspect: CGFloat = 1.3
+
+    init(note: HomeRecentNote, width: CGFloat, dot: Bool, subtitle: String) {
+        noteID = note.id
+        super.init(frame: .zero)
+        let primary: UIColor = dot ? DotTheme.text : .label
+        let secondary: UIColor = dot ? DotTheme.textSecondary : .secondaryLabel
+
+        paper.translatesAutoresizingMaskIntoConstraints = false
+        paper.layer.cornerRadius = 8
+        paper.layer.cornerCurve = .continuous
+        if dot {
+            paper.layer.borderWidth = 1
+            paper.layer.borderColor = DotTheme.hairline.cgColor
+        } else {
+            paper.layer.shadowColor = UIColor.black.cgColor
+            paper.layer.shadowOpacity = 0.12
+            paper.layer.shadowRadius = 3
+            paper.layer.shadowOffset = CGSize(width: 0, height: 1)
+            paper.layer.borderWidth = 0.5
+            paper.layer.borderColor = UIColor.separator.cgColor
+        }
+        if note.isLocked {
+            paper.backgroundColor = dot ? DotTheme.tileRaised : .tertiarySystemFill
+            let lock = UIImageView(image: UIImage(systemName: "lock.fill"))
+            lock.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .title2)
+            lock.tintColor = secondary
+            lock.translatesAutoresizingMaskIntoConstraints = false
+            paper.addSubview(lock)
+            NSLayoutConstraint.activate([
+                lock.centerXAnchor.constraint(equalTo: paper.centerXAnchor),
+                lock.centerYAnchor.constraint(equalTo: paper.centerYAnchor),
+            ])
+        } else {
+            paper.backgroundColor = .white
+            thumbnail.translatesAutoresizingMaskIntoConstraints = false
+            thumbnail.contentMode = .scaleAspectFill
+            thumbnail.clipsToBounds = true
+            thumbnail.layer.cornerRadius = 8
+            thumbnail.layer.cornerCurve = .continuous
+            thumbnail.isAccessibilityElement = false
+            paper.addSubview(thumbnail)
+            NSLayoutConstraint.activate([
+                thumbnail.topAnchor.constraint(equalTo: paper.topAnchor),
+                thumbnail.bottomAnchor.constraint(equalTo: paper.bottomAnchor),
+                thumbnail.leadingAnchor.constraint(equalTo: paper.leadingAnchor),
+                thumbnail.trailingAnchor.constraint(equalTo: paper.trailingAnchor),
+            ])
+        }
+
+        let titleLabel = UILabel()
+        titleLabel.text = note.title.isEmpty ? "無題のノート" : note.title
+        titleLabel.font = UIFont.preferredFont(forTextStyle: .footnote).withWeight(.semibold)
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = primary
+        titleLabel.numberOfLines = 2
+        titleLabel.lineBreakMode = .byTruncatingTail
+
+        let subtitleLabel = UILabel()
+        subtitleLabel.text = subtitle
+        subtitleLabel.font = UIFont.monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .regular)
+        subtitleLabel.textColor = secondary
+        subtitleLabel.numberOfLines = 1
+        subtitleLabel.lineBreakMode = .byTruncatingTail
+
+        let column = UIStackView(arrangedSubviews: [paper, titleLabel, subtitleLabel])
+        column.axis = .vertical
+        column.alignment = .fill
+        column.spacing = 3
+        column.setCustomSpacing(7, after: paper)
+        column.isUserInteractionEnabled = false
+        column.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(column)
+        NSLayoutConstraint.activate([
+            column.topAnchor.constraint(equalTo: topAnchor),
+            column.bottomAnchor.constraint(equalTo: bottomAnchor),
+            column.leadingAnchor.constraint(equalTo: leadingAnchor),
+            column.trailingAnchor.constraint(equalTo: trailingAnchor),
+            widthAnchor.constraint(equalToConstant: width),
+            paper.heightAnchor.constraint(equalTo: paper.widthAnchor, multiplier: Self.paperAspect),
+        ])
+
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        var spoken = [titleLabel.text ?? ""]
+        if note.isLocked { spoken.append("ロック") }
+        if !note.subject.isEmpty { spoken.append(note.subject) }
+        spoken.append(subtitle)
+        accessibilityLabel = spoken.joined(separator: " ")
+        accessibilityHint = "前に見ていたページから開きます"
+        accessibilityIdentifier = "home-recent-\(note.id)"
+
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        addInteraction(UIContextMenuInteraction(delegate: self))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
+
+    func setThumbnail(_ image: UIImage) {
+        thumbnail.image = image
+    }
+
+    @objc private func tapped() {
+        onOpen?(noteID)
+    }
+
+    // MARK: UIContextMenuInteractionDelegate
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        guard let menu = menuProvider?(noteID, self) else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
+    }
 }

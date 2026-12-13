@@ -25,3 +25,41 @@ enum LastPageMemory {
         return index
     }
 }
+
+/// ノートを最後に開いた時刻（この端末だけ）。ホームの「最近開いたノート」（Library/HomeLayout.swift の HomeRecent）に使う。
+/// 値は `{ノートの id: 1970年からの秒}`。増えすぎないよう、新しい方から maxEntries 件だけ残す。
+enum NoteOpenedMemory {
+    static let defaultsKey = "notes.openedAt"
+    static let maxEntries = 60
+
+    static func all(defaults: UserDefaults = .standard) -> [String: Date] {
+        guard let raw = defaults.dictionary(forKey: defaultsKey) else { return [:] }
+        var out: [String: Date] = [:]
+        for (id, value) in raw {
+            if let seconds = (value as? NSNumber)?.doubleValue {
+                out[id] = Date(timeIntervalSince1970: seconds)
+            }
+        }
+        return out
+    }
+
+    /// 開いたことを覚える（本棚がノートの画面を出した時）。
+    static func record(noteID: String, at date: Date = Date(), defaults: UserDefaults = .standard) {
+        guard !noteID.isEmpty else { return }
+        var raw: [String: Double] = [:]
+        for (id, value) in all(defaults: defaults) { raw[id] = value.timeIntervalSince1970 }
+        raw[noteID] = date.timeIntervalSince1970
+        if raw.count > maxEntries {
+            let kept = raw.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(maxEntries)
+            raw = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+        }
+        defaults.set(raw, forKey: defaultsKey)
+    }
+
+    /// 記録を消す（ノートを完全に消した時など）。
+    static func forget(noteID: String, defaults: UserDefaults = .standard) {
+        guard var raw = defaults.dictionary(forKey: defaultsKey), raw[noteID] != nil else { return }
+        raw.removeValue(forKey: noteID)
+        defaults.set(raw, forKey: defaultsKey)
+    }
+}

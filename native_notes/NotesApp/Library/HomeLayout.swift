@@ -131,3 +131,335 @@ struct HomeBrief: Equatable, Sendable {
         return b
     }
 }
+
+// MARK: - 今からやること・最近開いたノート（Swift だけ。本人の頼みで足した欄。docs/OLD-HOME-LAYOUT.md の 6）
+
+extension HomeLayout {
+    /// 「最近開いたノート」の1枚の幅（iPhone は少し小さく）。
+    var recentCardWidth: CGFloat { arrangement == .phone ? 100 : 120 }
+}
+
+/// 「今からやること」の1行。
+struct HomeNowItem: Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        /// 今日の予定の項目（左の丸で済みにできる）。ノート・問題が付いていれば、それを開く。
+        case agenda(itemID: String, blockID: String, noteID: String, assignmentID: String)
+        /// 学習支援の問題（取り組む日が今日まで）。
+        case assignment(id: String, noteID: String)
+        /// 今日の復習（暗記マーカーとカード）。
+        case review
+        /// 授業でわからなかったこと（いちばん古いもの）。
+        case classQuestion(noteID: String, page: Int?)
+    }
+
+    /// 並べる順（小さいほど上）。
+    enum Urgency: Int, Comparable, Sendable {
+        /// 今の時間帯・まもなく始まる予定。
+        case now = 0
+        /// 時間帯の終わり・取り組む日が過ぎた。
+        case overdue = 1
+        /// 今日の分（時刻の無い予定の次の項目・今日取り組む問題）。
+        case today = 2
+        /// 今日の予定のまだ先の項目。
+        case later = 3
+        /// 今日の復習。
+        case review = 4
+        /// わからなかったことの見直し。
+        case question = 5
+
+        static func < (lhs: Urgency, rhs: Urgency) -> Bool { lhs.rawValue < rhs.rawValue }
+    }
+
+    var kind: Kind
+    var urgency: Urgency
+    var title: String
+    var subject = ""
+    /// 2行目（「16:00〜17:00 ・ 30分」「暗記マーカー 3問 ・ カード 12枚」など）。
+    var detail = ""
+    /// 左の札（「今」「まもなく」「遅れ」「今日」「次」。無ければ空）。
+    var badge = ""
+    /// 右のボタンの字（「開く」「解く」「復習」「見直す」）。
+    var actionTitle = "開く"
+    /// 予定の項目以外の行の左の印（SF Symbols）。
+    var symbol = "circle"
+
+    /// 左の丸で済みにできるか（予定の項目だけ）。
+    var canComplete: Bool {
+        if case .agenda = kind { return true }
+        return false
+    }
+}
+
+/// 「今からやること」の選び方。今ある値（今日の予定・問題・今日の復習・わからなかったこと）から、
+/// 今すぐやる 1〜3 件を選ぶ。順は「今の時間帯（とまもなく始まる予定）→ 遅れているもの → 今日の分 → 今日の予定の先の項目
+/// → 今日の復習 → わからなかったこと」。予定の項目に付いた問題・わからなかったことは二重に出さない。
+enum HomeNow {
+    /// 出す数。
+    static let limit = 3
+    /// 予定の項目は2つまで（ほかのやることも見えるように）。
+    static let agendaLimit = 2
+    /// これより先に始まる時間帯は「まもなく」（分）。
+    static let soonMinutes = 60
+    /// 始まりだけで終わりの無い時間帯の長さ（項目の分の合計がこれより短い時）。
+    static let defaultBlockMinutes = 60
+
+    /// 今の時刻（0 時からの分）。
+    static func minutes(of date: Date, calendar: Calendar = .current) -> Int {
+        let c = calendar.dateComponents([.hour, .minute], from: date)
+        return (c.hour ?? 0) * 60 + (c.minute ?? 0)
+    }
+
+    private enum Group: Hashable {
+        case agenda
+        case assignment
+        case review
+        case question
+    }
+
+    private struct Candidate {
+        var item: HomeNowItem
+        var group: Group
+        /// 同じものを指す鍵（予定の項目・問題・わからなかったこと）。
+        var keys: [String]
+    }
+
+    /// 集めた値から選ぶ（UI に触らない）。today は YYYY-MM-DD、nowMinutes は 0 時からの分。
+    static func select(
+        agenda: Agenda?,
+        isChecked: (String) -> Bool,
+        assignments: [Assignment],
+        classQuestions: [ClassQuestion],
+        stickersDue: Int,
+        cardsDue: Int,
+        today: String,
+        nowMinutes: Int,
+        limit: Int = HomeNow.limit
+    ) -> [HomeNowItem] {
+        var candidates: [Candidate] = []
+
+        // 予定: 優先度の順（時間帯の予定は元の順）に、まだの項目。
+        if let agenda {
+            var firstUntimed = true
+            for block in agenda.orderedBlocks {
+                for item in block.items where !isChecked(item.id) {
+                    let urgency: HomeNowItem.Urgency
+                    let badge: String
+                    if let start = AgendaTime.minutes(block.start) {
+                        let end = AgendaTime.minutes(block.end) ?? (start + max(block.minutes, defaultBlockMinutes))
+                        if nowMinutes >= end {
+                            urgency = .overdue
+                            badge = "遅れ"
+                        } else if nowMinutes >= start {
+                            urgency = .now
+                            badge = "今"
+                        } else if start - nowMinutes <= soonMinutes {
+                            urgency = .now
+                            badge = "まもなく"
+                        } else {
+                            urgency = .later
+                            badge = ""
+                        }
+                    } else if firstUntimed {
+                        // 時刻の無い予定（優先度のまとまり）は、最初のまだの項目が「次にやること」。
+                        firstUntimed = false
+                        urgency = .today
+                        badge = "次"
+                    } else {
+                        urgency = .later
+                        badge = ""
+                    }
+                    var detail: [String] = []
+                    let when = block.start.isEmpty ? block.slot : block.timeText
+                    if !when.isEmpty { detail.append(when) }
+                    if item.minutes > 0 { detail.append("\(item.minutes)分") }
+                    var keys = ["i:\(item.id)"]
+                    if !item.assignmentId.isEmpty { keys.append("a:\(item.assignmentId)") }
+                    if !item.classQuestion.isEmpty { keys.append("q:\(item.classQuestion)") }
+                    candidates.append(Candidate(
+                        item: HomeNowItem(
+                            kind: .agenda(itemID: item.id, blockID: block.id, noteID: item.noteId, assignmentID: item.assignmentId),
+                            urgency: urgency,
+                            title: item.task,
+                            subject: item.subject,
+                            detail: detail.joined(separator: " ・ "),
+                            badge: badge,
+                            actionTitle: item.assignmentId.isEmpty ? "開く" : "解く"
+                        ),
+                        group: .agenda,
+                        keys: keys
+                    ))
+                }
+            }
+        }
+
+        // 問題: まだやっていなくて、取り組む日が今日まで（日の無いものは今日の分）。取り組む日の早い順。
+        let due = assignments.enumerated()
+            .filter { $0.element.todo && ($0.element.forDate.isEmpty || $0.element.forDate <= today) }
+            .sorted { a, b in
+                let ka = a.element.forDate.isEmpty ? today : a.element.forDate
+                let kb = b.element.forDate.isEmpty ? today : b.element.forDate
+                return ka != kb ? ka < kb : a.offset < b.offset
+            }
+            .map(\.element)
+        for assignment in due {
+            let overdue = !assignment.forDate.isEmpty && assignment.forDate < today
+            var detail = [assignment.kindLabel]
+            detail.append(overdue ? "\(AgendaTime.monthDay(assignment.forDate))に取り組む予定" : "今日取り組む")
+            candidates.append(Candidate(
+                item: HomeNowItem(
+                    kind: .assignment(id: assignment.assignmentId, noteID: assignment.noteId),
+                    urgency: overdue ? .overdue : .today,
+                    title: assignment.displayTitle,
+                    subject: assignment.subject,
+                    detail: detail.joined(separator: " ・ "),
+                    badge: overdue ? "遅れ" : "今日",
+                    actionTitle: "解く",
+                    symbol: "square.and.pencil"
+                ),
+                group: .assignment,
+                keys: ["a:\(assignment.assignmentId)"]
+            ))
+        }
+
+        // 今日の復習（暗記マーカーとカード）。
+        if stickersDue + cardsDue > 0 {
+            var detail: [String] = []
+            if stickersDue > 0 { detail.append("暗記マーカー \(stickersDue)問") }
+            if cardsDue > 0 { detail.append("カード \(cardsDue)枚") }
+            candidates.append(Candidate(
+                item: HomeNowItem(
+                    kind: .review, urgency: .review, title: "今日の復習",
+                    detail: detail.joined(separator: " ・ "), actionTitle: "復習",
+                    symbol: "arrow.triangle.2.circlepath"
+                ),
+                group: .review,
+                keys: ["review"]
+            ))
+        }
+
+        // 授業でわからなかったこと（古い順。1つだけ出す）。
+        let openQuestions = classQuestions.filter { !$0.resolved }
+        for question in openQuestions {
+            candidates.append(Candidate(
+                item: HomeNowItem(
+                    kind: .classQuestion(noteID: question.noteID, page: question.page),
+                    urgency: .question,
+                    title: question.text,
+                    subject: question.subject,
+                    detail: "わからなかったこと \(openQuestions.count)件",
+                    actionTitle: "見直す",
+                    symbol: "questionmark.bubble"
+                ),
+                group: .question,
+                keys: ["q:\(question.id)"]
+            ))
+        }
+
+        // 急ぐ順に並べ（同じ順位は上で足した順）、重なり・数の上限を見ながら取る。
+        let sorted = candidates.enumerated()
+            .sorted { a, b in
+                a.element.item.urgency != b.element.item.urgency
+                    ? a.element.item.urgency < b.element.item.urgency
+                    : a.offset < b.offset
+            }
+            .map(\.element)
+        var used = Set<String>()
+        var counts: [Group: Int] = [:]
+        var out: [HomeNowItem] = []
+        for candidate in sorted {
+            guard out.count < max(0, limit) else { break }
+            if candidate.keys.contains(where: { used.contains($0) }) { continue }
+            let cap = candidate.group == .agenda ? agendaLimit : (candidate.group == .assignment ? limit : 1)
+            if counts[candidate.group, default: 0] >= cap { continue }
+            out.append(candidate.item)
+            used.formUnion(candidate.keys)
+            counts[candidate.group, default: 0] += 1
+        }
+        return out
+    }
+}
+
+/// 「最近開いたノート」の1枚。
+struct HomeRecentNote: Equatable, Sendable {
+    var id: String
+    var title: String
+    var subject = ""
+    /// 最後に開いた時刻（開いた記録が無いノートは nil。その時は更新日で並べた補い）。
+    var openedAt: Date?
+    var updatedAt: Date
+    /// ロックしたノート（絵を出さない）。
+    var isLocked = false
+}
+
+/// 「最近開いたノート」の選び方。開いた記録（NoteOpenedMemory）の新しい順。
+/// 記録が少ない間（この欄を足したばかりなど）は、残りを更新日の新しい順で補う。ゴミ箱のノートは出さない。
+enum HomeRecent {
+    static let limit = 10
+
+    static func select(documents: [StudyDocument], openedAt: [String: Date], lockedIDs: Set<String>,
+                       limit: Int = HomeRecent.limit) -> [HomeRecentNote] {
+        let live = documents.filter { !$0.isTrashed }
+        let opened = live.compactMap { note -> (StudyDocument, Date)? in
+            guard let date = openedAt[note.id] else { return nil }
+            return (note, date)
+        }
+        .sorted { a, b in a.1 != b.1 ? a.1 > b.1 : a.0.id < b.0.id }
+        .map { $0.0 }
+        let rest = live.filter { openedAt[$0.id] == nil }
+            .sorted { a, b in a.updatedAt != b.updatedAt ? a.updatedAt > b.updatedAt : a.id < b.id }
+        return (opened + rest).prefix(max(0, limit)).map { note in
+            HomeRecentNote(
+                id: note.id, title: note.title, subject: note.subject,
+                openedAt: openedAt[note.id], updatedAt: note.updatedAt,
+                isLocked: lockedIDs.contains(note.id)
+            )
+        }
+    }
+}
+
+/// ホームのいちばん上の2つの欄（今からやること・最近開いたノート）と、「今日」の欄を出すか。
+struct HomeTop: Equatable, Sendable {
+    /// 「今日」の欄（今日の一言・今日の面・目標）を出すか（「⋯」で隠せる）。
+    var showsToday = true
+    /// 今からやること。nil は欄を出さない（隠した時・予定の置き場が無くやることも無い時）。空は「今やることはありません」。
+    var now: [HomeNowItem]?
+    /// 最近開いたノート。空なら欄を出さない。
+    var recent: [HomeRecentNote] = []
+}
+
+/// ホームの欄を出す・隠す（この端末だけ。「今日」の欄は TodayDashboardPreference）。
+enum HomeSectionPreference {
+    static let nowHiddenKey = "library.home.now.hidden"
+    static let recentHiddenKey = "library.home.recent.hidden"
+
+    static func isNowHidden(_ defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: nowHiddenKey) }
+    static func setNowHidden(_ value: Bool, _ defaults: UserDefaults = .standard) { defaults.set(value, forKey: nowHiddenKey) }
+    static func isRecentHidden(_ defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: recentHiddenKey) }
+    static func setRecentHidden(_ value: Bool, _ defaults: UserDefaults = .standard) { defaults.set(value, forKey: recentHiddenKey) }
+
+    /// ホームの欄が全部隠れているか（今日・今からやること・最近開いたノート）。
+    static func allHidden(_ defaults: UserDefaults = .standard) -> Bool {
+        TodayDashboardPreference.isHidden(defaults) && isNowHidden(defaults) && isRecentHidden(defaults)
+    }
+}
+
+extension HomeText {
+    /// 「たった今」「5分前」「3時間前」「昨日」「4日前」、それより前は「12/3」。
+    static func relative(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+        let seconds = now.timeIntervalSince(date)
+        if seconds < 60 { return "たった今" }
+        if seconds < 3600 { return "\(Int(seconds / 60))分前" }
+        if calendar.isDate(date, inSameDayAs: now) { return "\(Int(seconds / 3600))時間前" }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+        if days <= 1 { return "昨日" }
+        if days < 7 { return "\(days)日前" }
+        let c = calendar.dateComponents([.month, .day], from: date)
+        return "\(c.month ?? 0)/\(c.day ?? 0)"
+    }
+
+    /// 最近開いたノートの1枚の下の字（開いた記録が無ければ更新日）。
+    static func recentSubtitle(_ note: HomeRecentNote, now: Date, calendar: Calendar = .current) -> String {
+        if let opened = note.openedAt { return relative(opened, now: now, calendar: calendar) }
+        return "更新 " + relative(note.updatedAt, now: now, calendar: calendar)
+    }
+}
