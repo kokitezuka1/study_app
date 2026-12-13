@@ -4,8 +4,9 @@ import Security
 
 // 朝の音声・Podcast が使う、自宅サーバーへの接続（今のアプリの HomeServerConfig / HomeServerClient / HomeSyncApi の一部）。
 //
-// サーバーの URL・AI の合言葉・同期の合言葉は、どれも設定画面で本人が入れる値（既定は空）。
+// サーバーの URL・AI の合言葉・同期の合言葉は、どれも設定画面で本人が入れる値。
 // URL は UserDefaults、合言葉は Keychain に置く。コードに URL や合言葉を書かない。
+// 入れていない欄は、アプリに組み込んだ値（HomeServerDefaults。無ければ空）を使う。
 // 同期の担当が別に接続の仕組みを作ったら、`NotifyHomeServerClient` をそれに置き換えてよい
 // （朝の音声と Podcast が使うのは `request`・`kvRecordData`・`downloadBlob` だけ）。
 
@@ -69,7 +70,13 @@ struct NotifyServerSettings: Equatable, Sendable {
     /// 朝の音声を取れるか（URL と同期の合言葉）。
     var hasSync: Bool { !cleanBaseURL.isEmpty && !syncKey.trimmingCharacters(in: .whitespaces).isEmpty }
 
-    static func load(_ defaults: UserDefaults = .standard) -> NotifyServerSettings {
+    /// 使う設定（保存した値。空の欄は組み込みの値）。
+    static func load(_ defaults: UserDefaults = .standard, builtIn: HomeServerDefaults = .bundled) -> NotifyServerSettings {
+        builtIn.applied(to: loadStored(defaults))
+    }
+
+    /// 保存した値だけ（設定の画面が使う。組み込みの値は混ぜない）。
+    static func loadStored(_ defaults: UserDefaults = .standard) -> NotifyServerSettings {
         NotifyServerSettings(
             baseURL: defaults.string(forKey: baseURLKey) ?? "",
             aiToken: NotifyKeychain.read(aiTokenAccount),

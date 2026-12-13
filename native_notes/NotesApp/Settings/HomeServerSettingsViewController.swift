@@ -1,6 +1,6 @@
 import UIKit
 
-/// 自宅サーバーの設定（URL・AI の合言葉・同期の合言葉）。どれも空が既定で、本人が入れる。
+/// 自宅サーバーの設定（URL・AI の合言葉・同期の合言葉）。本人が入れる。空の欄は組み込みの値（HomeServerDefaults）を使う。
 /// URL は端末の設定、合言葉は Keychain に保存する。
 @MainActor
 final class HomeServerSettingsViewController: UITableViewController, UITextFieldDelegate {
@@ -25,9 +25,11 @@ final class HomeServerSettingsViewController: UITableViewController, UITextField
             self?.save()
         })
 
-        let settings = NotifyServerSettings.load()
+        // 保存した値だけを出す。空の欄は組み込みの値を使う（値そのものは出さず、そう書くだけ）。
+        let settings = NotifyServerSettings.loadStored()
+        let builtIn = HomeServerDefaults.bundled
         urlField.text = settings.baseURL
-        urlField.placeholder = "https://"
+        urlField.placeholder = HomeServerDefaults.fieldPlaceholder(builtIn.hasAddress, otherwise: "https://")
         urlField.keyboardType = .URL
         urlField.textContentType = .URL
         urlField.autocapitalizationType = .none
@@ -42,6 +44,8 @@ final class HomeServerSettingsViewController: UITableViewController, UITextField
             field.clearButtonMode = .whileEditing
             field.placeholder = "未設定"
         }
+        aiTokenField.placeholder = HomeServerDefaults.fieldPlaceholder(builtIn.hasAIToken, otherwise: "未設定")
+        syncKeyField.placeholder = HomeServerDefaults.fieldPlaceholder(builtIn.hasSyncKey, otherwise: "未設定")
         aiTokenField.text = settings.aiToken
         syncKeyField.text = settings.syncKey
         for field in [urlField, aiTokenField, syncKeyField] {
@@ -88,6 +92,7 @@ final class HomeServerSettingsViewController: UITableViewController, UITextField
         switch section {
         case 0: "家のサーバーのURL。家のネットワーク（またはVPN）につながっている時に使います。"
         case 2: "合言葉は、この端末のキーチェーンにだけ保存します。"
+            + (HomeServerDefaults.bundled.isEmpty ? "" : "空の欄は、アプリに組み込んだ値を使います（欄を空にすると組み込みの値に戻ります）。")
         default: nil
         }
     }

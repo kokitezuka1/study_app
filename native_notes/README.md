@@ -15,6 +15,13 @@ xcodebuild test -scheme PrintNoteNotes \
 
 UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCREENSHOT_OUT_DIR=$PWD/screenshots` を付ける。
 
+自宅サーバーのアドレス・合言葉・証明書をアプリに組み込むとき（端末ごとに入れなくてよくなる）は、
+`xcodegen generate` の前に1回だけ（下の「自宅サーバーの組み込みの値」）:
+
+```sh
+python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいちばん上で
+```
+
 ## ファイルの役割
 
 - `project.yml` … XcodeGen の設定（アプリ・単体テスト・UI テスト。iPhone と iPad）。`project-share.yml` は共有シートの拡張と App Group、`project-mac.yml` は Mac Catalyst を足す時だけ使う。
@@ -656,3 +663,15 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 描いて止めて直した図形のつまみ（`EditorTools/SnappedShapeEditing.swift`）: `StrokeSnapper` が図形に直して置いた直後に、図形の道具と同じ形のつまみ（角・両端で大きさ、上で動かす、右で回す）。ペンシルでも指でもつかめ、外に描き始めると消える。PencilKit の線を差し替える（インク・作った時刻はそのまま、元に戻せる「図形の変更」）。四角・円・三角・座標軸は回すと多角形（座標軸は曲線）の形で保存する。
 - サイドバーの位置（`Library/LibrarySplitViewController.swift` の `LibrarySidebarSettings`）: 設定「外観 › サイドバーの位置」で左右（`UISplitViewController.primaryEdge`、開いているウインドウにもすぐ当てる）。
 - テスト `Tests/TabsRulerTests.swift`（タブの並び・ウインドウごとの保存・目盛りと単位・角度の吸い付き・辺と弧に沿わせる・図形のつまみの動かし方）。新しいファイルがあるので `xcodegen generate` が要る。
+
+## 自宅サーバーの組み込みの値（`Settings/HomeServerDefaults.swift`・`scripts/make-home-defaults.py`）
+
+- 今のアプリの `home_server_secrets.dart`（git に入れない）と同じ働き。サーバーのアドレス・ほかのアドレス・AI の合言葉・同期の合言葉・ルート証明書を、git に入れない `NotesApp/Resources/HomeServerDefaults.plist` に置き、アプリに入れる。設定で入れた値が空の欄だけこの値を使う（入れた値が勝つ。欄を空にすると組み込みの値に戻る）。ファイルが無ければ今までどおり空。
+- Mac での準備（1回だけ。値が変わったらやり直す）:
+  1. `study_app/lib/data/home_server_secrets.dart` が Mac にあることを確かめる（今のアプリを組み立てていれば有る）。
+  2. リポジトリのいちばん上で `python3 native_notes/scripts/make-home-defaults.py`。Dart の定数（`homeServerDefaultUrl`・`homeServerUrls`・`homeServerDefaultAiToken`・`homeServerSyncKey`・`homeServerRootCertificate`。複数行の `r'''…'''` も読む）を読んで plist を書く。値は出さず「あり／なし」と件数だけ出す。Dart のファイルが無ければ何も書かずに止まる。書き先が git で無視されていなければ書かない。
+  3. `cd native_notes && xcodegen generate`（`NotesApp` の下のファイルはあるものだけ取り込むので、plist を作ったあとに作り直す）。そのあと組み立てる。
+- ひな形 `scripts/HomeServerDefaults.example.plist`（値は空。`NotesApp` の外なのでアプリには入らない）。キー: `baseURL`・`alternateURLs`（文字の配列）・`aiToken`・`syncKey`・`rootCertificatePEM`。手で作るときはこれを `NotesApp/Resources/HomeServerDefaults.plist` に写して埋める。
+- 当てはめる所: AI（`AISettingsStore.load`。アドレスは今のアプリの `_bases` と同じく、入れたアドレスが組み込みの一覧にあれば一覧のほかのアドレスも試し、最後につながったものを先に。3つ目からは `AIServerSettings.extraURLs`）、同期（`HomeSyncController.effectiveConfig`・`syncKey`）、朝の音声・Podcast（`NotifyServerSettings.load`）、「つなぐ先」の確かめと「足りないもの」。ルート証明書は今のアプリと同じく、組み込みの証明書と貼り付けた証明書の両方を使う。秘書は使わない。
+- 設定の画面（`AISettingsViewController`・`HomeSyncSettingsViewController`・`HomeServerSettingsViewController`・「つなぐ先」）には保存した値だけを出し、空の欄は「組み込みの値を使っています」（詳細は「組み込み」）とだけ書く。合言葉は見せない。保存した値だけを読む `AISettingsStore.loadStored`・`NotifyServerSettings.loadStored`・`HomeSyncController.savedSyncKey` を足した（組み込みの値を保存に書き込まないため）。
+- テスト `Tests/HomeServerDefaultsTests.swift`（組み込みの値は差し込む。本物の plist は読まない）。組み込みの値がある Mac でも結果が変わらないよう、`NoteAITests` は `builtIn: .empty` を渡す。新しいファイルがあるので `xcodegen generate` が要る。

@@ -3,7 +3,8 @@ import Foundation
 // 「つなぐ先」の読み書き。
 //
 // 機能ごとの値は、今までと同じ置き場所（同じ UserDefaults のキー・同じキーチェーンの service/account）に、
-// できるだけ今までの読み書きの関数（HomeSyncConfig.load/save・AISettingsStore.load/save など）を通して読み書きする。
+// できるだけ今までの読み書きの関数（HomeSyncConfig.load/save・AISettingsStore.loadStored/save など）を通して読み書きする。
+// 読むのは保存した値だけ（組み込みの値 HomeServerDefaults は混ぜない。混ぜると、保存のときに書き込んでしまう）。
 // だから前に入れた値はそのまま出てきて、それぞれの通信の部分は何も変えなくてよい。
 // 新しく足すのは共通の設定と使い方だけで、キーはすべて「connections.」で始める。
 
@@ -138,7 +139,7 @@ struct ConnectionSettingsStore {
                 rootCertificatePEM: config.rootCertificatePEM
             ).limited(to: .sync)
         case .ai:
-            let ai = AISettingsStore.load(defaults: defaults, secrets: aiSecrets)
+            let ai = AISettingsStore.loadStored(defaults: defaults, secrets: aiSecrets)
             return ConnectionValues(
                 address: ai.baseURL,
                 backupAddress: ai.alternateURL,
@@ -202,7 +203,7 @@ struct ConnectionSettingsStore {
             config.save(defaults)
             secrets.write(v.serverKey, service: HomeSyncKeychain.service, account: HomeSyncKeychain.syncKeyAccount)
         case .ai:
-            var ai = AISettingsStore.load(defaults: defaults, secrets: aiSecrets)
+            var ai = AISettingsStore.loadStored(defaults: defaults, secrets: aiSecrets)
             ai.baseURL = v.address
             ai.alternateURL = v.backupAddress
             ai.token = v.aiToken

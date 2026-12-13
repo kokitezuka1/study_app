@@ -28,7 +28,8 @@ enum HomeSyncPrefetchMode: String, CaseIterable, Sendable {
     }
 }
 
-/// 家のサーバーへの接続の設定（端末ごと）。アドレスは本人が入れる。何も組み込まない。
+/// 家のサーバーへの接続の設定（端末ごと）。アドレスは本人が入れる。ここに読み書きするのは保存した値だけで、
+/// 空の欄に組み込みの値（HomeServerDefaults）を当てはめるのは HomeSyncController（`effectiveConfig`）。
 /// 合言葉はキーチェーン（HomeSyncKeychain）に置き、ここには持たない。
 struct HomeSyncConfig: Equatable, Sendable {
     /// 例 `https://<サーバー>:<ポート>`。2つ目からは予備（家の LAN と VPN など）。

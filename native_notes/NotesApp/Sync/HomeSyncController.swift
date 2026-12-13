@@ -73,7 +73,10 @@ final class HomeSyncController {
     /// ノートの PDF の背景（同期を始めている間だけ）。
     private(set) var pdfBackgrounds: PDFBackgroundSyncBridge?
     private let defaults: UserDefaults
+    /// 組み込みの値（空の欄に使う。テストでは差し替える）。
+    let builtIn: HomeServerDefaults
 
+    /// 保存した設定（設定の画面に出す値）。
     private(set) var config: HomeSyncConfig
     private(set) var engine: HomeSyncEngine?
     private(set) var snapshot = HomeSyncSnapshot()
@@ -83,13 +86,14 @@ final class HomeSyncController {
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
     init(notesDirectory: URL, imagesDirectory: URL, pdfDirectory: URL?, stateFolder: URL,
-         cards: CardLibrary?, defaults: UserDefaults = .standard) {
+         cards: CardLibrary?, defaults: UserDefaults = .standard, builtIn: HomeServerDefaults = .bundled) {
         self.notesDirectory = notesDirectory
         self.imagesDirectory = imagesDirectory
         self.pdfDirectory = pdfDirectory
         self.stateFolder = stateFolder
         self.cards = cards.map(CardSyncBridge.init(library:))
         self.defaults = defaults
+        self.builtIn = builtIn
         config = HomeSyncConfig.load(defaults)
     }
 
@@ -103,11 +107,17 @@ final class HomeSyncController {
         return controller
     }
 
-    /// 合言葉（キーチェーン）。
-    var syncKey: String { HomeSyncKeychain.read() ?? "" }
+    /// 保存した合言葉（キーチェーン。設定の画面に出す値）。
+    var savedSyncKey: String { HomeSyncKeychain.read() ?? "" }
+
+    /// 使う合言葉（保存した合言葉が空なら組み込みの合言葉）。
+    var syncKey: String { builtIn.effectiveSyncKey(saved: savedSyncKey) }
+
+    /// 使う設定（空の欄は組み込みのアドレス・証明書）。
+    var effectiveConfig: HomeSyncConfig { builtIn.applied(to: config) }
 
     /// アドレスと合言葉がそろっていて、同期を使う設定か。
-    var isConfigured: Bool { config.enabled && config.hasAddress && !syncKey.isEmpty }
+    var isConfigured: Bool { config.enabled && effectiveConfig.hasAddress && !syncKey.isEmpty }
 
     // MARK: 始める・止める
 
@@ -117,8 +127,9 @@ final class HomeSyncController {
             publish(engine == nil ? HomeSyncSnapshot() : snapshot)
             return
         }
-        let transport = URLSessionHomeTransport(addresses: config.cleanAddresses,
-                                                rootCertificatePEM: config.rootCertificatePEM)
+        let effective = effectiveConfig
+        let transport = URLSessionHomeTransport(addresses: effective.cleanAddresses,
+                                                rootCertificatePEM: effective.rootCertificatePEM)
         let api = HomeSyncClient(transport: transport, key: syncKey)
         let state = FileHomeSyncState(folder: stateFolder)
         Self.redeliverKvIfNeeded(state: state)

@@ -16,6 +16,10 @@ study_app/ios/Runner/GoogleService-Info.plist
 study_app/macos/Runner/GoogleService-Info.plist
 study_app/lib/firebase_options.dart
 
+# Swift 版ノートの「組み込みの値」(自宅サーバーのアドレス・合言葉・証明書。手元にだけ置く)。
+# native_notes/scripts/make-home-defaults.py が study_app の home_server_secrets.dart から作る。
+native_notes/NotesApp/Resources/HomeServerDefaults.plist
+
 # Pythonのキャッシュ
 __pycache__/
 

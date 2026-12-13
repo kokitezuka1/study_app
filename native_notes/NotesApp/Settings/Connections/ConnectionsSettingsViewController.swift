@@ -226,6 +226,13 @@ final class ConnectionsSettingsViewController: UITableViewController, UITextFiel
         for field in [addressField, backupField, serverKeyField, aiTokenField] {
             field.delegate = self
         }
+        // 空の欄は組み込みの値を使う（秘書は使わない）。値そのものは出さず、そう書くだけ。
+        let builtIn = HomeServerDefaults.bundled
+        addressField.placeholder = HomeServerDefaults.fieldPlaceholder(builtIn.hasAddress, otherwise: "https://…")
+        backupField.placeholder = HomeServerDefaults.fieldPlaceholder(
+            builtIn.knownURLs.count > 1, otherwise: "任意（VPN などのアドレス）")
+        serverKeyField.placeholder = HomeServerDefaults.fieldPlaceholder(builtIn.hasSyncKey, otherwise: "未設定")
+        aiTokenField.placeholder = HomeServerDefaults.fieldPlaceholder(builtIn.hasAIToken, otherwise: "未設定")
         adoptExistingValuesIfNeeded()
         fillFields()
     }
@@ -385,6 +392,9 @@ final class ConnectionsSettingsViewController: UITableViewController, UITextFiel
             var text = "ここに入れたアドレスと合言葉を、「共通の設定」にした機能がみんな使います。"
                 + "「合言葉」は同期・秘書・朝の音声に、「AIの合言葉」はAIとPodcastに使います。"
                 + "合言葉はこの端末のキーチェーンにだけ保存し、目のボタンを押した時だけ見えます。"
+            if !HomeServerDefaults.bundled.isEmpty {
+                text += "空の欄は、アプリに組み込んだ値を使います（秘書を除く。欄を空にすると組み込みの値に戻ります）。"
+            }
             if let errorText { text = errorText + "\n\n" + text }
             return text
         case .check:
@@ -407,7 +417,8 @@ final class ConnectionsSettingsViewController: UITableViewController, UITextFiel
             let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
             var content = UIListContentConfiguration.valueCell()
             content.text = "ルート証明書"
-            content.secondaryText = settings.shared.rootCertificatePEM.isEmpty ? "なし" : "あり"
+            content.secondaryText = settings.shared.rootCertificatePEM.isEmpty
+                ? (HomeServerDefaults.bundled.hasCertificate ? "組み込み" : "なし") : "あり"
             cell.contentConfiguration = content
             cell.accessoryView = nil
             cell.accessoryType = .disclosureIndicator
@@ -446,7 +457,7 @@ final class ConnectionsSettingsViewController: UITableViewController, UITextFiel
     /// 「共通の設定 · つながりました」など。
     private func statusLine(_ service: ConnectionService) -> String {
         var parts = [settings.mode(for: service).label]
-        let missing = settings.missing(for: service)
+        let missing = settings.missing(for: service, builtIn: .bundled)
         if settings.isOutOfSync(service) {
             parts.append("ほかの画面で別の値が入っています")
         } else if let result = results[service] {
@@ -499,6 +510,8 @@ final class ConnectionServiceViewController: UITableViewController {
     private var result: ConnectionCheckResult?
     private var checking = false
     private let sharedSwitch = UISwitch()
+    /// 空の欄に使う組み込みの値（秘書は使わない）。
+    private var builtIn: HomeServerDefaults { service == .secretary ? .empty : .bundled }
 
     init(service: ConnectionService, store: ConnectionSettingsStore, result: ConnectionCheckResult?) {
         self.service = service
@@ -688,20 +701,21 @@ final class ConnectionServiceViewController: UITableViewController {
             cell.selectionStyle = .default
         case .address:
             content.text = "アドレス"
-            content.secondaryText = values.address.isEmpty ? "未設定" : values.address
+            content.secondaryText = values.address.isEmpty ? (builtIn.hasAddress ? "組み込み" : "未設定") : values.address
             content.prefersSideBySideTextAndSecondaryText = true
         case .backup:
             content.text = "予備"
-            content.secondaryText = values.backupAddress.isEmpty ? "なし" : values.backupAddress
+            content.secondaryText = values.backupAddress.isEmpty
+                ? (builtIn.knownURLs.count > 1 ? "組み込み" : "なし") : values.backupAddress
         case .serverKey:
             content.text = "合言葉"
-            content.secondaryText = values.serverKey.isEmpty ? "未設定" : "設定済み"
+            content.secondaryText = values.serverKey.isEmpty ? (builtIn.hasSyncKey ? "組み込み" : "未設定") : "設定済み"
         case .aiToken:
             content.text = "AIの合言葉"
-            content.secondaryText = values.aiToken.isEmpty ? "未設定" : "設定済み"
+            content.secondaryText = values.aiToken.isEmpty ? (builtIn.hasAIToken ? "組み込み" : "未設定") : "設定済み"
         case .certificate:
             content.text = "ルート証明書"
-            content.secondaryText = values.rootCertificatePEM.isEmpty ? "なし" : "あり"
+            content.secondaryText = values.rootCertificatePEM.isEmpty ? (builtIn.hasCertificate ? "組み込み" : "なし") : "あり"
         case .editCustom:
             content = .cell()
             content.text = "個別の設定（詳細）"
