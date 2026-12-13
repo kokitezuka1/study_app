@@ -10,6 +10,9 @@ final class NewNotePaperViewController: UIViewController {
     private var choices: [PaperChoiceControl] = []
     private let paperControl = UISegmentedControl(items: PagePaper.allCases.map(\.label))
     private let spacingControl = UISegmentedControl(items: PageTemplate.spacingChoices.map { "\($0.label)（\(Int($0.mm))mm）" })
+    /// 線の間隔を 4〜20mm の間で細かく決める（0.5mm きざみ。今のアプリの範囲と同じ）。
+    private let spacingSlider = UISlider()
+    private let spacingValueLabel = UILabel()
 
     init(initial: PageTemplate, completion: @escaping @MainActor (PageTemplate) -> Void) {
         template = initial
@@ -82,6 +85,37 @@ final class NewNotePaperViewController: UIViewController {
             self.template.spacingMm = PageTemplate.spacingChoices[index].mm
             self.refresh()
         }, for: .valueChanged)
+        spacingSlider.minimumValue = Float(PageTemplate.spacingRange.lowerBound)
+        spacingSlider.maximumValue = Float(PageTemplate.spacingRange.upperBound)
+        spacingSlider.accessibilityLabel = "線の間隔"
+        spacingSlider.accessibilityIdentifier = "newNotePaperSpacing"
+        spacingSlider.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            let mm = PageTemplate.normalizedSpacing(Double(self.spacingSlider.value))
+            guard mm != self.template.spacingMm else {
+                // 動かしている間も、つまみは 0.5mm の位置に合わせる。
+                self.spacingSlider.value = Float(mm)
+                return
+            }
+            self.template.spacingMm = mm
+            self.refresh()
+        }, for: .valueChanged)
+        spacingValueLabel.font = UIFont.monospacedDigitSystemFont(
+            ofSize: UIFont.preferredFont(forTextStyle: .subheadline).pointSize, weight: .semibold
+        )
+        spacingValueLabel.textColor = dot ? DotTheme.text : .label
+        spacingValueLabel.textAlignment = .right
+        spacingValueLabel.setContentHuggingPriority(.required, for: .horizontal)
+        spacingValueLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        if dot {
+            spacingSlider.minimumTrackTintColor = DotTheme.accent
+            spacingSlider.maximumTrackTintColor = DotTheme.tileRaised
+            spacingSlider.tintColor = DotTheme.textSecondary
+        }
+        let spacingRow = UIStackView(arrangedSubviews: [spacingSlider, spacingValueLabel])
+        spacingRow.axis = .horizontal
+        spacingRow.alignment = .center
+        spacingRow.spacing = 12
         if dot {
             for control in [paperControl, spacingControl] {
                 control.backgroundColor = DotTheme.tile
@@ -106,7 +140,9 @@ final class NewNotePaperViewController: UIViewController {
         stack.setCustomSpacing(24, after: paperControl)
         stack.addArrangedSubview(heading(3, "線の間隔", dot: dot))
         stack.addArrangedSubview(spacingControl)
-        stack.setCustomSpacing(20, after: spacingControl)
+        stack.setCustomSpacing(12, after: spacingControl)
+        stack.addArrangedSubview(spacingRow)
+        stack.setCustomSpacing(20, after: spacingRow)
         stack.addArrangedSubview(note)
 
         let margins = scroll.contentLayoutGuide
@@ -159,8 +195,14 @@ final class NewNotePaperViewController: UIViewController {
         paperControl.selectedSegmentIndex = PagePaper.allCases.firstIndex(of: template.paper) ?? 0
         spacingControl.selectedSegmentIndex = PageTemplate.spacingChoices.firstIndex { $0.mm == template.spacingMm }
             ?? UISegmentedControl.noSegment
+        spacingSlider.value = Float(template.spacingMm)
+        spacingValueLabel.text = PageTemplate.spacingText(template.spacingMm)
+        spacingSlider.accessibilityValue = PageTemplate.spacingText(template.spacingMm)
         // 白紙には線が無いので、間隔は選べない。
-        spacingControl.isEnabled = template.style != .blank
+        let lined = template.style != .blank
+        spacingControl.isEnabled = lined
+        spacingSlider.isEnabled = lined
+        spacingValueLabel.alpha = lined ? 1 : 0.4
     }
 
     private func finish() {
@@ -168,6 +210,24 @@ final class NewNotePaperViewController: UIViewController {
         chosen.saveAsNewNote()
         let completion = completion
         dismiss(animated: true) { completion(chosen) }
+    }
+}
+
+extension PageTemplate {
+    /// 線・点の間隔の範囲（mm。今のアプリと同じ 4〜20）。
+    static let spacingRange: ClosedRange<Double> = 4...20
+
+    /// 間隔を範囲に収め、0.5mm きざみに丸める（スライダーの値から）。
+    static func normalizedSpacing(_ mm: Double) -> Double {
+        guard mm.isFinite else { return 8 }
+        let clamped = min(max(mm, spacingRange.lowerBound), spacingRange.upperBound)
+        return (clamped * 2).rounded() / 2
+    }
+
+    /// 「8mm」「7.5mm」。
+    static func spacingText(_ mm: Double) -> String {
+        let value = normalizedSpacing(mm)
+        return value == value.rounded() ? "\(Int(value))mm" : String(format: "%.1fmm", value)
     }
 }
 

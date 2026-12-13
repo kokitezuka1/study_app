@@ -567,3 +567,14 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 苦手ヒートマップ（`Cards/WeakHeatmap.swift`）: 「⋯ › 苦手ヒートマップ」。復習でまちがえた付箋（記録の ng > 0）の所を、まちがえた割合に応じて赤くにじませる（ページの付箋の下の層。ノートには書かない）。ノートを閉じると消える。
 - エディタ本体への手入れは小さく: 「＋」の項目は `Editor/EditorInsertExtras.swift`、`insertImage`・`changePages`・`currentPageIndex` を内部公開にした。
 - テスト `Tests/FunctionExpressionTests.swift`・`Tests/ImageCropTests.swift`。新しいファイルとフォルダ（`Graph/`）があるので `xcodegen generate` が要る。カメラの説明（`NSCameraUsageDescription`）は前からある。
+## 本棚の追加（今日の欄・線の間隔・クイックノート・書き出しの設定・元データの zip）
+
+- 今日の欄（「すべて」の上。`Library/TodayDashboard.swift` が数え方、`Library/TodayDashboardView.swift` が絵、`List/NotesListViewController+Today.swift` が一覧へのつなぎ）: 今日の予定の済んだ数／全部・残りの分・次にやる項目（優先度の順、左の丸でその場で済みに）、暗記マーカー・カードの今日の復習、未提出の問題、授業でわからなかったこと、いちばん近い目標まで何日。押すとその画面へ。見出しの矢印で閉じると1行だけ（この端末だけに覚える）、「⋯」の「「今日」の欄を表示」で隠せる。探している間・ほかの場所では出さない。予定・目標・問題・授業の質問が変わった時（`agendaDataChanged`・`ClassQuestionStore.didChange`）と日付が変わった時に数え直す。格子全体の見出し（`UICollectionViewCompositionalLayoutConfiguration.boundarySupplementaryItems`）なので、右上のボタンの並び（`topBarButtons`）は変えていない。
+- 新しいノートの線の間隔: 用紙のシート（`Library/NewNotePaperViewController.swift`）に 4〜20mm・0.5mm きざみのスライダー（5・8・12mm の早選びも残す）。丸め方は `PageTemplate.normalizedSpacing`。
+- クイックノート: 新規の長押しの2つ目。覚えた用紙に関わらず白紙ですぐ作って開く。
+- 書き出し（`Library/NoteExportCoordinator.swift` に一覧から移した。1冊ずつ裏で・進み具合・キャンセル・まとめて1つの共有シート）:
+  - 書き出しの設定（`Library/NoteExportOptionsViewController.swift`、設定の値は `PDF/NoteExportOptions.swift`）: ノートの長押し「書き出す › 書き出しの設定…」。範囲（すべて・ページ範囲「1-3, 5」）・形式（PDF・PNG）・書き込みを含める・背景を含める・共有か印刷。形式と含めるものは覚える。PNG は `PDF/NotePNGExporter.swift`（1ページ1枚、描く順は PDF と同じ）。
+  - 元データの zip（`Import/RawNoteArchive.swift`・`Import/ZipArchive.swift`）: 今のアプリの RawExportService と同じ形（`document.json` と `images/<キー>.<png|jpg>`。このアプリのキーは拡張子つきなので `images/abc.jpg.jpg` と重ねる）。このアプリだけが足すもの: `pdf/background.pdf`・`pdf/pages.json`・`blobs/<文字の配置のキー>`。何冊もなら `notes/<番号>-<題名>/` ごと。ノートの長押し・選んだノートの「書き出す」・「⋯ › 元データ（zip）」から。読み込みは「読み込む」で .zip を選ぶ（1冊なら今のフォルダに入れて開く）。読むと id と画像のキーを新しくし、ゴミ箱の印を外す。録音・履歴・ロック・カードは入れない。ロックしたノートは1冊なら解除してから、まとめての時は飛ばす。
+  - ZIP は外の部品を使わない。書くのは圧縮なし（UTF-8 の名前）、読むのは圧縮なしと deflate（iOS の Compression）。ZIP64・暗号は読めない。
+- ノートのタブはまだ（編集画面の作りを大きく変えるので今回は入れない）。
+- 新しいファイル: 上の `Library/TodayDashboard*.swift`・`Library/NoteExport*.swift`・`List/NotesListViewController+Today.swift`・`PDF/NoteExportOptions.swift`・`PDF/NotePNGExporter.swift`・`Import/ZipArchive.swift`・`Import/RawNoteArchive.swift`、テスト `Tests/ZipArchiveTests.swift`・`Tests/LibraryExtrasTests.swift`。`xcodegen generate` が要る。
