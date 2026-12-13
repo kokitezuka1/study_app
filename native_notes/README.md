@@ -25,7 +25,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - `NotesApp/Canvas/InkBridge.swift` … `Stroke` と PencilKit の `PKStroke` / `PKDrawing` の相互変換。線の id は、色・太さ・点が同じ線に前の id を引き継がせる。
 - `NotesApp/Canvas/PageCanvasView.swift` … 1ページの枠。見えている間だけ `PKCanvasView`（`InkCanvasView`）を載せ、外れたら外す。元に戻す対象になったページは外さない。手書きがぼやけないよう、キャンバスはページの画像座標を `inkScale` 倍した座標で描く（ページが画面に合うとき拡大率がほぼ1になる）。読み込むときに線へ拡大を掛け、保存するときに外して画像座標に戻す（線の id と「変わっていない」の判定はそのまま）。
 - `NotesApp/Editor/NoteEditorViewController.swift` … 編集画面（ツールバー、ページの縦並び、拡大縮小、見えているページの管理、全ページで1つの元に戻す履歴、Pencil のダブルタップ・スクイーズ）。
-- `NotesApp/EditorTools/` … エディタの道具（レーザーペン・図形の道具・あとで質問・囲んで選んでコピー＆貼り付け・2本指/3本指のタップ・1文字のショートカット・ページの回転・ナイト表示・線の種類・こすって消す・丸で囲んで選ぶ・Live Text・ペン先の位置・ツールバーのカスタマイズ）。下の「エディタの道具」。
+- `NotesApp/EditorTools/` … エディタの道具（レーザーペン・図形の道具・あとで質問・囲んで選んでコピー＆貼り付け・2本指/3本指のタップ・1文字のショートカット・ページの回転・ナイト表示・線の種類・こすって消す・丸で囲んで選ぶ・Live Text・ペン先の位置・ツールバーのカスタマイズ・定規と三角定規と分度器・描いて止めて直した図形のつまみ）。下の「エディタの道具」。
 - `NotesApp/Editor/ExtraUndoPatch.swift` … ページの操作を元に戻す・やり直す時、ノートの `extra` のうちその操作が変えたキーだけを戻す差分（後でほかの所が書いた会話・しおり・目次などは消さない。キーごと、中までは見ない）。テストは `Tests/ExtraUndoPatchTests.swift`。
 - `NotesApp/List/NotesListViewController.swift` … ノートの一覧（新規・開く・名前の変更・削除）。
 - `Tests/` … 単体テスト（JSON の形、保存の0.5秒、PencilKit との往復）。
@@ -54,7 +54,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 ## 段2a: 投げ縄と定規
 
 - 投げ縄（`PKLassoTool`）はツールバーの投げ縄ボタン。囲んだ線の移動・コピー・削除は PencilKit の標準の操作。
-- 定規はツールバーの定規ボタンで入れ・切り（`PKCanvasView.isRulerActive`。道具は変えない）。
+- 定規はツールバーの定規ボタンで入れ・切り（道具は変えない）。長押しで種類を選ぶ。「Apple の定規」の時だけ `PKCanvasView.isRulerActive`、ほかは `EditorTools/RulerOverlay.swift`（下の「ノートのタブ・定規」）。
 - 注意: 投げ縄で動かした線は位置（形）が変わるので、書き出すと新しい id になる。消して描き直した線も同じ。囲んで動かす操作は XCUITest では作れないので、実機・シミュレーターで手作業で確かめる。
 
 ## 段2b: 画像
@@ -623,7 +623,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 採点で×だった問題の束（`Cards/GradingMistakes.swift`）: 問題の画面の「×だった n 問を単語帳に入れる」で、教科ごとの束 `grading-<教科>`（`mistakes: true`・部分 `main`）に入れる。表は問題の名前と番号（問題文の Markdown から番号の所を読めればその文）、裏は模範解答・直した答え（無ければ解答の文から）、ポイントは講評・ミス・弱点。次の日から出る。同じ問題は入れ直さない。束はこの端末の単語帳に入る（束の目次は同期しない、AI の束と同じ）。
 - キーボードで答える（`Cards/TypedAnswer.swift`）: カードをめくる画面の右上のキーボードの印で入力欄を出す（書く枠とはどちらか一方）。return で答えを見て、打った答えを手書きと同じ `AnswerJudge` で照らす（選択問題は番号でも、全角の数字でも）。打っている間はスペースや数字のキーを文字として通す。
 - 勉強の小さな記録（`Cards/StudyLog.swift`・`Sync/StudyLogSyncBridge.swift`）: カードを1枚答えるたびにかかった時間（60秒で頭打ち）をその日・束ごとに足し、kv `cardTime:{yyyyMMdd}:{端末}`（`{date, decks, titles, totalMs, updated}`）で送る。調べた英単語（1〜6語の英語だけ）は kv `lookupWord:{語}`（`{word, context, at, date, count}`）。どちらも送るだけで受け取らないので、kv の受け口の版（`kvHandlersVersion`）は変えていない。調べる入口は、選んだ文の翻訳（`NoteAI.makeTranslation`）と単語帳の「ページで探して追加」。
-- 文字の読み取りの言語（`Model/RecognitionLanguage.swift`）: 設定の「書く」に「文字の読み取りの言語」（端末に合わせる・日本語・英語・中国語・韓国語。今のアプリの `documentLanguage` と同じ対応）。`PageTextIndex` が Vision に渡す言語をこれで決める。もう読んだページは読み直さない。定規の単位とサイドバーの位置は、このアプリの定規（PencilKit）に目盛りの数字が無く、サイドバーも無いので入れていない。
+- 文字の読み取りの言語（`Model/RecognitionLanguage.swift`）: 設定の「書く」に「文字の読み取りの言語」（端末に合わせる・日本語・英語・中国語・韓国語。今のアプリの `documentLanguage` と同じ対応）。`PageTextIndex` が Vision に渡す言語をこれで決める。もう読んだページは読み直さない。定規の単位とサイドバーの位置は duet/tabs-ruler で入れた（下）。
 - 長い処理の知らせ（`Platform/ActivityStrip.swift`）: `ActivityCenter.shared.begin("…", progress:)` → `update` → `finish` で、画面の上に文字と細い帯を出す（触れない薄いウインドウなのでシートの上にも出る。長さがわからない間は光が流れる。ドット（黒）では点の列）。今は単語帳のページ探しで使う。
 - テスト `Tests/MemorizeExtrasTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。
 
@@ -649,3 +649,10 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - フリーボードのノート: 新規のメニューの「フリーボード」（`StudyDocument.freeboard`。今のアプリの `_createFreeboard` と同じ 2400×1600 の白紙1枚・まわりに半分ずつ広がった無限フリーボード・題は「フリーボード 月/日」）。
 - できないこと: テキストボックスはページの外に新しく置けない。線のあるレイヤーが2つ以上のページでは、投げ縄で選んだ線の色の変更・削除が線には効かない（選んだ線を番号で探すため。テキストなどには効く）。あとで質問の印は付箋・質問の層を隠しても画面からは消えない（書き出しには出ない）。
 - テスト `Tests/PageBoardTests.swift`・`Tests/PageLayersTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。
+## ノートのタブ・定規・描いて止めて直した図形のつまみ・サイドバーの位置（duet/tabs-ruler）
+
+- ノートのタブ（`Windows/NoteTabs.swift`・`Editor/NoteTabStrip.swift`）: 編集画面のナビゲーションバーのすぐ下に細い帯（`additionalSafeAreaInsets` でその分下げる）。今のアプリの `note_tab_bar.dart` と同じく2つ以上の時だけ・最大12個（開いたノート以外の古いほうから外す）。タップで本棚に戻らずナビゲーションの中の編集画面を入れ替え（ロックは `NoteLockFlow`）、×で閉じる（開いているノートなら残りの右端へ、無ければ本棚へ）、ドラッグで並べ替え（画面の端へ運ぶと新しいウインドウ）、長押しで「新しいウインドウで開く」「他のタブを閉じる」「閉じる」。並び（`NoteTabList`）はウインドウ（シーンの `persistentIdentifier`）ごとに UserDefaults の `notes.openTabs.v1` へ（16ウインドウまで）。狭い画面・プレゼンテーション中は出さない。設定「書く › ノートのタブ」（`notes.tabs.visible`）。編集画面への手入れは3行の呼び出しだけ。
+- 定規（`EditorTools/RulerTools.swift`・`EditorTools/RulerOverlay.swift`）: 定規のボタンの長押し（と定規そのものの長押し）で、目盛りつきの定規・三角定規（45°、30°/60°）・分度器・Apple の定規と、単位を選ぶ。定規は編集画面の上（スクロールの外）に置き、定規の上の指だけを受ける（1本で動かす・2本で回す・15°ごとに吸い付いて手ごたえ・ダブルタップで水平）。ペンで辺に沿って描くと、描き終えた線を辺（分度器の丸い辺なら弧）へ線の太さの半分だけ外に沿わせて置き換え（元に戻せる「定規に沿わせる」）、長さを少し出す。目盛り・長さはいちばん見えているページの短い辺を A4 の 210mm とみなす（今のアプリと同じ）。単位は cm・mm・インチ（設定「書く › 定規の単位」、`notes.ruler.unit`）。沿わせるのは `InkGestures.swift` の `strokeFinished` の最初から呼ぶ（PageCanvasView は触っていない）。
+- 描いて止めて直した図形のつまみ（`EditorTools/SnappedShapeEditing.swift`）: `StrokeSnapper` が図形に直して置いた直後に、図形の道具と同じ形のつまみ（角・両端で大きさ、上で動かす、右で回す）。ペンシルでも指でもつかめ、外に描き始めると消える。PencilKit の線を差し替える（インク・作った時刻はそのまま、元に戻せる「図形の変更」）。四角・円・三角・座標軸は回すと多角形（座標軸は曲線）の形で保存する。
+- サイドバーの位置（`Library/LibrarySplitViewController.swift` の `LibrarySidebarSettings`）: 設定「外観 › サイドバーの位置」で左右（`UISplitViewController.primaryEdge`、開いているウインドウにもすぐ当てる）。
+- テスト `Tests/TabsRulerTests.swift`（タブの並び・ウインドウごとの保存・目盛りと単位・角度の吸い付き・辺と弧に沿わせる・図形のつまみの動かし方）。新しいファイルがあるので `xcodegen generate` が要る。

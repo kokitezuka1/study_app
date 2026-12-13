@@ -1,0 +1,416 @@
+import UIKit
+
+// ノートのタブの帯（今のアプリの NoteTabBar と同じ）。編集画面のナビゲーションバーのすぐ下に、細い帯で出す。
+// - タブが2つ以上ある時だけ出す（1つだけなら出さない。Goodnotes・今のアプリと同じ）。狭い画面（iPhone・Slide Over）では出さない。
+// - タップでそのノートへ（本棚に戻らず、編集画面を入れ替える）。×で閉じる。長押しで「新しいウインドウで開く」「他のタブを閉じる」「閉じる」。
+// - 長押ししてドラッグで並べ替え。画面の端まで運ぶと、そのノートの新しいウインドウになる（本棚のドラッグと同じ）。
+// - 並びはウインドウごと（Windows/NoteTabs.swift の NoteTabStore）。設定の「書く › ノートのタブ」で出さないようにできる。
+
+/// タブ1つの見た目に使う中身。
+struct NoteTabItem: Equatable, Sendable {
+    var id: String
+    var title: String
+}
+
+/// タブの帯（横に流れる一覧）。中身と操作は NoteTabsCoordinator が渡す。
+@MainActor
+final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionViewDelegate,
+    UICollectionViewDragDelegate, UICollectionViewDropDelegate {
+    /// 帯の高さ（pt）。
+    static let height: CGFloat = 44
+    /// タブ1つの幅（今のアプリと同じ 180）。
+    static let tabWidth: CGFloat = 180
+
+    var onSelect: ((String) -> Void)?
+    var onClose: ((String) -> Void)?
+    var onCloseOthers: ((String) -> Void)?
+    /// 並べ替えた（動かしたノート, 外した後の並びでの位置）。
+    var onMove: ((String, Int) -> Void)?
+    /// 新しいウインドウで開く（開けない時は nil）。
+    var onOpenInNewWindow: ((String) -> Void)?
+
+    private(set) var items: [NoteTabItem] = []
+    private(set) var activeID: String?
+    private let collectionView: UICollectionView
+    private let background = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
+    private let hairline = UIView()
+
+    override init(frame: CGRect) {
+        let layout = UICollectionViewFlowLayout()
+        layout.scrollDirection = .horizontal
+        layout.itemSize = CGSize(width: Self.tabWidth, height: 34)
+        layout.minimumLineSpacing = 4
+        layout.sectionInset = UIEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
+        collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        super.init(frame: frame)
+        accessibilityIdentifier = "noteTabs"
+        addSubview(background)
+        collectionView.backgroundColor = .clear
+        collectionView.showsHorizontalScrollIndicator = false
+        collectionView.alwaysBounceHorizontal = true
+        collectionView.register(NoteTabCell.self, forCellWithReuseIdentifier: NoteTabCell.reuseID)
+        collectionView.dataSource = self
+        collectionView.delegate = self
+        collectionView.dragDelegate = self
+        collectionView.dropDelegate = self
+        collectionView.dragInteractionEnabled = true
+        addSubview(collectionView)
+        hairline.backgroundColor = .separator
+        addSubview(hairline)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) は使わない")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        background.frame = bounds
+        collectionView.frame = bounds
+        let line = 1 / max(traitCollection.displayScale, 1)
+        hairline.frame = CGRect(x: 0, y: bounds.height - line, width: bounds.width, height: line)
+    }
+
+    /// 中身を入れ替える（同じなら何もしない）。開いているタブが見えるようにスクロールする。
+    func setItems(_ items: [NoteTabItem], activeID: String?) {
+        guard items != self.items || activeID != self.activeID else { return }
+        self.items = items
+        self.activeID = activeID
+        collectionView.reloadData()
+        if let activeID, let index = items.firstIndex(where: { $0.id == activeID }) {
+            collectionView.layoutIfNeeded()
+            collectionView.scrollToItem(at: IndexPath(item: index, section: 0), at: .centeredHorizontally, animated: false)
+        }
+    }
+
+    // MARK: UICollectionViewDataSource
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        items.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: NoteTabCell.reuseID, for: indexPath)
+        guard let tab = cell as? NoteTabCell, items.indices.contains(indexPath.item) else { return cell }
+        let item = items[indexPath.item]
+        tab.configure(item, active: item.id == activeID)
+        tab.onClose = { [weak self] in self?.onClose?(item.id) }
+        return tab
+    }
+
+    // MARK: UICollectionViewDelegate
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        collectionView.deselectItem(at: indexPath, animated: false)
+        guard items.indices.contains(indexPath.item) else { return }
+        let id = items[indexPath.item].id
+        if id != activeID { onSelect?(id) }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+                        point: CGPoint) -> UIContextMenuConfiguration? {
+        guard let indexPath = indexPaths.first, items.indices.contains(indexPath.item) else { return nil }
+        let id = items[indexPath.item].id
+        let count = items.count
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            var actions: [UIMenuElement] = []
+            if self?.onOpenInNewWindow != nil {
+                actions.append(UIAction(title: "新しいウインドウで開く", image: UIImage(systemName: "macwindow.badge.plus")) { _ in
+                    self?.onOpenInNewWindow?(id)
+                })
+            }
+            if count > 1 {
+                actions.append(UIAction(title: "他のタブを閉じる", image: UIImage(systemName: "xmark.square")) { _ in
+                    self?.onCloseOthers?(id)
+                })
+            }
+            actions.append(UIAction(title: "閉じる", image: UIImage(systemName: "xmark")) { _ in
+                self?.onClose?(id)
+            })
+            return UIMenu(children: actions)
+        }
+    }
+
+    // MARK: ドラッグで並べ替え
+
+    func collectionView(_ collectionView: UICollectionView, itemsForBeginning session: UIDragSession,
+                        at indexPath: IndexPath) -> [UIDragItem] {
+        guard items.indices.contains(indexPath.item) else { return [] }
+        let item = items[indexPath.item]
+        let provider = NSItemProvider(object: item.title as NSString)
+        // 画面の端へ運ぶと、そのノートを開いた新しいウインドウになる（本棚のドラッグと同じ）。
+        if UIApplication.shared.supportsMultipleScenes {
+            provider.registerObject(NoteWindowScene.activity(noteID: item.id, title: item.title), visibility: .all)
+        }
+        let dragItem = UIDragItem(itemProvider: provider)
+        dragItem.localObject = item.id
+        return [dragItem]
+    }
+
+    func collectionView(_ collectionView: UICollectionView, canHandle session: UIDropSession) -> Bool {
+        session.localDragSession != nil
+    }
+
+    func collectionView(_ collectionView: UICollectionView, dropSessionDidUpdate session: UIDropSession,
+                        withDestinationIndexPath destinationIndexPath: IndexPath?) -> UICollectionViewDropProposal {
+        guard session.localDragSession != nil, session.items.count == 1 else {
+            return UICollectionViewDropProposal(operation: .forbidden)
+        }
+        return UICollectionViewDropProposal(operation: .move, intent: .insertAtDestinationIndexPath)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, performDropWith coordinator: UICollectionViewDropCoordinator) {
+        guard coordinator.proposal.operation == .move,
+              let dropped = coordinator.items.first,
+              let source = dropped.sourceIndexPath,
+              items.indices.contains(source.item),
+              let id = dropped.dragItem.localObject as? String else { return }
+        let last = max(items.count - 1, 0)
+        let target = min(coordinator.destinationIndexPath?.item ?? last, last)
+        let destination = IndexPath(item: target, section: 0)
+        let moved = items.remove(at: source.item)
+        items.insert(moved, at: target)
+        collectionView.performBatchUpdates {
+            collectionView.moveItem(at: source, to: destination)
+        }
+        coordinator.drop(dropped.dragItem, toItemAt: destination)
+        onMove?(id, target)
+    }
+}
+
+/// タブ1つ（左に×、右に題名）。開いているタブは浮かせて太字にする。
+@MainActor
+final class NoteTabCell: UICollectionViewCell {
+    static let reuseID = "noteTab"
+
+    var onClose: (() -> Void)?
+    private let closeButton = UIButton(type: .system)
+    private let titleLabel = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.layer.cornerRadius = 10
+        contentView.layer.cornerCurve = .continuous
+        contentView.layer.borderWidth = 1
+        let symbol = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        closeButton.setImage(UIImage(systemName: "xmark", withConfiguration: symbol), for: .normal)
+        closeButton.tintColor = .secondaryLabel
+        closeButton.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .primaryActionTriggered)
+        contentView.addSubview(closeButton)
+        titleLabel.font = .preferredFont(forTextStyle: .subheadline)
+        titleLabel.adjustsFontForContentSizeCategory = false
+        titleLabel.lineBreakMode = .byTruncatingTail
+        contentView.addSubview(titleLabel)
+        isAccessibilityElement = false
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) は使わない")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let b = contentView.bounds
+        // ×は押しやすいよう、見た目より広く取る。
+        closeButton.frame = CGRect(x: 0, y: 0, width: 34, height: b.height)
+        titleLabel.frame = CGRect(x: 32, y: 0, width: max(b.width - 32 - 10, 0), height: b.height)
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        onClose = nil
+    }
+
+    func configure(_ item: NoteTabItem, active: Bool) {
+        let title = item.title.isEmpty ? "名称未設定" : item.title
+        titleLabel.text = title
+        titleLabel.font = active
+            ? .systemFont(ofSize: 14, weight: .semibold)
+            : .systemFont(ofSize: 14, weight: .regular)
+        titleLabel.textColor = active ? .label : .secondaryLabel
+        contentView.backgroundColor = active ? .systemBackground.withAlphaComponent(0.85) : .clear
+        contentView.layer.borderColor = (active ? UIColor.separator : UIColor.clear).cgColor
+        titleLabel.isAccessibilityElement = true
+        titleLabel.accessibilityLabel = title
+        titleLabel.accessibilityTraits = active ? [.button, .selected] : [.button]
+        titleLabel.accessibilityIdentifier = "tab-\(item.id)"
+        closeButton.accessibilityLabel = "\(title)のタブを閉じる"
+        closeButton.accessibilityIdentifier = "tab-close-\(item.id)"
+    }
+}
+
+/// 編集画面にタブの帯を載せ、タブの操作（切り替え・閉じる・並べ替え）を受け持つ。編集画面が1つ持つ。
+@MainActor
+final class NoteTabsCoordinator: NSObject {
+    private weak var editor: NoteEditorViewController?
+    private let strip = NoteTabStripView()
+    private let store: NoteTabStore
+    private var shown = false
+    /// 最後に見たナビゲーションバーの隠れ具合（プレゼンテーションで隠れたら帯も隠す）。
+    private var barWasHidden = false
+
+    init(editor: NoteEditorViewController, store: NoteTabStore = .shared) {
+        self.editor = editor
+        self.store = store
+        super.init()
+    }
+
+    /// 帯を載せる（viewDidLoad から1回）。出すかは refresh で決める。
+    func install() {
+        guard let editor else { return }
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        strip.isHidden = true
+        editor.view.addSubview(strip)
+        // 帯は、安全な範囲の上（ナビゲーションバーのすぐ下）に置き、その分だけ安全な範囲を下げる（additionalSafeAreaInsets）。
+        NSLayoutConstraint.activate([
+            strip.leadingAnchor.constraint(equalTo: editor.view.leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: editor.view.trailingAnchor),
+            strip.bottomAnchor.constraint(equalTo: editor.view.safeAreaLayoutGuide.topAnchor),
+            strip.heightAnchor.constraint(equalToConstant: NoteTabStripView.height),
+        ])
+        strip.onSelect = { [weak self] id in self?.switchTo(id) }
+        strip.onClose = { [weak self] id in self?.close(id) }
+        strip.onCloseOthers = { [weak self] id in self?.closeOthers(keeping: id) }
+        strip.onMove = { [weak self] id, index in
+            guard let self, let window = self.windowID else { return }
+            self.store.update(window: window) { $0.move(id, to: index) }
+        }
+        // 知らせは selector で受ける（この画面が消えれば外れる）。
+        for name in [NoteTabsSettings.didChange, Notification.Name.libraryDidChange, NoteTabStore.didChange,
+                     Notification.Name.documentStoreDidDeleteNote] {
+            NotificationCenter.default.addObserver(self, selector: #selector(somethingChanged), name: name, object: nil)
+        }
+        editor.registerForTraitChanges([UITraitHorizontalSizeClass.self]) { [weak self] (_: NoteEditorViewController, _: UITraitCollection) in
+            self?.refresh()
+        }
+    }
+
+    @objc private func somethingChanged() {
+        refresh()
+    }
+
+    /// 編集画面が出た: 開いているノートをタブに加え、帯を描き直す。
+    func editorDidAppear() {
+        guard let editor, let window = windowID else {
+            refresh()
+            return
+        }
+        store.update(window: window) { $0.open(editor.document.id) }
+        refresh()
+    }
+
+    /// 画面の並びが変わった（プレゼンテーションでバーを隠した時など。viewDidLayoutSubviews から）。
+    func layoutDidChange() {
+        let hidden = editor?.navigationController?.isNavigationBarHidden ?? false
+        guard hidden != barWasHidden else { return }
+        barWasHidden = hidden
+        refresh()
+    }
+
+    // MARK: 中身
+
+    /// このウインドウの id（シーンの persistentIdentifier）。画面に出る前は nil。
+    private var windowID: String? {
+        editor?.view.window?.windowScene?.session.persistentIdentifier
+    }
+
+    /// このウインドウの本棚（題名を引く。本棚の外で開いた編集画面では nil で、帯を出さない）。
+    private var library: LibraryController? {
+        (editor?.splitViewController as? LibrarySplitViewController)?.library
+    }
+
+    private func title(of id: String) -> String? {
+        guard let editor else { return nil }
+        if id == editor.document.id { return editor.document.title }
+        guard let document = library?.document(id: id), !document.isTrashed else { return nil }
+        return document.title
+    }
+
+    /// 帯を今のタブの並びで描き直し、出すか隠すかを決める。
+    func refresh() {
+        guard let editor, editor.isViewLoaded else { return }
+        guard let window = windowID, library != nil else {
+            setShown(false)
+            return
+        }
+        let active = editor.document.id
+        // 本棚に無くなったノート（消した・ゴミ箱）のタブは外す。
+        store.update(window: window) { list in
+            list.retain(where: { self.title(of: $0) != nil }, active: active)
+        }
+        let list = store.tabs(forWindow: window)
+        let items = list.ids.map { NoteTabItem(id: $0, title: title(of: $0) ?? "") }
+        strip.onOpenInNewWindow = NotesWindowRouter.shared.canOpenNewWindows
+            ? { [weak self] id in self?.openInNewWindow(id) } : nil
+        strip.setItems(items, activeID: active)
+        let presenting = editor.pageModes.isPresenting || (editor.navigationController?.isNavigationBarHidden ?? false)
+        let show = NoteTabsSettings.isVisible()
+            && editor.traitCollection.horizontalSizeClass != .compact
+            && list.count > 1
+            && !presenting
+        setShown(show)
+    }
+
+    private func setShown(_ show: Bool) {
+        guard let editor else { return }
+        strip.isHidden = !show
+        if show { editor.view.bringSubviewToFront(strip) }
+        let inset: CGFloat = show ? NoteTabStripView.height : 0
+        if editor.additionalSafeAreaInsets.top != inset {
+            editor.additionalSafeAreaInsets.top = inset
+        }
+        shown = show
+    }
+
+    // MARK: 操作
+
+    /// そのノートのタブへ移る（本棚へ戻らず、ナビゲーションの中の編集画面を入れ替える）。
+    func switchTo(_ id: String) {
+        guard let editor, id != editor.document.id, let navigation = editor.navigationController else { return }
+        let store = editor.store
+        guard let document = try? store.load(id: id) else {
+            // 読めない（消えた）ノートのタブは外す。
+            if let window = windowID { self.store.update(window: window) { $0.close(id, active: nil) } }
+            return
+        }
+        NoteLockFlow.openIfAllowed(noteID: id, presenter: navigation) { [weak navigation, weak editor] in
+            guard let navigation, let editor,
+                  let index = navigation.viewControllers.firstIndex(of: editor) else { return }
+            editor.commitPendingEdits()
+            let next = NoteEditorViewController(store: store, document: document)
+            var stack = navigation.viewControllers
+            stack[index] = next
+            // さっと切り替える（押して入る動きは付けない）。
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.12
+            navigation.view.layer.add(fade, forKey: "noteTabSwitch")
+            navigation.setViewControllers(stack, animated: false)
+        }
+    }
+
+    /// タブを閉じる。開いているノートなら、残ったタブ（右から）へ移る。残っていなければ本棚へ戻る。
+    func close(_ id: String) {
+        guard let editor, let window = windowID else { return }
+        var next: String?
+        store.update(window: window) { next = $0.close(id, active: editor.document.id) }
+        guard id == editor.document.id else { return }
+        if let next {
+            switchTo(next)
+        } else {
+            editor.navigationController?.popViewController(animated: true)
+        }
+    }
+
+    /// `keep` 以外のタブを閉じる。`keep` が開いているノートでなければ、そこへ移る。
+    func closeOthers(keeping keep: String) {
+        guard let editor, let window = windowID else { return }
+        // 開いているノートを閉じる前に移る（移った先の画面がタブを加え直さないよう、先に並びを決める）。
+        store.update(window: window) { $0.closeOthers(keeping: keep) }
+        if keep != editor.document.id { switchTo(keep) }
+    }
+
+    private func openInNewWindow(_ id: String) {
+        NotesWindowRouter.shared.openInNewWindow(noteID: id)
+    }
+}

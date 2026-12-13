@@ -39,6 +39,8 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
         preferredDisplayMode = .oneBesideSecondary
         preferredSplitBehavior = .tile
         primaryBackgroundStyle = .sidebar
+        // サイドバーの位置（設定の「外観 › サイドバーの位置」。左が標準）。
+        primaryEdge = LibrarySidebarSettings.edge().primaryEdge
         setViewController(UINavigationController(rootViewController: sidebar), for: .primary)
         setViewController(secondaryNavigation, for: .secondary)
         setViewController(compactNavigation, for: .compact)
@@ -49,6 +51,13 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
 
         sidebar.onSelect = { [weak self] item in self?.open(item, compact: false) }
         compactSidebar.onSelect = { [weak self] item in self?.open(item, compact: true) }
+        NotificationCenter.default.addObserver(self, selector: #selector(sidebarEdgeChanged),
+                                               name: LibrarySidebarSettings.didChange, object: nil)
+    }
+
+    /// サイドバーの位置の設定が変わった: 開いているウインドウにもすぐ当てる。
+    @objc private func sidebarEdgeChanged() {
+        primaryEdge = LibrarySidebarSettings.edge().primaryEdge
     }
 
     required init?(coder: NSCoder) {
@@ -270,5 +279,41 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
             sidebarHiddenForEditor = false
             show(.primary)
         }
+    }
+}
+
+/// 本棚のサイドバーの位置（今のアプリの設定「サイドバーの位置」に当たる。今のアプリはペンケースの左右だった）。
+enum LibrarySidebarEdge: String, CaseIterable, Sendable {
+    case left
+    case right
+
+    var label: String {
+        switch self {
+        case .left: "左"
+        case .right: "右"
+        }
+    }
+
+    /// 左から右へ書く言葉の画面では、leading が左、trailing が右。
+    var primaryEdge: UISplitViewController.PrimaryEdge {
+        switch self {
+        case .left: .leading
+        case .right: .trailing
+        }
+    }
+}
+
+/// サイドバーの位置の設定（この端末だけで覚える）。
+enum LibrarySidebarSettings {
+    static let key = "notes.library.sidebarEdge"
+    static let didChange = Notification.Name("LibrarySidebarSettingsDidChange")
+
+    static func edge(_ defaults: UserDefaults = .standard) -> LibrarySidebarEdge {
+        defaults.string(forKey: key).flatMap(LibrarySidebarEdge.init(rawValue:)) ?? .left
+    }
+
+    static func setEdge(_ edge: LibrarySidebarEdge, _ defaults: UserDefaults = .standard) {
+        defaults.set(edge.rawValue, forKey: key)
+        NotificationCenter.default.post(name: didChange, object: nil)
     }
 }

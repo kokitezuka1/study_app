@@ -48,7 +48,12 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     lazy var pageBoards = PageBoardController(editor: self)
     /// 問題のノートの「提出」「採点待ち」「点数」のボタン（Agenda/AssignmentEditorBar.swift）。
     lazy var assignmentBar = AssignmentEditorBar(editor: self)
+    /// 定規を出しているか（種類は設定。目盛りの定規・三角定規・分度器は EditorTools/RulerOverlay.swift が出す）。
     private var isRulerOn = false
+    /// PencilKit の定規（「Apple の定規」を選んだ時だけ）。
+    private var appleRulerOn: Bool { isRulerOn && RulerSettings.kind() == .apple }
+    /// ノートのタブの帯（Editor/NoteTabStrip.swift）。
+    private lazy var noteTabs = NoteTabsCoordinator(editor: self)
     /// 暗記マーカーの色（次に作る帯の色）。今のアプリと同じく、ノートを開いている間だけ覚える。
     private var markerColor = MarkerPalette.defaultColor
     /// Apple Pencil を握ったときのパレット（PencilPalette/）。
@@ -225,6 +230,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         configureAddPageButton()
         configurePageNumberBadge()
         editorTools.install()
+        noteTabs.install()
         let pencilInteraction = UIPencilInteraction(delegate: self)
         view.addInteraction(pencilInteraction)
         self.pencilInteraction = pencilInteraction
@@ -255,6 +261,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         historyAutoSaver.start()
         AppServices.shared?.sync.noteOpened(document.id)
         applyPencilMode()
+        noteTabs.editorDidAppear()
     }
 
     /// Apple標準の道具パレット（握ると出る）には、エディタが first responder である必要がある。
@@ -310,6 +317,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        noteTabs.layoutDidChange()
         relayoutPages()
         // 狭い画面で幅が変わったら（回転など）、下のツールバーに入るペンの数を数え直す。
         if isCompactWidth, abs(view.bounds.width - compactToolbarWidth) > 1 {
@@ -360,7 +368,11 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         textItem.accessibilityIdentifier = "text"
         rulerItem = UIBarButtonItem(
             image: UIImage(systemName: "ruler"),
-            primaryAction: UIAction(title: "定規") { [weak self] _ in self?.toggleRuler() }
+            primaryAction: UIAction(title: "定規") { [weak self] _ in self?.toggleRuler() },
+            // 長押しで種類（定規・三角定規・分度器・Apple の定規）と単位。
+            menu: UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+                completion(self?.editorTools.rulerMenuElements() ?? [])
+            }])
         )
         rulerItem.accessibilityIdentifier = "ruler"
         undoItem = UIBarButtonItem(
@@ -653,7 +665,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         view.delegate = self
         view.acceptsFingerInk = fingerDrawingOn
         view.imageStore = store.images
-        view.isRulerOn = isRulerOn
+        view.isRulerOn = appleRulerOn
         view.eraserSettings = penBox.eraser
         view.onEraserFinished = { [weak self] in self?.eraserFinished() }
         // 画像を指で動かしているときは、ページの外側のスクロールを待たせる（画像の操作を優先する）。
@@ -919,7 +931,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         for page in pageViews {
             page.eraserSettings = penBox.eraser
             page.tool = tool
-            page.isRulerOn = isRulerOn
+            page.isRulerOn = appleRulerOn
         }
         // 道具の面の道具（レーザーなど）を使っている間は、ふつうの道具を選んでいる印を付けない。
         let selectedKind: ToolKind? = editorTools.overlayTool == nil ? toolKind : nil
@@ -1584,7 +1596,7 @@ extension NoteEditorViewController: PageListDelegate {
         view.moveGesture.isEnabled = true
         view.eraserSettings = penBox.eraser
         view.tool = currentTool
-        view.isRulerOn = isRulerOn
+        view.isRulerOn = appleRulerOn
         view.textStyle = textStyle
         view.setRevealedStickerIDs(revealedStickers)
         shownImageBackgrounds[view.pageID] = nil

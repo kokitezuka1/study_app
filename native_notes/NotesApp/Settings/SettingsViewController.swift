@@ -44,7 +44,8 @@ final class SettingsViewController: UITableViewController {
             })
         }
         groups = makeGroups()
-        for name in [ThemeService.didChange, NotificationService.didChange, PowerSaver.didChange, ExternalAccessSettings.didChange, AgentSettings.didChange, PencilPaletteSettings.didChange, FingerDrawingSettings.didChange] {
+        for name in [ThemeService.didChange, NotificationService.didChange, PowerSaver.didChange, ExternalAccessSettings.didChange, AgentSettings.didChange, PencilPaletteSettings.didChange, FingerDrawingSettings.didChange,
+                     RulerSettings.didChange, NoteTabsSettings.didChange, LibrarySidebarSettings.didChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(somethingChanged), name: name, object: nil)
         }
     }
@@ -64,6 +65,9 @@ final class SettingsViewController: UITableViewController {
                 Row(title: "テーマ", symbol: "paintpalette.fill", color: .systemBlue,
                     value: { ThemeService.shared.preferences.summary },
                     action: { $0.navigationController?.pushViewController(ThemeSettingsViewController(), animated: true) }),
+                Row(title: "サイドバーの位置", symbol: "sidebar.left", color: .systemBlue,
+                    value: { LibrarySidebarSettings.edge().label },
+                    action: { $0.chooseSidebarEdge() }),
             ]),
             Group(title: "通知", footer: nil, rows: [
                 Row(title: "通知", symbol: "bell.badge.fill", color: .systemRed,
@@ -101,6 +105,12 @@ final class SettingsViewController: UITableViewController {
                 Row(title: "文字の読み取りの言語", symbol: "text.viewfinder", color: .systemTeal,
                     value: { RecognitionLanguage.load().title },
                     action: { $0.chooseRecognitionLanguage() }),
+                Row(title: "定規の単位", symbol: "ruler.fill", color: .systemOrange,
+                    value: { RulerSettings.unit().shortLabel },
+                    action: { $0.chooseRulerUnit() }),
+                Row(title: "ノートのタブ", symbol: "rectangle.topthird.inset.filled", color: .systemGray,
+                    value: { NoteTabsSettings.isVisible() ? "表示する" : "表示しない" },
+                    action: { $0.chooseNoteTabs() }),
             ]),
             Group(title: "電池", footer: "低電力モードで電源につながっていない間は、文字の読み取りなどの裏の重い処理を控えます。", rows: [
                 Row(title: "省電力", symbol: "battery.25percent", color: .systemGreen,
@@ -187,6 +197,55 @@ extension SettingsViewController {
             alert.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
                 RecognitionLanguage.save(language)
                 self?.tableView.reloadData()
+            })
+        }
+        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        present(alert, animated: true)
+    }
+}
+
+// MARK: - 定規の単位・ノートのタブ・サイドバーの位置
+
+extension SettingsViewController {
+    /// 定規の目盛りの単位（今のアプリの「定規の単位」。こちらは cm と mm を分ける）。
+    fileprivate func chooseRulerUnit() {
+        let current = RulerSettings.unit()
+        let alert = UIAlertController(title: "定規の単位",
+                                      message: "ページの上に置く定規の目盛りと、定規に沿って引いた線の長さの単位です。",
+                                      preferredStyle: .alert)
+        for unit in RulerUnit.allCases {
+            alert.addAction(UIAlertAction(title: unit.label + (unit == current ? " ✓" : ""), style: .default) { _ in
+                RulerSettings.setUnit(unit)
+            })
+        }
+        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    /// ノートのタブ（開いたノートを編集画面の上にタブで並べる）を出すか。
+    fileprivate func chooseNoteTabs() {
+        let visible = NoteTabsSettings.isVisible()
+        let alert = UIAlertController(title: "ノートのタブ",
+                                      message: "開いたノートを、編集画面の上にタブで並べます（2つ以上開いた時。iPad などの広い画面）。",
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "表示する" + (visible ? " ✓" : ""), style: .default) { _ in
+            NoteTabsSettings.setVisible(true)
+        })
+        alert.addAction(UIAlertAction(title: "表示しない" + (visible ? "" : " ✓"), style: .default) { _ in
+            NoteTabsSettings.setVisible(false)
+        })
+        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        present(alert, animated: true)
+    }
+
+    /// 本棚のサイドバーを左右どちらに出すか。
+    fileprivate func chooseSidebarEdge() {
+        let current = LibrarySidebarSettings.edge()
+        let alert = UIAlertController(title: "サイドバーの位置", message: "本棚のサイドバー（フォルダの一覧）を出す側です。",
+                                      preferredStyle: .alert)
+        for edge in LibrarySidebarEdge.allCases {
+            alert.addAction(UIAlertAction(title: edge.label + (edge == current ? " ✓" : ""), style: .default) { _ in
+                LibrarySidebarSettings.setEdge(edge)
             })
         }
         alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
