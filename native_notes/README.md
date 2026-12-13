@@ -735,3 +735,9 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 - 気をつけること: ほかのアプリでは見た目が少し違うことがある（線の太さが一定・ペンの質感が無い・freeText の文字の組み方）。注釈は PDF の中身より前に出るので、線が貼った画像の上に来ることがある。書き出した PDF はファイルアプリのマークアップで開け、注釈を消しゴムで消せる。元の PDF のリンク・フォームは、ページの中身として描くので押せなくなる。
 - 試験: `Tests/PDFAnnotationTests.swift`（座標の回転・注釈の形・書き出し → 取り込みで同じ線とテキスト・回したページ・ベクターのページの描き方）。
 - 新しいファイル: `PDF/NotePDFAnnotations.swift`・`PDF/NotePDFAnnotationExporter.swift`・`Import/PDFAnnotationImportPrompt.swift`・`Tests/PDFAnnotationTests.swift`。`xcodegen generate` が要る。
+## ホームを今のアプリの並びに戻す（duet/home-old-layout、`docs/OLD-HOME-LAYOUT.md`）
+- 最初の画面（本棚の「すべて」）の上を、今のアプリ（Flutter の library_screen.dart）と同じ並びにした。ほかの画面は今の Swift の見た目（ドット・標準）のまま。
+- 上から: 予定への影響の知らせ（閉じる・予定を作り直す）→ 今日の一言 →「今日」の面（今日・日付 ｜ 予定を開く ›、数字の帯（今日の予定・暗記マーカー・カード・問題）、次にやる予定3行）と目標の面（幅があれば横並び、狭ければ縦積み）→ フォルダ → ノート。iPhone は 今日のタスク → 復習（カード・暗記マーカー・問題）→ 目標。決まりは `Library/HomeLayout.swift`（窓 600 未満で iPhone の並び、1100 未満で 2×2、一覧 760 以上で横並び）、絵は `Library/TodayDashboardView.swift`、つなぎは `List/NotesListViewController+Today.swift`。
+- サイドバーの「学習」を今のアプリの順（今日の予定・秘書・問題・カード・受講予定表・今朝の音声、その後に今日の復習・苦手・エージェント）にし、残りの予定・秘書の知らせ・未提出・今日のカードの数を強調の色で出す。
+- iPhone・Slide Over でも最初の画面をホームにした（サイドバーの一覧は左上の戻るボタンから）。ノートもフォルダも無い時は「最初のノートを作成」と［新しいノート］。「今日」の欄を閉じる印は外した（「⋯」で隠すのは残す）。
+- 新しいファイル: `Library/HomeLayout.swift`・`Tests/HomeLayoutTests.swift`・`docs/OLD-HOME-LAYOUT.md`。`xcodegen generate` が要る。

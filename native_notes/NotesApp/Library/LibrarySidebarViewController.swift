@@ -1,9 +1,10 @@
 import UIKit
 
 /// 本棚のサイドバー（メモ・ファイル・フリーボードと同じ、サイドバーの見た目のリスト）。
-/// 並びは今のアプリ（Flutter のライブラリ）のサイドメニューと同じ:
-/// 「学習」（予定と課題・秘書・今日の復習・単語帳・苦手・エージェント）／「ライブラリ」（すべて・お気に入り・未分類・ゴミ箱）／
-/// 「フォルダ」（見出しの「＋」で新しいフォルダ、見出しを押すとたたむ）。
+/// 並びは今のアプリ（Flutter のライブラリ）のサイドメニューと同じ（docs/OLD-HOME-LAYOUT.md）:
+/// 「学習」（今日の予定・秘書・問題・カード・受講予定表・今朝の音声。その後に Swift だけの今日の復習・苦手・エージェント）／
+/// 「ライブラリ」（すべて・お気に入り・未分類・ゴミ箱）／「フォルダ」（見出しの「＋」で新しいフォルダ、見出しを押すとたたむ）。
+/// 学習の行の右の数（残りの予定・秘書の知らせ・未提出の問題・今日のカード）は強調の色で出す（今のアプリと同じ）。
 /// 上のバー: 大きな題名「プリントノート」と、右に設定（サイドバーを隠すボタンはシステムのもの）。
 /// アプリ全体の検索は、一覧の検索の欄の右の印に移した（今のアプリと同じ）。
 /// ノートやフォルダをドラッグして行に落とすと、移動・ゴミ箱・お気に入り。行の長押しでフォルダのメニュー。
@@ -18,6 +19,12 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         case agenda
         case secretary
         case agent
+        /// 問題（学習マネージャーの問題の画面）。
+        case assignments
+        /// 受講予定表。
+        case sapuri
+        /// 今朝の音声（朝の学校連絡）。
+        case morningAudio
         case foldersHeader
     }
 
@@ -40,20 +47,74 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
     private weak var folderAddButton: UIButton?
     /// ドットのテーマで番号を付ける行の順（フォルダ以外。applySnapshots で作り直す）。
     private var numberedItems: [Item] = []
+    /// 学習の行の右の数（applySnapshots・予定や秘書が変わった時に数え直す）。
+    private var studyCounts = StudyCounts()
 
     /// 「ライブラリ」の行（今のアプリと同じ順）。
     static var libraryItems: [Item] { [.scope(.all), .scope(.favorites), .scope(.unfiled), .scope(.trash)] }
 
-    /// 「学習」の行の順。今のアプリのサイドメニューの「今日の予定・秘書・問題・カード」に合わせ、
-    /// 予定と課題（予定・問題・受講予定表）→ 秘書 → 今日の復習 → 単語帳（カード）→ 苦手 → エージェント（Swift だけ）。
+    /// 「学習」の行の順。今のアプリのサイドメニューと同じ
+    /// 今日の予定 → 秘書 → 問題 → カード → 受講予定表 → 今朝の音声 の後に、Swift だけの 今日の復習 → 苦手 → エージェント。
     static func studyItems(hasCards: Bool, hasAgenda: Bool, hasSecretary: Bool) -> [Item] {
         var items: [Item] = []
         if hasAgenda { items.append(.agenda) }
         if hasSecretary { items.append(.secretary) }
+        if hasAgenda { items.append(.assignments) }
+        if hasCards { items.append(.decks) }
+        if hasAgenda { items.append(.sapuri) }
+        items.append(.morningAudio)
         items.append(.todayReview)
-        if hasCards { items += [.decks, .weakPoints] }
+        if hasCards { items.append(.weakPoints) }
         items.append(.agent)
         return items
+    }
+
+    /// 学習の行の右に出す数（0 なら出さない）。
+    struct StudyCounts: Equatable {
+        /// 今日の予定のまだの数。
+        var agendaLeft = 0
+        /// 秘書の知らせ（未読と確認待ち）。
+        var secretary = 0
+        /// 未提出の問題。
+        var assignments = 0
+        /// 今日の復習のカード。
+        var cardsDue = 0
+
+        func count(for item: Item) -> Int {
+            switch item {
+            case .agenda: agendaLeft
+            case .secretary: secretary
+            case .assignments: assignments
+            case .decks: cardsDue
+            default: 0
+            }
+        }
+    }
+
+    /// 数を強調の色で出す行か（学習の行。ライブラリ・フォルダの冊数は灰色）。
+    static func highlightsCount(_ item: Item) -> Bool {
+        switch item {
+        case .agenda, .secretary, .assignments, .decks: true
+        default: false
+        }
+    }
+
+    /// 学習の行の数を数える（予定・秘書・カードの置き場から）。
+    private func collectStudyCounts() -> StudyCounts {
+        var counts = StudyCounts()
+        if let hub = AppServices.shared?.agenda {
+            let today = hub.agenda.today
+            if let progress = hub.agenda.agenda(for: today)?.progress(isChecked: { hub.agenda.isChecked(today, $0) }) {
+                counts.agendaLeft = progress.total - progress.done
+            }
+            counts.assignments = hub.assignments.todoCount
+        }
+        counts.secretary = AppServices.shared?.secretary.badgeCount ?? 0
+        if let store = library.cards?.store {
+            // 今のアプリの _cardsDue と同じく、全部の束の「今日の復習」を足す。
+            counts.cardsDue = store.deckList.reduce(0) { $0 + store.statsOf($1.id).due }
+        }
+        return counts
     }
 
     init(library: LibraryController, compact: Bool) {
@@ -96,6 +157,29 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         NotificationCenter.default.addObserver(self, selector: #selector(libraryDidChange), name: .libraryDidChange, object: library)
         NotificationCenter.default.addObserver(self, selector: #selector(libraryDidShowScope), name: .libraryDidShowScope, object: library)
         NotificationCenter.default.addObserver(self, selector: #selector(themeDidChange), name: ThemeService.didChange, object: nil)
+        // 学習の行の数: 予定・問題が変わった時、秘書の知らせが来た時、日付が変わった時に数え直す。
+        for name in [Notification.Name.agendaDataChanged, SecretaryService.didChange, SecretaryActionCenter.didChange,
+                     UIApplication.significantTimeChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(studyDataDidChange), name: name, object: nil)
+        }
+    }
+
+    @objc private func studyDataDidChange() {
+        guard isViewLoaded else { return }
+        let counts = collectStudyCounts()
+        guard counts != studyCounts else { return }
+        studyCounts = counts
+        refreshVisibleStudyRows()
+    }
+
+    /// 見えている「学習」の行を付け直す（数だけ変わった時）。
+    private func refreshVisibleStudyRows() {
+        for indexPath in collectionView.indexPathsForVisibleItems {
+            guard dataSource?.sectionIdentifier(for: indexPath.section) == .study,
+                  let item = dataSource?.itemIdentifier(for: indexPath),
+                  let cell = collectionView.cellForItem(at: indexPath) as? UICollectionViewListCell else { continue }
+            configure(cell, item: item)
+        }
     }
 
     @objc private func themeDidChange() {
@@ -268,20 +352,37 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
             content.image = UIImage(systemName: "sun.max")
             cell.accessibilityIdentifier = "sidebar-todayReview"
         case .decks:
-            content.text = "単語帳"
+            // 今のアプリの「カード」（今日の復習の枚数を出す）。
+            content.text = "カード"
             content.image = UIImage(systemName: "rectangle.on.rectangle.angled")
+            count = studyCounts.count(for: item)
             cell.accessibilityIdentifier = "sidebar-decks"
         case .weakPoints:
             content.text = "苦手"
             content.image = UIImage(systemName: "exclamationmark.triangle")
             cell.accessibilityIdentifier = "sidebar-weakPoints"
         case .agenda:
-            content.text = "予定と課題"
-            content.image = UIImage(systemName: "checklist")
+            content.text = "今日の予定"
+            content.image = UIImage(systemName: "calendar")
+            count = studyCounts.count(for: item)
             cell.accessibilityIdentifier = "sidebar-agenda"
+        case .assignments:
+            content.text = "問題"
+            content.image = UIImage(systemName: "pencil.and.list.clipboard")
+            count = studyCounts.count(for: item)
+            cell.accessibilityIdentifier = "sidebar-assignments"
+        case .sapuri:
+            content.text = "受講予定表"
+            content.image = UIImage(systemName: "tablecells")
+            cell.accessibilityIdentifier = "sidebar-sapuri"
+        case .morningAudio:
+            content.text = "今朝の音声"
+            content.image = UIImage(systemName: "headphones")
+            cell.accessibilityIdentifier = "sidebar-morningAudio"
         case .secretary:
             content.text = "秘書"
             content.image = UIImage(systemName: "person.crop.circle.badge.checkmark")
+            count = studyCounts.count(for: item)
             cell.accessibilityIdentifier = "sidebar-secretary"
         case .agent:
             content.text = "エージェント"
@@ -294,7 +395,16 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
             applyDotStyle(to: cell, item: item, content: &content, accessories: &accessories, count: count)
         } else {
             if count > 0 {
-                accessories.insert(.label(text: "\(count)"), at: 0)
+                // 学習の行の数は強調の色・太字（今のアプリの highlightCount）。ライブラリの冊数は灰色。
+                let highlighted = Self.highlightsCount(item)
+                let size = UIFont.preferredFont(forTextStyle: .subheadline).pointSize
+                accessories.insert(.label(text: "\(count)", options: .init(
+                    isHidden: false,
+                    reservedLayoutWidth: .actual,
+                    tintColor: highlighted ? .tintColor : .secondaryLabel,
+                    font: .monospacedDigitSystemFont(ofSize: size, weight: highlighted ? .semibold : .regular),
+                    adjustsFontForContentSizeCategory: true
+                )), at: 0)
             }
             cell.configurationUpdateHandler = nil
             cell.backgroundConfiguration = cell.defaultBackgroundConfiguration()
@@ -329,9 +439,15 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
             content.imageProperties.tintColor = DotTheme.textSecondary
         }
         if count > 0 {
-            let label = DotMatrixLabel(pitch: 1.6, color: item == .scope(.trash) ? DotTheme.textSecondary : DotTheme.dotNeutral)
+            let color: UIColor
+            if Self.highlightsCount(item) {
+                color = DotTheme.accent
+            } else {
+                color = item == .scope(.trash) ? DotTheme.textSecondary : DotTheme.dotNeutral
+            }
+            let label = DotMatrixLabel(pitch: 1.6, color: color)
             label.text = "\(count)"
-            label.spokenText = "\(count)冊"
+            label.spokenText = Self.highlightsCount(item) ? "\(count)件" : "\(count)冊"
             label.frame = CGRect(origin: .zero, size: label.intrinsicContentSize)
             accessories.insert(.customView(configuration: .init(
                 customView: label,
@@ -364,6 +480,7 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
             hasSecretary: AppServices.shared?.secretary != nil
         )
         numberedItems = studyItems + libraryItems
+        studyCounts = collectStudyCounts()
 
         var studySnapshot = NSDiffableDataSourceSectionSnapshot<Item>()
         studySnapshot.append(studyItems)

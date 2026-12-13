@@ -176,7 +176,8 @@ extension TodayDashboard {
     }
 }
 
-/// 「今日」の欄を開いているか（閉じると1行だけ）。この端末だけに覚える。
+/// 「今日」の欄の設定。この端末だけに覚える。
+/// 閉じる（collapsed）は、ホームを今のアプリと同じ並びに戻した時に印を外したので、今は画面からは使わない（値だけ残す）。
 enum TodayDashboardPreference {
     static let collapsedKey = "library.todayDashboard.collapsed"
     static let hiddenKey = "library.todayDashboard.hidden"

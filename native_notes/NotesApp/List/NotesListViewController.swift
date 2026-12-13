@@ -85,8 +85,8 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     /// 「今日」の欄の中身（Library/TodayDashboard.swift）と、格子の上に出しているか。
     private var todayDashboard = TodayDashboard()
     private var layoutShowsTodayDashboard = false
-    /// 「今日」の欄を2×2で並べているか（幅が変わって変わったら描き直す）。
-    private var todayDashboardWasCompact: Bool?
+    /// 「今日」の欄の並べ方（HomeLayout。幅が変わって変わったら描き直す）。
+    private var todayDashboardLayout: HomeLayout?
     #if DEBUG
     private var didRunTestImport = false
     #endif
@@ -212,9 +212,8 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // 幅が変わって「今日」の欄の並び（横に4つ・2×2）が変わったら、描き直す。
-        let compact = Self.todayDashboardIsCompact(width: collectionView.bounds.width)
-        if layoutShowsTodayDashboard, todayDashboardWasCompact != nil, todayDashboardWasCompact != compact {
+        // 幅が変わって「今日」の欄の並び（iPhone の並び・横並び・縦積み・数字の帯の 2×2）が変わったら、描き直す。
+        if layoutShowsTodayDashboard, let shown = todayDashboardLayout, shown != currentHomeLayout() {
             refreshTodayDashboard()
         }
     }
@@ -302,6 +301,8 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         followFolderChanges()
         applySnapshot(animated: view.window != nil)
         updateBarItems()
+        // 最初のノートができた・全部消えた時は、「今日」の欄を出す・隠す。
+        updateTodayDashboardVisibility()
         refreshTodayDashboard()
     }
 
@@ -316,7 +317,8 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         Self.showsTodayDashboard(
             scope: scope,
             searching: !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-            hidden: TodayDashboardPreference.isHidden()
+            hidden: TodayDashboardPreference.isHidden(),
+            isEmpty: library.documents.isEmpty && library.folders(in: .all).isEmpty
         )
     }
 
@@ -334,7 +336,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     func refreshTodayDashboard() {
         guard isViewLoaded, layoutShowsTodayDashboard else { return }
         todayDashboard = collectTodayDashboard()
-        todayDashboardWasCompact = Self.todayDashboardIsCompact(width: collectionView.bounds.width)
+        todayDashboardLayout = currentHomeLayout()
         let headers = collectionView.visibleSupplementaryViews(ofKind: TodayDashboardHeaderView.elementKind)
         guard !headers.isEmpty else { return }
         for case let header as TodayDashboardHeaderView in headers {
@@ -723,10 +725,13 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         }
         let split = splitViewController as? LibrarySplitViewController
         let sidebar: [(String, String, LibrarySidebarViewController.Item)] = [
-            ("予定と課題", "checklist", .agenda),
+            ("今日の予定", "calendar", .agenda),
             ("秘書", "person.crop.circle.badge.checkmark", .secretary),
+            ("問題", "pencil.and.list.clipboard", .assignments),
+            ("カード（単語帳）", "rectangle.on.rectangle.angled", .decks),
+            ("受講予定表", "tablecells", .sapuri),
+            ("今朝の音声", "headphones", .morningAudio),
             ("今日の復習", "sun.max", .todayReview),
-            ("単語帳", "rectangle.on.rectangle.angled", .decks),
             ("苦手", "exclamationmark.triangle", .weakPoints),
             ("エージェント", "sparkles", .agent),
             ("お気に入り", "star", .scope(.favorites)),
@@ -1126,9 +1131,17 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         var empty = UIContentUnavailableConfiguration.empty()
         switch scope {
         case .all:
-            empty.image = UIImage(systemName: "note.text")
-            empty.text = "ノートがありません"
-            empty.secondaryText = "右上の新規ボタンで作るか、ファイルから読み込めます。"
+            // 今のアプリのホームの「最初のノートを作成」と同じ（ボタンで新しいノート）。
+            empty.image = UIImage(systemName: "doc.on.doc")
+            empty.text = "最初のノートを作成"
+            empty.secondaryText = "プリントやPDFを取り込むか、白紙・罫線入りのページから始められます。"
+            var button = UIButton.Configuration.filled()
+            button.title = "新しいノート"
+            button.image = UIImage(systemName: "plus")
+            button.imagePadding = 6
+            button.cornerStyle = .capsule
+            empty.button = button
+            empty.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.createNote() }
         case .favorites:
             empty.image = UIImage(systemName: "star")
             empty.text = "お気に入りはまだありません"

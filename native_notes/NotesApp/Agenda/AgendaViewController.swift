@@ -14,6 +14,8 @@ final class AgendaViewController: UITableViewController {
     private var pendingCards: (date: String, item: AgendaItem)?
     /// 閉じても消さない要望欄の下書き。
     private static var requestDraft = ""
+    /// 開いてすぐ「予定を作り直す」の入力を出す（ホームの知らせから。今のアプリの rebuildOnOpen）。
+    var asksRegenerateOnAppear = false
 
     private let dateControl = UISegmentedControl(items: ["今日", "明日"])
 
@@ -115,7 +117,12 @@ final class AgendaViewController: UITableViewController {
         super.viewDidAppear(animated)
         becomeFirstResponder()
         scrollToFocusBlockOnce()
-        AgendaNotifyUI.askOnce(from: self)
+        if asksRegenerateOnAppear {
+            asksRegenerateOnAppear = false
+            askRegenerate()
+        } else {
+            AgendaNotifyUI.askOnce(from: self)
+        }
     }
 
     override var canBecomeFirstResponder: Bool { true }

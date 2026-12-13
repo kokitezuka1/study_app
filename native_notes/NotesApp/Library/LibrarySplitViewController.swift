@@ -35,6 +35,11 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
         secondaryNavigation = UINavigationController(rootViewController: NotesListViewController(library: library, scope: .all))
         compactNavigation = UINavigationController(rootViewController: compactSidebar)
         super.init(style: .doubleColumn)
+        // 狭い画面（iPhone・Slide Over）でも、最初の画面はホーム（「すべて」と「今日」の欄）にする。
+        // 今のアプリの iPhone と同じく、サイドメニュー（ここではサイドバーの一覧）は左上の戻るボタンから出す。
+        compactNavigation.setViewControllers(
+            [compactSidebar, NotesListViewController(library: library, scope: .all)], animated: false
+        )
 
         preferredDisplayMode = .oneBesideSecondary
         preferredSplitBehavior = .tile
@@ -166,6 +171,17 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
             return
         case .agent:
             present(NoteAgent.make(context: AgentContext()), animated: true)
+            (compact ? compactSidebar : sidebar).restoreSelection(to: shownDestination)
+            return
+        case .assignments, .sapuri:
+            // 今のアプリのサイドメニューの「問題」「受講予定表」。学習マネージャーの上に積んでシートで出す。
+            let page: AppNavigation.AgendaPage = item == .assignments ? .assignments : .sapuri
+            AppNavigation.presentAgenda(page, from: self)
+            (compact ? compactSidebar : sidebar).restoreSelection(to: shownDestination)
+            return
+        case .morningAudio:
+            // 今朝の音声（朝の学校連絡）。
+            MorningAudioViewController.present(from: self)
             (compact ? compactSidebar : sidebar).restoreSelection(to: shownDestination)
             return
         case .foldersHeader:

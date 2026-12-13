@@ -64,6 +64,35 @@ enum AppNavigation {
         presenter.present(agenda.makeRootViewController(showsDoneButton: true), animated: true)
     }
 
+    /// 学習マネージャーの中の画面（問題・受講予定表・目標の日）。
+    enum AgendaPage {
+        case assignments
+        case sapuri
+        case goals
+    }
+
+    /// 学習マネージャーを開き、その上にページを積んで出す（戻ると今日の予定）。
+    static func presentAgenda(_ page: AgendaPage, from presenter: UIViewController) {
+        guard let hub = AppServices.shared?.agenda else { return }
+        let navigation = hub.makeRootViewController(showsDoneButton: true)
+        let pushed: UIViewController
+        switch page {
+        case .assignments: pushed = hub.makeAssignmentsViewController()
+        case .sapuri: pushed = hub.makeSapuriViewController()
+        case .goals: pushed = hub.makeGoalsViewController()
+        }
+        navigation.pushViewController(pushed, animated: false)
+        presenter.present(navigation, animated: true)
+    }
+
+    /// 学習マネージャーを開き、すぐ「予定を作り直す」の入力を出す（ホームの知らせの「予定を作り直す」。今のアプリの rebuildOnOpen）。
+    static func presentAgendaRegenerating(from presenter: UIViewController) {
+        guard let hub = AppServices.shared?.agenda else { return }
+        let navigation = hub.makeRootViewController(showsDoneButton: true)
+        (navigation.viewControllers.first as? AgendaViewController)?.asksRegenerateOnAppear = true
+        presenter.present(navigation, animated: true)
+    }
+
     /// 設定（テーマ・通知・接続など）。
     static func presentSettings(from presenter: UIViewController) {
         presenter.present(SettingsViewController.make(), animated: true)
