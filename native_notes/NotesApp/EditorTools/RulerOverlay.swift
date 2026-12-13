@@ -388,12 +388,14 @@ final class RulerController: NSObject, UIGestureRecognizerDelegate, UIContextMen
     func snapStrokeIfNeeded(_ stroke: PKStroke, at index: Int, pen: PenSettings, on page: PageCanvasView) -> Bool {
         guard isShown, !overlay.isHidden, let placement,
               page.inkScale > 0, page.imageSize.width > 0, page.bounds.width > 0 else { return false }
-        // キャンバスの座標 → ページの pt → 定規の板の pt。
-        let toPage = page.bounds.width / page.imageSize.width / page.inkScale
+        // キャンバスの座標 → 画像の座標 → ページの pt → 定規の板の pt。
+        // ページの外に広げたページでは、キャンバスの原点はページの左上ではない（PageCanvasView.canvasTransform）。
+        let k = page.bounds.width / page.imageSize.width
+        let toPage = k / page.inkScale
         guard toPage > 0 else { return false }
         let world = stroke.path.map { sample -> CGPoint in
-            let p = sample.location.applying(stroke.transform)
-            return overlay.convert(CGPoint(x: p.x * toPage, y: p.y * toPage), from: page)
+            let p = page.imagePoint(fromCanvas: sample.location.applying(stroke.transform))
+            return overlay.convert(CGPoint(x: p.x * k, y: p.y * k), from: page)
         }
         let origin = overlay.convert(CGPoint.zero, from: page)
         let unitX = overlay.convert(CGPoint(x: 100, y: 0), from: page)
@@ -406,7 +408,7 @@ final class RulerController: NSObject, UIGestureRecognizerDelegate, UIContextMen
         // 定規の板の pt → キャンバスの座標。
         let canvasPoints = snap.points.map { p -> CGPoint in
             let q = page.convert(p, from: overlay)
-            return CGPoint(x: q.x / toPage, y: q.y / toPage)
+            return page.canvasPoint(CGPoint(x: q.x / k, y: q.y / k))
         }
         let dense = StrokeShapeGeometry.densify(canvasPoints, spacing: Double(4 * page.inkScale))
         guard dense.count >= 2 else { return false }

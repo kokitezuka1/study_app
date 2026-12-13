@@ -471,6 +471,8 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
             undoManager.disableUndoRegistration()
             canvas.drawing = canvasDrawing(from: layerSettings.strokes(strokes, inLayer: layer.id))
             undoManager.enableUndoRegistration()
+            // 読み込みは知らせない（前と同じく、線を読んでから delegate を付ける）。
+            canvas.delegate = self
             // 線は画像の上、テキストと付箋の下（付箋は線の上に載る）。下のレイヤーから順に、テキストのすぐ下へ入れる。
             insertSubview(canvas, belowSubview: textLayer)
             inkCanvases[layer.id] = canvas

@@ -224,6 +224,13 @@ struct ShapeTransformGeometry: Equatable, Sendable {
         return out
     }
 
+    /// 点を `delta` だけずらした形（向き・種類はそのまま）。
+    func translated(by delta: CGPoint) -> ShapeTransformGeometry {
+        var out = self
+        out.points = points.map { CGPoint(x: $0.x + delta.x, y: $0.y + delta.y) }
+        return out
+    }
+
     /// この形の図形の線（今のアプリの形）。色・太さは `base` から。
     func stroke(like base: Stroke) -> Stroke {
         var stroke = base
@@ -326,8 +333,10 @@ final class SnappedShapeEditor: NSObject, UIGestureRecognizerDelegate {
     private let frameLayer = CAShapeLayer()
 
     /// つまみを出している図形。`index` はキャンバスの線の位置、`created` はその線の作った時刻（取り違えない印）。
+    /// `layerID` は線を置いたレイヤー（書くレイヤーを替えても、そのレイヤーのキャンバスの線を直す）。
     private struct Editing {
         var pageID: String
+        var layerID: String
         var geometry: ShapeTransformGeometry
         var base: Stroke
         var index: Int
@@ -375,7 +384,8 @@ final class SnappedShapeEditor: NSObject, UIGestureRecognizerDelegate {
     /// 図形に直した線を置いた（StrokeSnapper から）。つまみを出す。
     func begin(shape: Stroke, at index: Int, created: Date, on page: PageCanvasView) {
         guard let geometry = ShapeTransformGeometry(shape: shape, imageWidth: Double(page.imageSize.width)) else { return }
-        editing = Editing(pageID: page.pageID, geometry: geometry, base: shape, index: index, created: created)
+        editing = Editing(pageID: page.pageID, layerID: page.layerSettings.activeInkLayerID,
+                          geometry: geometry, base: shape, index: index, created: created)
         drag = nil
         draftLayer.isHidden = true
         redraw()
@@ -440,8 +450,8 @@ final class SnappedShapeEditor: NSObject, UIGestureRecognizerDelegate {
         case .changed:
             guard let drag else { return }
             let t = gesture.translation(in: page)
-            let moved = drag.origin.dragged(drag.grab, by: CGPoint(x: t.x / k, y: t.y / k),
-                                            offset: Self.handleOffset / k, pageSize: page.imageSize)
+            let moved = dragged(drag.origin, grab: drag.grab, by: CGPoint(x: t.x / k, y: t.y / k),
+                                offset: Self.handleOffset / k, on: page)
             self.drag = (drag.grab, drag.origin, moved)
             drawDraft(moved, base: editing.base, on: page)
             drawHandles(for: moved, on: page)
@@ -469,7 +479,7 @@ final class SnappedShapeEditor: NSObject, UIGestureRecognizerDelegate {
 
     /// つまみで動かした形に、図形の線を置き換える（元に戻せる）。
     private func apply(_ geometry: ShapeTransformGeometry, on page: PageCanvasView) {
-        guard var editing, let canvas = page.canvas else {
+        guard var editing, let canvas = page.inkCanvases[editing.layerID] else {
             end()
             return
         }
@@ -493,12 +503,26 @@ final class SnappedShapeEditor: NSObject, UIGestureRecognizerDelegate {
         // 描いた線と同じインク・太さ・書き味で、点の並びだけを変える（作った時刻もそのまま）。
         let replaced = StrokeSnapper.pkStroke(points: dense, like: drawing.strokes[editing.index])
         drawing.strokes[editing.index] = replaced
-        page.replaceDrawing(drawing, actionName: "図形の変更")
+        page.replaceDrawing(drawing, layerID: editing.layerID, actionName: "図形の変更")
         editing.geometry = geometry
         editing.base = stroke
         editing.created = replaced.path.creationDate
         self.editing = editing
         redraw()
+    }
+
+    /// つかんだものを動かした形。ページの外に広げたページでは、広げた範囲の中で動かす
+    /// （範囲の左上を原点にずらして計算し、元に戻す。広げていなければ、ずらさない）。
+    private func dragged(_ geometry: ShapeTransformGeometry, grab: ShapeTransformGeometry.Grab, by delta: CGPoint,
+                         offset: CGFloat, on page: PageCanvasView) -> ShapeTransformGeometry {
+        let board = page.boardRect
+        let origin = board.origin
+        guard origin != .zero else {
+            return geometry.dragged(grab, by: delta, offset: offset, pageSize: board.size)
+        }
+        return geometry.translated(by: CGPoint(x: -origin.x, y: -origin.y))
+            .dragged(grab, by: delta, offset: offset, pageSize: board.size)
+            .translated(by: origin)
     }
 
     // MARK: 描く

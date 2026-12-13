@@ -117,4 +117,26 @@ final class LassoRulerTests: XCTestCase {
         XCTAssertEqual(page.strokes.map(\.id), ["a"], "消えた線は保存から外れ、残った線は id を保つ")
         XCTAssertEqual(page.strokes.first?.points, kept.points)
     }
+
+    /// レイヤーのあるページで、ページの線の番号（レイヤーの順）とレイヤーごとのキャンバスの番号を行き来できる
+    /// （囲んで選んだ線の色の変更・削除・貼り付けで使う。Canvas/PageCanvasView+Board.swift）。
+    func testStrokeIndicesMapToLayerCanvases() throws {
+        var top = sample(id: "t1")
+        top.extra[PageLayerSettings.strokeLayerKey] = .string("top")
+        let strokes = [sample(id: "b1"), sample(id: "b2"), top]
+        var model = StudyPage(id: "p", imageKey: "", imageWidth: 1240, imageHeight: 1754, strokes: strokes)
+        model.layerSettings = PageLayerSettings(
+            inkLayers: [PageLayerSettings.baseLayer, InkLayer(id: "top", name: "2")], active: "top"
+        )
+        let page = makePage(strokes: strokes, tool: pen)
+        page.configureBoardAndLayers(from: model)
+        page.attachCanvas(undoManager: UndoManager())
+        XCTAssertEqual(page.inkCanvases["base"]?.drawing.strokes.count, 2)
+        XCTAssertEqual(page.inkCanvases["top"]?.drawing.strokes.count, 1)
+        XCTAssertEqual(page.canvasStrokeIndices([1, 2]), ["base": [1], "top": [0]])
+        XCTAssertEqual(page.canvasStrokeIndices([0, 99]), ["base": [0]])
+        XCTAssertEqual(page.pageStrokeIndices(layerID: "top", canvasIndices: 0..<1), [2])
+        XCTAssertEqual(page.pageStrokeIndices(layerID: "base", canvasIndices: 1..<2), [1])
+        XCTAssertEqual(page.pageStrokeIndices(layerID: "top", canvasIndices: 1..<1), [])
+    }
 }

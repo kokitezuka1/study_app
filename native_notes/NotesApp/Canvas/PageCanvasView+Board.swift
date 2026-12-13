@@ -50,7 +50,9 @@ extension PageCanvasView {
         // 足したレイヤーのキャンバスを作る（線は無い）。
         if let undoManager {
             for id in newIDs where inkCanvases[id] == nil {
-                inkCanvases[id] = makeInkCanvas(undoManager: undoManager)
+                let canvas = makeInkCanvas(undoManager: undoManager)
+                canvas.delegate = self
+                inkCanvases[id] = canvas
             }
         }
         // レイヤーの順（下から上）に、テキストのすぐ下へ入れ直す。
@@ -72,6 +74,7 @@ extension PageCanvasView {
     }
 
     /// レイヤー1枚ぶんのキャンバスを作る（線はまだ読まない）。設定は今のページの設定に合わせる。
+    /// delegate は付けない（読み込みで知らせが来ないよう、線を読んでから呼ぶ側が付ける）。
     func makeInkCanvas(undoManager: UndoManager) -> InkCanvasView {
         let canvas = InkCanvasView(frame: .zero)
         canvas.sharedUndoManager = undoManager
@@ -85,7 +88,6 @@ extension PageCanvasView {
         canvas.drawingPolicy = acceptsFingerInk ? .anyInput : .pencilOnly
         canvas.overrideUserInterfaceStyle = .light
         canvas.isAccessibilityElement = false
-        canvas.delegate = self
         canvas.isUserInteractionEnabled = false
         return canvas
     }
@@ -124,6 +126,40 @@ extension PageCanvasView {
         boardBackdrop.isHidden = !expanded
         // 無限フリーボード（フリーボードのノート）は、ページの縁を見せない（1枚の大きな紙に見せる）。
         paperOutline.isHidden = !expanded || isInfiniteBoard
+    }
+
+    // MARK: 線の番号（ページの線の並び ↔ レイヤーごとのキャンバス）
+
+    /// ページの線の番号（`strokes` の並び）を、レイヤーごとのキャンバスの中の番号に分ける（囲んで選んだ線の色の変更・削除）。
+    /// キャンバスの線の数が、そのレイヤーの線の数と合わないレイヤー（読み直す前など）は入れない。
+    func canvasStrokeIndices(_ indices: [Int]) -> [String: [Int]] {
+        var positions: [(layerID: String, index: Int)] = []
+        var counts: [String: Int] = [:]
+        for stroke in strokes {
+            let id = layerSettings.layerID(of: stroke)
+            let n = counts[id, default: 0]
+            positions.append((layerID: id, index: n))
+            counts[id] = n + 1
+        }
+        var out: [String: [Int]] = [:]
+        for i in indices where positions.indices.contains(i) {
+            let position = positions[i]
+            guard let canvas = inkCanvases[position.layerID],
+                  canvas.drawing.strokes.count == counts[position.layerID, default: 0] else { continue }
+            out[position.layerID, default: []].append(position.index)
+        }
+        return out
+    }
+
+    /// そのレイヤーのキャンバスの `canvasIndices` 番目の線の、ページの線の番号（`strokes` の並び）。
+    func pageStrokeIndices(layerID: String, canvasIndices: Range<Int>) -> [Int] {
+        var n = 0
+        var out: [Int] = []
+        for (i, stroke) in strokes.enumerated() where layerSettings.layerID(of: stroke) == layerID {
+            if canvasIndices.contains(n) { out.append(i) }
+            n += 1
+        }
+        return out
     }
 
     // MARK: 並べ方

@@ -761,7 +761,17 @@ final class EditorToolsController: NSObject {
         page.syncStrokesFromCanvas()
         guard let model = editor.document.pages.first(where: { $0.id == page.pageID }) else { return }
         let polygon = freeform ? points : lassoSettings.polygon(from: points)
-        let picked = NoteClipboard.select(in: model, polygon: polygon, picks: lassoSettings.picks)
+        var picked = NoteClipboard.select(in: model, polygon: polygon, picks: lassoSettings.picks)
+        // 隠した・ロックした層とレイヤーのものは選ばない（ページの絵で触れないものと同じ。Model/PageLayers.swift）。
+        let layers = model.layerSettings
+        picked.strokeIndices.removeAll { index in
+            guard layers.isUsable(.handwriting), model.strokes.indices.contains(index),
+                  let layer = layers.inkLayer(id: layers.layerID(of: model.strokes[index])) else { return true }
+            return !layer.visible || layer.locked
+        }
+        if !layers.isUsable(.images) { picked.imageIDs = [] }
+        if !layers.isUsable(.text) { picked.textIDs = [] }
+        if !layers.isUsable(.studyMarks) { picked.stickerIDs = [] }
         guard !picked.isEmpty else {
             clearSelection()
             return
@@ -870,18 +880,22 @@ final class EditorToolsController: NSObject {
         let picked = current.selection
         let undo = editor.inkUndoManager
         undo.beginUndoGrouping()
-        if !picked.strokeIndices.isEmpty, let canvas = page.canvas, canvas.drawing.strokes.count == model.strokes.count {
-            var drawing = canvas.drawing
-            var changed = false
-            for index in picked.strokeIndices where drawing.strokes.indices.contains(index) {
-                let ink = drawing.strokes[index].ink
-                let old = InkBridge.argb(from: ink.color)
-                let next = SelectionRecolor.color(argb, keepingAlphaOf: old)
-                guard next != old else { continue }
-                drawing.strokes[index].ink = PKInk(ink.inkType, color: InkBridge.uiColor(next))
-                changed = true
+        // 線の番号はページの線の並び（レイヤーの順）。レイヤーごとのキャンバスの番号に直して変える（PageCanvasView+Board.swift）。
+        if !picked.strokeIndices.isEmpty, page.strokes.count == model.strokes.count {
+            for (layerID, indices) in page.canvasStrokeIndices(picked.strokeIndices) {
+                guard let canvas = page.inkCanvases[layerID] else { continue }
+                var drawing = canvas.drawing
+                var changed = false
+                for index in indices where drawing.strokes.indices.contains(index) {
+                    let ink = drawing.strokes[index].ink
+                    let old = InkBridge.argb(from: ink.color)
+                    let next = SelectionRecolor.color(argb, keepingAlphaOf: old)
+                    guard next != old else { continue }
+                    drawing.strokes[index].ink = PKInk(ink.inkType, color: InkBridge.uiColor(next))
+                    changed = true
+                }
+                if changed { page.replaceDrawing(drawing, layerID: layerID, actionName: "色の変更") }
             }
-            if changed { page.replaceDrawing(drawing, actionName: "色の変更") }
         }
         let texts = model.textNotes.map { note -> TextNote in
             guard picked.textIDs.contains(note.id), note.color != argb else { return note }
@@ -954,11 +968,15 @@ final class EditorToolsController: NSObject {
         let after = NoteClipboard.removing(picked, from: model)
         let undo = editor.inkUndoManager
         undo.beginUndoGrouping()
-        if !picked.strokeIndices.isEmpty, let canvas = page.canvas, canvas.drawing.strokes.count == model.strokes.count {
-            var drawing = canvas.drawing
-            let remove = Set(picked.strokeIndices)
-            drawing.strokes = drawing.strokes.enumerated().filter { !remove.contains($0.offset) }.map(\.element)
-            page.replaceDrawing(drawing, actionName: "削除")
+        // 線の番号はページの線の並び（レイヤーの順）。レイヤーごとのキャンバスの番号に直して消す（PageCanvasView+Board.swift）。
+        if !picked.strokeIndices.isEmpty, page.strokes.count == model.strokes.count {
+            for (layerID, indices) in page.canvasStrokeIndices(picked.strokeIndices) {
+                guard let canvas = page.inkCanvases[layerID] else { continue }
+                var drawing = canvas.drawing
+                let remove = Set(indices)
+                drawing.strokes = drawing.strokes.enumerated().filter { !remove.contains($0.offset) }.map(\.element)
+                page.replaceDrawing(drawing, layerID: layerID, actionName: "削除")
+            }
         }
         if after.imageNotes != model.imageNotes {
             editor.changeImages(pageID: model.id, from: model.imageNotes, to: after.imageNotes)
@@ -1034,7 +1052,9 @@ final class EditorToolsController: NSObject {
         guard overlayTool == .select else { return }
         let strokeCountAfter = page.canvas?.drawing.strokes.count ?? strokeCountBefore
         var picked = NoteSelection()
-        picked.strokeIndices = Array(strokeCountBefore..<max(strokeCountBefore, strokeCountAfter))
+        // 貼った線は書くレイヤーのキャンバスの後ろ。ページの線の並び（レイヤーの順）の番号に直す。
+        picked.strokeIndices = page.pageStrokeIndices(layerID: page.layerSettings.activeInkLayerID,
+                                                      canvasIndices: strokeCountBefore..<max(strokeCountBefore, strokeCountAfter))
         picked.imageIDs = placed.images.map(\.id)
         picked.textIDs = placed.texts.map(\.id)
         picked.stickerIDs = placed.stickers.map(\.id)

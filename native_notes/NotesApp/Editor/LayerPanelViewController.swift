@@ -191,7 +191,8 @@ final class LayerPanelViewController: UITableViewController {
             let count = source.strokeCount(layer.id)
             content.secondaryText = active ? "書くレイヤー・線 \(count)本" : "線 \(count)本"
             content.image = UIImage(systemName: active ? "pencil.circle.fill" : "circle")
-            content.imageProperties.tintColor = active ? (DotTheme.isOn ? DotTheme.accent : .tintColor) : .tertiaryLabel
+            let accent: UIColor = DotTheme.isOn ? DotTheme.accent : UIColor.tintColor
+            content.imageProperties.tintColor = active ? accent : UIColor.tertiaryLabel
             let id = layer.id
             cell.accessoryView = toggleButtons(
                 visible: layer.visible, locked: layer.locked, lockEnabled: true,

@@ -340,8 +340,11 @@ final class NoteTabsCoordinator: NSObject {
         }
         let list = store.tabs(forWindow: window)
         let items = list.ids.map { NoteTabItem(id: $0, title: title(of: $0) ?? "") }
-        strip.onOpenInNewWindow = NotesWindowRouter.shared.canOpenNewWindows
-            ? { [weak self] id in self?.openInNewWindow(id) } : nil
+        if NotesWindowRouter.shared.canOpenNewWindows {
+            strip.onOpenInNewWindow = { [weak self] id in self?.openInNewWindow(id) }
+        } else {
+            strip.onOpenInNewWindow = nil
+        }
         strip.setItems(items, activeID: active)
         let presenting = editor.pageModes.isPresenting || (editor.navigationController?.isNavigationBarHidden ?? false)
         let show = NoteTabsSettings.isVisible()
