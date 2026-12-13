@@ -211,7 +211,7 @@ final class MorningAudio {
         if let have = cached(date) { return have }
         let client = makeClient()
         guard client.settings.hasSync else {
-            error = "自宅サーバーにつながっていません"
+            error = HomeServerProblem.missing(["家のサーバーのアドレスか「合言葉」"]).currentMessage
             changed()
             return nil
         }
@@ -237,7 +237,8 @@ final class MorningAudio {
             if !saved { error = "音声を保存できませんでした" }
             return saved ? target : nil
         } catch {
-            self.error = "音声を取得できませんでした"
+            let reason = HomeServerProblem.classify(error)?.currentMessage
+            self.error = "音声を取得できませんでした" + (reason.map { "。\($0)" } ?? "")
             return nil
         }
     }

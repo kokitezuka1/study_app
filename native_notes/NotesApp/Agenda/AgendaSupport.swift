@@ -244,7 +244,7 @@ struct AgendaServerError: LocalizedError, Equatable {
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
 
-    static let notConnected = AgendaServerError("自宅サーバーにつながっていません")
+    static let notConnected = AgendaServerError("家のサーバーにまだつないでいません。設定の「つなぐ先」でアドレスと合言葉を入れると、ここに出ます。")
 }
 
 /// 家のサーバー（PocketBase の kv・assignments と、学習マネージャーの /ai/agenda）。

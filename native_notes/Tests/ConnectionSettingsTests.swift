@@ -241,12 +241,12 @@ final class ConnectionSettingsTests: XCTestCase {
         XCTAssertTrue(ConnectionCheck.describe(status: 200, service: .sync).ok)
         XCTAssertTrue(ConnectionCheck.describe(status: 400, service: .ai).ok)
         XCTAssertFalse(ConnectionCheck.describe(status: 400, service: .sync).ok)
-        XCTAssertEqual(ConnectionCheck.describe(status: 401, service: .ai).message, "サーバーにはつながりましたが、合言葉が違います")
+        XCTAssertEqual(ConnectionCheck.describe(status: 401, service: .ai).message, "AIの合言葉が違います")
         XCTAssertFalse(ConnectionCheck.describe(status: 404, service: .secretary).ok)
         XCTAssertFalse(ConnectionCheck.describe(status: 502, service: .homeServer).ok)
         XCTAssertFalse(ConnectionCheck.describe(error: URLError(.timedOut)).ok)
         XCTAssertEqual(ConnectionCheck.describe(error: SecretaryTransportError.badResponse(403, "")).message,
-                       "サーバーにはつながりましたが、合言葉が違います")
+                       "合言葉が違います")
     }
 
     func testCombineHomeServerChecks() {

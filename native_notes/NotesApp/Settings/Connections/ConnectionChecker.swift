@@ -8,9 +8,29 @@ import Foundation
 /// 1つの機能の確かめの結果。
 struct ConnectionCheckResult: Equatable, Sendable {
     var ok: Bool
+    /// 行に出す短い文。
     var message: String
+    /// つながらない理由（分かるとき）。詳しい文（原因とすること）はここから作る。
+    var problem: HomeServerProblem?
 
     static let connected = ConnectionCheckResult(ok: true, message: "つながりました")
+
+    init(ok: Bool, message: String, problem: HomeServerProblem? = nil) {
+        self.ok = ok
+        self.message = message
+        self.problem = problem
+    }
+
+    /// 理由から作る（行には短い文）。
+    init(problem: HomeServerProblem) {
+        self.init(ok: false, message: problem.shortMessage, problem: problem)
+    }
+
+    /// 詳しい文（原因とすること。ネットの様子に合わせる）。
+    func detail(situation: HomeNetworkSituation) -> String {
+        if ok { return message }
+        return problem?.message(situation: situation) ?? message
+    }
 }
 
 /// 返事の読み方（純粋な部分。テストする）。
@@ -19,73 +39,59 @@ enum ConnectionCheck {
     nonisolated static func precheck(_ values: ConnectionValues, service: ConnectionService) -> ConnectionCheckResult? {
         let v = values.limited(to: service)
         if let invalid = v.invalidAddress {
-            return ConnectionCheckResult(ok: false, message: "アドレスの形が正しくありません（\(invalid)）")
+            return ConnectionCheckResult(ok: false, message: "アドレスの形が正しくありません（\(invalid)）", problem: .badAddress)
         }
         let missing = ConnectionSettings.missing(v, service: service)
         guard !missing.isEmpty else { return nil }
-        return ConnectionCheckResult(ok: false, message: missing.joined(separator: "と") + "が入っていません")
+        return ConnectionCheckResult(problem: .missing(missing))
+    }
+
+    /// その機能の問い合わせで送る合言葉。
+    nonisolated static func passphrase(for service: ConnectionService) -> HomeServerPassphrase {
+        service == .ai ? .aiToken : .serverKey
     }
 
     /// HTTP の状態の番号を、短い理由にする。
     /// AI 中継には中身の無い依頼（`{}`）を送るので、400/405/422 は「届いて、合言葉も通った」とみなす。
     nonisolated static func describe(status: Int, service: ConnectionService) -> ConnectionCheckResult {
         if service == .ai, [400, 405, 422].contains(status) { return .connected }
-        switch status {
-        case 200..<300:
+        guard let problem = HomeServerProblem.from(status: status, passphrase: passphrase(for: service)) else {
             return .connected
-        case 401, 403:
-            return ConnectionCheckResult(ok: false, message: "サーバーにはつながりましたが、合言葉が違います")
-        case 404:
-            return ConnectionCheckResult(ok: false, message: "サーバーにはつながりましたが、置き場が見つかりません（アドレスとポートを確認）")
-        case 500..<600:
-            return ConnectionCheckResult(ok: false, message: "サーバーのエラーです（\(status)）")
-        case 0:
-            return ConnectionCheckResult(ok: false, message: "サーバーから返事がありません")
-        default:
-            return ConnectionCheckResult(ok: false, message: "思わぬ返事です（\(status)）")
         }
+        return ConnectionCheckResult(problem: problem)
     }
 
     /// 通信の失敗を、短い理由にする。
-    nonisolated static func describe(error: Error) -> ConnectionCheckResult {
-        if let url = error as? URLError {
-            switch url.code {
-            case .timedOut:
-                return ConnectionCheckResult(ok: false, message: "時間内に返事がありません")
-            case .serverCertificateUntrusted, .serverCertificateHasUnknownRoot, .serverCertificateHasBadDate,
-                 .serverCertificateNotYetValid, .secureConnectionFailed, .clientCertificateRejected:
-                return ConnectionCheckResult(ok: false, message: "サーバーの証明書を確かめられません（ルート証明書を確認）")
-            case .notConnectedToInternet:
-                return ConnectionCheckResult(ok: false, message: "この端末がネットにつながっていません")
-            case .cannotFindHost, .cannotConnectToHost, .networkConnectionLost, .dnsLookupFailed:
-                return ConnectionCheckResult(ok: false, message: "サーバーにつながりません（家のWi-FiかVPNを確認）")
-            case .badURL, .unsupportedURL:
-                return ConnectionCheckResult(ok: false, message: "アドレスの形が正しくありません")
-            default:
-                return ConnectionCheckResult(ok: false, message: "サーバーにつながりません")
-            }
-        }
-        if let secretary = error as? SecretaryTransportError, case .badResponse(let code, _) = secretary {
-            return describe(status: code, service: .secretary)
-        }
-        if let ai = error as? AIError {
-            switch ai {
-            case .certificate: return describe(error: URLError(.serverCertificateUntrusted))
-            case .timeout: return describe(error: URLError(.timedOut))
-            default: break
-            }
-        }
-        return ConnectionCheckResult(ok: false, message: "サーバーにつながりません")
+    nonisolated static func describe(error: Error, service: ConnectionService = .sync) -> ConnectionCheckResult {
+        ConnectionCheckResult(problem: HomeServerProblem.classify(error, passphrase: passphrase(for: service)) ?? .unreachable)
     }
 
     /// 2つの確かめ（朝の音声と Podcast）をまとめる。
     nonisolated static func combine(_ parts: [(label: String, result: ConnectionCheckResult)]) -> ConnectionCheckResult {
-        guard !parts.isEmpty else { return ConnectionCheckResult(ok: false, message: "合言葉が入っていません") }
+        guard !parts.isEmpty else { return ConnectionCheckResult(problem: .missing(["合言葉"])) }
         if parts.allSatisfy({ $0.result.ok }) { return .connected }
         if parts.count == 1 { return parts[0].result }
+        // どちらも同じ理由（家のサーバーに届かない など）なら、1つにする。
+        if let first = parts[0].result.problem, parts.allSatisfy({ !$0.result.ok && $0.result.problem == first }) {
+            return parts[0].result
+        }
         let text = parts.map { "\($0.label): \($0.result.ok ? "つながりました" : $0.result.message)" }
             .joined(separator: "／")
-        return ConnectionCheckResult(ok: false, message: text)
+        return ConnectionCheckResult(ok: false, message: text, problem: parts.first { !$0.result.ok }?.result.problem)
+    }
+
+    /// 確かめた結果のうち、道（家の Wi-Fi・VPN・ネット）の同じ理由で全部だめなとき、その理由（まとめて1つ出す）。
+    /// 足りない欄で確かめなかった機能は数えない。2つ以上がだめで、つながった機能が1つも無いときだけ。
+    nonisolated static func commonNetworkProblem(_ results: [ConnectionCheckResult],
+                                                 situation: HomeNetworkSituation) -> HomeServerProblem? {
+        let tried = results.filter { result in
+            if case .missing? = result.problem { return false }
+            return true
+        }
+        guard tried.count >= 2, !tried.contains(where: \.ok) else { return nil }
+        let groups = tried.map { $0.problem?.networkGroup(situation: situation) }
+        guard let first = groups.first ?? nil, groups.allSatisfy({ $0 == first }) else { return nil }
+        return first
     }
 }
 
@@ -121,16 +127,16 @@ enum ConnectionChecker {
     }
 
     private static func checkSync(_ v: ConnectionValues) async -> ConnectionCheckResult {
-        let result = await HomeSyncController.testConnection(
+        let problem = await HomeSyncController.testConnectionProblem(
             addresses: [v.address] + v.backupList, rootCertificatePEM: v.rootCertificatePEM, syncKey: v.serverKey)
-        return ConnectionCheckResult(ok: result.ok, message: result.message)
+        return problem.map { ConnectionCheckResult(problem: $0) } ?? .connected
     }
 
     private static func checkAI(_ v: ConnectionValues) async -> ConnectionCheckResult {
         let settings = AIServerSettings(baseURL: v.address, alternateURL: v.backupAddress, token: v.aiToken,
                                         rootCertificatePEM: v.rootCertificatePEM)
         let client = AIClient(settings: settings)
-        var last = ConnectionCheckResult(ok: false, message: "サーバーにつながりません")
+        var last = ConnectionCheckResult(problem: .unreachable)
         for base in settings.bases(lastWorking: nil) {
             guard var request = client.urlRequest(base: base, body: Data("{}".utf8), stream: false, timeout: 0) else { continue }
             request.timeoutInterval = 15
@@ -138,7 +144,7 @@ enum ConnectionChecker {
                 let response = try await client.transport.send(request)
                 return ConnectionCheck.describe(status: response.statusCode, service: .ai)
             } catch {
-                last = ConnectionCheck.describe(error: error)
+                last = ConnectionCheck.describe(error: error, service: .ai)
             }
         }
         return last
@@ -148,7 +154,7 @@ enum ConnectionChecker {
                                        route: (addresses: [String], rootCertificatePEM: String)) async -> ConnectionCheckResult {
         let urls = route.addresses.compactMap(SecretaryConnectionSettings.validURL)
         guard !urls.isEmpty else {
-            return ConnectionCheckResult(ok: false, message: "アドレスの形が正しくありません")
+            return ConnectionCheckResult(problem: .badAddress)
         }
         let transport = HomeKVSecretaryTransport(baseURLs: urls, passphrase: v.serverKey,
                                                  device: SecretaryConnectionSettings.deviceID,
@@ -157,7 +163,7 @@ enum ConnectionChecker {
             _ = try await transport.listKv(prefix: SecretaryService.prefix, limit: 1)
             return .connected
         } catch {
-            return ConnectionCheck.describe(error: error)
+            return ConnectionCheck.describe(error: error, service: .secretary)
         }
     }
 
@@ -193,9 +199,10 @@ enum ConnectionChecker {
             let response = try await call()
             return ConnectionCheck.describe(status: response.statusCode, service: service)
         } catch let error as NotifyServerError {
+            if let problem = error.problem { return ConnectionCheckResult(problem: problem) }
             return ConnectionCheckResult(ok: false, message: error.message)
         } catch {
-            return ConnectionCheck.describe(error: error)
+            return ConnectionCheck.describe(error: error, service: service)
         }
     }
 }

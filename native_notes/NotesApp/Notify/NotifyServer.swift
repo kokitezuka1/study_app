@@ -113,8 +113,36 @@ extension URLSession: NotifyHTTPTransport {
 struct NotifyServerError: LocalizedError, Equatable, Sendable {
     var message: String
     var statusCode: Int?
+    /// 家のサーバーにつながらない理由（分かるとき）。
+    var problem: HomeServerProblem?
 
     var errorDescription: String? { message }
+
+    /// 理由から作る（文は HomeServerProblem の、原因とすること）。
+    init(problem: HomeServerProblem, statusCode: Int? = nil) {
+        self.message = problem.currentMessage
+        self.statusCode = statusCode
+        self.problem = problem
+    }
+
+    init(message: String, statusCode: Int? = nil, problem: HomeServerProblem? = nil) {
+        self.message = message
+        self.statusCode = statusCode
+        self.problem = problem
+    }
+
+    /// 失敗した返事から（401/403 は合言葉、5xx はサーバーのエラー。ほかは what の文）。
+    static func status(_ status: Int, passphrase: HomeServerPassphrase, what: String) -> NotifyServerError {
+        if let problem = HomeServerProblem.from(status: status, passphrase: passphrase) {
+            switch problem {
+            case .wrongPassphrase, .busy, .serverError:
+                return NotifyServerError(problem: problem, statusCode: status)
+            default:
+                break
+            }
+        }
+        return NotifyServerError(message: "\(what)（\(status)）", statusCode: status)
+    }
 }
 
 /// サーバーの返事（JSON は呼んだ側で読む。Data のまま運ぶので actor をまたげる）。
@@ -158,9 +186,9 @@ struct NotifyHomeServerClient: Sendable {
         bearer: Bool = true
     ) async throws -> NotifyServerResponse {
         let all = settings.addresses
-        guard !all.isEmpty else { throw NotifyServerError(message: "サーバーのURLが未設定です") }
+        guard !all.isEmpty else { throw NotifyServerError(problem: .missing(["家のサーバーのアドレス"])) }
         let bases = all.filter { Self.isHTTPURL($0 + path) }
-        guard !bases.isEmpty else { throw NotifyServerError(message: "サーバーのURLが正しくありません") }
+        guard !bases.isEmpty else { throw NotifyServerError(problem: .badAddress) }
         let token = settings.aiToken.trimmingCharacters(in: .whitespacesAndNewlines)
         let transport = self.transport
         do {
@@ -183,11 +211,10 @@ struct NotifyHomeServerClient: Sendable {
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as URLError {
-            // 証明書・時間切れ・つながらないを、AI と同じ言い方で（今のアプリの HomeServerException と同じ文）。
-            throw NotifyServerError(message: AIClient.map(error).errorDescription
-                ?? "サーバーにつながりません（\(error.localizedDescription)）")
+            // 証明書・時間切れ・届かない・止まっているを、ほかの機能と同じ言い方で（HomeServerProblem）。
+            throw NotifyServerError(problem: HomeServerProblem.from(urlErrorCode: error.code))
         } catch {
-            throw NotifyServerError(message: "サーバーにつながりません（\(error.localizedDescription)）")
+            throw NotifyServerError(problem: HomeServerProblem.classify(error) ?? .unreachable)
         }
     }
 
@@ -206,7 +233,7 @@ struct NotifyHomeServerClient: Sendable {
     func recordData(collection: String, id: String) async throws -> Data? {
         let r = try await request("GET", "/api/collections/\(collection)/records/\(id)", headers: syncHeaders, bearer: false)
         if r.statusCode == 404 { return nil }
-        guard r.ok else { throw NotifyServerError(message: "読み込みに失敗しました（\(r.statusCode)）", statusCode: r.statusCode) }
+        guard r.ok else { throw NotifyServerError.status(r.statusCode, passphrase: .serverKey, what: "読み込みに失敗しました") }
         return r.data
     }
 
@@ -229,7 +256,7 @@ struct NotifyHomeServerClient: Sendable {
               let record = (try? JSONSerialization.jsonObject(with: recordData)) as? [String: Any],
               let file = record["file"] as? String, !file.isEmpty else { return nil }
         let r = try await request("GET", "/api/files/blobs/\(id)/\(file)", headers: syncHeaders, timeout: 15 * 60, bearer: false)
-        guard r.ok else { throw NotifyServerError(message: "ファイルの取得に失敗しました（\(r.statusCode)）", statusCode: r.statusCode) }
+        guard r.ok else { throw NotifyServerError.status(r.statusCode, passphrase: .serverKey, what: "ファイルの取得に失敗しました") }
         return r.data
     }
 }

@@ -232,10 +232,10 @@ final class AgentViewController: UIViewController, UITableViewDataSource, UITabl
         var config = UIContentUnavailableConfiguration.empty()
         if !engine.context.model.isConfigured {
             config.image = UIImage(systemName: "server.rack")
-            config.text = "AIサーバーが設定されていません"
-            config.secondaryText = "AIの設定で自宅サーバーのアドレスと合言葉を入れると、エージェントが使えます。"
+            config.text = ConnectionService.ai.notReadyTitle
+            config.secondaryText = ConnectionService.ai.notReadyMessage + "\n入れると、エージェントが使えます。"
             var button = UIButton.Configuration.filled()
-            button.title = "AIの設定"
+            button.title = ConnectionsEntry.buttonTitle
             button.cornerStyle = .capsule
             config.button = button
             config.buttonProperties.primaryAction = UIAction { [weak self] _ in
@@ -343,7 +343,15 @@ final class AgentViewController: UIViewController, UITableViewDataSource, UITabl
                 return cell
             case .notice(let text, let isError):
                 let cell = tableView.dequeueReusableCell(withIdentifier: AgentNoticeCell.reuseID, for: indexPath) as! AgentNoticeCell
-                cell.configure(text: text, isError: isError, busy: false)
+                // 家のサーバーにつながらない・合言葉が違うなどは、その場から「つなぐ先」を開ける。
+                let opensConnections = isError && HomeServerProblem.isConnectionMessage(text)
+                cell.configure(text: text, isError: isError, busy: false,
+                               actionTitle: opensConnections ? ConnectionsEntry.buttonTitle : nil)
+                if opensConnections {
+                    cell.onAction = { [weak self] in self?.present(ConnectionsEntry.makeSheet(), animated: true) }
+                } else {
+                    cell.onAction = nil
+                }
                 return cell
             }
         }

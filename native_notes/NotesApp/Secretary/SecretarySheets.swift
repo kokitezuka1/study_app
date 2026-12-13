@@ -151,7 +151,8 @@ final class SecretarySettingsViewController: UITableViewController, UITextFieldD
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         if section == 0 {
-            return "秘書とのやりとり（会話・承認・依頼）は、ここに入れたサーバーを通ります。空のままなら、端末の中の写しだけを見られます。合言葉はキーチェーンに保存します。この端末の名前: \(SecretaryConnectionSettings.deviceID)"
+            return "ふだんは設定の「つなぐ先」で入れます（同期と同じサーバーと「合言葉」）。ここは、秘書だけ別の値を使うときの欄です。"
+                + "秘書とのやりとり（会話・承認・依頼）は、ここに入れたサーバーを通ります。空のままなら、端末の中の写しだけを見られます。合言葉はキーチェーンに保存します。この端末の名前: \(SecretaryConnectionSettings.deviceID)"
         }
         return "画面の右下に秘書のボタンを出します。"
     }

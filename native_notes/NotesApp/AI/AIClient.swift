@@ -146,6 +146,8 @@ enum AIError: LocalizedError, Equatable {
     /// URL か合言葉が入っていない。
     case notConfigured
     case unreachable(String)
+    /// サーバーは見つかったが受け付けない（止まっている・ポート番号が違う。家の外なら届いていないことも）。
+    case refused
     case certificate
     case timeout
     case server(status: Int, message: String?)
@@ -155,15 +157,19 @@ enum AIError: LocalizedError, Equatable {
     /// AI 中継が `{"error": …}` を返した。
     case failed(String)
 
+    // 家のサーバーの問題は HomeServerProblem の文（原因とすること。ネットの様子に合わせる）。
     var errorDescription: String? {
         switch self {
-        case .notConfigured: "自宅サーバー（URLと合言葉）を設定してください"
-        case .unreachable(let detail): "サーバーにつながりません（\(detail)）。自宅のWi-FiかVPNに接続しているか確認してください"
-        case .certificate: "サーバーの証明書を確認できません。ルート証明書を端末に入れるか、設定に貼り付けてください"
-        case .timeout: "サーバーの応答がありませんでした"
+        case .notConfigured:
+            "AIを使うには、家のサーバーのアドレスと「AIの合言葉」が要ります。設定の「つなぐ先」で入れてください。"
+        case .unreachable(let detail):
+            detail == Self.badURLDetail ? HomeServerProblem.badAddress.currentMessage : HomeServerProblem.unreachable.currentMessage
+        case .refused: HomeServerProblem.refused.currentMessage
+        case .certificate: HomeServerProblem.certificate.currentMessage
+        case .timeout: HomeServerProblem.timeout.currentMessage
         case .server(let status, let message):
             switch status {
-            case 401: "合言葉が違います"
+            case 401, 403: HomeServerProblem.wrongPassphrase(.aiToken).currentMessage
             case 503: "サーバーが別の提案を処理中です。少し待ってからもう一度試してください"
             case 504: "Claudeの応答が時間内に返りませんでした"
             default: "AIの呼び出しに失敗しました（\(status)）" + (message.map { ": \($0)" } ?? "")
@@ -171,6 +177,17 @@ enum AIError: LocalizedError, Equatable {
         case .sessionExpired: "会話の続きが見つかりませんでした"
         case .unreadableAnswer: "Claudeの回答を読み取れませんでした"
         case .failed(let message): message
+        }
+    }
+
+    /// アドレスの形が正しくないとき（.unreachable の中身）。
+    static let badURLDetail = "URLが正しくありません"
+
+    /// 次のアドレス（家の LAN と VPN）を試す価値がある失敗か。
+    var triesNextAddress: Bool {
+        switch self {
+        case .unreachable, .refused: true
+        default: false
         }
     }
 }
@@ -453,7 +470,7 @@ final class AIClient: Sendable {
         guard !bases.isEmpty else { throw AIError.notConfigured }
         for (index, base) in bases.enumerated() {
             guard let request = makeRequest(base) else {
-                if index == bases.count - 1 { throw AIError.unreachable("URLが正しくありません") }
+                if index == bases.count - 1 { throw AIError.unreachable(AIError.badURLDetail) }
                 continue
             }
             do {
@@ -463,7 +480,7 @@ final class AIClient: Sendable {
             } catch let error as URLError {
                 if Task.isCancelled { throw CancellationError() }
                 let mapped = Self.map(error)
-                if case .unreachable = mapped, index < bases.count - 1 { continue }
+                if mapped.triesNextAddress, index < bases.count - 1 { continue }
                 throw mapped
             }
         }
@@ -477,6 +494,8 @@ final class AIClient: Sendable {
         case .serverCertificateUntrusted, .serverCertificateHasUnknownRoot, .serverCertificateHasBadDate,
              .serverCertificateNotYetValid, .secureConnectionFailed, .clientCertificateRejected, .cancelled:
             return .certificate
+        case .cannotConnectToHost:
+            return .refused
         default:
             return .unreachable(error.localizedDescription)
         }

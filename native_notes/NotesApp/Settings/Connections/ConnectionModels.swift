@@ -46,6 +46,37 @@ enum ConnectionService: String, CaseIterable, Sendable {
         }
     }
 
+    /// どの合言葉を使うか（ふつうの言葉で。つなぐ先の行の小さな字）。
+    var passphraseNeed: String {
+        switch self {
+        case .sync, .secretary: "「合言葉」を使います"
+        case .ai: "「AIの合言葉」を使います"
+        case .homeServer: "朝の音声は「合言葉」、Podcastは「AIの合言葉」を使います"
+        }
+    }
+
+    /// まだ使えないときの見出し（AI・同期などの入口で、どこでも同じ言い方）。
+    var notReadyTitle: String {
+        switch self {
+        case .sync: "同期はまだ使えません"
+        case .ai: "AIはまだ使えません"
+        case .secretary: "秘書はまだ使えません"
+        case .homeServer: "朝の音声・Podcastはまだ使えません"
+        }
+    }
+
+    /// まだ使えないときの説明（何が要るか・どこで入れるか）。
+    var notReadyMessage: String {
+        switch self {
+        case .sync, .secretary:
+            "家のサーバーのアドレスと「合言葉」（同期・秘書・朝の音声に使う合言葉）が要ります。設定の「つなぐ先」で入れてください。"
+        case .ai:
+            "家のサーバーのアドレスと「AIの合言葉」（AI・Podcastに使う合言葉）が要ります。設定の「つなぐ先」で入れてください。"
+        case .homeServer:
+            "家のサーバーのアドレスと、朝の音声には「合言葉」、Podcastには「AIの合言葉」が要ります。設定の「つなぐ先」で入れてください。"
+        }
+    }
+
     /// 合言葉（X-Printnote-Key）を使うか。
     var usesServerKey: Bool { self != .ai }
     /// AI の合言葉（Bearer）を使うか。

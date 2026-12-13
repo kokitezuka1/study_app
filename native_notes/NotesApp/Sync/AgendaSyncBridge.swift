@@ -99,7 +99,7 @@ struct HomeSyncAgendaRemote: AgendaRemote {
     /// AI 中継へ1回送る（家の LAN と VPN の2つのアドレスを順に試す）。HTTP の状態と JSON の本文を返す。
     private func callAI(_ method: String, _ path: String, body: Data?) async throws -> (Int, JSONObject) {
         let settings = aiSettings()
-        guard settings.hasAI else { throw AgendaServerError("自宅サーバーを設定してください") }
+        guard settings.hasAI else { throw AgendaServerError(HomeServerProblem.missing(["家のサーバーのアドレスか「AIの合言葉」"]).currentMessage) }
         let transport = makeAITransport(settings)
         let token = settings.token.trimmingCharacters(in: .whitespacesAndNewlines)
         var lastError = AgendaServerError.notConnected
@@ -118,7 +118,7 @@ struct HomeSyncAgendaRemote: AgendaRemote {
                 return (response.statusCode, SyncJSON.decodeObject(response.body) ?? [:])
             } catch let error as URLError {
                 if error.code == .cancelled { throw CancellationError() }
-                lastError = AgendaServerError("自宅サーバーにつながりません（\(error.localizedDescription)）")
+                lastError = AgendaServerError(HomeServerProblem.from(urlErrorCode: error.code).currentMessage)
             }
         }
         throw lastError

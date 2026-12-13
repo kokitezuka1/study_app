@@ -494,18 +494,8 @@ final class AIStudyViewController: UITableViewController {
     /// AI の設定が無ければ案内して false。
     private func ensureConfigured() -> Bool {
         guard !context.service.transport.isConfigured else { return true }
-        let alert = UIAlertController(
-            title: "AIの設定がまだです",
-            message: "設定で、家のサーバーの URL と合言葉を入れてください。",
-            preferredStyle: .alert
-        )
-        if let open = context.openSettings {
-            alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
-            alert.addAction(UIAlertAction(title: "設定を開く", style: .default) { _ in open() })
-        } else {
-            alert.addAction(UIAlertAction(title: "OK", style: .default))
-        }
-        present(alert, animated: true)
+        // どの AI の入口でも同じ案内（つなぐ先を開く）。
+        present(ConnectionsEntry.notReadyAlert(for: .ai, from: self, open: context.openSettings), animated: true)
         return false
     }
 
@@ -528,6 +518,12 @@ final class AIStudyViewController: UITableViewController {
         if presentedViewController != nil { return }
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
+        // 家のサーバーにつながらない・合言葉が違うときは、その場から「つなぐ先」を開ける。
+        if HomeServerProblem.isConnectionMessage(message) {
+            alert.addAction(UIAlertAction(title: ConnectionsEntry.buttonTitle, style: .default) { [weak self] _ in
+                self?.present(ConnectionsEntry.makeSheet(), animated: true)
+            })
+        }
         present(alert, animated: true)
     }
 }

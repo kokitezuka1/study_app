@@ -110,7 +110,8 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
         refresh.accessibilityLabel = "読み直す"
         let menu = UIMenu(children: [
             UIAction(title: "通知を受け取る（ntfy）", image: UIImage(systemName: "bell.badge")) { [weak self] _ in self?.openNtfy() },
-            UIAction(title: "秘書のサーバーの設定", image: UIImage(systemName: "server.rack")) { [weak self] _ in self?.openSettings() },
+            UIAction(title: "つなぐ先（家のサーバー）", image: UIImage(systemName: "server.rack")) { [weak self] _ in self?.openConnections() },
+            UIAction(title: "秘書の設定", image: UIImage(systemName: "gearshape")) { [weak self] _ in self?.openSettings() },
         ])
         let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: menu)
         more.accessibilityLabel = "メニュー"
@@ -302,7 +303,8 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
         topStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if !environment.isConnected {
             topStack.addArrangedSubview(SecretaryBannerView(
-                symbol: "server.rack", text: "秘書のサーバーが設定されていません。右上のメニューの「秘書のサーバーの設定」から入れてください",
+                symbol: "server.rack", text: ConnectionService.secretary.notReadyTitle + "。" + ConnectionService.secretary.notReadyMessage
+                    + "（右上のメニューの「つなぐ先（家のサーバー）」から開けます）",
                 color: .secondaryLabel))
         }
         if service.stalled {
@@ -317,7 +319,7 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
         }
         if service.lastError != nil {
             topStack.addArrangedSubview(SecretaryBannerView(
-                symbol: "wifi.slash", text: "サーバーに届いていません。送った分は端末にためて、つながったら送ります",
+                symbol: "wifi.slash", text: Self.offlineBannerText(HomeNetworkMonitor.shared.situation),
                 color: .secondaryLabel))
         }
         for login in service.pendingLogins() {
@@ -738,9 +740,25 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
         present(nav, animated: true)
     }
 
+    /// 家のサーバーの設定は「つなぐ先」1か所（秘書だけの値は、つなぐ先 › 秘書 › 個別の設定（詳細））。
+    private func openConnections() {
+        navigationController?.pushViewController(ConnectionsSettingsViewController(), animated: true)
+    }
+
+    /// 秘書の設定（右下の秘書のボタン・秘書だけのサーバー）。
     private func openSettings() {
         let vc = SecretarySettingsViewController(environment: environment)
         navigationController?.pushViewController(vc, animated: true)
+    }
+
+    /// 届いていないときのお知らせ（モバイル回線なら、そう言う）。
+    nonisolated static func offlineBannerText(_ situation: HomeNetworkSituation) -> String {
+        let keep = "送った分は端末にためて、つながったら自動で送ります。"
+        if situation.isOffline { return "ネットにつながっていません。" + keep }
+        if situation.isCellularWithoutVPN {
+            return "モバイル回線なので、家のサーバーに届いていません。" + keep + "家のWi-FiかWireGuard（VPN）につなぐと届きます。"
+        }
+        return "家のサーバーに届いていません。" + keep + "家のWi-FiかWireGuard（VPN）につながっているか確かめてください。"
     }
 
     /// 通知を受け取る（ntfy アプリで購読する）。トピック名は画面に出さない。

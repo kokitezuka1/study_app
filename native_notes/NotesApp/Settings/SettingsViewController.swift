@@ -84,16 +84,22 @@ final class SettingsViewController: UITableViewController {
             ]),
             Group(title: "接続", footer: "同期・AI・秘書・朝の音声とPodcastがつなぐ家のサーバーを、ここ1か所で設定します。機能ごとの細かい設定も、この中にあります。", rows: [
                 Row(title: "つなぐ先", symbol: "server.rack", color: .systemGray,
-                    value: { ConnectionSettingsStore().load().shared.address.isEmpty ? "未設定" : "設定済み" },
+                    value: {
+                        guard ConnectionSettingsStore().load().shared.address.isEmpty else { return "設定済み" }
+                        return HomeServerDefaults.bundled.hasAddress ? "組み込み" : "未設定"
+                    },
                     action: { $0.navigationController?.pushViewController(ConnectionsSettingsViewController(), animated: true) }),
                 Row(title: "外からの操作", symbol: "square.stack.3d.up.fill", color: .systemPink,
                     value: { ExternalAccessSettings.shared.writePolicy.label },
                     action: { $0.navigationController?.pushViewController(ExternalAccessSettingsViewController(), animated: true) }),
             ]),
-            Group(title: "AI", footer: "エージェントにどこまで任せるかと、Apple Pencil を握ったときの動きを決めます。", rows: [
+            Group(title: "AI", footer: "エージェントにどこまで任せるか、AIの答え方（囲んで質問の送り先・返事の速さ）、Apple Pencil を握ったときの動きを決めます。", rows: [
                 Row(title: "エージェント", symbol: "sparkles", color: .systemPurple,
                     value: { AgentSettings.mode().label },
                     action: { $0.present(NoteAgent.makeSettings(), animated: true) }),
+                Row(title: "AIの答え方", symbol: "slider.horizontal.3", color: .systemPurple,
+                    value: { nil },
+                    action: { $0.navigationController?.pushViewController(AISettingsViewController(preferencesOnly: true), animated: true) }),
                 Row(title: "Apple Pencil", symbol: "applepencil", color: .systemGray,
                     value: { PencilPaletteSettings.load().squeeze.label },
                     action: { $0.navigationController?.pushViewController(PencilSettingsViewController(), animated: true) }),

@@ -181,7 +181,8 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         switch sections[section].first {
         case .address:
-            "アドレスと合言葉は、この端末だけに保存します（合言葉はキーチェーン）。証明書は、端末にルート証明書を入れていないときだけ貼り付けます。"
+            "ふだんは設定の「つなぐ先」で入れます。ここは、同期だけ別の値を使うときの画面です。"
+                + "アドレスと合言葉は、この端末だけに保存します（合言葉はキーチェーン）。証明書は、端末にルート証明書を入れていないときだけ貼り付けます。"
                 + (controller.builtIn.isEmpty ? "" : "空の欄は、アプリに組み込んだ値を使います（欄を空にすると組み込みの値に戻ります）。")
         case .test:
             testing ? "確かめています…" : testResult?.message
@@ -239,11 +240,22 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
             content.secondaryText = text
         case .error:
             content = .subtitleCell()
-            content.text = "エラー"
-            content.secondaryText = snapshot.lastError
-            content.secondaryTextProperties.color = .systemOrange
-            content.image = UIImage(systemName: "exclamationmark.triangle.fill")
-            content.imageProperties.tintColor = .systemOrange
+            let situation = HomeNetworkMonitor.shared.situation
+            if situation.isOffline || situation.isCellularWithoutVPN {
+                // 家のサーバーに届かない間は、端末にためて静かに待つ（ネットが変わったら自動で送る）。
+                content.text = "つながるのを待っています"
+                content.secondaryText = (situation.isOffline ? "ネットにつながっていません。" : "モバイル回線なので、家のサーバーに届きません。")
+                    + "変更は端末にためてあり、家のWi-FiかWireGuard（VPN）につながったら自動で送ります。"
+                content.secondaryTextProperties.color = .secondaryLabel
+                content.image = UIImage(systemName: "wifi.slash")
+                content.imageProperties.tintColor = .secondaryLabel
+            } else {
+                content.text = "エラー"
+                content.secondaryText = snapshot.lastError
+                content.secondaryTextProperties.color = .systemOrange
+                content.image = UIImage(systemName: "exclamationmark.triangle.fill")
+                content.imageProperties.tintColor = .systemOrange
+            }
         case .prefetch:
             content.text = "前もって保存"
             content.secondaryText = controller.config.prefetch.label
