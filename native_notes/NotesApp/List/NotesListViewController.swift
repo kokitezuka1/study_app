@@ -87,6 +87,10 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     private var layoutShowsTodayDashboard = false
     /// 「今日」の欄の並べ方（HomeLayout。幅が変わって変わったら描き直す）。
     private var todayDashboardLayout: HomeLayout?
+    /// 出している上の2つの欄（今からやること・最近開いたノート）と、見えている間だけ1分ごとに見直す時計
+    /// （「今」「まもなく」・授業のノートが時刻で変わるため。変わった時だけ描き直す）。
+    private var shownHomeTop: HomeTop?
+    private var homeClockTimer: Timer?
     #if DEBUG
     private var didRunTestImport = false
     #endif
@@ -183,7 +187,8 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         NotificationCenter.default.addObserver(self, selector: #selector(notesChangedElsewhere), name: .homeSyncNoteDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(notesChangedElsewhere), name: .secretaryDidEditNote, object: nil)
         // 「今日」の欄: 予定・問題・目標・授業でわからなかったことが変わった時、日付が変わった時に数え直す。
-        for name in [Notification.Name.agendaDataChanged, ClassQuestionStore.didChange, UIApplication.significantTimeChangeNotification] {
+        for name in [Notification.Name.agendaDataChanged, ClassQuestionStore.didChange, UIApplication.significantTimeChangeNotification,
+                     HomeClassPreference.didChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(todayDataDidChange), name: name, object: nil)
         }
 
@@ -222,6 +227,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         super.viewDidAppear(animated)
         library.didShow(scope)
         becomeFirstResponder()
+        startHomeClock()
         if navigationController?.viewControllers.first === self {
             MorningAudioPrompt.presentIfNeeded(from: self)
         }
@@ -239,6 +245,32 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         if isEditing { setEditing(false, animated: false) }
+        stopHomeClock()
+    }
+
+    /// 見えている間だけ、分の変わり目ごとに上の2つの欄を見直す（数え直しはせず、変わった時だけ描き直す）。
+    private func startHomeClock() {
+        stopHomeClock()
+        let now = Date()
+        let nextMinute = (now.timeIntervalSinceReferenceDate / 60).rounded(.down) * 60 + 61
+        let timer = Timer(fire: Date(timeIntervalSinceReferenceDate: nextMinute), interval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.homeClockTick() }
+        }
+        timer.tolerance = 5
+        RunLoop.main.add(timer, forMode: .common)
+        homeClockTimer = timer
+    }
+
+    private func stopHomeClock() {
+        homeClockTimer?.invalidate()
+        homeClockTimer = nil
+    }
+
+    private func homeClockTick() {
+        guard isViewLoaded, view.window != nil, layoutShowsTodayDashboard else { return }
+        if collectHomeTop(dashboard: todayDashboard) != shownHomeTop {
+            refreshTodayDashboard()
+        }
     }
 
     override var canBecomeFirstResponder: Bool { true }
@@ -347,7 +379,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         let headers = collectionView.visibleSupplementaryViews(ofKind: TodayDashboardHeaderView.elementKind)
         guard !headers.isEmpty else { return }
         for case let header as TodayDashboardHeaderView in headers {
-            configureTodayDashboardView(header.dashboardView, with: todayDashboard)
+            shownHomeTop = configureTodayDashboardView(header.dashboardView, with: todayDashboard)
         }
         collectionView.collectionViewLayout.invalidateLayout()
     }
@@ -796,6 +828,10 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 HomeSectionPreference.setRecentHidden(!recentHidden)
                 self?.homeSectionsDidChange()
             })
+            // 時間割と、教科ごとに使うノート（授業に合わせてノートを前に出す。Library/ClassNotesSettingsViewController.swift）。
+            here.append(UIAction(title: "時間割と授業のノート…", image: UIImage(systemName: "calendar.day.timeline.left")) { [weak self] _ in
+                self?.presentClassNotesSettings()
+            })
         }
         if case .folder(let path) = scope {
             // 今のアプリのフォルダの中の「⋯」（フォルダの操作）。題名を押しても同じものが出る。
@@ -946,7 +982,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             elementKind: TodayDashboardHeaderView.elementKind
         ) { [weak self] header, _, _ in
             guard let self else { return }
-            self.configureTodayDashboardView(header.dashboardView, with: self.todayDashboard)
+            self.shownHomeTop = self.configureTodayDashboardView(header.dashboardView, with: self.todayDashboard)
         }
         dataSource.supplementaryViewProvider = { collectionView, kind, indexPath in
             if kind == TodayDashboardHeaderView.elementKind {
