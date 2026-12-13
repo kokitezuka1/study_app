@@ -31,6 +31,9 @@ final class NoteExportOptionsViewController: UIViewController, UITextFieldDelega
     private let formatControl = UISegmentedControl(items: NoteExportFormat.allCases.map(\.label))
     private let annotationsSwitch = UISwitch()
     private let backgroundSwitch = UISwitch()
+    private let inkAnnotationsSwitch = UISwitch()
+    private var inkAnnotationsRow: UIView?
+    private let inkAnnotationsNote = UILabel()
     private var shareButton: UIButton?
     private var printButton: UIButton?
 
@@ -38,6 +41,7 @@ final class NoteExportOptionsViewController: UIViewController, UITextFieldDelega
     private static let formatKey = "export.options.format"
     private static let annotationsKey = "export.options.annotations"
     private static let backgroundKey = "export.options.background"
+    private static let inkAnnotationsKey = "export.options.inkAnnotations"
 
     init(title: String, pageCount: Int, currentPage: Int?, completion: @escaping @MainActor (Choice) -> Void) {
         noteTitle = title
@@ -77,6 +81,7 @@ final class NoteExportOptionsViewController: UIViewController, UITextFieldDelega
         if let raw = defaults.string(forKey: Self.formatKey), let format = NoteExportFormat(rawValue: raw) { options.format = format }
         if defaults.object(forKey: Self.annotationsKey) != nil { options.includeAnnotations = defaults.bool(forKey: Self.annotationsKey) }
         if defaults.object(forKey: Self.backgroundKey) != nil { options.includeBackground = defaults.bool(forKey: Self.backgroundKey) }
+        options.keepsInkAsAnnotations = defaults.bool(forKey: Self.inkAnnotationsKey)
 
         let scroll = UIScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -156,13 +161,31 @@ final class NoteExportOptionsViewController: UIViewController, UITextFieldDelega
             guard let self else { return }
             self.options.includeBackground = self.backgroundSwitch.isOn
         }, for: .valueChanged)
+        // 書き込みを PDF の注釈として残す（ほかの iPad・GoodNotes・マークアップで消せる）。PDF の時だけ。
+        inkAnnotationsSwitch.isOn = options.keepsInkAsAnnotations
+        inkAnnotationsSwitch.accessibilityIdentifier = "exportInkAnnotations"
+        inkAnnotationsSwitch.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.options.keepsInkAsAnnotations = self.inkAnnotationsSwitch.isOn
+        }, for: .valueChanged)
         if dot {
             annotationsSwitch.onTintColor = DotTheme.accent
             backgroundSwitch.onTintColor = DotTheme.accent
+            inkAnnotationsSwitch.onTintColor = DotTheme.accent
         }
+        let inkRow = toggleRow("書き込みを注釈として残す（ほかのアプリで消せる）", symbol: "scribble.variable",
+                               toggle: inkAnnotationsSwitch, dot: dot)
+        inkAnnotationsRow = inkRow
+        inkAnnotationsNote.text = "PDF のページは元のまま、手書きとテキストを注釈にします。ほかの iPad のこのアプリ・GoodNotes・ファイルアプリのマークアップで消したり直したりできます（筆圧の強弱は一定の太さになります）。"
+        inkAnnotationsNote.font = .preferredFont(forTextStyle: .footnote)
+        inkAnnotationsNote.adjustsFontForContentSizeCategory = true
+        inkAnnotationsNote.textColor = dot ? DotTheme.textSecondary : .secondaryLabel
+        inkAnnotationsNote.numberOfLines = 0
         let toggles = UIStackView(arrangedSubviews: [
             toggleRow("書き込みを含める", symbol: "pencil.tip", toggle: annotationsSwitch, dot: dot),
             toggleRow("背景を含める", symbol: "photo", toggle: backgroundSwitch, dot: dot),
+            inkRow,
+            inkAnnotationsNote,
         ])
         toggles.axis = .vertical
         toggles.spacing = 8
@@ -273,6 +296,7 @@ final class NoteExportOptionsViewController: UIViewController, UITextFieldDelega
         label.font = .preferredFont(forTextStyle: .body)
         label.adjustsFontForContentSizeCategory = true
         label.textColor = dot ? DotTheme.text : .label
+        label.numberOfLines = 0
         toggle.accessibilityLabel = title
         let row = UIStackView(arrangedSubviews: [icon, label, UIView(), toggle])
         row.axis = .horizontal
@@ -306,6 +330,11 @@ final class NoteExportOptionsViewController: UIViewController, UITextFieldDelega
         rangeError.isHidden = !custom || valid || (rangeField.text ?? "").isEmpty
         shareButton?.isEnabled = valid
         printButton?.isEnabled = valid && UIPrintInteractionController.isPrintingAvailable
+        // 注釈として残すのは PDF の時だけ。
+        let pdf = options.format == .pdf
+        inkAnnotationsSwitch.isEnabled = pdf
+        inkAnnotationsRow?.alpha = pdf ? 1 : 0.45
+        inkAnnotationsNote.isHidden = !pdf
     }
 
     private func finish(_ action: NoteExportCoordinator.Action) {
@@ -316,6 +345,7 @@ final class NoteExportOptionsViewController: UIViewController, UITextFieldDelega
         defaults.set(chosen.format.rawValue, forKey: Self.formatKey)
         defaults.set(chosen.includeAnnotations, forKey: Self.annotationsKey)
         defaults.set(chosen.includeBackground, forKey: Self.backgroundKey)
+        defaults.set(chosen.keepsInkAsAnnotations, forKey: Self.inkAnnotationsKey)
         let completion = completion
         dismiss(animated: true) { completion(.export(chosen, action)) }
     }

@@ -713,3 +713,17 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 - ＋: 画像・書類 ／ 道具（定規・図形…）／ 貼り付け。ページの長押し: 移動 ／ このページ ／ 表示。AI の長押し: 聞く ／ 頼む・作る ／ 履歴と「つなぐ先」（前の「AIの設定」）。「⋯」: 録音と Podcast を「音声」に。
 - ライブラリ: ボタンの並びは今のアプリのまま。「⋯」の中を 探す ／ ここで ／ アプリ に。ページ一覧の選択中は「削除」を「複製」から離す。囲んで質問の右上は「つなぐ先」の記号。
 - テスト `Tests/ButtonPriorityTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。
+
+## 書き込みを PDF の注釈として残す・取り込む（GoodNotes・ほかの iPad との行き来）
+- 書き出しの設定（`Library/NoteExportOptionsViewController.swift`）に「書き込みを注釈として残す（ほかのアプリで消せる）」を足した（PDF の時だけ。既定は OFF＝今までどおり焼き込み。選んだ値は覚える）。ON の時は `PDF/NotePDFAnnotationExporter.swift` で書き出す:
+  1. PDF から作ったページは、元の PDF のページを画像にせずそのまま描く（文字も選べるベクターのまま。`NotePDFVectorPages`）。白紙・写真・テンプレートのページは今までどおり背景の画像。貼った画像・暗記マーカー・回したテキストボックスはページの中身として描く。
+  2. できた PDF を PDFKit で開き、線を1本ずつ ink 注釈、テキストボックスを freeText 注釈（ヒラギノ角ゴ）として足す。
+- 読み込み: 「読み込む」で PDF を選ぶと、線・テキストにできる注釈（ink・freeText・塗りの無い square・circle・line）があれば「書き込みを線として取り込む／背景のまま取り込む」を聞く（`Import/PDFAnnotationImportPrompt.swift`）。線として取り込むと、注釈をノートの線（色・太さ・蛍光ペン）とテキストボックスにし、取り出した注釈を除いた PDF を背景にする（二重に見えない）。リンク・フォーム・付箋のメモなど、ほかの注釈は背景の一部のまま。
+- 座標（`PDF/NotePDFAnnotations.swift` の `NotePDFCoordinates`）: PDF のページの座標（点・y が上向き）と、ノートの画像座標（150dpi・左上が原点）を、cropBox と /Rotate（90 度ずつ）を入れて行き来する。広げたページ（ボード）は書き出す範囲の左上を origin にする。ink 注釈の点は「注釈の枠の左下から」で渡し、読む時は枠に収まる方（枠から／ページから）を選ぶ。
+- 筆圧: PDF の ink 注釈は1本1つの太さなので、線の基本の太さで一定にする。蛍光ペンは濃さを 0.4 倍にした ink 注釈で書き、0.75 より薄い ink 注釈は蛍光ペンとして読む。
+- 別の iPad のこのアプリへ: 書き出した PDF を AirDrop などで送り、「読み込む」で選んで「書き込みを線として取り込む」。手書きは消しゴムで消せる（元データの zip で送れば、筆圧も含めてそのまま）。
+- GoodNotes へ: 「注釈として残す」で書き出した PDF を GoodNotes で読み込む（ファイルから読み込み・共有シートの「GoodNotes で開く」）。注釈は GoodNotes の消しゴムで消せる（GoodNotes の版によっては背景に焼き込まれることがある）。
+- GoodNotes から: GoodNotes の書き出しで PDF を選び、注釈（手書き）を編集できる形で書き出す設定にする（版によって「編集可能な注釈」「Editable annotations」などの名前。焼き込む設定だと線は取り出せず、背景のまま）。その PDF をこのアプリで読み込み、「書き込みを線として取り込む」。`.goodnotes` の形は公開されていないので読まない。
+- 気をつけること: ほかのアプリでは見た目が少し違うことがある（線の太さが一定・ペンの質感が無い・freeText の文字の組み方）。注釈は PDF の中身より前に出るので、線が貼った画像の上に来ることがある。書き出した PDF はファイルアプリのマークアップで開け、注釈を消しゴムで消せる。元の PDF のリンク・フォームは、ページの中身として描くので押せなくなる。
+- 試験: `Tests/PDFAnnotationTests.swift`（座標の回転・注釈の形・書き出し → 取り込みで同じ線とテキスト・回したページ・ベクターのページの描き方）。
+- 新しいファイル: `PDF/NotePDFAnnotations.swift`・`PDF/NotePDFAnnotationExporter.swift`・`Import/PDFAnnotationImportPrompt.swift`・`Tests/PDFAnnotationTests.swift`。`xcodegen generate` が要る。

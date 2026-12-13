@@ -1536,7 +1536,9 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         }
         Task { @MainActor in
             do {
-                let document = try await NoteFileImporter.importFiles(urls, into: store)
+                // PDF に書き込み（注釈）があれば、線として取り込むかを聞く。
+                guard let inkMode = await PDFAnnotationImportPrompt.choose(for: urls, presenter: self) else { return }
+                let document = try await NoteFileImporter.importFiles(urls, into: store, inkMode: inkMode)
                 if folder.isEmpty {
                     library.reload()
                 } else {
