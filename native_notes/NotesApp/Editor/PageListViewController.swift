@@ -491,7 +491,8 @@ final class PageThumbnailRenderer: @unchecked Sendable {
         queue.async { [self] in
             let background = pdfBackground(page: page)
                 ?? PageBackgroundImage.load(page, directory: imageDirectory, maxPixel: Int(Self.pixelWidth * 1.5))
-            guard let image = NoteThumbnailRenderer.draw(page: page, background: background, imageDirectory: imageDirectory, pixelWidth: Self.pixelWidth) else { return }
+            guard let image = NoteThumbnailRenderer.draw(page: page, background: background, imageDirectory: imageDirectory,
+                                                         pixelWidth: Self.pixelWidth, usedArea: true) else { return }
             let rendered = RenderedThumbnail(image: image)
             cache.setObject(rendered, forKey: keyText as NSString)
             Task { @MainActor in completion(rendered.image) }

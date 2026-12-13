@@ -12,12 +12,15 @@ enum NotePNGExporter {
     private static let queue = DispatchQueue(label: "notes.png.export", qos: .utility)
 
     /// 1ページを画像にする（白地の上に重ねる）。裏のキューで呼んでよい。
-    static func render(page: StudyPage, layers: NotePDFLayers, background: NoteBackground?, scale requested: CGFloat = pixelScale) -> CGImage? {
+    static func render(page original: StudyPage, layers: NotePDFLayers, background: NoteBackground?, scale requested: CGFloat = pixelScale) -> CGImage? {
+        // 隠した層・レイヤーは描かない。ページの外に広げたページは、使った所まで描く（PDF の書き出しと同じ）。
+        let page = original.visibleForRendering
+        let area = PageExportArea.rect(for: page)
         // 大きなページ（広げたボード）でも 8192 画素に収まるよう、倍率を下げる。
-        let longest = CGFloat(max(page.imageWidth, page.imageHeight, 1))
+        let longest = max(area.width, area.height, 1)
         let scale = min(requested, 8192 / longest)
-        let width = Int((CGFloat(page.imageWidth) * scale).rounded())
-        let height = Int((CGFloat(page.imageHeight) * scale).rounded())
+        let width = Int((area.width * scale).rounded())
+        let height = Int((area.height * scale).rounded())
         guard width > 0, height > 0, width <= 8192, height <= 8192,
               let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
@@ -28,15 +31,20 @@ enum NotePNGExporter {
         context.setFillColor(gray: 1, alpha: 1)
         context.fill(box)
         // 背景は上下を戻す前の座標（CGContext のまま）で描くと正しい向きになる。
-        if let image = background?(page) {
+        if original.showsBackground, let image = background?(page) {
             context.interpolationQuality = .high
-            context.draw(image, in: box)
+            let paper = PageExportArea.paperRect(in: area, page: page)
+            context.draw(image, in: CGRect(
+                x: paper.minX * scale, y: CGFloat(height) - paper.maxY * scale,
+                width: paper.width * scale, height: paper.height * scale
+            ))
         }
         // ここから先は、ページの画像ピクセル座標（左上が原点・y が下向き）。
         context.saveGState()
         context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: scale, y: -scale)
-        NotePDFExporter.drawInk(page.strokes, width: page.imageWidth, height: page.imageHeight, in: context)
+        context.translateBy(x: -area.minX, y: -area.minY)
+        NotePDFExporter.drawInk(page.strokes, in: area, context: context)
         layers.images?(page, context)
         layers.texts?(page, context)
         layers.studyMarks?(page, context)

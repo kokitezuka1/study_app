@@ -40,7 +40,7 @@ final class NoteThumbnailRenderer: @unchecked Sendable {
         queue.async { [self] in
             let background = pdfBackground(noteID: noteID, page: page)
                 ?? PageBackgroundImage.load(page, directory: imageDirectory, maxPixel: Int(Self.pixelWidth * 1.5))
-            guard let image = Self.draw(page: page, background: background, imageDirectory: imageDirectory) else { return }
+            guard let image = Self.draw(page: page, background: background, imageDirectory: imageDirectory, usedArea: true) else { return }
             let rendered = RenderedThumbnail(image: image)
             cache.setObject(rendered, forKey: key as NSString)
             Task { @MainActor in completion(rendered.image) }
@@ -61,10 +61,18 @@ final class NoteThumbnailRenderer: @unchecked Sendable {
     }
 
     /// ページを幅 `pixelWidth` の画像にする（縦は、ページの縦横比のまま）。
-    static func draw(page: StudyPage, background: CGImage?, imageDirectory: URL, pixelWidth: Double = NoteThumbnailRenderer.pixelWidth) -> UIImage? {
-        guard page.imageWidth > 0, page.imageHeight > 0 else { return nil }
-        let scale = pixelWidth / page.imageWidth
-        let size = CGSize(width: pixelWidth, height: (page.imageHeight * scale).rounded())
+    /// 隠した層・レイヤーは描かない。`usedArea` のとき、ページの外に広げたページは使った所まで描く（PDF の書き出しと同じ）。
+    /// 付箋の切り抜きや AI に渡す絵など、ページの座標のままの絵が要る所は、ページだけ（`usedArea` なし）で描く。
+    static func draw(page original: StudyPage, background: CGImage?, imageDirectory: URL,
+                     pixelWidth: Double = NoteThumbnailRenderer.pixelWidth, usedArea: Bool = false) -> UIImage? {
+        guard original.imageWidth > 0, original.imageHeight > 0 else { return nil }
+        let page = original.visibleForRendering
+        let area = usedArea
+            ? PageExportArea.rect(for: page)
+            : CGRect(x: 0, y: 0, width: page.imageWidth, height: page.imageHeight)
+        let paper = PageExportArea.paperRect(in: area, page: page)
+        let scale = pixelWidth / Double(area.width)
+        let size = CGSize(width: pixelWidth, height: (Double(area.height) * scale).rounded())
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
@@ -73,12 +81,16 @@ final class NoteThumbnailRenderer: @unchecked Sendable {
             UIColor.white.setFill()
             context.fill(CGRect(origin: .zero, size: size))
             // UIGraphicsImageRenderer の座標は左上が原点・y が下向き（ページの画像座標と同じ向き）。
-            if let background {
-                NotePDFExporter.drawUpright(background, in: CGRect(origin: .zero, size: size), in: context)
+            if let background, original.showsBackground {
+                let k = CGFloat(scale)
+                NotePDFExporter.drawUpright(background, in: CGRect(
+                    x: paper.minX * k, y: paper.minY * k, width: paper.width * k, height: paper.height * k
+                ), in: context)
             }
             context.saveGState()
             context.scaleBy(x: scale, y: scale)
-            NotePDFExporter.drawInk(page.strokes, width: page.imageWidth, height: page.imageHeight, in: context)
+            context.translateBy(x: -area.minX, y: -area.minY)
+            NotePDFExporter.drawInk(page.strokes, in: area, context: context)
             NotePDFExporter.imageLayer(directory: imageDirectory)(page, context)
             TextNoteDrawing.layer(page, context)
             context.restoreGState()

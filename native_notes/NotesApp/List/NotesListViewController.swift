@@ -649,6 +649,9 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             UIAction(title: "クイックノート", subtitle: "白紙ですぐ書く", image: UIImage(systemName: "bolt")) { [weak self] _ in
                 self?.createQuickNote()
             },
+            UIAction(title: "フリーボード", subtitle: "ページの外へどこまでも広がる白紙", image: UIImage(systemName: "rectangle.dashed")) { [weak self] _ in
+                self?.createFreeboardNote()
+            },
             UIAction(title: "用紙を選んで新規ノート…", image: UIImage(systemName: "doc.badge.gearshape")) { [weak self] _ in
                 self?.presentPaperPicker()
             },
@@ -1471,6 +1474,21 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     private func createQuickNote() {
         guard !isCreatingNote else { return }
         finishCreateNote(in: scope.folderForNewNotes, template: nil, imageKey: nil)
+    }
+
+    /// フリーボードのノート（今のアプリと同じ）: 横長の白紙1枚で、書くほど上下左右に広がる。今のフォルダに作って開く。
+    private func createFreeboardNote() {
+        guard !isCreatingNote else { return }
+        do {
+            let document = try library.createFreeboardNote(in: scope.folderForNewNotes)
+            needsReloadOnAppear = true
+            navigationController?.pushViewController(
+                NoteEditorViewController(store: store, document: document),
+                animated: true
+            )
+        } catch {
+            showMessage("ノートを作れませんでした: \(error.localizedDescription)")
+        }
     }
 
     private func finishCreateNote(in folder: String, template: PageTemplate?, imageKey: String?) {

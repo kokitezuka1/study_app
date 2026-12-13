@@ -87,7 +87,9 @@ final class PageTextIndex: @unchecked Sendable {
     }
 
     /// 手書きを書き足したり消したり、背景を変えたりすると変わる値。
-    nonisolated static func signature(_ page: StudyPage) -> String {
+    nonisolated static func signature(_ original: StudyPage) -> String {
+        // 隠した層・レイヤーは読まない（見せ方を変えたら読み直す）。
+        let page = original.visibleForRendering
         var hasher = Hasher()
         hasher.combine(page.imageKey)
         hasher.combine(page.templateStyle?.rawValue ?? "")
@@ -247,7 +249,10 @@ final class PageTextIndex: @unchecked Sendable {
 
     // MARK: 読み取り（裏のキュー）
 
-    private func recognize(_ page: StudyPage, pdfPage: PDFPage?) -> PageTextLayout {
+    private func recognize(_ original: StudyPage, pdfPage sourcePDF: PDFPage?) -> PageTextLayout {
+        // 隠した層・レイヤーは読まない。
+        let page = original.visibleForRendering
+        let pdfPage = page.showsBackground ? sourcePDF : nil
         let ink = page.strokes.filter { !$0.isMarker }
         let size = CGSize(width: page.imageWidth, height: page.imageHeight)
         guard size.width > 0, size.height > 0 else { return PageTextLayout([]) }

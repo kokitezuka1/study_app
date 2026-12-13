@@ -93,7 +93,8 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         didSet {
             canvas?.tool = makePKTool()
             // 暗記マーカーのときは、ペンシルをキャンバスに渡さない（帯は下の指とペンシルの動きで作る）。
-            canvas?.isUserInteractionEnabled = !isMarkerTool && !isTextTool && tool != .overlay
+            // ロックしたレイヤー・書くレイヤー以外のキャンバスも触れない（PageCanvasView+Board.swift）。
+            updateCanvasInteraction()
             if !isTextTool { textLayer.endEditing() }
         }
     }
@@ -126,7 +127,9 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
             let types: [UITouch.TouchType] = acceptsFingerInk ? [.pencil, .direct] : [.pencil]
             markerGesture?.allowedTouchTypes = types.map { NSNumber(value: $0.rawValue) }
             shapeSnapper?.setAcceptsFinger(acceptsFingerInk)
-            canvas?.drawingPolicy = acceptsFingerInk ? .anyInput : .pencilOnly
+            for canvas in inkCanvases.values {
+                canvas.drawingPolicy = acceptsFingerInk ? .anyInput : .pencilOnly
+            }
         }
     }
     /// 消しゴムの種類と大きさ（editor が持つ値を受け取る）。
@@ -148,7 +151,23 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
 
     /// 元に戻す／やり直しの対象になったページ（キャンバスを外さない）。
     private(set) var isPinned = false
-    private(set) var canvas: InkCanvasView?
+    /// いま書くレイヤーのキャンバス（ほかのレイヤーのキャンバスは触れない。PageCanvasView+Board.swift）。
+    var canvas: InkCanvasView? { inkCanvases[layerSettings.activeInkLayerID] }
+    /// 手書きのレイヤーごとのキャンバス（レイヤーの id → キャンバス）。載せている間だけある。
+    /// 外から入れ替えない（attachCanvas・detachCanvas・adopt だけが変える）。
+    var inkCanvases: [String: InkCanvasView] = [:]
+    /// ページの外に広げた範囲（画像座標。広げていなければページそのもの。Model/PageBoard.swift）。
+    /// 外から入れ替えない（configureBoardAndLayers・adopt を使う）。
+    var boardRect: CGRect
+    /// 無限フリーボードか（キャンバスに広がる分の余白を先に持たせる）。
+    var isInfiniteBoard = false
+    /// キャンバスが受け持つ範囲（画像座標）。キャンバスを載せている間は変えない（元に戻す履歴の線がこの座標で残るため）。
+    var inkRegion: CGRect
+    /// レイヤーの設定（Model/PageLayers.swift）。外から入れ替えない（configureBoardAndLayers・adopt を使う）。
+    var layerSettings = PageLayerSettings()
+    /// ページの外に広げた所の紙（ページの下に敷く）と、ページの縁の線。
+    let boardBackdrop = UIView()
+    let paperOutline = UIView()
     /// キャンバスの中の座標 ＝ ページの画像の座標 × inkScale（載せた時の画面の大きさ ÷ 画像の大きさ）。
     ///
     /// PencilKit は zoomScale が 1 より小さいと線を粗く描く（拡大した画面は Notes と同じくきれい）。
@@ -156,16 +175,16 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     /// 線を画面の大きさに近い座標で持たせ、zoomScale が 1 前後になるようにする。保存の線は画像の座標のまま。
     /// 元に戻す履歴の線がこの座標で残るので、キャンバスを載せている間は変えない。
     private(set) var inkScale: CGFloat = 1
-    var isAttached: Bool { canvas != nil }
+    var isAttached: Bool { !inkCanvases.isEmpty }
+    /// ペンシルで描いている・消している最中か（フリーボードを広げるのを待つ）。
+    var isDrawing: Bool { isUsingTool }
     /// 解き直し（自分の書き込みを隠す。Editor/PageModeController.swift）。線・貼った画像・テキスト・暗記マーカーを隠し、
     /// 背景（プリント・PDF）だけを見せる。隠している間はページに触れても何もしない（スクロール・拡大・レーザーは外側が受ける）。
     var hidesOwnWriting = false {
         didSet {
             guard hidesOwnWriting != oldValue else { return }
-            canvas?.isHidden = hidesOwnWriting
-            imageLayer.isHidden = hidesOwnWriting
-            textLayer.isHidden = hidesOwnWriting
-            stickerLayer.isHidden = hidesOwnWriting
+            // 隠す・見せるは、レイヤーの表示と合わせて決める（PageCanvasView+Board.swift）。
+            applyLayerVisibility()
             isUserInteractionEnabled = !hidesOwnWriting
         }
     }
@@ -181,7 +200,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     private(set) var revealedStickerIDs: Set<String> = []
     private(set) var selectedStickerID: String?
     /// 付箋の層（線の上。触れない）。帯・四角形の見た目、選んだ付箋の光、なぞり途中の帯を載せる。
-    private let stickerLayer = UIView()
+    let stickerLayer = UIView()
     private let selectionGlowLayer = CAShapeLayer()
     private let markerDraftLayer = CAShapeLayer()
     private var stickerShapes: [CAShapeLayer] = []
@@ -198,9 +217,9 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     private(set) var markerGesture: ImagePanGestureRecognizer!
 
     /// 画像を載せる層（線の下）。
-    private let imageLayer = UIView()
+    let imageLayer = UIView()
     /// PDF から作ったページの背景（一番下。画像・線・付箋はこの上）。
-    private let backgroundView = UIImageView()
+    let backgroundView = UIImageView()
     /// いま敷いている背景の細かさ（PDF の1点あたりのピクセル数）。背景が無ければ nil。
     private(set) var backgroundPixelsPerPoint: Double?
     /// いま敷いている背景の画像（テストで確かめる用）。
@@ -212,7 +231,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     /// 画像の見える部分に読んだ（読んでいる）画像のキー（切り抜きでキーが変わったら読み直す）。
     private var imageViewKeys: [String: String] = [:]
     /// 苦手ヒートマップ（付箋の下・線の上。触れない）。WeakHeatmap.isOn のときだけ出す。
-    private let heatmapView = WeakHeatmapView()
+    let heatmapView = WeakHeatmapView()
     /// 選んだ画像の枠と角（線の上。触れない）。
     private let selectionFrame = UIView()
     /// ノート内検索で当たった所の光（テキストボックスの上、付箋の下。触れない）。
@@ -249,6 +268,8 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         self.tool = tool
         self.imageNotes = imageNotes
         self.stickers = stickers
+        self.boardRect = CGRect(origin: .zero, size: imageSize)
+        self.inkRegion = CGRect(origin: .zero, size: imageSize)
         super.init(frame: .zero)
 
         backgroundColor = .white
@@ -257,6 +278,19 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         layer.shadowOpacity = 0.12
         layer.shadowRadius = 4
         layer.shadowOffset = CGSize(width: 0, height: 1)
+        // ページの外に広げた所（広げていなければ隠す）。ページの縁は細い線で見せる。
+        boardBackdrop.backgroundColor = .white
+        boardBackdrop.isUserInteractionEnabled = false
+        boardBackdrop.isAccessibilityElement = false
+        boardBackdrop.isHidden = true
+        addSubview(boardBackdrop)
+        paperOutline.backgroundColor = .clear
+        paperOutline.layer.borderColor = UIColor.black.withAlphaComponent(0.12).cgColor
+        paperOutline.layer.borderWidth = 1
+        paperOutline.isUserInteractionEnabled = false
+        paperOutline.isAccessibilityElement = false
+        paperOutline.isHidden = true
+        addSubview(paperOutline)
         backgroundView.contentMode = .scaleToFill
         backgroundView.isUserInteractionEnabled = false
         backgroundView.isAccessibilityElement = false
@@ -359,7 +393,10 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         pageAccessibility.frame = bounds
-        layer.shadowPath = UIBezierPath(rect: bounds).cgPath
+        // 影は、ページの外に広げた所まで含めて付ける。
+        layer.shadowPath = UIBezierPath(rect: viewRect(for: boardRect)).cgPath
+        boardBackdrop.frame = viewRect(for: boardRect)
+        paperOutline.frame = bounds.insetBy(dx: -1, dy: -1)
         backgroundView.frame = bounds
         imageLayer.frame = bounds
         selectionFrame.frame = bounds
@@ -415,61 +452,62 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
             return
         }
         backgroundView.image = UIImage(cgImage: rendered.image)
-        backgroundView.isHidden = false
+        // 元ページの層を隠している時は、敷いても見せない。
+        backgroundView.isHidden = !layerSettings.isVisible(.background)
         backgroundPixelsPerPoint = rendered.pixelsPerPoint
     }
 
     // MARK: キャンバスの出し入れ
 
     /// キャンバスを載せ、保存されている線を読み込む。読み込みは元に戻す履歴に入れない。
+    /// 手書きのレイヤーごとに1枚ずつ載せ、書くレイヤーのキャンバスだけを触れるようにする。
     func attachCanvas(undoManager: UndoManager) {
-        guard canvas == nil else { return }
-
-        let canvas = InkCanvasView(frame: .zero)
-        canvas.sharedUndoManager = undoManager
-        canvas.backgroundColor = .clear
-        canvas.isOpaque = false
-        // キャンバス自身のスクロールは止める（ノートの外側のスクロールビューが受け持つ）。
-        // 拡大は外側で行い、ここでは拡大率を1つに固定して、PencilKit に今の拡大率でくっきり描かせる（layoutCanvas）。
-        canvas.isScrollEnabled = false
-        canvas.bouncesZoom = false
-        // 指はスクロールと拡大だけに使う。Apple Pencil だけで描く。
-        canvas.drawingPolicy = acceptsFingerInk ? .anyInput : .pencilOnly
-        canvas.overrideUserInterfaceStyle = .light
-        canvas.isAccessibilityElement = false
+        guard inkCanvases.isEmpty else { return }
 
         inkScale = Self.inkScale(viewWidth: bounds.width, imageWidth: imageSize.width)
-        undoManager.disableUndoRegistration()
-        canvas.drawing = canvasDrawing(from: strokes)
-        undoManager.enableUndoRegistration()
+        inkRegion = PageBoardLayout.inkRegion(board: boardRect, infinite: isInfiniteBoard, imageWidth: Double(imageSize.width))
+        for layer in layerSettings.inkLayers {
+            let canvas = makeInkCanvas(undoManager: undoManager)
+            undoManager.disableUndoRegistration()
+            canvas.drawing = canvasDrawing(from: layerSettings.strokes(strokes, inLayer: layer.id))
+            undoManager.enableUndoRegistration()
+            // 線は画像の上、テキストと付箋の下（付箋は線の上に載る）。下のレイヤーから順に、テキストのすぐ下へ入れる。
+            insertSubview(canvas, belowSubview: textLayer)
+            inkCanvases[layer.id] = canvas
+        }
 
-        canvas.tool = makePKTool()
-        canvas.isRulerActive = isRulerOn
-        canvas.delegate = self
-        canvas.isUserInteractionEnabled = !isMarkerTool && !isTextTool && tool != .overlay
-        canvas.isHidden = hidesOwnWriting
-        // 線は画像の上、テキストと付箋の下（付箋は線の上に載る）。
-        insertSubview(canvas, belowSubview: textLayer)
-        self.canvas = canvas
+        canvas?.tool = makePKTool()
+        canvas?.isRulerActive = isRulerOn
+        updateCanvasInteraction()
+        applyLayerVisibility()
         bringSubviewToFront(selectionFrame)
         layoutCanvas()
     }
 
     /// キャンバスを外す。元に戻す対象のページ、描いている最中のページは外さない。
     func detachCanvas() {
-        guard !isPinned, !isUsingTool, let canvas else { return }
-        canvas.delegate = nil
-        canvas.removeFromSuperview()
-        self.canvas = nil
+        guard !isPinned, !isUsingTool, !inkCanvases.isEmpty else { return }
+        for canvas in inkCanvases.values {
+            canvas.delegate = nil
+            canvas.removeFromSuperview()
+        }
+        inkCanvases = [:]
     }
 
     /// キャンバスの今の線を読み、変わっていれば知らせる（描き終わり・元に戻す・やり直しの後に呼ぶ）。
+    /// 線はレイヤーごとのキャンバスから読み、レイヤーの順（下から上）につないで持つ。
     func syncStrokesFromCanvas() {
-        guard let canvas else { return }
-        let exported = bridge.strokes(from: imageDrawing(canvas.drawing), previous: strokes)
-        guard exported != strokes else { return }
+        guard !inkCanvases.isEmpty else { return }
+        var exported: [String: [Stroke]] = [:]
+        for layer in layerSettings.inkLayers {
+            guard let canvas = inkCanvases[layer.id] else { continue }
+            let previous = layerSettings.strokes(strokes, inLayer: layer.id)
+            exported[layer.id] = bridge.strokes(from: imageDrawing(canvas.drawing), previous: previous)
+        }
+        let merged = layerSettings.merged(exported, previous: strokes)
+        guard merged != strokes else { return }
         isPinned = true
-        strokes = exported
+        strokes = merged
         pageAccessibility.accessibilityValue = "\(strokes.count)"
         delegate?.pageCanvas(self, didChangeStrokes: strokes)
     }
@@ -482,11 +520,18 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         return min(max(viewWidth / imageWidth, 0.1), 8)
     }
 
-    /// 画像の座標の線 → キャンバスに載せる絵（線ごとの transform で inkScale を掛ける。点はそのまま）。
+    /// 画像の座標 → キャンバスの座標（キャンバスの受け持つ範囲の左上を原点にして、inkScale を掛ける）。
+    /// ページの外に広げていなければ、受け持つ範囲の左上はページの左上（今までどおり inkScale を掛けるだけ）。
+    var canvasTransform: CGAffineTransform {
+        CGAffineTransform(translationX: -inkRegion.minX, y: -inkRegion.minY)
+            .concatenating(CGAffineTransform(scaleX: inkScale, y: inkScale))
+    }
+
+    /// 画像の座標の線 → キャンバスに載せる絵（線ごとの transform で座標を直す。点はそのまま）。
     func canvasDrawing(from strokes: [Stroke]) -> PKDrawing {
         let pkStrokes = bridge.makePKStrokes(strokes)
-        guard inkScale != 1 else { return PKDrawing(strokes: pkStrokes) }
-        let forward = CGAffineTransform(scaleX: inkScale, y: inkScale)
+        let forward = canvasTransform
+        guard !forward.isIdentity else { return PKDrawing(strokes: pkStrokes) }
         return PKDrawing(strokes: pkStrokes.map { stroke in
             var stroke = stroke
             stroke.transform = stroke.transform.concatenating(forward)
@@ -496,22 +541,28 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
 
     /// キャンバスの絵 → 画像の座標の絵（読み込んだままの線は transform が元の単位行列に戻り、点も変わらない）。
     func imageDrawing(_ drawing: PKDrawing) -> PKDrawing {
-        guard inkScale != 1 else { return drawing }
+        guard !canvasTransform.isIdentity else { return drawing }
         return PKDrawing(strokes: drawing.strokes.map { imageStroke($0) })
     }
 
     /// キャンバスの線1本 → 画像の座標の線。
     func imageStroke(_ stroke: PKStroke) -> PKStroke {
-        guard inkScale != 1 else { return stroke }
+        let forward = canvasTransform
+        guard !forward.isIdentity else { return stroke }
         var stroke = stroke
-        let back = CGAffineTransform(scaleX: 1 / inkScale, y: 1 / inkScale)
+        let back = forward.inverted()
         stroke.transform = Self.snapped(stroke.transform.concatenating(back))
         return stroke
     }
 
     /// 画像の座標の点 → キャンバスの座標の点。
     func canvasPoint(_ point: CGPoint) -> CGPoint {
-        CGPoint(x: point.x * inkScale, y: point.y * inkScale)
+        point.applying(canvasTransform)
+    }
+
+    /// キャンバスの座標の点 → 画像の座標の点。
+    func imagePoint(fromCanvas point: CGPoint) -> CGPoint {
+        point.applying(canvasTransform.inverted())
     }
 
     /// 掛けて戻しただけの transform（計算の誤差だけ単位行列からずれる）は、単位行列にそろえる。
@@ -529,22 +580,27 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     /// キャンバスの座標はページの画像の座標（imageSize）のまま。拡大は transform で掛けず、
     /// キャンバス自身の zoomScale（＝画面の大きさ ÷ 画像の大きさ）で掛ける。
     /// こうすると PencilKit が今の拡大率で線を描き直すので、拡大しても線の縁がぼやけない。
-    private func layoutCanvas() {
-        guard let canvas, bounds.width > 0 else { return }
+    /// ページの外に広げたページでは、キャンバスは受け持つ範囲（inkRegion）の大きさで、ページの枠の外まで置く。
+    func layoutCanvas() {
+        guard !inkCanvases.isEmpty, bounds.width > 0 else { return }
         let k = bounds.width / imageSize.width / inkScale
-        canvas.transform = .identity
-        canvas.frame = CGRect(origin: .zero, size: bounds.size)
-        canvas.contentSize = CGSize(width: imageSize.width * inkScale, height: imageSize.height * inkScale)
-        // 拡大率は固定する（キャンバス自身のピンチ拡大は使わない）。
-        canvas.minimumZoomScale = min(k, canvas.minimumZoomScale)
-        canvas.maximumZoomScale = max(k, canvas.maximumZoomScale)
-        canvas.setZoomScale(k, animated: false)
-        canvas.minimumZoomScale = k
-        canvas.maximumZoomScale = k
-        canvas.pinchGestureRecognizer?.isEnabled = false
+        let frame = viewRect(for: inkRegion)
+        let content = CGSize(width: inkRegion.width * inkScale, height: inkRegion.height * inkScale)
+        for canvas in inkCanvases.values {
+            canvas.transform = .identity
+            canvas.frame = frame
+            canvas.contentSize = content
+            // 拡大率は固定する（キャンバス自身のピンチ拡大は使わない）。
+            canvas.minimumZoomScale = min(k, canvas.minimumZoomScale)
+            canvas.maximumZoomScale = max(k, canvas.maximumZoomScale)
+            canvas.setZoomScale(k, animated: false)
+            canvas.minimumZoomScale = k
+            canvas.maximumZoomScale = k
+            canvas.pinchGestureRecognizer?.isEnabled = false
+        }
     }
 
-    private func makePKTool() -> PKTool {
+    func makePKTool() -> PKTool {
         switch tool {
         case .pen(let pen):
             // 太さはページの幅に合わせる（今のアプリの widthOn と同じ。写真のページでも見た目の太さがそろう）。
@@ -629,7 +685,9 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
 
     /// 点（この枠の pt）にある一番手前の画像の id。
     func imageID(at point: CGPoint) -> String? {
-        imageNotes.last(where: { ImageGeometry.contains(viewRect(for: $0.rect), rotation: $0.rotation, point: point) })?.id
+        // 配置画像の層を隠している・ロックしている時は選べない（今のアプリと同じ）。
+        guard layerSettings.isUsable(.images) else { return nil }
+        return imageNotes.last(where: { ImageGeometry.contains(viewRect(for: $0.rect), rotation: $0.rotation, point: point) })?.id
     }
 
     /// 選んだ画像を前面へ・背面へ（配列の順が前後）。
@@ -792,6 +850,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
 
     /// 点（この枠の pt）にある一番手前の付箋の id。
     func stickerID(at point: CGPoint) -> String? {
+        guard layerSettings.isUsable(.studyMarks) else { return nil }
         let k = pointsPerImageUnit
         guard k > 0 else { return nil }
         let p = CGPoint(x: point.x / k, y: point.y / k)
@@ -986,7 +1045,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
             return
         }
         // テキストは画像より上。選んである箱をもう一度タップすると打ち直す。
-        if let id = textLayer.noteID(at: point) {
+        if layerSettings.isUsable(.text), let id = textLayer.noteID(at: point) {
             if textLayer.selectedID == id {
                 textLayer.beginEditing(id)
             } else {
@@ -1072,7 +1131,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         if let id = stickerID(at: point) {
             menuTarget = .sticker
             selectSticker(id)
-        } else if let id = textLayer.noteID(at: point) {
+        } else if layerSettings.isUsable(.text), let id = textLayer.noteID(at: point) {
             menuTarget = .text
             textLayer.select(id)
         } else if let id = imageID(at: point) {
@@ -1086,7 +1145,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
 
     @objc private func handleImagePan(_ gesture: ImagePanGestureRecognizer) {
         switch gesture.state {
-        case .began where textLayer.beginDrag(at: gesture.startLocation):
+        case .began where layerSettings.isUsable(.text) && textLayer.beginDrag(at: gesture.startLocation):
             isDraggingText = true
         case .changed where isDraggingText:
             textLayer.updateDrag(translation: gesture.translation(in: self))
@@ -1138,11 +1197,12 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer === markerGesture { return isMarkerTool }
-        if gestureRecognizer === textTapGesture { return isTextTool }
+        if gestureRecognizer === markerGesture { return isMarkerTool && layerSettings.isUsable(.studyMarks) }
+        if gestureRecognizer === textTapGesture { return isTextTool && layerSettings.isUsable(.text) }
         if gestureRecognizer === plainTapGesture { return !isTextTool }
         guard gestureRecognizer === moveGesture else { return true }
-        return dragMode(at: moveGesture.startLocation) != nil || textLayer.dragMode(at: moveGesture.startLocation) != nil
+        return dragMode(at: moveGesture.startLocation) != nil
+            || (layerSettings.isUsable(.text) && textLayer.dragMode(at: moveGesture.startLocation) != nil)
     }
 
     // MARK: 苦手ヒートマップ（Cards/WeakHeatmap.swift）
@@ -1206,8 +1266,8 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     // MARK: PKCanvasViewDelegate
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
-        // 描いて止めた線は、少し後で図形に置き換える（置き換えの中で、もう一度線を読み直す）。
-        shapeSnapper.drawingDidChange()
+        // 描いて止めた線は、少し後で図形に置き換える（置き換えの中で、もう一度線を読み直す）。書くレイヤーだけ。
+        if canvasView === canvas { shapeSnapper.drawingDidChange() }
         syncStrokesFromCanvas()
     }
 
@@ -1227,23 +1287,40 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
 
     /// キャンバスの線を入れ替え、1回の操作として元に戻す履歴に入れる（戻すと前の線に戻る）。
     func replaceDrawing(_ drawing: PKDrawing, actionName: String) {
-        guard let canvas else { return }
+        replaceDrawing(drawing, layerID: layerSettings.activeInkLayerID, actionName: actionName)
+    }
+
+    /// そのレイヤーのキャンバスの線を入れ替える（元に戻すと、同じレイヤーの前の線に戻る）。
+    func replaceDrawing(_ drawing: PKDrawing, layerID: String, actionName: String) {
+        guard let canvas = inkCanvases[layerID] else { return }
         let before = DrawingBox(drawing: canvas.drawing)
         let undo = canvas.undoManager
         undo?.disableUndoRegistration()
         canvas.drawing = drawing
         undo?.enableUndoRegistration()
         undo?.registerUndo(withTarget: self) { page in
-            page.replaceDrawing(before.drawing, actionName: actionName)
+            page.replaceDrawing(before.drawing, layerID: layerID, actionName: actionName)
         }
         undo?.setActionName(actionName)
         syncStrokesFromCanvas()
     }
 
-    /// このページの手書きの線を全部消す（元に戻せる）。キャンバスが無ければ何もしない。
+    /// このページの手書きの線を全部消す（全部のレイヤー。元に戻せる）。キャンバスが無ければ何もしない。
     func clearInk() {
-        guard let canvas, !canvas.drawing.strokes.isEmpty else { return }
-        replaceDrawing(PKDrawing(), actionName: "ページを消去")
+        let targets = layerSettings.inkLayers.map(\.id).filter { inkCanvases[$0]?.drawing.strokes.isEmpty == false }
+        guard !targets.isEmpty else { return }
+        for id in targets {
+            replaceDrawing(PKDrawing(), layerID: id, actionName: "ページを消去")
+        }
+    }
+
+    // MARK: ページの外（フリーボード）
+
+    /// ページの外に広げた所も、触れる所にする（キャンバス・画像・テキストはページの枠の外まで載る）。
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        if super.point(inside: point, with: event) { return true }
+        guard boardRect != CGRect(origin: .zero, size: imageSize), !hidesOwnWriting else { return false }
+        return viewRect(for: boardRect).contains(point)
     }
 }
 
