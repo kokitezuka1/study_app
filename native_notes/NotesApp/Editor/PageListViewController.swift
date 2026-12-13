@@ -188,7 +188,8 @@ final class PageListViewController: UIViewController, UICollectionViewDelegate, 
             // 全部は消せない（ノートには1ページは残す）。
             delete.isEnabled = !selected.isEmpty && selected.count < document.pages.count
             delete.accessibilityIdentifier = "deleteSelectedPages"
-            navigationItem.rightBarButtonItems = [delete, duplicate]
+            // 消す操作は右端に置き、複製とは別のまとまりに離す（押し間違えない。docs/DESIGN-RULES.md）。
+            navigationItem.rightBarButtonItems = [delete, UIBarButtonItem.fixedSpace(0), duplicate]
         } else {
             let select = UIBarButtonItem(title: "選択", primaryAction: UIAction { [weak self] _ in
                 self?.setEditing(true, animated: true)

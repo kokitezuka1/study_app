@@ -705,3 +705,11 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 - `Platform/FileErrorText.swift` … ファイル・作成・書き出し・読み込みの失敗を、生の英語ではなく「何が起きたか＋次の手」の日本語1文に。
 - 一覧の絵を幅 720 画素（前は 480）、ページ一覧を 540 画素（前は 360）に。覚える量は大きさ（96MB）で決める。名前を変えるとウインドウの名前も替わる。
 - テスト `Tests/PolishLessonsTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。
+
+## ボタンの並べ方を優先度で整理（`docs/DESIGN-RULES.md`、duet/button-priority）
+
+- `docs/DESIGN-RULES.md` … Apple HIG と UI UX Pro Max からまとめた、ボタン・メニューの置き方の決まり（左・真ん中・右、よく使う順、区切りは3つまで、消す操作は最後、44pt、同じ操作は同じ名前と記号）。
+- 編集画面（iPad）の真ん中: 書く道具 ／ 覚える道具（暗記マーカー・見せる隠す・疑問）を別のまとまりに（`EditorToolbarItemID.role`・`EditorToolbarLayout.groups`）。保存した並びはそのまま使い、混ぜて並べた時は1つのまとまり。`customizationIdentifier` は v3。
+- ＋: 画像・書類 ／ 道具（定規・図形…）／ 貼り付け。ページの長押し: 移動 ／ このページ ／ 表示。AI の長押し: 聞く ／ 頼む・作る ／ 履歴と「つなぐ先」（前の「AIの設定」）。「⋯」: 録音と Podcast を「音声」に。
+- ライブラリ: ボタンの並びは今のアプリのまま。「⋯」の中を 探す ／ ここで ／ アプリ に。ページ一覧の選択中は「削除」を「複製」から離す。囲んで質問の右上は「つなぐ先」の記号。
+- テスト `Tests/ButtonPriorityTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。

@@ -86,8 +86,9 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
         navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
         })
+        // つなぐ先を開くので、どの入口でも同じ記号（設定の「つなぐ先」と同じ）。
         let settings = UIBarButtonItem(
-            image: UIImage(systemName: "gearshape"),
+            image: UIImage(systemName: ConnectionsEntry.symbolName),
             primaryAction: UIAction(title: ConnectionsEntry.buttonTitle) { [weak self] _ in self?.openSettings() }
         )
         settings.accessibilityLabel = ConnectionsEntry.buttonTitle

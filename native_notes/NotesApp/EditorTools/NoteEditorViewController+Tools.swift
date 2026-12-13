@@ -1219,8 +1219,8 @@ final class EditorToolsController: NSObject {
 
     // MARK: メニュー
 
-    /// 「＋」に足すもの: 道具の面の道具と、貼り付け。
-    func insertMenuElements() -> [UIMenuElement] {
+    /// 「＋」に足すもの: 道具の面の道具と、貼り付け。leadingTools は「道具」のまとまりの前に足す（定規など）。
+    func insertMenuElements(leadingTools: [UIMenuElement] = []) -> [UIMenuElement] {
         let shapes: [UIMenuElement] = ShapeToolKind.allCases.map { kind in
             UIAction(title: kind.label, image: UIImage(systemName: kind.symbolName),
                      state: overlayTool == .shape && shapeKind == kind ? .on : .off) { [weak self] _ in
@@ -1235,7 +1235,7 @@ final class EditorToolsController: NSObject {
             lassoSettingsMenu(),
         ]
         return [
-            UIMenu(title: "道具", options: .displayInline, children: tools),
+            UIMenu(title: "道具", options: .displayInline, children: leadingTools + tools),
             UIMenu(options: .displayInline, children: [pasteAction()]),
         ]
     }
@@ -1366,17 +1366,21 @@ final class EditorToolsController: NSObject {
         }
     }
 
-    /// 「ページ」の長押しに足すもの: ページを回す・ナイト表示。
-    func pageMenuElements() -> [UIMenuElement] {
+    /// 「ページ」の長押しの「このページ」に足すもの: ページを回す。
+    func pageActionElements() -> [UIMenuElement] {
         [
-            UIMenu(options: .displayInline, children: [
-                UIAction(title: "このページを右に回す", image: UIImage(systemName: "rotate.right")) { [weak self] _ in
-                    self?.rotateCurrentPage()
-                },
-                UIAction(title: "ナイト表示", image: UIImage(systemName: "moon"), state: isNight ? .on : .off) { _ in
-                    NightViewSettings.set(!NightViewSettings.isOn())
-                },
-            ]),
+            UIAction(title: "このページを右に回す", image: UIImage(systemName: "rotate.right")) { [weak self] _ in
+                self?.rotateCurrentPage()
+            },
+        ]
+    }
+
+    /// 「ページ」の長押しの「表示」に足すもの: ナイト表示。
+    func pageDisplayElements() -> [UIMenuElement] {
+        [
+            UIAction(title: "ナイト表示", image: UIImage(systemName: "moon"), state: isNight ? .on : .off) { _ in
+                NightViewSettings.set(!NightViewSettings.isOn())
+            },
         ]
     }
 

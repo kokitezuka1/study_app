@@ -9,6 +9,10 @@ import UIKit
 enum ConnectionsEntry {
     /// ボタンの名前（どこでも同じ）。
     static let buttonTitle = "つなぐ先を開く"
+    /// メニューの項目の名前（開く画面の題名と同じ）。
+    static let menuTitle = "つなぐ先"
+    /// つなぐ先の記号（設定の「つなぐ先」の行と同じ。どの入口でも同じ記号にする）。
+    static let symbolName = "server.rack"
 
     /// つなぐ先をシートで出す形（ナビゲーション付き。右上に完了）。
     static func makeSheet() -> UINavigationController {

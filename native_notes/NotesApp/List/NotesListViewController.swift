@@ -717,34 +717,33 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             self?.presentGlobalSearch()
         })
         elements.append(UIMenu(options: .displayInline, children: find))
+        // 「ここで」のまとまり: 新しいフォルダ（狭い時）・「今日」の欄・フォルダの操作・元データ（zip）。
+        // 区切りは 探す ／ ここで ／ アプリ の3つまで（docs/DESIGN-RULES.md）。
+        var here: [UIMenuElement] = []
         // 幅の狭い時は、右上に新しいフォルダのボタンを出さないので、ここにも置く。
         if canHoldFolders && traitCollection.horizontalSizeClass == .compact {
-            elements.append(UIMenu(options: .displayInline, children: [
-                UIAction(title: "新しいフォルダ", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
-                    guard let self else { return }
-                    self.actions.askNewFolder(parent: self.scope.folderForNewNotes)
-                },
-            ]))
+            here.append(UIAction(title: "新しいフォルダ", image: UIImage(systemName: "folder.badge.plus")) { [weak self] _ in
+                guard let self else { return }
+                self.actions.askNewFolder(parent: self.scope.folderForNewNotes)
+            })
         }
         if scope == .all {
             // 「今日」の欄（予定・復習・未提出・目標）を出す・隠す。
             let hidden = TodayDashboardPreference.isHidden()
-            elements.append(UIMenu(options: .displayInline, children: [
-                UIAction(title: "「今日」の欄を表示", image: UIImage(systemName: "sun.max"), state: hidden ? .off : .on) { [weak self] _ in
-                    TodayDashboardPreference.setHidden(!hidden)
-                    self?.updateTodayDashboardVisibility()
-                },
-            ]))
+            here.append(UIAction(title: "「今日」の欄を表示", image: UIImage(systemName: "sun.max"), state: hidden ? .off : .on) { [weak self] _ in
+                TodayDashboardPreference.setHidden(!hidden)
+                self?.updateTodayDashboardVisibility()
+            })
         }
         if case .folder(let path) = scope {
             // 今のアプリのフォルダの中の「⋯」（フォルダの操作）。題名を押しても同じものが出る。
-            elements.append(UIMenu(title: "フォルダの操作", image: UIImage(systemName: "folder.badge.gearshape"),
-                                   children: actions.folderMenu(path).children))
+            here.append(UIMenu(title: "フォルダの操作", image: UIImage(systemName: "folder.badge.gearshape"),
+                               children: actions.folderMenu(path).children))
         }
         if scope != .trash {
             // 元データの zip（ほかの端末・前のアプリとのやりとり）。
             let ids = library.notes(in: scope).map(\.id)
-            elements.append(UIMenu(title: "元データ（zip）", image: UIImage(systemName: "archivebox"), children: [
+            here.append(UIMenu(title: "元データ（zip）", image: UIImage(systemName: "archivebox"), children: [
                 UIAction(title: scope == .all ? "すべてのノートを書き出す" : "ここのノートを書き出す",
                          subtitle: ids.isEmpty ? nil : "\(ids.count)冊", image: UIImage(systemName: "square.and.arrow.up"),
                          attributes: ids.isEmpty ? .disabled : []) { [weak self] _ in
@@ -756,6 +755,9 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                     self?.presentImporter()
                 },
             ]))
+        }
+        if !here.isEmpty {
+            elements.append(UIMenu(options: .displayInline, children: here))
         }
         var tools: [UIMenuElement] = []
         if AppServices.shared?.agenda != nil {

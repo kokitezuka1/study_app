@@ -43,6 +43,14 @@ enum EditorToolbarItemID: String, CaseIterable, Sendable {
         }
     }
 
+    /// 働き（バーのまとまりを分ける。docs/DESIGN-RULES.md）。
+    var role: EditorToolbarRole {
+        switch self {
+        case .marker, .reveal, .question: .study
+        default: .write
+        }
+    }
+
     /// 道具の面の道具（ボタンは EditorToolsController が作る）。
     var overlayTool: OverlayTool? {
         switch self {
@@ -53,6 +61,14 @@ enum EditorToolbarItemID: String, CaseIterable, Sendable {
         default: nil
         }
     }
+}
+
+/// 道具の働き。バーでは働きごとに別のまとまり（iPadOS 26 では別のガラス）にする。
+enum EditorToolbarRole: Sendable {
+    /// 書く道具（ペン・消しゴム・投げ縄・テキスト・定規・画像・図形など）。
+    case write
+    /// 覚える道具（暗記マーカー・見せる隠す・疑問の印）。
+    case study
 }
 
 /// ツールバーの並び（出すものだけを前から順に。ペンは本数も）。
@@ -71,6 +87,21 @@ struct EditorToolbarLayout: Codable, Equatable, Sendable {
         var seen = Set<EditorToolbarItemID>()
         self.items = items.filter { seen.insert($0).inserted }
         self.penCount = penCount.map { max($0, 0) }
+    }
+
+    /// 表に出す道具を、同じ働きが続く所ごとにまとめる（並びの順はそのまま）。
+    /// 書く ／ 覚える の2つまで。3つ以上に分かれる並び（自分で混ぜて並べた時）は、まとめずに1つのまとまりにする
+    /// （まとまりを増やしすぎない。HIG のめやすは3つまでで、右に ＋ のまとまりが付くため）。
+    static func groups(of items: [EditorToolbarItemID]) -> [[EditorToolbarItemID]] {
+        var runs: [[EditorToolbarItemID]] = []
+        for item in items {
+            if let last = runs.last?.last, last.role == item.role {
+                runs[runs.count - 1].append(item)
+            } else {
+                runs.append([item])
+            }
+        }
+        return runs.count > 2 ? [items] : runs
     }
 
     /// 出さない道具（いつもの順）。
@@ -185,6 +216,7 @@ final class EditorToolbarSettingsViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         switch Section(rawValue: section) {
         case .pens: "出さないペンは「⋯ › ペン」から選べます。"
+        case .shown: "書く道具と、覚える道具（暗記マーカー・見せる隠す・疑問の印）は、それぞれ続けて並べると、バーで別のまとまりになります。"
         case .hidden: "「＋」はいつも右端に出ます。出さない道具も「＋」・長押しのメニュー・1文字のショートカットから使えます。"
         default: nil
         }

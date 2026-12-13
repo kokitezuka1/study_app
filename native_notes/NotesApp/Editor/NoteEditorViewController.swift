@@ -463,8 +463,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
         let item = navigationItem
         item.style = .editor
-        // 並びを変えたので、前の並べ替え（v1）は引き継がない。
-        item.customizationIdentifier = "notes.editor.toolbar.v2"
+        // 並びを変えたので、前の並べ替え（v1・v2）は引き継がない（v3: 書く ／ 覚える のまとまりに分けた）。
+        item.customizationIdentifier = "notes.editor.toolbar.v3"
         item.leadingItemGroups = [UIBarButtonItemGroup.fixedGroup(items: [undoItem, redoItem])]
         // 左の道具を置いても、ライブラリへ戻る「＜」を消さない（置くと標準では消えてしまう）。
         item.leftItemsSupplementBackButton = true
@@ -1927,15 +1927,18 @@ extension NoteEditorViewController {
         present(NoteAI.makeChat(host: self), animated: true)
     }
 
+    /// AI の長押しの中身。聞く ／ 頼む・作る ／ 履歴とつなぐ先 の3つ（よく使う順。docs/DESIGN-RULES.md）。
     private func aiMenuElements() -> [UIMenuElement] {
         let pageIndex = currentPageIndex
-        var items: [UIMenuElement] = [
+        let ask: [UIMenuElement] = [
             UIAction(title: "AIに質問", image: UIImage(systemName: "bubble.left.and.text.bubble.right")) { [weak self] _ in
                 self?.showAIChat()
             },
             UIAction(title: CircleAsk.title, subtitle: "囲んだところだけ聞く（⌘⇧A）", image: CircleAsk.menuImage) { [weak self] _ in
                 self?.startCircleAsk()
             },
+        ]
+        let work: [UIMenuElement] = [
             UIAction(title: "エージェントに頼む", subtitle: "ノート・カード・予定を代わりに作る（⌘J）", image: UIImage(systemName: "sparkles")) { [weak self] _ in
                 self?.showAgent()
             },
@@ -1947,12 +1950,12 @@ extension NoteEditorViewController {
             UIAction(title: "AIで学ぶ", image: UIImage(systemName: "graduationcap")) { [weak self] _ in
                 self?.showAIStudy()
             },
+            UIAction(title: "このページを翻訳", image: UIImage(systemName: "character.bubble")) { [weak self] _ in
+                guard let self, let vc = NoteAI.makePageTranslation(host: self, pageIndex: pageIndex) else { return }
+                self.present(vc, animated: true)
+            },
         ]
-        items.append(UIAction(title: "このページを翻訳", image: UIImage(systemName: "character.bubble")) { [weak self] _ in
-            guard let self, let vc = NoteAI.makePageTranslation(host: self, pageIndex: pageIndex) else { return }
-            self.present(vc, animated: true)
-        })
-        items.append(UIMenu(options: .displayInline, children: [
+        let manage: [UIMenuElement] = [
             UIAction(title: "エージェントの履歴", image: UIImage(systemName: "clock.arrow.circlepath")) { [weak self] _ in
                 self?.present(NoteAgent.makeHistory(), animated: true)
             },
@@ -1961,11 +1964,16 @@ extension NoteEditorViewController {
                      attributes: NoteAgent.lastUndoableRequest == nil ? .disabled : []) { [weak self] _ in
                 self?.undoLastAgentRun()
             },
-            UIAction(title: "AIの設定", image: UIImage(systemName: "gearshape")) { [weak self] _ in
+            // 開くのは「つなぐ先」（AI だけの設定の画面ではない）なので、名前も記号も設定の「つなぐ先」に合わせる。
+            UIAction(title: ConnectionsEntry.menuTitle, image: UIImage(systemName: ConnectionsEntry.symbolName)) { [weak self] _ in
                 self?.present(NoteAI.makeSettings(), animated: true)
             },
-        ]))
-        return items
+        ]
+        return [
+            UIMenu(options: .displayInline, children: ask),
+            UIMenu(options: .displayInline, children: work),
+            UIMenu(options: .displayInline, children: manage),
+        ]
     }
 
     private func showAIStudy() {
@@ -2006,7 +2014,7 @@ extension NoteEditorViewController {
 
     // MARK: その他のメニュー
 
-    /// 「⋯」の中身。見出しはいつも同じ順（機能を探す ／ 覚える ／ 録音 ／ 作る ／ 古典）。
+    /// 「⋯」の中身。見出しはいつも同じ順（機能を探す ／ 覚える ／ 音声（録音・Podcast）／ 古典 ／ 書き込みの設定）。
     /// 覚える: ノートの単語帳・暗記マーカーをめくる・苦手だけ・AI問題を解く・苦手を書き出す。
     private func moreMenuElements(includeFinder: Bool = true) -> [UIMenuElement] {
         let pageID = mostVisiblePage()?.pageID
@@ -2047,6 +2055,7 @@ extension NoteEditorViewController {
                 self.recordingItems?.showRecordings(sourceItem: self.moreItem)
             },
         ]
+        // Podcast も音声なので、録音と同じまとまりに置く（区切りを増やさない）。
         let make: [UIMenuElement] = [
             UIAction(title: "Podcastにする", image: UIImage(systemName: "waveform.badge.mic")) { [weak self] _ in
                 guard let self else { return }
@@ -2075,8 +2084,7 @@ extension NoteEditorViewController {
         }
         elements += [
             UIMenu(title: "覚える", options: .displayInline, children: memorize),
-            UIMenu(title: "録音", options: .displayInline, children: recording),
-            UIMenu(title: "作る", options: .displayInline, children: make),
+            UIMenu(title: "音声", options: .displayInline, children: recording + make),
             UIMenu(options: .displayInline, children: [kobun]),
             UIMenu(options: .displayInline, children: [
                 fingerDrawingMenu(),
@@ -2090,28 +2098,42 @@ extension NoteEditorViewController {
         return elements
     }
 
-    /// 「＋」の中身: 紙に足すもの。
+    /// 「＋」の中身: 紙に足すもの。画像・書類 ／ 道具（定規・図形・レーザー…）／ 貼り付け の3つ（docs/DESIGN-RULES.md）。
     private func insertMenuElements() -> [UIMenuElement] {
-        [
-            UIMenu(title: "画像", options: .displayInline, children: imageMenu().children),
-            UIMenu(options: .displayInline, children: EditorInsertExtras.menuElements(for: self)),
-            UIMenu(options: .displayInline, children: [
-                UIAction(title: "定規", image: UIImage(systemName: "ruler"), state: isRulerOn ? .on : .off) { [weak self] _ in
-                    self?.toggleRuler()
-                },
-            ]),
-        ] + editorTools.insertMenuElements()
+        let ruler = UIAction(title: "定規", image: UIImage(systemName: "ruler"), state: isRulerOn ? .on : .off) { [weak self] _ in
+            self?.toggleRuler()
+        }
+        return [
+            UIMenu(title: "画像・書類", options: .displayInline,
+                   children: imageMenu().children + EditorInsertExtras.menuElements(for: self)),
+        ] + editorTools.insertMenuElements(leadingTools: [ruler])
     }
 
-    /// 「ページ」の長押しの中身。
+    /// 「ページ」の長押しの中身。移動 ／ このページ（回す・フリーボード・レイヤー）／ 表示（ナイト・めくり方・プレゼン…）
+    /// の3つにまとめる（docs/DESIGN-RULES.md）。
     private func pageMenuElements() -> [UIMenuElement] {
-        [
+        let move: [UIMenuElement] = [
             UIAction(title: "ページ一覧", image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in self?.showPageList() },
             UIAction(title: "目次", image: UIImage(systemName: "list.bullet.indent")) { [weak self] _ in self?.showToc() },
             UIAction(title: "ページへ移動…", image: UIImage(systemName: "arrow.right.doc.on.clipboard")) { [weak self] _ in
                 self?.goToPageKeyPressed()
             },
-        ] + editorTools.pageMenuElements() + pageBoards.menuElements() + pageModes.menuElements()
+        ]
+        let thisPage = editorTools.pageActionElements() + Self.inlineChildren(pageBoards.menuElements())
+        let display = editorTools.pageDisplayElements() + Self.inlineChildren(pageModes.menuElements())
+        return [move, thisPage, display]
+            .filter { !$0.isEmpty }
+            .map { UIMenu(options: .displayInline, children: $0) }
+    }
+
+    /// 題名の無い inline のまとまりをほどいて、中身だけにする（まとまりを作り直すため）。
+    private static func inlineChildren(_ elements: [UIMenuElement]) -> [UIMenuElement] {
+        elements.flatMap { element -> [UIMenuElement] in
+            if let menu = element as? UIMenu, menu.options.contains(.displayInline), menu.title.isEmpty {
+                return menu.children
+            }
+            return [element]
+        }
     }
 
     // MARK: 右の並び・機能を探す
@@ -2580,8 +2602,8 @@ extension NoteEditorViewController {
         let layout = EditorToolbarLayout.load()
         let shownPens = layout.visiblePenCount(total: penItems.count)
         // 並びの順に、道具のボタンを並べる（ペンは本数ぶん）。
-        func row(pens: Int, skipping: Set<EditorToolbarItemID>) -> [UIBarButtonItem] {
-            layout.items.filter { !skipping.contains($0) }.flatMap { id -> [UIBarButtonItem] in
+        func row(_ ids: [EditorToolbarItemID], pens: Int) -> [UIBarButtonItem] {
+            ids.flatMap { id -> [UIBarButtonItem] in
                 switch id {
                 case .pens: Array(penItems.prefix(pens))
                 case .eraser: [eraserItem]
@@ -2598,20 +2620,25 @@ extension NoteEditorViewController {
         if isCompactWidth {
             navigationItem.centerItemGroups = []
             // 見せる・隠すは、狭い画面では「⋯」の上に入れる。
-            let fixedTools = row(pens: 0, skipping: [.reveal]).count + 1
+            let compactIDs = layout.items.filter { $0 != .reveal }
+            let fixedTools = row(compactIDs, pens: 0).count + 1
             compactToolbarWidth = view.bounds.width
             compactPenCount = min(shownPens, EditorCompactToolbar.visiblePenCount(
                 totalPens: penItems.count, fixedTools: fixedTools, width: view.bounds.width
             ))
-            let items = row(pens: compactPenCount, skipping: [.reveal]) + [insertItem]
+            let items = row(compactIDs, pens: compactPenCount) + [insertItem]
             setToolbarItems(EditorCompactToolbar.spaced(items) { UIBarButtonItem.flexibleSpace() }, animated: false)
         } else {
             compactPenCount = shownPens
             compactToolbarWidth = 0
             setToolbarItems(nil, animated: false)
-            let tools = row(pens: shownPens, skipping: [])
-            navigationItem.centerItemGroups = (tools.isEmpty ? [] : [UIBarButtonItemGroup.fixedGroup(items: tools)])
-                + [UIBarButtonItemGroup.fixedGroup(items: [insertItem])]
+            // 書く道具 ／ 覚える道具 を別のまとまりに（docs/DESIGN-RULES.md）。＋ はいつも右端に1つで置く。
+            let shownIDs = layout.items.filter { $0 != .pens || shownPens > 0 }
+            let toolGroups = EditorToolbarLayout.groups(of: shownIDs)
+                .map { row($0, pens: shownPens) }
+                .filter { !$0.isEmpty }
+                .map { UIBarButtonItemGroup.fixedGroup(items: $0) }
+            navigationItem.centerItemGroups = toolGroups + [UIBarButtonItemGroup.fixedGroup(items: [insertItem])]
         }
         updateTrailingItems()
         if view.window != nil, navigationController?.topViewController === self {
