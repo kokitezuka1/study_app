@@ -256,6 +256,36 @@ final class PageListViewController: UIViewController, UICollectionViewDelegate, 
         if isEditing { updateBars() }
     }
 
+    // 2本指でなぞると、選ぶ状態になって続けて選べる（写真・ファイル・ライブラリの一覧と同じ）。
+
+    func collectionView(_ collectionView: UICollectionView, shouldBeginMultipleSelectionInteractionAt indexPath: IndexPath) -> Bool {
+        true
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didBeginMultipleSelectionInteractionAt indexPath: IndexPath) {
+        if !isEditing { setEditing(true, animated: true) }
+    }
+
+    /// 長押しで持ち上げるのはページの紙だけ（下の番号は入れない）。角の丸みも合わせる。
+    func collectionView(_ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
+                        highlightPreviewForItemAt indexPath: IndexPath) -> UITargetedPreview? {
+        contextMenuPreview(at: indexPath)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
+                        dismissalPreviewForItemAt indexPath: IndexPath) -> UITargetedPreview? {
+        contextMenuPreview(at: indexPath)
+    }
+
+    private func contextMenuPreview(at indexPath: IndexPath) -> UITargetedPreview? {
+        guard let cell = collectionView.cellForItem(at: indexPath) as? PageThumbnailCell else { return nil }
+        let paper = cell.paperView
+        guard paper.window != nil, !paper.bounds.isEmpty else { return nil }
+        let parameters = UIPreviewParameters()
+        parameters.visiblePath = UIBezierPath(roundedRect: paper.bounds, cornerRadius: paper.layer.cornerRadius)
+        return UITargetedPreview(view: paper, parameters: parameters)
+    }
+
     func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
         guard !isEditing, indexPaths.count == 1, let id = dataSource.itemIdentifier(for: indexPaths[0]),
               let index = document.pages.firstIndex(where: { $0.id == id }) else { return nil }
@@ -350,6 +380,8 @@ final class PageListViewController: UIViewController, UICollectionViewDelegate, 
 final class PageThumbnailCell: UICollectionViewCell {
     var pageID: String?
     private let frameView = UIView()
+    /// ページの紙（長押しで持ち上げる所）。
+    var paperView: UIView { frameView }
     private let imageView = UIImageView()
     private let numberLabel = UILabel()
     private let bookmarkView = UIImageView(image: UIImage(systemName: "bookmark.fill"))

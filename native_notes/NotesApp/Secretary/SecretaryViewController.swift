@@ -281,6 +281,12 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
         topMax.isActive = false
         topMax = topScroll.heightAnchor.constraint(lessThanOrEqualTo: view.heightAnchor, multiplier: showing ? 0.22 : 0.4)
         topMax.isActive = true
+        // キーボードと同じ速さで縮める（急に跳ばない）。
+        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0.25
+        guard view.window != nil, duration > 0 else { return }
+        UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            self.view.layoutIfNeeded()
+        }
     }
 
     private func reloadAll() {

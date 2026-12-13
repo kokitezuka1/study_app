@@ -2680,7 +2680,7 @@ extension NoteEditorViewController {
         let kind = DevicePlatform.kind
         let current = FingerDrawingSettings.load()
         let actions: [UIMenuElement] = FingerDrawingMode.allCases.map { mode in
-            UIAction(title: mode.label(on: kind), state: mode == current ? .on : .off) { _ in
+            UIAction(title: FingerDrawingSettings.label(for: mode), state: mode == current ? .on : .off) { _ in
                 FingerDrawingSettings.save(mode)
             }
         }

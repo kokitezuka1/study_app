@@ -558,7 +558,11 @@ final class AgendaViewController: UITableViewController {
             alert.addAction(UIAlertAction(title: "予定を作り直す", style: .default) { [weak self] _ in self?.askRegenerate() })
             alert.addAction(UIAlertAction(title: "閉じる", style: .destructive) { [weak self] _ in self?.hub.briefs.dismiss() })
             alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
-            alert.popoverPresentationController?.sourceView = tableView.cellForRow(at: indexPath)
+            // iPad: 押した行から出す（行が画面の外でも、表の中の位置から）。
+            if let popover = alert.popoverPresentationController {
+                popover.sourceView = tableView
+                popover.sourceRect = tableView.rectForRow(at: indexPath)
+            }
             present(alert, animated: true)
         } else if case .recordQuestion = sections[indexPath.section].rows[indexPath.row] {
             recordQuestion()

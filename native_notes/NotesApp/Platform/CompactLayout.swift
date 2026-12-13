@@ -40,20 +40,22 @@ enum FingerDrawingMode: String, CaseIterable, Sendable {
     case on
     case off
 
-    func allowsFinger(on kind: DeviceKind) -> Bool {
+    /// - pencilOnly: システムの設定「Apple Pencil だけで描く」（設定 › Apple Pencil）。
+    ///   iPad の自動はこれに従う（メモ・フリーボードと同じ。Pencil をつないでいなければ指で描く）。
+    func allowsFinger(on kind: DeviceKind, pencilOnly: Bool = true) -> Bool {
         switch self {
         case .on: true
         case .off: false
-        case .automatic: kind != .pad
+        case .automatic: kind != .pad || !pencilOnly
         }
     }
 
     /// メニュー・設定に出す名前。自動のときは、いまどちらになっているかも出す。
-    func label(on kind: DeviceKind) -> String {
+    func label(on kind: DeviceKind, pencilOnly: Bool = true) -> String {
         switch self {
         case .on: "オン"
         case .off: "オフ（Apple Pencil だけ）"
-        case .automatic: allowsFinger(on: kind) ? "自動（いまはオン）" : "自動（いまは Apple Pencil だけ）"
+        case .automatic: allowsFinger(on: kind, pencilOnly: pencilOnly) ? "自動（いまはオン）" : "自動（いまは Apple Pencil だけ）"
         }
     }
 }
@@ -79,7 +81,17 @@ enum FingerDrawingSettings {
 
     /// いまの端末で、指（マウス）で描くか。
     @MainActor static var allowsFinger: Bool {
-        load().allowsFinger(on: DevicePlatform.kind)
+        load().allowsFinger(on: DevicePlatform.kind, pencilOnly: systemPrefersPencilOnly)
+    }
+
+    /// システムの「Apple Pencil だけで描く」。Pencil をつないだことの無い iPad では false。
+    @MainActor static var systemPrefersPencilOnly: Bool {
+        UIPencilInteraction.prefersPencilOnlyDrawing
+    }
+
+    /// メニュー・設定に出す、いまの設定の名前（自動のときは、システムの設定も入れて決める）。
+    @MainActor static func label(for mode: FingerDrawingMode) -> String {
+        mode.label(on: DevicePlatform.kind, pencilOnly: systemPrefersPencilOnly)
     }
 }
 

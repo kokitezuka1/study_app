@@ -310,6 +310,11 @@ final class GoalEditViewController: UITableViewController {
     private let titleField = UITextField()
     private let datePicker = UIDatePicker()
     private var saveItem: UIBarButtonItem?
+    /// 書きかけのまま下へなぞって閉じようとしたら確かめる（Platform/UnsavedChangesGuard.swift）。
+    private lazy var unsavedGuard = UnsavedChangesGuard(owner: self) { [weak self] in
+        guard let self else { return [] }
+        return [self.titleField.text, CardDates.dateKey(self.datePicker.date)]
+    }
 
     init(goal: StudyGoal?, date: Date, onDone: @escaping @MainActor @Sendable (Result) -> Void) {
         self.goal = goal
@@ -349,6 +354,7 @@ final class GoalEditViewController: UITableViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        unsavedGuard.attach()
         if goal == nil { titleField.becomeFirstResponder() }
     }
 

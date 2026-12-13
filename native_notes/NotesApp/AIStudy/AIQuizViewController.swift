@@ -196,8 +196,9 @@ final class AIQuizViewController: UIViewController, UIPageViewControllerDataSour
 
     override var keyCommands: [UIKeyCommand]? {
         [
-            UIKeyCommand(input: UIKeyCommand.inputRightArrow, modifierFlags: [], action: #selector(nextCard)),
-            UIKeyCommand(input: UIKeyCommand.inputLeftArrow, modifierFlags: [], action: #selector(previousCard)),
+            // 名前を付けると、⌘ を長押しした時の一覧にも出る。
+            UIKeyCommand(title: "次の問題", action: #selector(nextCard), input: UIKeyCommand.inputRightArrow),
+            UIKeyCommand(title: "前の問題", action: #selector(previousCard), input: UIKeyCommand.inputLeftArrow),
         ]
     }
 

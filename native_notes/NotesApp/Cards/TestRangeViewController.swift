@@ -19,6 +19,16 @@ final class TestRangeViewController: UITableViewController, UITextFieldDelegate 
     private let toField = UITextField()
     private let moreField = UITextField()
     private var errorText: String?
+    /// 書きかけのまま下へなぞって閉じようとしたら確かめる（Platform/UnsavedChangesGuard.swift）。
+    private lazy var unsavedGuard = UnsavedChangesGuard(owner: self) { [weak self] in
+        guard let self else { return [] }
+        return [
+            self.nameField.text,
+            self.dateSwitch.isOn ? CardDates.dateKey(self.datePicker.date) : "",
+            String(self.bySegment.selectedSegmentIndex),
+            self.fromField.text, self.toField.text, self.moreField.text,
+        ]
+    }
 
     init(info: DeckInfo, current: CardTestRange?, onSave: @escaping (CardTestRange?) -> Void) {
         self.info = info
@@ -83,6 +93,11 @@ final class TestRangeViewController: UITableViewController, UITextFieldDelegate 
         moreField.text = current?.more.map { "\($0.from)-\($0.to)" }.joined(separator: ", ")
         moreField.keyboardType = .numbersAndPunctuation
         moreField.delegate = self
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        unsavedGuard.attach()
     }
 
     private static func date(from key: String) -> Date? {

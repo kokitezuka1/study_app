@@ -280,6 +280,13 @@ final class NoteGridCell: UICollectionViewCell {
         paper.layer.shadowPath = UIBezierPath(roundedRect: paper.bounds, cornerRadius: paper.layer.cornerRadius).cgPath
     }
 
+    /// 長押しのメニューで持ち上げる所（セル全体の四角ではなく、紙・タイルの形だけ。ファイル・写真と同じ）。
+    var contextMenuPreview: (view: UIView, cornerRadius: CGFloat) {
+        // ドットの時は、タイルの上の番号・題名ごと（タイルはセルいっぱい）。
+        if isDotStyle { return (view: contentView, cornerRadius: tile.cornerRadius) }
+        return (view: paper, cornerRadius: paper.layer.cornerRadius)
+    }
+
     override var isHighlighted: Bool {
         didSet {
             let pressed = isHighlighted ? CGAffineTransform(scaleX: 0.97, y: 0.97) : .identity

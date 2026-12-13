@@ -106,7 +106,7 @@ final class SettingsViewController: UITableViewController {
             ]),
             Group(title: "書く", footer: "Apple Pencil の無い iPhone・Mac では、指（マウス・トラックパッド）で描きます。描く時は2本指（トラックパッド）でスクロールします。", rows: [
                 Row(title: FingerDrawingSettings.title(on: DevicePlatform.kind), symbol: "hand.draw.fill", color: .systemIndigo,
-                    value: { FingerDrawingSettings.load().label(on: DevicePlatform.kind) },
+                    value: { FingerDrawingSettings.label(for: FingerDrawingSettings.load()) },
                     action: { $0.chooseFingerDrawing() }),
                 Row(title: "文字の読み取りの言語", symbol: "text.viewfinder", color: .systemTeal,
                     value: { RecognitionLanguage.load().title },
@@ -179,7 +179,7 @@ extension SettingsViewController {
         let current = FingerDrawingSettings.load()
         let alert = UIAlertController(title: FingerDrawingSettings.title(on: kind), message: nil, preferredStyle: .alert)
         for mode in FingerDrawingMode.allCases {
-            let title = mode.label(on: kind) + (mode == current ? " ✓" : "")
+            let title = FingerDrawingSettings.label(for: mode) + (mode == current ? " ✓" : "")
             alert.addAction(UIAlertAction(title: title, style: .default) { _ in
                 FingerDrawingSettings.save(mode)
             })

@@ -12,6 +12,11 @@ final class ClassQuestionSheetViewController: UITableViewController, UITextViewD
     private let textView = UITextView()
     private let placeholder = UILabel()
     var onSaved: ((ClassQuestion) -> Void)?
+    /// 書きかけのまま下へなぞって閉じようとしたら確かめる（Platform/UnsavedChangesGuard.swift）。
+    private lazy var unsavedGuard = UnsavedChangesGuard(owner: self) { [weak self] in
+        guard let self else { return [] }
+        return [self.subjectField.text, self.textView.text]
+    }
 
     /// シートとして出す（ナビゲーション付き・半分の高さから）。
     static func make(store: ClassQuestionStore, subject: String = "", noteID: String = "", page: Int? = nil,
@@ -67,6 +72,7 @@ final class ClassQuestionSheetViewController: UITableViewController, UITextViewD
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        unsavedGuard.attach()
         textView.becomeFirstResponder()
     }
 

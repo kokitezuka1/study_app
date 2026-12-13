@@ -205,6 +205,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             applySnapshot(animated: false)
         }
         updateBarItems()
+        updateRefreshControl()
         // 復習やカードをめくって戻った時も、数え直す。
         refreshTodayDashboard()
     }
@@ -252,7 +253,44 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             commands.append(UIKeyCommand(title: "新しいフォルダ", action: #selector(newFolderCommand), input: "n", modifierFlags: [.command, .shift]))
         }
         commands.append(UIKeyCommand(title: "機能を探す", action: #selector(featureFinderCommand), input: "k", modifierFlags: .command))
+        if isEditing {
+            // 選ぶ間: esc でやめる・⌘⌫ でゴミ箱へ（ファイルアプリと同じ）。
+            commands.append(UIKeyCommand(title: "選ぶのをやめる", action: #selector(endSelectionCommand), input: UIKeyCommand.inputEscape))
+            if scope != .trash {
+                commands.append(UIKeyCommand(title: "ゴミ箱に入れる", action: #selector(trashSelectionCommand),
+                                             input: UIKeyCommand.inputDelete, modifierFlags: .command))
+            }
+        }
         return commands
+    }
+
+    @objc private func endSelectionCommand() {
+        setEditing(false, animated: true)
+    }
+
+    @objc private func trashSelectionCommand() {
+        deleteSelection()
+    }
+
+    /// ⌘A・メニューの「すべてを選択」: 選ぶ状態にして全部を選ぶ（ファイルアプリと同じ）。
+    /// 検索の欄に字を打っている間は、欄の方が先に受ける（字を全部選ぶ）。
+    override func selectAll(_ sender: Any?) {
+        guard let dataSource else { return }
+        let items = dataSource.snapshot().itemIdentifiers
+        guard !items.isEmpty else { return }
+        if !isEditing { setEditing(true, animated: true) }
+        for item in items {
+            guard let indexPath = dataSource.indexPath(for: item) else { continue }
+            collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
+        }
+        updateBarItems()
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(UIResponderStandardEditActions.selectAll(_:)) {
+            return (dataSource?.snapshot().numberOfItems ?? 0) > 0
+        }
+        return super.canPerformAction(action, withSender: sender)
     }
 
     /// ⌘N とメニューバーの「新規ノート」（LibrarySplitViewController.createNoteFromMenu）。
@@ -1203,6 +1241,44 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         }
         navigationController?.setToolbarHidden(!editing, animated: animated)
         updateBarItems()
+        updateRefreshControl()
+    }
+
+    // MARK: 下へ引いて同期（家のサーバーと同期している時だけ）
+
+    /// 下へ引いて今すぐ送受信できるか。ゴミ箱は同期の操作をしないので出さない。
+    static func offersPullToRefresh(scope: LibraryScope, syncConfigured: Bool) -> Bool {
+        syncConfigured && scope != .trash
+    }
+
+    private func updateRefreshControl() {
+        guard isViewLoaded else { return }
+        let configured = AppServices.shared?.sync.isConfigured == true
+        let wants = !isEditing && Self.offersPullToRefresh(scope: scope, syncConfigured: configured)
+        if wants, collectionView.refreshControl == nil {
+            let control = UIRefreshControl()
+            control.addAction(UIAction { [weak self] _ in self?.pullToSync() }, for: .valueChanged)
+            collectionView.refreshControl = control
+        } else if !wants, let control = collectionView.refreshControl, !control.isRefreshing {
+            collectionView.refreshControl = nil
+        }
+    }
+
+    private func pullToSync() {
+        guard let control = collectionView.refreshControl else { return }
+        guard let sync = AppServices.shared?.sync else {
+            control.endRefreshing()
+            return
+        }
+        Task { @MainActor [weak control] in
+            await sync.syncNow()
+            control?.endRefreshing()
+        }
+        // 家のサーバーに届かない時も、くるくるを出したままにしない（同期は裏で続く）。
+        Task { @MainActor [weak control] in
+            try? await Task.sleep(for: .seconds(15))
+            control?.endRefreshing()
+        }
     }
 
     private func toggleSelectAll() {
@@ -1286,17 +1362,22 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             selectionExportItem(exportable: exportable, hasNotes: !notes.isEmpty),
             flexible,
             button("削除", "trash") { [weak self] _ in
-                guard let self else { return }
-                let picked = self.selection
-                if picked.folders.isEmpty {
-                    self.library.moveToTrash(noteIDs: picked.notes)
-                    self.setEditing(false, animated: true)
-                } else {
-                    // フォルダがある時は確かめてから（やめたら選んだまま）。
-                    self.actions.deleteSelection(picked) { [weak self] in self?.setEditing(false, animated: true) }
-                }
+                self?.deleteSelection()
             },
         ]
+    }
+
+    /// 選んだものをゴミ箱へ（下のバーの「削除」と ⌘⌫）。
+    private func deleteSelection() {
+        let picked = selection
+        guard !picked.isEmpty, scope != .trash else { return }
+        if picked.folders.isEmpty {
+            library.moveToTrash(noteIDs: picked.notes)
+            setEditing(false, animated: true)
+        } else {
+            // フォルダがある時は確かめてから（やめたら選んだまま）。
+            actions.deleteSelection(picked) { [weak self] in self?.setEditing(false, animated: true) }
+        }
     }
 
     /// 選んだノートの「書き出す」（PDF・元データの zip）。共有シートはこのボタンから出すので、
@@ -1379,6 +1460,32 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 return isTrash ? self.actions.trashMenu(note) : self.actions.noteMenu(note, sourceView: cell)
             }
         }
+    }
+
+    /// 長押しで持ち上げるのは紙（タイル）の形だけ。角の丸みも合わせる（ファイル・写真と同じ見え方）。
+    override func collectionView(
+        _ collectionView: UICollectionView,
+        contextMenuConfiguration configuration: UIContextMenuConfiguration,
+        highlightPreviewForItemAt indexPath: IndexPath
+    ) -> UITargetedPreview? {
+        contextMenuPreview(at: indexPath)
+    }
+
+    override func collectionView(
+        _ collectionView: UICollectionView,
+        contextMenuConfiguration configuration: UIContextMenuConfiguration,
+        dismissalPreviewForItemAt indexPath: IndexPath
+    ) -> UITargetedPreview? {
+        contextMenuPreview(at: indexPath)
+    }
+
+    private func contextMenuPreview(at indexPath: IndexPath) -> UITargetedPreview? {
+        guard let cell = collectionView.cellForItem(at: indexPath) as? NoteGridCell, cell.window != nil else { return nil }
+        let target = cell.contextMenuPreview
+        guard target.view.window != nil, !target.view.bounds.isEmpty else { return nil }
+        let parameters = UIPreviewParameters()
+        parameters.visiblePath = UIBezierPath(roundedRect: target.view.bounds, cornerRadius: target.cornerRadius)
+        return UITargetedPreview(view: target.view, parameters: parameters)
     }
 
     // MARK: ドラッグ＆ドロップ（ノート・フォルダを、格子の中のフォルダへ）

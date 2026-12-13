@@ -438,6 +438,10 @@ final class VocabularyEditorViewController: UITableViewController, UITextFieldDe
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     private var saveItem: UIBarButtonItem?
+    /// 書きかけのまま下へなぞって閉じようとしたら確かめる（Platform/UnsavedChangesGuard.swift）。
+    private lazy var unsavedGuard = UnsavedChangesGuard(owner: self) { [weak self] in
+        self?.fields.map { $0.field.text } ?? []
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -459,6 +463,7 @@ final class VocabularyEditorViewController: UITableViewController, UITextFieldDe
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        unsavedGuard.attach()
         fields.first?.field.becomeFirstResponder()
     }
 

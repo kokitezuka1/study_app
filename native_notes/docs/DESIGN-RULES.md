@@ -54,3 +54,18 @@ UI UX Pro Max の UX の決まり（ux-guidelines・app-interface・優先度の
 - 「⋯」: 録音と Podcast を「音声」に1つ。
 - ライブラリ: 今のアプリのボタンの並びはそのまま。「⋯」の中を 探す ／ ここで ／ アプリ の3つに。
 - ページ一覧の選択中: 「削除」を「複製」から離す。
+
+## 6. 動きは標準の部品で（duet/natural-feel）
+
+AI が作ったアプリは「それっぽいが手触りが違う」になりやすい。自前で作る前に、標準の部品があるか探す。
+
+- 長押し: 一覧の行・格子のセルは `contextMenuConfiguration`、ほかの view は `UIContextMenuInteraction`（持ち上げ・触覚・指の所に出るのはシステムに任せる）。
+  持ち上げる形は `highlightPreview`／`dismissalPreview` で紙・カードの形だけにする。`UILongPressGestureRecognizer`＋アクションシートは作らない（キャンバスの上の画像・テキストの編集メニュー `UIEditMenuInteraction` は別）。
+- バーのボタンの長押し: `UIBarButtonItem(primaryAction:menu:)`（押すと主な操作、長押しでメニュー）。
+- 一覧: 消す・外すは `UIContextualAction` の横スワイプ。選ぶは2本指でなぞる（`shouldBeginMultipleSelectionInteractionAt`）・⌘A（`selectAll(_:)` を上書き）・esc でやめる。同期のある一覧は下へ引いて送受信。
+- シート: `sheetPresentationController` の detents とつまみ。左に「キャンセル」、右に「保存・完了」。書きかけがあるシートは `UnsavedChangesGuard` を付ける（なぞって閉じると確かめる）。自前の「シートのような view」は作らない。
+- 元に戻す: 画面の `undoManager` を返し、first responder にする（振る・3本指・⌘Z・メニューがそのまま効く）。自前のボタンも同じ UndoManager を使う。
+- キーボード: `UIKeyCommand` には必ず名前（title）を付ける（⌘ の長押しの一覧・Mac のメニューに出る）。
+- キーボードとの重なり: `view.keyboardLayoutGuide`。キーボードの知らせで制約を変える時は、同じ長さのアニメーションで。
+- Apple Pencil: 指で描くかの「自動」は `UIPencilInteraction.prefersPencilOnlyDrawing`、ダブルタップ・握るは `preferredTapAction`／`preferredSqueezeAction` に従う。
+- 触覚は標準アプリが鳴らす所だけ（選ぶものが変わった・できた／失敗した）。ずっと鳴らさない。動きの大きいアニメーションは「視差効果を減らす」を見る。
