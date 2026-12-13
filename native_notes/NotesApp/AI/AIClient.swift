@@ -11,7 +11,8 @@ import UniformTypeIdentifiers
 // 回答を書かれていく途中から受け取るときは `stream: true` を送り、Server-Sent Events（`data: {"delta": …}`、
 // 最後に `{"done": true, "text": …}`、失敗は `{"error": …}`）を読む。サーバーが会話を覚えていないと 409。
 //
-// サーバーのアドレス・合言葉・ルート証明書は、本人が設定で入れる（既定は空）。合言葉はキーチェーンに置く。
+// サーバーのアドレス・合言葉・ルート証明書は、本人が設定で入れる。合言葉はキーチェーンに置く。
+// 入れていない欄は、アプリに組み込んだ値（HomeServerDefaults。無ければ空）を使う。
 // 単語帳・クイズなどほかの AI の機能も、この AIClient を共有して使う。
 
 // MARK: - 設定
@@ -26,13 +27,15 @@ struct AIServerSettings: Equatable, Sendable {
     var token = ""
     /// 自己署名の証明書を確かめるルート証明書（PEM）。端末に入れていないときだけ使う。
     var rootCertificatePEM = ""
+    /// 3つ目からのアドレス（組み込みのアドレスの一覧から足したもの。保存はしない）。
+    var extraURLs: [String] = []
 
     var hasAI: Bool { !Self.clean(baseURL).isEmpty && !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     /// 試す順のアドレス（末尾の / は外す）。最後につながったものを先にする。
     func bases(lastWorking: String?) -> [String] {
         var result: [String] = []
-        for url in [baseURL, alternateURL] {
+        for url in [baseURL, alternateURL] + extraURLs {
             let c = Self.clean(url)
             if !c.isEmpty, !result.contains(c) { result.append(c) }
         }
@@ -97,7 +100,14 @@ enum AISettingsStore {
     static let certificateKey = "notes.ai.rootCertificatePEM"
     static let tokenAccount = "aiToken"
 
-    static func load(defaults: UserDefaults = .standard, secrets: any AISecretStore = KeychainSecretStore.standard) -> AIServerSettings {
+    /// 使う設定（保存した値。空の欄は組み込みの値）。
+    static func load(defaults: UserDefaults = .standard, secrets: any AISecretStore = KeychainSecretStore.standard,
+                     builtIn: HomeServerDefaults = .bundled) -> AIServerSettings {
+        builtIn.applied(to: loadStored(defaults: defaults, secrets: secrets))
+    }
+
+    /// 保存した値だけ（設定の画面と「つなぐ先」が使う。組み込みの値は混ぜない）。
+    static func loadStored(defaults: UserDefaults = .standard, secrets: any AISecretStore = KeychainSecretStore.standard) -> AIServerSettings {
         AIServerSettings(
             baseURL: defaults.string(forKey: baseURLKey) ?? "",
             alternateURL: defaults.string(forKey: alternateURLKey) ?? "",

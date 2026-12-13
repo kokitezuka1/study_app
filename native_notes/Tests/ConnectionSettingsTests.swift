@@ -169,8 +169,8 @@ final class ConnectionSettingsTests: XCTestCase {
         XCTAssertEqual(secrets.read(service: NotifyKeychain.service, account: NotifyServerSettings.aiTokenAccount), "new-token")
         XCTAssertEqual(HomeSyncConfig.load(defaults).cleanAddresses, ["https://new.example.test", backup])
         XCTAssertEqual(secrets.read(service: HomeSyncKeychain.service, account: HomeSyncKeychain.syncKeyAccount), "new-key")
-        let ai = AISettingsStore.load(defaults: defaults,
-                                      secrets: ConnectionAISecrets(store: secrets, service: KeychainSecretStore.standard.service))
+        let ai = AISettingsStore.loadStored(defaults: defaults,
+                                            secrets: ConnectionAISecrets(store: secrets, service: KeychainSecretStore.standard.service))
         XCTAssertEqual(ai.baseURL, "https://new.example.test")
         XCTAssertEqual(ai.alternateURL, backup)
         XCTAssertEqual(ai.token, "new-token")

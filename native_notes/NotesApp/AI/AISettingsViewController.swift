@@ -1,7 +1,8 @@
 import UIKit
 
 // 自宅サーバー（AI 中継）の設定。URL・予備の URL・合言葉（キーチェーン）・ルート証明書（PEM）を本人が入れる。
-// どれも既定は空。
+// 空の欄は、アプリに組み込んだ値（HomeServerDefaults。無ければ空）を使う。画面には保存した値だけを出し、
+// 組み込みの値は「組み込みの値を使っています」とだけ書く（合言葉は見せない）。
 
 final class AISettingsViewController: UITableViewController, UITextFieldDelegate, UITextViewDelegate {
     private enum Field: Int {
@@ -13,11 +14,14 @@ final class AISettingsViewController: UITableViewController, UITextFieldDelegate
     private var answer: AIAnswerPreferences
     private let defaults: UserDefaults
     private let secrets: any AISecretStore
+    private let builtIn: HomeServerDefaults
 
-    init(defaults: UserDefaults = .standard, secrets: any AISecretStore = KeychainSecretStore.standard) {
+    init(defaults: UserDefaults = .standard, secrets: any AISecretStore = KeychainSecretStore.standard,
+         builtIn: HomeServerDefaults = .bundled) {
         self.defaults = defaults
         self.secrets = secrets
-        settings = AISettingsStore.load(defaults: defaults, secrets: secrets)
+        self.builtIn = builtIn
+        settings = AISettingsStore.loadStored(defaults: defaults, secrets: secrets)
         answer = AIAnswerPreferences.load(defaults: defaults)
         super.init(style: .insetGrouped)
     }
@@ -72,7 +76,9 @@ final class AISettingsViewController: UITableViewController, UITextFieldDelegate
                 + "「ノート全体」「まとめて」のように聞いたときや、範囲の外のページ番号を書いたときは全体を読ませます。"
         case 0: "AI 中継（/ai/generate）のアドレス。例: https://（自宅サーバーのアドレス）:（ポート）。予備のアドレスは、最初のアドレスにつながらないときに試します。"
         case 1: "AI 中継の合言葉。この端末のキーチェーンに保存します。"
+            + (builtIn.isEmpty ? "" : "空の欄は、アプリに組み込んだ値を使います（欄を空にすると組み込みの値に戻ります）。")
         default: "サーバーが自己署名の証明書を使っていて、端末に証明書を入れていないときだけ貼り付けます。"
+            + (builtIn.hasCertificate ? "アプリに組み込んだルート証明書も使います。" : "")
         }
     }
 
@@ -117,14 +123,16 @@ final class AISettingsViewController: UITableViewController, UITextFieldDelegate
             field.tag = kind.rawValue
             field.keyboardType = .URL
             field.textContentType = .URL
-            field.placeholder = indexPath.row == 0 ? "https://…" : "予備のアドレス（なくてもよい）"
+            field.placeholder = indexPath.row == 0
+                ? HomeServerDefaults.fieldPlaceholder(builtIn.hasAddress, otherwise: "https://…")
+                : HomeServerDefaults.fieldPlaceholder(builtIn.knownURLs.count > 1, otherwise: "予備のアドレス（なくてもよい）")
             field.text = indexPath.row == 0 ? settings.baseURL : settings.alternateURL
             field.accessibilityLabel = indexPath.row == 0 ? "サーバーのアドレス" : "予備のアドレス"
         } else {
             field.tag = Field.token.rawValue
             field.isSecureTextEntry = true
             field.textContentType = .password
-            field.placeholder = "合言葉"
+            field.placeholder = HomeServerDefaults.fieldPlaceholder(builtIn.hasAIToken, otherwise: "合言葉")
             field.text = settings.token
             field.accessibilityLabel = "合言葉"
         }

@@ -106,14 +106,15 @@ final class NoteAITests: XCTestCase {
     func testSettingsAreEmptyByDefaultAndTokenGoesToTheSecretStore() {
         let defaults = UserDefaults(suiteName: "ai-test-\(UUID().uuidString)")!
         let secrets = MemorySecretStore()
-        let empty = AISettingsStore.load(defaults: defaults, secrets: secrets)
+        // 組み込みの値（HomeServerDefaults.plist）がある Mac でも同じ結果になるよう、組み込みの値は空にする。
+        let empty = AISettingsStore.load(defaults: defaults, secrets: secrets, builtIn: .empty)
         XCTAssertEqual(empty, AIServerSettings())
         XCTAssertFalse(empty.hasAI)
 
         AISettingsStore.save(AIServerSettings(baseURL: "https://a.example/ ", alternateURL: "", token: "word", rootCertificatePEM: ""), defaults: defaults, secrets: secrets)
         XCTAssertEqual(secrets.string(for: AISettingsStore.tokenAccount), "word")
         XCTAssertNil(defaults.string(forKey: "notes.ai.token"))
-        let loaded = AISettingsStore.load(defaults: defaults, secrets: secrets)
+        let loaded = AISettingsStore.load(defaults: defaults, secrets: secrets, builtIn: .empty)
         XCTAssertEqual(loaded.baseURL, "https://a.example")
         XCTAssertTrue(loaded.hasAI)
     }

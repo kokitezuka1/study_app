@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  組み込みの値のひな形（値は空）。本物は git に入れない
+  native_notes/NotesApp/Resources/HomeServerDefaults.plist に置く（scripts/make-home-defaults.py が作る）。
+  このひな形は NotesApp の外にあるので、アプリには入らない。
+  キー:
+    baseURL            いつものアドレス（https://…）
+    alternateURLs      同じサーバーのほかのアドレス（家の LAN と VPN など）
+    aiToken            AI 中継の合言葉
+    syncKey            同期の合言葉（X-Printnote-Key）
+    rootCertificatePEM Caddy の内部ルート証明書（PEM）
+-->
+<plist version="1.0">
+<dict>
+	<key>baseURL</key>
+	<string></string>
+	<key>alternateURLs</key>
+	<array/>
+	<key>aiToken</key>
+	<string></string>
+	<key>syncKey</key>
+	<string></string>
+	<key>rootCertificatePEM</key>
+	<string></string>
+</dict>
+</plist>

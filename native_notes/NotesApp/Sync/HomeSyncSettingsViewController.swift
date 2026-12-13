@@ -56,17 +56,23 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
         tableView.keyboardDismissMode = .interactive
 
         let config = controller.config
-        setUp(addressField, placeholder: "https://…（例: 家の LAN のアドレス）", text: config.cleanAddresses.first)
-        setUp(backupField, placeholder: "予備（任意: VPN などのアドレス）",
+        // 空の欄は組み込みの値を使う（値そのものは出さず、そう書くだけ）。
+        let builtIn = controller.builtIn
+        setUp(addressField, placeholder: HomeServerDefaults.fieldPlaceholder(
+            builtIn.hasAddress, otherwise: "https://…（例: 家の LAN のアドレス）"), text: config.cleanAddresses.first)
+        setUp(backupField, placeholder: HomeServerDefaults.fieldPlaceholder(
+            builtIn.knownURLs.count > 1, otherwise: "予備（任意: VPN などのアドレス）"),
               text: config.cleanAddresses.dropFirst().joined(separator: ", "))
         for field in [addressField, backupField] {
             field.keyboardType = .URL
             field.textContentType = .URL
         }
-        setUp(keyField, placeholder: "合言葉", text: controller.syncKey)
+        setUp(keyField, placeholder: HomeServerDefaults.fieldPlaceholder(builtIn.hasSyncKey, otherwise: "合言葉"),
+              text: controller.savedSyncKey)
         keyField.isSecureTextEntry = true
         keyField.textContentType = .password
-        setUp(certificateField, placeholder: "任意: -----BEGIN CERTIFICATE-----…", text: config.rootCertificatePEM)
+        setUp(certificateField, placeholder: HomeServerDefaults.fieldPlaceholder(
+            builtIn.hasCertificate, otherwise: "任意: -----BEGIN CERTIFICATE-----…"), text: config.rootCertificatePEM)
         addressField.accessibilityIdentifier = "homeSyncAddress"
         keyField.accessibilityIdentifier = "homeSyncKey"
         enabledSwitch.isOn = config.enabled
@@ -129,7 +135,11 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
         testing = true
         testResult = nil
         tableView.reloadData()
-        let addresses = enteredAddresses, pem = certificateField.text ?? "", key = enteredKey
+        // 空の欄は、同期で使うのと同じく組み込みの値で確かめる。
+        let builtIn = controller.builtIn
+        let addresses = builtIn.addresses(saved: enteredAddresses)
+        let pem = builtIn.certificates(saved: certificateField.text ?? "")
+        let key = builtIn.effectiveSyncKey(saved: enteredKey)
         Task { [weak self] in
             let result = await HomeSyncController.testConnection(addresses: addresses, rootCertificatePEM: pem, syncKey: key)
             guard let self else { return }
@@ -172,6 +182,7 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
         switch sections[section].first {
         case .address:
             "アドレスと合言葉は、この端末だけに保存します（合言葉はキーチェーン）。証明書は、端末にルート証明書を入れていないときだけ貼り付けます。"
+                + (controller.builtIn.isEmpty ? "" : "空の欄は、アプリに組み込んだ値を使います（欄を空にすると組み込みの値に戻ります）。")
         case .test:
             testing ? "確かめています…" : testResult?.message
         case .prefetch:

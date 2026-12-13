@@ -95,8 +95,10 @@ enum ConnectionChecker {
     static let kvProbePath = "/api/collections/kv/records?perPage=1&skipTotal=1"
 
     /// 1つの機能を確かめる（足りないものがあれば、問い合わせずに ✕）。
-    static func check(_ service: ConnectionService, values: ConnectionValues) async -> ConnectionCheckResult {
-        let v = values.limited(to: service)
+    /// 空の欄は、それぞれの機能が使うのと同じく組み込みの値（HomeServerDefaults）で確かめる。
+    static func check(_ service: ConnectionService, values: ConnectionValues,
+                      builtIn: HomeServerDefaults = .bundled) async -> ConnectionCheckResult {
+        let v = builtIn.applied(to: values, for: service)
         if let problem = ConnectionCheck.precheck(v, service: service) { return problem }
         switch service {
         case .sync: return await checkSync(v)

@@ -172,8 +172,9 @@ struct ConnectionSettings: Equatable, Sendable {
     }
 
     /// 足りないもの（「アドレス」「合言葉」など）。空ならそろっている。
-    func missing(for service: ConnectionService) -> [String] {
-        Self.missing(effective(for: service), service: service)
+    /// builtIn: 空の欄に使う組み込みの値（それで埋まる欄は足りないと言わない）。
+    func missing(for service: ConnectionService, builtIn: HomeServerDefaults = .empty) -> [String] {
+        Self.missing(builtIn.applied(to: effective(for: service), for: service), service: service)
     }
 
     nonisolated static func missing(_ values: ConnectionValues, service: ConnectionService) -> [String] {
