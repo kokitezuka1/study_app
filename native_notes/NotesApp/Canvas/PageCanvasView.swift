@@ -13,6 +13,8 @@ enum InkTool: Equatable, Sendable {
     case marker(color: Int)
     /// テキスト（タップした所に箱を作って打つ。箱をタップすると打ち直す）。
     case text
+    /// 道具の面が受け持つ道具（レーザーペン・図形・あとで質問・囲んで選ぶ。EditorTools/）。キャンバスは触れない。
+    case overlay
 }
 
 @MainActor
@@ -91,7 +93,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         didSet {
             canvas?.tool = makePKTool()
             // 暗記マーカーのときは、ペンシルをキャンバスに渡さない（帯は下の指とペンシルの動きで作る）。
-            canvas?.isUserInteractionEnabled = !isMarkerTool && !isTextTool
+            canvas?.isUserInteractionEnabled = !isMarkerTool && !isTextTool && tool != .overlay
             if !isTextTool { textLayer.endEditing() }
         }
     }
@@ -430,7 +432,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         canvas.tool = makePKTool()
         canvas.isRulerActive = isRulerOn
         canvas.delegate = self
-        canvas.isUserInteractionEnabled = !isMarkerTool && !isTextTool
+        canvas.isUserInteractionEnabled = !isMarkerTool && !isTextTool && tool != .overlay
         // 線は画像の上、テキストと付箋の下（付箋は線の上に載る）。
         insertSubview(canvas, belowSubview: textLayer)
         self.canvas = canvas
@@ -540,8 +542,8 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
             return PKEraserTool(eraserSettings.type.pencilKitType, width: CGFloat(width) * inkScale)
         case .lasso:
             return PKLassoTool()
-        case .marker, .text:
-            // 暗記マーカー・テキストのときはキャンバスが触れない（isUserInteractionEnabled = false）。道具は使われない。
+        case .marker, .text, .overlay:
+            // 暗記マーカー・テキスト・道具の面のときはキャンバスが触れない（isUserInteractionEnabled = false）。道具は使われない。
             return PKLassoTool()
         }
     }

@@ -126,6 +126,28 @@ final class ClassQuestionStore {
         return q
     }
 
+    /// id を決めて記録する・書き直す（ノートの「あとで質問」のマーカーと同じ id にする）。
+    /// もうあれば文・ページ・解決の印だけ変え、記録した日はそのまま。
+    @discardableResult
+    func record(id: String, text: String, subject: String = "", noteID: String = "", page: Int? = nil,
+                resolved: Bool = false, now: Date = Date()) -> ClassQuestion {
+        let existing = all[id]
+        var q = existing ?? ClassQuestion(
+            id: id, text: "",
+            subject: subject.trimmingCharacters(in: .whitespacesAndNewlines),
+            date: AICardDeck.dateKey(now),
+            noteID: noteID, page: page
+        )
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let existing, existing.text == trimmed, existing.resolved == resolved, existing.page == page { return existing }
+        q.text = trimmed
+        q.resolved = resolved
+        q.page = page
+        q.at = Int(now.timeIntervalSince1970 * 1000)
+        store(q, send: true)
+        return q
+    }
+
     /// わかった（振り返り済み）にする・戻す。
     func setResolved(_ id: String, _ resolved: Bool, now: Date = Date()) {
         guard var q = all[id], q.resolved != resolved else { return }

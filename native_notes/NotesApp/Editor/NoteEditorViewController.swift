@@ -20,7 +20,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         #endif
     }
 
-    private let store: DocumentStore
+    let store: DocumentStore
     private(set) var document: StudyDocument
     /// 別のウインドウで同じノートを開いた時の、共通の版とのつながり（Windows/OpenNoteRegistry.swift）。
     private var openSession: OpenNoteSession?
@@ -29,14 +29,19 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     /// このノートが消された（もう保存しない）。
     private var noteWasDeleted = false
     /// 全ページで1つの元に戻す履歴（ページをまたいで、描いた順に戻る）。
-    private let inkUndoManager = UndoManager()
+    let inkUndoManager = UndoManager()
     /// ペンケース・消しゴムの設定（Pens/PenToolbox.swift。保存もそこ）。
     private let penBox = PenToolbox()
     private var pens: [PenSettings] { penBox.pens }
     private var activePen = 0
     /// いまの道具の種類。ペンは activePen のペンを使う。
     private enum ToolKind { case pen, eraser, lasso, marker, text }
-    private var toolKind: ToolKind = .pen
+    private var toolKind: ToolKind = .pen {
+        // ふつうの道具を選んだら、道具の面の道具（レーザー・図形など）をやめる。
+        didSet { editorTools.regularToolSelected() }
+    }
+    /// レーザーペン・図形・あとで質問・コピー＆貼り付け・ショートカットなど（EditorTools/）。
+    lazy var editorTools = EditorToolsController(editor: self)
     private var isRulerOn = false
     /// 暗記マーカーの色（次に作る帯の色）。今のアプリと同じく、ノートを開いている間だけ覚える。
     private var markerColor = MarkerPalette.defaultColor
@@ -55,17 +60,17 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     /// 次に作るテキストボックスの見た目（ノートを開いている間だけ覚える）。
     private var textStyle = TextStyleSettings()
     /// 指（Mac ではマウス）でも描くか（iPhone・Mac と「指で描く」の設定。Platform/CompactLayout.swift）。
-    private var fingerDrawingOn = false
+    private(set) var fingerDrawingOn = false
     /// 狭い画面で下のツールバーに出しているペンの数（入らないペンは「⋯ › ペン」）と、その時の幅。
     private var compactPenCount = 0
     private var compactToolbarWidth: CGFloat = 0
     /// 中身を見せている付箋（ノートを開き直すと隠れた状態に戻る。Dart の _revealedStickers と同じ）。
     private var revealedStickers: Set<String> = []
 
-    private let scrollView = UIScrollView()
-    private let pageContainer = UIView()
+    let scrollView = UIScrollView()
+    let pageContainer = UIView()
     private let addPageButton = UIButton(type: .system)
-    private var pageViews: [PageCanvasView] = []
+    private(set) var pageViews: [PageCanvasView] = []
     /// ページの並びから外した絵（消したページなど）。元に戻すで同じページが戻ったら、この絵を使い直す
     /// （PencilKit の線の元に戻す履歴は、絵の中のキャンバスごとに持つため）。
     private var retiredPageViews: [String: PageCanvasView] = [:]
@@ -75,7 +80,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     /// 拡大中は外側のスクロールビューの zoomScale で見せ、止まったらここに取り込んで並べ直す。
     private var committedZoom: CGFloat = 1
     /// PDF から作ったノートの背景（PDF から作っていなければ nil）。開いた時に1回だけ読む。
-    private lazy var pdfBackgrounds: PDFPageBackgrounds? = PDFPageBackgrounds.load(
+    lazy var pdfBackgrounds: PDFPageBackgrounds? = PDFPageBackgrounds.load(
         pdfURL: store.pdfURL(noteID: document.id),
         pageMapURL: store.pageMapURL(noteID: document.id)
     )
@@ -125,7 +130,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private var aiItem = UIBarButtonItem()
     private var moreItem = UIBarButtonItem()
     /// 「＋」: 写真・ファイル・カメラ・定規（書く道具ではないが、紙に足すもの）。
-    private var insertItem = UIBarButtonItem()
+    private(set) var insertItem = UIBarButtonItem()
     /// 録音のボタン（Recording/RecordingToolbarItems.swift）。
     private var recordingItems: RecordingToolbarItems?
     /// 1日1回の自動の履歴（History/NoteHistory.swift）。
@@ -162,7 +167,20 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             UIKeyCommand(title: "囲んで質問", action: #selector(circleAskKeyPressed), input: "a", modifierFlags: [.command, .shift]),
             UIKeyCommand(title: "エージェントに頼む", action: #selector(agentKeyPressed), input: "j", modifierFlags: .command),
             UIKeyCommand(title: "ライブラリに戻る", action: #selector(backToLibraryKeyPressed), input: "[", modifierFlags: .command),
-        ]
+        ] + editorTools.keyCommands
+    }
+
+    /// 選んだもののコピー・貼り付け（⌘C・⌘V。EditorTools/）。
+    override func copy(_ sender: Any?) { editorTools.copySelection(cut: false) }
+    override func paste(_ sender: Any?) { editorTools.paste() }
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if let answer = editorTools.canPerform(action) { return answer }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    /// 2本指・3本指のタップを使う間は、システムの3本指の操作（元に戻すの表示）を止める。
+    override var editingInteractionConfiguration: UIEditingInteractionConfiguration {
+        editorTools.usesFingerTaps ? .none : .default
     }
 
     @objc private func backToLibraryKeyPressed() {
@@ -197,6 +215,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         }
         configureAddPageButton()
         configurePageNumberBadge()
+        editorTools.install()
         let pencilInteraction = UIPencilInteraction(delegate: self)
         view.addInteraction(pencilInteraction)
         self.pencilInteraction = pencilInteraction
@@ -319,6 +338,9 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         lassoItem.accessibilityIdentifier = "lasso"
         lassoItem.menu = UIMenu(children: [
             UIAction(title: "AIに聞く（囲んで質問）", image: CircleAsk.menuImage) { [weak self] _ in self?.startCircleAsk() },
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                completion(self?.editorTools.lassoMenuElements() ?? [])
+            },
         ])
         textItem = UIBarButtonItem(
             image: UIImage(systemName: "textformat"),
@@ -525,6 +547,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         }
         updatePDFBackgrounds(visible: visible)
         updateImageBackgrounds(visible: visible)
+        editorTools.pagesDidUpdate()
     }
 
     /// 見えているページ（上下に1画面ぶんの余裕）に、ページの背景画像を敷く。外れたページの背景は外す（メモリのため）。
@@ -645,7 +668,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         return UIMenu(children: items)
     }
 
-    private func pickPhoto() {
+    func pickPhoto() {
         #if DEBUG
         // テスト用：写真の選択を通さず、テスト用の画像を貼る（起動引数 -UITestStubImage のときだけ）。
         if ProcessInfo.processInfo.arguments.contains("-UITestStubImage") {
@@ -738,7 +761,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     }
 
     /// 画像の変更を1つの操作として扱う。元に戻す・やり直すで、同じ仕組みで前後を入れ替える。
-    private func changeImages(pageID: String, from before: [ImageNote], to after: [ImageNote]) {
+    func changeImages(pageID: String, from before: [ImageNote], to after: [ImageNote]) {
         guard let index = document.pages.firstIndex(where: { $0.id == pageID }) else { return }
         document.pages[index].imageNotes = after
         pageViews.first { $0.pageID == pageID }?.setImageNotes(after)
@@ -752,7 +775,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     // MARK: 道具
 
     private var currentTool: InkTool {
-        switch toolKind {
+        if editorTools.overlayTool != nil { return .overlay }
+        return switch toolKind {
         case .pen: .pen(transientPen ?? pens[activePen])
         case .eraser: .eraser
         case .lasso: .lasso
@@ -838,7 +862,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     }
 
     /// 打っているテキストを確定する（道具を変える・元に戻す・画面を閉じる前）。
-    private func endTextEditing() {
+    func endTextEditing() {
         for page in pageViews { page.endTextEditing() }
     }
 
@@ -865,7 +889,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     }
 
     /// 道具を全ページに伝え、ツールバーの色を今の道具に合わせる。
-    private func refreshTool() {
+    func refreshTool() {
         if toolKind != .text { endTextEditing() }
         let tool = currentTool
         for page in pageViews {
@@ -873,20 +897,23 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             page.tool = tool
             page.isRulerOn = isRulerOn
         }
+        // 道具の面の道具（レーザーなど）を使っている間は、ふつうの道具を選んでいる印を付けない。
+        let selectedKind: ToolKind? = editorTools.overlayTool == nil ? toolKind : nil
         for (index, item) in penItems.enumerated() where pens.indices.contains(index) {
-            item.isSelected = toolKind == .pen && transientPen == nil && activePen == index
+            item.isSelected = selectedKind == .pen && transientPen == nil && activePen == index
             item.tintColor = Self.toolbarTint(forInk: pens[index].color)
             item.image = UIImage(systemName: pens[index].type.symbolName)
             item.accessibilityLabel = pens[index].type.label
         }
-        eraserItem.isSelected = toolKind == .eraser
-        lassoItem.isSelected = toolKind == .lasso
-        markerItem.isSelected = toolKind == .marker
-        textItem.isSelected = toolKind == .text
+        eraserItem.isSelected = selectedKind == .eraser
+        lassoItem.isSelected = selectedKind == .lasso
+        markerItem.isSelected = selectedKind == .marker
+        textItem.isSelected = selectedKind == .text
         markerItem.tintColor = Self.toolbarTint(forInk: markerColor)
         rulerItem.isSelected = isRulerOn
         rulerItem.accessibilityValue = isRulerOn ? "オン" : "オフ"
         updateRevealButton()
+        editorTools.toolDidRefresh()
         pencilPalette.toolDidChange()
         systemPicker.toolDidChange()
         if toolKind != .text { systemPicker.reclaimFirstResponder() }
@@ -932,7 +959,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     // MARK: 暗記マーカーの見せる・隠す（ページごと）
 
     /// 画面に一番広く見えているページ（ボタンを押したとき、どのページの付箋かを決める）。
-    private func mostVisiblePage() -> PageCanvasView? {
+    func mostVisiblePage() -> PageCanvasView? {
         let visible = pageContainer.convert(scrollView.bounds, from: scrollView)
         func shownArea(_ page: PageCanvasView) -> CGFloat {
             let shown = page.frame.intersection(visible)
@@ -1025,7 +1052,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     }
 
     /// 元に戻す・やり直しの後、見えているページの線を読み直して保存へ回す。
-    private func syncAfterUndoOrRedo() {
+    func syncAfterUndoOrRedo() {
         for page in pageViews where page.isAttached {
             page.syncStrokesFromCanvas()
         }
@@ -1044,7 +1071,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     // MARK: 保存
 
     /// 内容が変わった時。更新日時を直し、保存を予定し、ボタンの状態を直す。
-    private func documentDidChange() {
+    func documentDidChange() {
         guard !noteWasDeleted else { return }
         if !applyingOtherWindowEdit {
             document.updatedAt = Date()
@@ -1060,7 +1087,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     }
 
     /// 暗記マーカーの付箋の変更を1つの操作として扱う（元に戻す・やり直すで、同じ仕組みで入れ替える）。
-    private func changeStickers(pageID: String, from before: [MarkerSticker], to after: [MarkerSticker]) {
+    func changeStickers(pageID: String, from before: [MarkerSticker], to after: [MarkerSticker]) {
         guard let index = document.pages.firstIndex(where: { $0.id == pageID }) else { return }
         document.pages[index].stickers = after
         pageViews.first { $0.pageID == pageID }?.setStickers(after)
@@ -1073,7 +1100,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     }
 
     /// テキストボックスの変更を1つの操作として扱う（元に戻す・やり直すで、同じ仕組みで入れ替える）。
-    private func changeTextNotes(pageID: String, from before: [TextNote], to after: [TextNote]) {
+    func changeTextNotes(pageID: String, from before: [TextNote], to after: [TextNote]) {
         guard let index = document.pages.firstIndex(where: { $0.id == pageID }) else { return }
         document.pages[index].textNotes = after
         if let view = pageViews.first(where: { $0.pageID == pageID }), view.textNotes != after {
@@ -1939,6 +1966,7 @@ extension NoteEditorViewController {
             UIMenu(options: .displayInline, children: [kobun]),
             UIMenu(options: .displayInline, children: [
                 fingerDrawingMenu(),
+                editorTools.fingerTapMenu(),
                 UIAction(title: "Apple Pencil の設定", image: UIImage(systemName: "applepencil")) { [weak self] _ in
                     self?.present(PencilSettingsViewController.make(), animated: true)
                 },
@@ -1957,7 +1985,7 @@ extension NoteEditorViewController {
                     self?.toggleRuler()
                 },
             ]),
-        ]
+        ] + editorTools.insertMenuElements()
     }
 
     /// 「ページ」の長押しの中身。
@@ -1968,7 +1996,7 @@ extension NoteEditorViewController {
             UIAction(title: "ページへ移動…", image: UIImage(systemName: "arrow.right.doc.on.clipboard")) { [weak self] _ in
                 self?.goToPageKeyPressed()
             },
-        ]
+        ] + editorTools.pageMenuElements()
     }
 
     // MARK: 右の並び・機能を探す

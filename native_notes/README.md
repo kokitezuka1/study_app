@@ -25,6 +25,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - `NotesApp/Canvas/InkBridge.swift` … `Stroke` と PencilKit の `PKStroke` / `PKDrawing` の相互変換。線の id は、色・太さ・点が同じ線に前の id を引き継がせる。
 - `NotesApp/Canvas/PageCanvasView.swift` … 1ページの枠。見えている間だけ `PKCanvasView`（`InkCanvasView`）を載せ、外れたら外す。元に戻す対象になったページは外さない。手書きがぼやけないよう、キャンバスはページの画像座標を `inkScale` 倍した座標で描く（ページが画面に合うとき拡大率がほぼ1になる）。読み込むときに線へ拡大を掛け、保存するときに外して画像座標に戻す（線の id と「変わっていない」の判定はそのまま）。
 - `NotesApp/Editor/NoteEditorViewController.swift` … 編集画面（ツールバー、ページの縦並び、拡大縮小、見えているページの管理、全ページで1つの元に戻す履歴、Pencil のダブルタップ・スクイーズ）。
+- `NotesApp/EditorTools/` … エディタの道具（レーザーペン・図形の道具・あとで質問・囲んで選んでコピー＆貼り付け・2本指/3本指のタップ・1文字のショートカット・ページの回転・ナイト表示）。下の「エディタの道具」。
 - `NotesApp/Editor/ExtraUndoPatch.swift` … ページの操作を元に戻す・やり直す時、ノートの `extra` のうちその操作が変えたキーだけを戻す差分（後でほかの所が書いた会話・しおり・目次などは消さない。キーごと、中までは見ない）。テストは `Tests/ExtraUndoPatchTests.swift`。
 - `NotesApp/List/NotesListViewController.swift` … ノートの一覧（新規・開く・名前の変更・削除）。
 - `Tests/` … 単体テスト（JSON の形、保存の0.5秒、PencilKit との往復）。
@@ -430,6 +431,22 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 新しいファイル: `Agent/AgentModels.swift`、`Agent/AgentReplyParser.swift`、`Agent/AgentPrompt.swift`、`Agent/AgentHistory.swift`、`Agent/AgentEngine.swift`、`Agent/AgentViews.swift`、`Agent/AgentViewController.swift`、`Agent/AgentHistoryViewController.swift`、`Agent/AgentSettingsViewController.swift`、`Agent/NoteAgent.swift`、`Tests/AgentEngineTests.swift`。`xcodegen generate` が要る。
 - ページの絵を見る（`Agent/AgentPageLook.swift`）: 依頼の最初の番に、見ているページの絵（背景・手書き・貼った画像・テキストを重ねたもの）を1枚つける。AI はエージェントだけの道具 `look_at_pages`（`pages` に番号・配列・"3-5" など、`note` は省略可）でほかのページを頼め、その絵を次の番の依頼の `images` につける（1回に4ページ、1つの番に6枚まで。絵はその番だけ）。読むだけなので、どの任せる範囲でも動く。絵は「ノートへの質問」と同じ `AIPageImageRenderer`（長辺1568px の JPEG、`AIImageCache` で覚える）で、裏のスレッドで描く（画面を止めない）。テストは `Tests/AgentPageLookTests.swift`。
 - まだ: サーバー側の道具呼び出し（今は決まった JSON の形で命令を選ばせている）。
+## エディタの道具（EditorTools/）
+
+前のアプリのエディタの細かい道具（PARITY.md の 3.）。編集画面からは `EditorToolsController` の入口だけを呼ぶ（`NoteEditorViewController+Tools.swift`）。
+
+- 道具の面の道具（「＋ › 道具」。この間は PencilKit のキャンバスに触れない `InkTool.overlay`。ふつうの道具を選ぶとやめる）:
+  - 図形（直線・四角・円・矢印・座標軸。`ShapeTool.swift`）: ドラッグの2点で、いまのペンの色・太さで置く。保存は普通の線（描いて止めると同じ）。置いた直後は四隅・両端のつまみで大きさ・向き、上のつまみで位置を変えられる（どれも元に戻せる）。
+  - レーザーペン（`LaserPointer.swift`）: 0.6秒残って0.5秒で消える。保存しない。
+  - あとで質問（`QuestionMarkers.swift`）: 囲む・タップで印を付け、わからないことを打つ（空でもよい）。ページの `questions`（今のアプリと同じ形）に入れ、「授業でわからなかったこと」（`ClassQuestionStore`）にも同じ id で記録する。印のタップで書き直す・解決・削除。
+  - 囲んで選ぶ（`NoteClipboard.swift`）: 線・画像・テキスト・暗記マーカーを囲んで、コピー・切り取り・画像としてコピー・削除。
+- 貼り付け（「＋」・投げ縄の長押し・⌘V）: このアプリの形（`com.printnote.notes.selection`）があれば一番見えているページに（元の所が見えていれば少しずらして、見えていなければ見えている所の真ん中に）、無ければクリップボードの画像を貼る。貼った画像はファイルを写して新しいキーにする。⌘C は囲んで選んだもののコピー。
+- 2本指タップで元に戻す・3本指タップでやり直す（「⋯ › 指のタップ」。`EditorShortcuts.swift`）。Pencil の直後1秒は手のひらとして無視。使う間はシステムの3本指の操作を止める。
+- 1文字のショートカット: P・2・E・V・S・T・R・I・M・Q（今のアプリと同じ）と L（レーザー）。文字を打っている間・ほかの画面を出している間は効かない。
+- 「ページ」の長押し: 「このページを右に回す」（背景の画像を回して新しいキーで書き、線・付箋・テキスト・画像・印も回す。元に戻せる。PDF の背景のページは回せない。`PageRotation.swift`）、「ナイト表示」（この端末だけ。ページの上に白を差の合成で重ねる）。
+- テスト: `Tests/EditorToolsTests.swift`。
+- まだ: PencilKit の投げ縄で選んだものをこの形で写すこと、描いて止めて直した図形を後から動かすこと、レーザーの色・太さの設定、ハイライトの重ね方・解き直しの表示。
+
 ## 囲んで質問（CircleAsk/）
 
 最新の Siri・「かこって検索」と同じ考え。勉強中に、ページの聞きたい所を Apple Pencil か指で囲むと、そこだけを AI に聞ける。
