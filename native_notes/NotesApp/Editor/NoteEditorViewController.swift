@@ -256,6 +256,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         historyAutoSaver.cancel()
         setBackSwipeEnabled(true)
         navigationController?.setToolbarHidden(true, animated: animated)
+        WeakHeatmap.editorWillDisappear(self)
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
@@ -687,7 +688,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     #endif
 
     /// 取り込み（縮める・書く）は裏で行い、終わったら今見えているページの中央に貼る。
-    private func insertImage(data: Data) {
+    func insertImage(data: Data) {
         let directory = store.images.directory
         Task {
             let imported = await Task.detached(priority: .userInitiated) {
@@ -1223,7 +1224,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
 extension NoteEditorViewController: PageListDelegate {
     /// 一番広く見えているページの位置。
-    private var currentPageIndex: Int {
+    var currentPageIndex: Int {
         guard let view = mostVisiblePage() else { return 0 }
         return document.pages.firstIndex { $0.id == view.pageID } ?? 0
     }
@@ -1413,7 +1414,7 @@ extension NoteEditorViewController: PageListDelegate {
     ///
     /// PencilKit の線の履歴は、キャンバス（ページの絵）ごとに持つ。消したページの絵は捨てずに取っておき、
     /// 元に戻すで同じページが戻ったら同じ絵を使うので、線の元に戻す履歴もそのまま続く。
-    private func changePages(actionName: String, focus: Int? = nil, _ change: (inout StudyDocument) -> Void) {
+    func changePages(actionName: String, focus: Int? = nil, _ change: (inout StudyDocument) -> Void) {
         endTextEditing()
         syncAfterUndoOrRedo()
         let beforePages = document.pages
@@ -1897,6 +1898,7 @@ extension NoteEditorViewController {
             UIAction(title: "苦手を書き出す", image: UIImage(systemName: "square.and.arrow.up.on.square")) { [weak self] _ in
                 self?.exportWeakPoints()
             },
+            WeakHeatmap.menuAction(document: document),
         ]
         let recordingHere = NoteRecorder.shared.isRecording && NoteRecorder.shared.recordingDocID == document.id
         let recording: [UIMenuElement] = [
@@ -1949,6 +1951,7 @@ extension NoteEditorViewController {
     private func insertMenuElements() -> [UIMenuElement] {
         [
             UIMenu(title: "画像", options: .displayInline, children: imageMenu().children),
+            UIMenu(options: .displayInline, children: EditorInsertExtras.menuElements(for: self)),
             UIMenu(options: .displayInline, children: [
                 UIAction(title: "定規", image: UIImage(systemName: "ruler"), state: isRulerOn ? .on : .off) { [weak self] _ in
                     self?.toggleRuler()

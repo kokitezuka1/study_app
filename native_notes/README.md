@@ -506,7 +506,7 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 
 ## 前のアプリとの差を埋めた分（PARITY.md）
 
-- 前のアプリ（Flutter）の機能との突き合わせは `PARITY.md`（全体でおよそ63%）。
+- 前のアプリ（Flutter）の機能との突き合わせは `PARITY.md`（全体でおよそ67%）。
 - 学習ガイドを AI で作る: `AIStudy/StudyGuideGeneration.swift`（プロンプトは今のアプリの `generateStudyGuide` と同じ文）。「AIで学ぶ」の画面に「学習ガイド」の欄。
 - 目次の AI: `TOC/TocAI.swift`（設定があれば `TocController` が自動で使う）。
 - ロック画面の再生操作: `Recording/RecordingNowPlaying.swift`（`RecordingPlayer` から知らせる）。
@@ -559,3 +559,11 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
   Xcode からなら、行き先に iPhone を選んで ⌘R でもよい。
 - 新しいファイル: `Platform/CompactLayout.swift`（端末の種類・指で描く設定・スクロールの触れ方・狭い画面のツールバー・2列の移し方）、`Platform/AppMenuCommands.swift`（メニューバー）、`project-mac.yml`、テスト `Tests/CompactLayoutTests.swift`。`xcodegen generate` が要る。
 - まだ確かめていないこと: 実機の iPhone・Mac で一度も動かしていない。Mac Catalyst の組み立てでは、PencilKit の新しい道具パレットの型（iOS 18 の `PKToolPicker…Item`）や Apple Pencil の API が Catalyst で通るかを見る。Mac でスクロールがトラックパッドで効くかも確かめる。
+## 書類スキャン・写真の切り抜きと回転・関数のグラフ・苦手ヒートマップ（duet/scan-import）
+
+- 書類スキャン（`Import/DocumentScanner.swift`）: VisionKit の書類カメラ（四隅を見つけて台形を直し、色・白黒も選べる）。エディタの「＋ › 書類をスキャン」で今のページの後ろにページとして足し（元に戻せる）、本棚の新規の長押し「スキャンして新規ノート」で1枚1ページのノートを作る（題名「スキャン 月/日」）。Mac Catalyst とカメラの無い端末では項目を出さない（`DocumentScanner.isAvailable`）。ページにする計算は `ScanPages`。
+- 写真の切り抜き・回転: 画面は `Import/ImageCropViewController.swift`（四隅・四辺のつまみ・90度ずつ回す）。つなぎは `Import/PageImageTools.swift`（「＋ › 写真を切り抜いて貼る」と、ページの画像の長押し「切り抜き・回転」「右に・左に90°回す」）。切り抜きは画素に焼き込んで新しい画像のファイルにし、90度の回転は `ImageNote.rotation` に足す（今のアプリと同じく枠の中心で回す。PDF・サムネイルも回して描く）。回した画像も、触れる所・選んだ枠・角のつまみ・大きさを変える計算が回した形に合う。計算は `Model/ImageTransform.swift`（`CropRect`・`ImageCropGeometry`・`ImageGeometry` の回転）。
+- 関数のグラフ（`Graph/`）: 「＋ › 関数のグラフ」。式は `FunctionExpression`（手で書いた再帰下降の読み手。NSExpression などで実行しない。長さ200文字・入れ子48段まで）、絵は `FunctionGraph`（白地に黒・方眼・座標軸・漸近線で線を切る）、画面は `FunctionGraphViewController`（見本・「y を合わせる」・前の式と範囲を覚える）。貼るのは PNG の画像。
+- 苦手ヒートマップ（`Cards/WeakHeatmap.swift`）: 「⋯ › 苦手ヒートマップ」。復習でまちがえた付箋（記録の ng > 0）の所を、まちがえた割合に応じて赤くにじませる（ページの付箋の下の層。ノートには書かない）。ノートを閉じると消える。
+- エディタ本体への手入れは小さく: 「＋」の項目は `Editor/EditorInsertExtras.swift`、`insertImage`・`changePages`・`currentPageIndex` を内部公開にした。
+- テスト `Tests/FunctionExpressionTests.swift`・`Tests/ImageCropTests.swift`。新しいファイルとフォルダ（`Graph/`）があるので `xcodegen generate` が要る。カメラの説明（`NSCameraUsageDescription`）は前からある。

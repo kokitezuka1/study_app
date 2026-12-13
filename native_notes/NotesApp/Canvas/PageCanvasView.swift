@@ -138,7 +138,10 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     /// 描いて止めると図形に直す（Pens/StrokeSnapper.swift）。
     private(set) var shapeSnapper: StrokeSnapper!
     /// 画像のファイルを置いてある場所（読み込みに使う）。
-    var imageStore: ImageStore?
+    var imageStore: ImageStore? {
+        // 作った後で渡されるので、渡された時に、まだ読んでいない画像を読む（init の時は読めない）。
+        didSet { syncImageViews() }
+    }
     weak var delegate: PageCanvasDelegate?
 
     /// 元に戻す／やり直しの対象になったページ（キャンバスを外さない）。
@@ -190,6 +193,10 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     /// 枠そのものを accessibility の要素にすると、中の画像が見えなくなるので、ここに分けて持つ。
     private let pageAccessibility = UIView()
     private var imageViews: [String: UIImageView] = [:]
+    /// 画像の見える部分に読んだ（読んでいる）画像のキー（切り抜きでキーが変わったら読み直す）。
+    private var imageViewKeys: [String: String] = [:]
+    /// 苦手ヒートマップ（付箋の下・線の上。触れない）。WeakHeatmap.isOn のときだけ出す。
+    private let heatmapView = WeakHeatmapView()
     /// 選んだ画像の枠と角（線の上。触れない）。
     private let selectionFrame = UIView()
     /// ノート内検索で当たった所の光（テキストボックスの上、付箋の下。触れない）。
@@ -281,6 +288,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         searchLayer.fillColor = UIColor.systemYellow.withAlphaComponent(0.45).cgColor
         searchCurrentLayer.fillColor = UIColor.systemOrange.withAlphaComponent(0.6).cgColor
         addSubview(searchView)
+        addSubview(heatmapView)
         addSubview(stickerLayer)
         selectionFrame.isUserInteractionEnabled = false
         selectionFrame.layer.borderColor = UIColor.systemBlue.cgColor
@@ -319,6 +327,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         let snapper = StrokeSnapper(page: self)
         shapeSnapper = snapper
         addGestureRecognizer(snapper.holdGesture)
+        NotificationCenter.default.addObserver(self, selector: #selector(weakHeatmapDidChange), name: WeakHeatmap.didChange, object: nil)
     }
 
     required init?(coder: NSCoder) {
@@ -339,6 +348,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         imageLayer.frame = bounds
         selectionFrame.frame = bounds
         stickerLayer.frame = bounds
+        heatmapView.frame = bounds
         searchView.frame = bounds
         textLayer.frame = bounds
         textLayer.layout(scale: pointsPerImageUnit)
@@ -570,6 +580,16 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         delegate?.pageCanvas(self, didChangeImagesFrom: before)
     }
 
+    /// 画像1枚を差し替える（切り抜き・回転）。変更として知らせる（元に戻せる）。
+    func replaceImage(_ note: ImageNote) {
+        guard let index = imageNotes.firstIndex(where: { $0.id == note.id }), imageNotes[index] != note else { return }
+        let before = imageNotes
+        imageNotes[index] = note
+        syncImageViews()
+        layoutImages()
+        notifyImagesChanged(from: before)
+    }
+
     /// 画像を選ぶ（nil で選びを外す）。ほかのページの選びは、呼ばれた側で外す。
     func selectImage(_ id: String?) {
         guard selectedImageID != id else { return }
@@ -592,7 +612,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
 
     /// 点（この枠の pt）にある一番手前の画像の id。
     func imageID(at point: CGPoint) -> String? {
-        imageNotes.last(where: { viewRect(for: $0.rect).contains(point) })?.id
+        imageNotes.last(where: { ImageGeometry.contains(viewRect(for: $0.rect), rotation: $0.rotation, point: point) })?.id
     }
 
     /// 選んだ画像を前面へ・背面へ（配列の順が前後）。
@@ -629,6 +649,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         for (id, view) in imageViews where !ids.contains(id) {
             view.removeFromSuperview()
             imageViews[id] = nil
+            imageViewKeys[id] = nil
         }
         for note in imageNotes where imageViews[note.id] == nil {
             let view = UIImageView()
@@ -637,6 +658,11 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
             view.isAccessibilityElement = true
             view.accessibilityIdentifier = "pageImage"
             imageViews[note.id] = view
+        }
+        // 新しい画像と、切り抜き・元に戻すで画像のファイルが変わったものを読む。
+        guard imageStore != nil else { return }
+        for note in imageNotes where imageViewKeys[note.id] != note.imageKey {
+            imageViewKeys[note.id] = note.imageKey
             loadImage(key: note.imageKey, into: note.id)
         }
     }
@@ -648,7 +674,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
             let loaded = await Task.detached(priority: .userInitiated) {
                 ImageStore.loadThumbnail(at: url).map { LoadedImage(image: UIImage(cgImage: $0)) }
             }.value
-            guard let self, let loaded, let view = self.imageViews[id] else { return }
+            guard let self, let loaded, let view = self.imageViews[id], self.imageViewKeys[id] == key else { return }
             view.image = loaded.image
             view.backgroundColor = .clear
         }
@@ -685,13 +711,17 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         let r = viewRect(for: note.rect)
         selectionFrame.isHidden = false
         selectionFrame.frame = bounds
-        let outline = UIView(frame: r)
+        // 回した画像は、枠も同じだけ回す（角のつまみも回した角に置く）。
+        let outline = UIView()
+        outline.bounds = CGRect(origin: .zero, size: r.size)
+        outline.center = CGPoint(x: r.midX, y: r.midY)
+        outline.transform = note.rotation == 0 ? .identity : CGAffineTransform(rotationAngle: CGFloat(note.rotation * .pi / 180))
         outline.isUserInteractionEnabled = false
         outline.layer.borderColor = UIColor.systemBlue.cgColor
         outline.layer.borderWidth = 1.5
         selectionFrame.addSubview(outline)
         for corner in ImageGeometry.Corner.allCases {
-            let c = corner.point(in: r)
+            let c = ImageGeometry.cornerPoint(corner, of: r, rotation: note.rotation)
             let handle = UIView(frame: CGRect(x: c.x - 7, y: c.y - 7, width: 14, height: 14))
             handle.isUserInteractionEnabled = false
             handle.backgroundColor = .white
@@ -707,10 +737,10 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     private func dragMode(at point: CGPoint) -> ImageDrag.Mode? {
         guard let id = selectedImageID, let note = imageNotes.first(where: { $0.id == id }) else { return nil }
         let r = viewRect(for: note.rect)
-        if let corner = ImageGeometry.corner(of: r, near: point, radius: Self.cornerGrabRadius) {
+        if let corner = ImageGeometry.corner(of: r, rotation: note.rotation, near: point, radius: Self.cornerGrabRadius) {
             return .resize(corner)
         }
-        return r.contains(point) ? .move : nil
+        return ImageGeometry.contains(r, rotation: note.rotation, point: point) ? .move : nil
     }
 
     private func notifyImagesChanged(from before: [ImageNote]) {
@@ -797,6 +827,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
 
     /// 付箋の見た目（帯・四角形）を、いまの大きさで作り直す。見せている付箋は多重（multiply）で重ねる。
     private func layoutStickers() {
+        updateWeakHeatmap()
         stickerShapes.forEach { $0.removeFromSuperlayer() }
         stickerShapes = []
         stickerAccessibilityViews.values.forEach { $0.removeFromSuperview() }
@@ -1035,10 +1066,10 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
             case .move:
                 imageNotes[index].rect = drag.startRect.offsetBy(dx: dx, dy: dy)
             case .resize(let corner):
-                let p = corner.point(in: drag.startRect)
+                // 回した画像は、指のずれを画像の向きに直し、反対側の角を動かさない。
                 imageNotes[index].rect = ImageGeometry.resized(
-                    drag.startRect, dragging: corner,
-                    to: CGPoint(x: p.x + dx, y: p.y + dy),
+                    drag.startRect, rotation: imageNotes[index].rotation, dragging: corner,
+                    by: CGPoint(x: dx, y: dy),
                     minWidth: Self.minImageWidth
                 )
             }
@@ -1066,6 +1097,20 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         if gestureRecognizer === plainTapGesture { return !isTextTool }
         guard gestureRecognizer === moveGesture else { return true }
         return dragMode(at: moveGesture.startLocation) != nil || textLayer.dragMode(at: moveGesture.startLocation) != nil
+    }
+
+    // MARK: 苦手ヒートマップ（Cards/WeakHeatmap.swift）
+
+    /// まちがえた付箋の所を赤くにじませる（WeakHeatmap.isOn のときだけ）。
+    private func updateWeakHeatmap() {
+        let on = WeakHeatmap.isOn
+        heatmapView.isHidden = !on
+        heatmapView.spots = on ? WeakHeatmap.spots(stickers: stickers, pageWidth: Double(imageSize.width)) : []
+        heatmapView.scale = pointsPerImageUnit
+    }
+
+    @objc private func weakHeatmapDidChange() {
+        updateWeakHeatmap()
     }
 
     // MARK: 長押しのメニュー（削除・前面・背面）
@@ -1098,6 +1143,17 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
             UIAction(title: "背面へ", image: UIImage(systemName: "square.3.layers.3d.bottom.filled")) { [weak self] _ in
                 self?.sendSelectedImageToBack()
             },
+            UIMenu(options: .displayInline, children: [
+                UIAction(title: "切り抜き・回転", image: UIImage(systemName: "crop.rotate")) { [weak self] _ in
+                    self?.editSelectedImageCrop()
+                },
+                UIAction(title: "右に90°回す", image: UIImage(systemName: "rotate.right")) { [weak self] _ in
+                    self?.rotateSelectedImage(quarterTurns: 1)
+                },
+                UIAction(title: "左に90°回す", image: UIImage(systemName: "rotate.left")) { [weak self] _ in
+                    self?.rotateSelectedImage(quarterTurns: -1)
+                },
+            ]),
         ])
     }
 
