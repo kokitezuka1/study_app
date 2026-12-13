@@ -256,14 +256,7 @@ final class AIQuizPracticeViewController: UITableViewController {
 
     private func openWritten(_ batch: AIWrittenBatch) {
         guard context.service.transport.isConfigured else {
-            let alert = UIAlertController(title: "AIの設定がまだです",
-                                          message: "記述問題の添削には、AIの接続先の設定が必要です。",
-                                          preferredStyle: .alert)
-            if let open = context.openSettings {
-                alert.addAction(UIAlertAction(title: "設定を開く", style: .default) { _ in open() })
-            }
-            alert.addAction(UIAlertAction(title: "閉じる", style: .cancel))
-            present(alert, animated: true)
+            present(ConnectionsEntry.notReadyAlert(for: .ai, from: self, open: context.openSettings), animated: true)
             return
         }
         let current = AIStudyRecords.writtenBatches(context.document()).first { $0.id == batch.id } ?? batch

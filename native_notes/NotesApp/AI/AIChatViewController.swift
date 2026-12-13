@@ -603,6 +603,18 @@ final class AIChatViewController: UIViewController, UITableViewDataSource, UITab
             config.textProperties.font = .preferredFont(forTextStyle: .footnote)
             cell.contentConfiguration = config
             cell.accessoryView = nil
+            // 家のサーバーにつながらない・合言葉が違うときは、その場から「つなぐ先」を開ける。
+            if let errorText, HomeServerProblem.isConnectionMessage(errorText) {
+                var button = UIButton.Configuration.bordered()
+                button.title = ConnectionsEntry.buttonTitle
+                button.cornerStyle = .capsule
+                button.buttonSize = .small
+                let open = UIButton(configuration: button, primaryAction: UIAction { [weak self] _ in
+                    self?.present(ConnectionsEntry.makeSheet(), animated: true)
+                })
+                open.sizeToFit()
+                cell.accessoryView = open
+            }
             cell.backgroundColor = .clear
             return cell
         }

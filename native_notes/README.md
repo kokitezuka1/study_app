@@ -406,7 +406,7 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 - 本棚
   - サイドバー: 学習（予定と課題・秘書・今日の復習・単語帳・苦手・エージェント）／ ライブラリ（すべて・お気に入り・未分類・ゴミ箱）／ フォルダ（見出しに＋）。右上に設定。
   - 一覧の上: 並べ替え・選択・新しいフォルダ・⋯ ｜ 新規（いちばん右）。題名の下にいつも検索の欄（右の印で本文・手書きも検索）。下の「ホームのボタンの並びを今のアプリに戻す」を見る。
-- 設定: つなぐ先（家のサーバーは1画面）／ 外からの操作（ショートカット・URL）／ エージェント（任せる範囲）／ Apple Pencil。
+- 設定: つなぐ先（家のサーバーは1画面）／ 外からの操作（ショートカット・URL）／ エージェント（任せる範囲）／ AIの答え方 ／ Apple Pencil。
 
 ## 秘書の「外から編集する口」を広げた
 
@@ -472,7 +472,7 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 - 文字: 切り抜きを Vision（日本語・英語・正確さ優先）で読む。ほかに、枠の中のテキストボックスと、もう読んである文字の配置（ノート内検索の `PageTextIndex`）の枠の中の文字、ページ全体の文字（前後の文脈）を付ける。
 - 答えの画面（`CircleAskViewController`）: iPad は囲んだ所を指す吹き出し、iPhone は下からのシート。上に切り抜いた絵と読んだ文字、すぐ押せる質問「わかりやすく説明」「解き方を教えて」「要点をまとめる」「英語↔日本語」（読んだ文字で訳す向きを決める）「確認問題を作る」、下に自分で書く質問。答えは書かれていく途中から出し、続けて質問すると同じ会話の続き（サーバーが会話を忘れていたら、絵と履歴を付けて送り直す）。会話の鍵は囲むたびに新しくする。
 - 答えの使い道: 「ノートに貼る」（囲んだ所の右、無ければ左・下・上に、薄い黄色のテキストボックス。Markdown の印は外す。元に戻せる）・「カードにする」（表は囲みの中の文字か質問、裏は答え。ノートの AI の束に入れる）・「コピー」。答えの吹き出しの長押しでも同じ。
-- AI のサーバーが設定されていなければ、画面の上に知らせと「AIの設定を開く」（今の AI の設定の画面）。
+- AI のサーバーが設定されていなければ、画面の上に知らせと「つなぐ先を開く」。つながらないお知らせにも同じボタン。
 - 選んだ物について聞く口 `CircleAsk.ask(pageID:rect:host:sourceRect:)` もある（囲む面を出さない）。PencilKit の投げ縄の標準メニューには自分の項目を足せない（iOS 18 に公開の口が無い）ので、投げ縄からは「長押し→AIに聞く→囲む」にした。テキストボックス・画像の長押しメニューにつなぐ時はこの口を使う。
 - 編集画面とのつなぎは `CircleAskHost`（点→ページの点、ページの大きさ、枠の絵、枠の中の文字、文脈、テキストボックスを貼る、カードを足す、出す画面）。
 - 送り先（設定「AI」→「囲んで質問の送り先」。既定は「ノートのAI」）: 「Siri（Apple Intelligence）」を選ぶと、囲み終えたら「Siri に聞く」の画面（`CircleAsk/CircleAskSiri.swift`）を出す。アプリから Siri に質問や絵を送る公開の口は無いので、(1) 囲んだところの絵（JPEG）と読んだ文字をクリップボードに入れ、(2) iOS 18.2 からは囲んだところを `CircledAreaEntity`（AppEntity＋Transferable。JPEG と文字を渡す）にして、`NSUserActivity.appEntityIdentifier` で「画面の内容」として Siri・Apple Intelligence に見せる（活動の種類 `com.kokitezuka.printnote.notes.circle-ask` を Info.plist の `NSUserActivityTypes` に入れた）。(3) 聞き方（Siri を呼ぶ→「これを説明して」→読めなければ貼り付け）と、「ノートのAIで聞く」への切り替えを出す。Siri が画面の内容を使うかどうか・答えの中身はアプリからは決められない。
@@ -513,6 +513,16 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 | 共通（新） | `connections.version`・`connections.shared.address`・`connections.shared.backupAddress`・`connections.shared.rootCertificatePEM`・`connections.mode.<sync/ai/secretary/homeServer>` | `com.kokitezuka.printnote.connections` / `sharedServerKey`・`sharedAIToken` |
 
 - 新しいファイル: `ConnectionModels.swift`（共通と個別の決まり）・`ConnectionSettingsStore.swift`（読み書き）・`ConnectionChecker.swift`（確かめ）・`ConnectionsSettingsViewController.swift`（画面）、テスト `Tests/ConnectionSettingsTests.swift`。設定の一番上の階層は「つなぐ先」1行にした。秘書の置き場所の名前（`SecretaryConnectionSettings.urlKey` など3つ）を private から外した。
+
+### つながらないときの言い方・入口を1つに（`HomeServerProblem.swift`・`HomeNetworkMonitor.swift`・`ConnectionsEntry.swift`）
+
+- 前の版の失敗: 時間切れ・届かない・合言葉の違いが、どれも「サーバーにつながりません（リクエストがタイムアウトになりました。）」のような技術的な文になり、つなぐ先では4つの機能が別々に赤い ✕ を出した。合言葉が2つあることも画面から分からなかった。
+- `HomeServerProblem`: 失敗（URLError・HTTP の番号・`AIError`・`HomeSyncError`・`SecretaryTransportError`・`NotifyServerError`）を1つの理由（足りない・アドレスの形・オフライン・届かない・時間切れ・受け付けない・どちらの合言葉が違う・証明書・置き場が無い・混んでいる・サーバーのエラー）にし、原因とすることをふつうの日本語で返す。AI・同期・秘書・朝の音声・Podcast・予定・確かめの文は全部ここから作る。純粋な部分なので `Tests/HomeServerProblemTests.swift` で確かめる。
+- `HomeNetworkMonitor`: `NWPathMonitor` で端末のネット（オフライン・モバイル回線・Wi-Fi、VPN らしいつなぎ口）を見張る。モバイル回線で VPN が見えなければ「家のWi-Fiにつなぐか、WireGuard（VPN）をオンに」と言う。VPN の見分けは推測（つなぎ口の名前が utun など）なので、はっきりしないときは両方を書く。
+- つなぐ先: 全部の機能が同じ道の理由（届かない など）でつながらないときは、上に1つのお知らせ（行は灰色の印）。ネットが変わると自動でもう一度確かめる。開いたとき1回だけ自動で確かめる。合言葉の欄に「何に使うか」と「？（どこで見つかる？）」。機能の行に、どちらの合言葉を使うかと「組み込みの値を使っています」。AI を開くと「AIの答え方」（囲んで質問の送り先・返事の速さ。設定 › AI からも開ける）。
+- `ConnectionsEntry`: AI・エージェント・囲んで質問・AIで学ぶ・AIチャット・秘書の「まだ使えません」と、家のサーバーにつながらないお知らせから、どこでも同じ「つなぐ先を開く」で同じ画面を開く（`NoteAI.makeSettings()` もつなぐ先を開く）。機能だけの値の画面は、つなぐ先 › 機能 › 個別の設定（詳細）に残した。
+- 同期: ネットが変わったら（家の Wi-Fi に入った など）、送れていない変更を待たずに送る。届かない間の同期の設定の「エラー」は「つながるのを待っています」と静かに出す。
+- 新しいファイルを足したので `xcodegen generate` が要る。
 ## 外からの操作（ショートカット・Siri・Apple Intelligence・printnote://）
 
 この端末の中で、ほかのアプリや Siri からノートを読んだり書いたりする口（NotesApp/Intents/、詳しくは docs/SHORTCUTS-API.md）。

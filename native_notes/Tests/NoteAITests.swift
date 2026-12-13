@@ -154,7 +154,8 @@ final class NoteAITests: XCTestCase {
             XCTFail("401 なのに成功した")
         } catch {
             XCTAssertEqual(error as? AIError, .server(status: 401, message: "unauthorized"))
-            XCTAssertEqual(error.localizedDescription, "合言葉が違います")
+            XCTAssertEqual(error.localizedDescription, HomeServerProblem.wrongPassphrase(.aiToken).currentMessage)
+            XCTAssertTrue(error.localizedDescription.contains("AIの合言葉が違います"))
         }
     }
 

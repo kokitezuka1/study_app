@@ -25,6 +25,8 @@ final class AppServices {
         guard shared == nil else { return }
         let services = AppServices(store: store, cards: cards)
         shared = services
+        // ネットの様子の見張り（家のサーバーに届かないときの言い方と、Wi-Fi に入ったときのつなぎ直し）。
+        HomeNetworkMonitor.start()
         ExternalAccess.start()
         services.sync.start()
         NotificationService.shared.start()

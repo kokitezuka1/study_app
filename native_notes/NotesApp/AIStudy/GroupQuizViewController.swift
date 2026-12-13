@@ -151,13 +151,7 @@ final class GroupQuizViewController: UITableViewController {
     private func generate() {
         guard !running else { return }
         guard transport.isConfigured else {
-            let alert = UIAlertController(title: "AIの設定がまだです",
-                                          message: "設定で、家のサーバーの URL と合言葉を入れてください。", preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
-            alert.addAction(UIAlertAction(title: "設定を開く", style: .default) { [weak self] _ in
-                self?.present(NoteAI.makeSettings(), animated: true)
-            })
-            present(alert, animated: true)
+            present(ConnectionsEntry.notReadyAlert(for: .ai, from: self), animated: true)
             return
         }
         let docs = notesInGroup

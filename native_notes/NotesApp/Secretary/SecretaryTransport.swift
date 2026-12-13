@@ -16,8 +16,14 @@ enum SecretaryTransportError: Error, Equatable, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notConfigured: "秘書のサーバーが設定されていません"
-        case .badResponse(let code, let message): "サーバーの返事が正しくありません（\(code)）\(message)"
+        case .notConfigured: HomeServerProblem.missing(["家のサーバーのアドレスか「合言葉」"]).currentMessage
+        case .badResponse(let code, let message):
+            // 合言葉の違い・サーバーのエラーは、ほかの機能と同じ言い方で（HomeServerProblem）。
+            switch HomeServerProblem.from(status: code, passphrase: .serverKey) {
+            case .wrongPassphrase(let passphrase)?: HomeServerProblem.wrongPassphrase(passphrase).currentMessage
+            case .serverError(let status)?: HomeServerProblem.serverError(status).currentMessage
+            default: "サーバーの返事が正しくありません（\(code)）\(message)"
+            }
         case .invalidData: "サーバーの返事が読めません"
         }
     }

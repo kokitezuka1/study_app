@@ -94,7 +94,7 @@ final class AgentSettingsViewController: UITableViewController {
         case .history:
             "エージェントが変えたものは、変える前の状態を最大\(AgentHistoryStore.maxEntries)件まで記録し、いつでも元に戻せます。履歴を消しても、ノートは変わりません。"
         case .server:
-            "エージェントは、AIの設定にある自宅サーバーを使います。"
+            "エージェントは、設定の「つなぐ先」の家のサーバー（「AIの合言葉」）を使います。"
         case nil:
             nil
         }
@@ -125,7 +125,7 @@ final class AgentSettingsViewController: UITableViewController {
                 content.imageProperties.tintColor = history.entries.isEmpty ? .secondaryLabel : .systemRed
             }
         case .server:
-            content.text = "AIサーバーの設定"
+            content.text = "つなぐ先（家のサーバー）"
             content.image = UIImage(systemName: "server.rack")
             cell.accessoryType = .disclosureIndicator
         case nil:

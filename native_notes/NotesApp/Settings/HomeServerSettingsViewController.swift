@@ -90,7 +90,8 @@ final class HomeServerSettingsViewController: UITableViewController, UITextField
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         switch section {
-        case 0: "家のサーバーのURL。家のネットワーク（またはVPN）につながっている時に使います。"
+        case 0: "ふだんは設定の「つなぐ先」で入れます。ここは、朝の音声・Podcastだけ別の値を使うときの画面です。"
+            + "家のサーバーのURL。家のWi-Fi（またはWireGuard（VPN））につながっている時に使います。"
         case 2: "合言葉は、この端末のキーチェーンにだけ保存します。"
             + (HomeServerDefaults.bundled.isEmpty ? "" : "空の欄は、アプリに組み込んだ値を使います（欄を空にすると組み込みの値に戻ります）。")
         default: nil

@@ -84,6 +84,9 @@ final class HomeSyncController {
     private var cardsTask: Task<Void, Never>?
     private var lastPrefetch: Date?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    /// ネットの様子の知らせ（家の Wi-Fi に入ったら、待ち時間を待たずに送受信する）。
+    private var networkObserver: NSObjectProtocol?
+    private var lastNetworkSync: Date?
 
     init(notesDirectory: URL, imagesDirectory: URL, pdfDirectory: URL?, stateFolder: URL,
          cards: CardLibrary?, defaults: UserDefaults = .standard, builtIn: HomeServerDefaults = .bundled) {
@@ -189,6 +192,33 @@ final class HomeSyncController {
             if let pdfs { await pdfs.pushAll(force: true) }
         }
         startCardsLoop()
+        watchNetwork()
+    }
+
+    /// ネットが変わった（家の Wi-Fi に入った・VPN をオンにした など）ら、送れていない変更をすぐ送る。
+    /// 知らせは出さない（つながらない間は、端末にためて静かに待つ）。
+    private func watchNetwork() {
+        guard networkObserver == nil else { return }
+        HomeNetworkMonitor.start()
+        networkObserver = NotificationCenter.default.addObserver(
+            forName: .homeNetworkSituationDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.networkChanged() }
+        }
+    }
+
+    private func networkChanged() {
+        guard let engine, !HomeNetworkMonitor.shared.situation.isOffline else { return }
+        let snapshot = self.snapshot
+        guard snapshot.lastError != nil || snapshot.pendingPushCount > 0 || snapshot.pendingKvCount > 0 else { return }
+        let now = Date()
+        if let last = lastNetworkSync, now.timeIntervalSince(last) < 10 { return }
+        lastNetworkSync = now
+        Task {
+            // 入ったばかりの Wi-Fi はアドレスをもらうまで少しかかる。
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            await engine.syncNow()
+        }
     }
 
     /// kv の受け口を増やした版。前の版で受け口が無いまま読み飛ばした行（授業でわからなかったこと・予定・録音など）を
@@ -430,29 +460,34 @@ final class HomeSyncController {
     /// 入れたアドレス・合言葉でサーバーに聞いてみる（同期の kv を1件読む）。
     static func testConnection(addresses: [String], rootCertificatePEM: String,
                                syncKey: String) async -> (ok: Bool, message: String) {
+        let problem = await testConnectionProblem(addresses: addresses, rootCertificatePEM: rootCertificatePEM,
+                                                  syncKey: syncKey)
+        return (problem == nil, problem?.currentMessage ?? "接続できました")
+    }
+
+    /// 接続の確かめ（つながれば nil、だめなら理由。HomeServerProblem の文で出す）。
+    static func testConnectionProblem(addresses: [String], rootCertificatePEM: String,
+                                      syncKey: String) async -> HomeServerProblem? {
         let clean = URLSessionHomeTransport.cleanAddresses(addresses)
-        guard !clean.isEmpty else { return (false, "サーバーのアドレスを入れてください") }
-        guard !syncKey.isEmpty else { return (false, "合言葉を入れてください") }
+        guard !clean.isEmpty else { return .missing(["アドレス"]) }
+        guard !syncKey.isEmpty else { return .missing(["合言葉"]) }
         let transport = URLSessionHomeTransport(addresses: clean, rootCertificatePEM: rootCertificatePEM)
         let request = HomeHTTPRequest(method: "GET", path: "/api/collections/kv/records?perPage=1&skipTotal=1",
                                       headers: [HomeSyncClient.keyHeader: syncKey], timeout: 15)
         do {
             let response = try await transport.send(request)
-            return describe(response)
-        } catch let error as HomeSyncError {
-            return (false, error.localizedDescription)
+            return HomeServerProblem.from(status: response.status, passphrase: .serverKey)
         } catch {
-            return (false, "接続できませんでした: \(error.localizedDescription)")
+            return HomeServerProblem.classify(error, passphrase: .serverKey)
+                ?? .other("接続できませんでした（\(error.localizedDescription)）")
         }
     }
 
     /// 接続の確かめの答えを、画面に出す文にする。
     static func describe(_ response: HomeHTTPResponse) -> (ok: Bool, message: String) {
-        switch response.status {
-        case 200..<300: return (true, "接続できました")
-        case 401, 403: return (false, "サーバーにはつながりましたが、合言葉が違います")
-        case 404: return (false, "サーバーにはつながりましたが、同期の置き場が見つかりません（アドレスを確認してください）")
-        default: return (false, "サーバーエラー（\(response.status)）")
+        guard let problem = HomeServerProblem.from(status: response.status, passphrase: .serverKey) else {
+            return (true, "接続できました")
         }
+        return (false, problem.currentMessage)
     }
 }

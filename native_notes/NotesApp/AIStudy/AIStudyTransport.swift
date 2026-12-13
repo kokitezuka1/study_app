@@ -102,7 +102,7 @@ enum AIStudyError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .notConfigured: "AI の設定（サーバーの URL と合言葉）を入れてください"
+        case .notConfigured: AIError.notConfigured.errorDescription ?? "設定の「つなぐ先」で家のサーバーを入れてください"
         case .unreadableAnswer: "AI の答えを読み取れませんでした"
         case .server(let message): message
         case .nothingToGenerate: "生成できる苦手ポイントがありません"

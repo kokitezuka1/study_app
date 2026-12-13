@@ -88,9 +88,9 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
         })
         let settings = UIBarButtonItem(
             image: UIImage(systemName: "gearshape"),
-            primaryAction: UIAction(title: "AIの設定") { [weak self] _ in self?.openSettings() }
+            primaryAction: UIAction(title: ConnectionsEntry.buttonTitle) { [weak self] _ in self?.openSettings() }
         )
-        settings.accessibilityLabel = "AIの設定"
+        settings.accessibilityLabel = ConnectionsEntry.buttonTitle
         navigationItem.rightBarButtonItem = settings
 
         tableView.translatesAutoresizingMaskIntoConstraints = false
@@ -599,6 +599,7 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
         label.textColor = .systemRed
         label.text = errorText
         var arranged: [UIView] = [label]
+        var buttons: [UIButton] = []
         if lastFailed != nil {
             var config = UIButton.Configuration.tinted()
             config.title = "もう一度"
@@ -606,9 +607,17 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
             config.imagePadding = 6
             config.cornerStyle = .capsule
             config.buttonSize = .small
-            let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.retry() })
-            arranged.append(leadingRow([button]))
+            buttons.append(UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.retry() }))
         }
+        // 家のサーバーにつながらない・合言葉が違うときは、その場から「つなぐ先」を開ける。
+        if let errorText, HomeServerProblem.isConnectionMessage(errorText) {
+            var config = UIButton.Configuration.bordered()
+            config.title = ConnectionsEntry.buttonTitle
+            config.cornerStyle = .capsule
+            config.buttonSize = .small
+            buttons.append(UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.openSettings() }))
+        }
+        if !buttons.isEmpty { arranged.append(leadingRow(buttons)) }
         install(arranged, in: cell)
         return cell
     }
@@ -622,12 +631,12 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
         var content = UIListContentConfiguration.subtitleCell()
         content.image = UIImage(systemName: "exclamationmark.triangle.fill")
         content.imageProperties.tintColor = .systemOrange
-        content.text = "AIのサーバーが設定されていません"
-        content.secondaryText = "「AIの設定」で自宅サーバーのURLと合言葉を入れると、囲んだところについて質問できます。"
+        content.text = ConnectionService.ai.notReadyTitle
+        content.secondaryText = ConnectionService.ai.notReadyMessage + "入れると、囲んだところについて質問できます。"
         content.secondaryTextProperties.color = .secondaryLabel
         let contentView = UIListContentView(configuration: content)
         var config = UIButton.Configuration.filled()
-        config.title = "AIの設定を開く"
+        config.title = ConnectionsEntry.buttonTitle
         config.image = UIImage(systemName: "gearshape")
         config.imagePadding = 6
         config.cornerStyle = .capsule

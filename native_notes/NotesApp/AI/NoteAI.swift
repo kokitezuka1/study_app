@@ -103,11 +103,10 @@ enum NoteAI {
         return wrapSheet(controller)
     }
 
-    /// 自宅サーバー（AI）の設定。
+    /// 自宅サーバー（AI）の設定。AI の入口はどこからでも「つなぐ先」を開く（AI だけの設定の画面は、
+    /// つなぐ先 › AI › 個別の設定（詳細）から開ける）。
     static func makeSettings() -> UINavigationController {
-        let navigation = UINavigationController(rootViewController: AISettingsViewController())
-        navigation.modalPresentationStyle = .formSheet
-        return navigation
+        ConnectionsEntry.makeSheet()
     }
 
     /// 横に出す「学習アシスタント」（チャットと、ほかの AI の画面のタブ）。

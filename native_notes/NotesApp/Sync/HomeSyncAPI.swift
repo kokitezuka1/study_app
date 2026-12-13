@@ -20,11 +20,13 @@ enum HomeSyncError: Error, LocalizedError, Equatable, Sendable {
 
     var errorDescription: String? {
         switch self {
-        case .notConfigured: "サーバーのアドレスか合言葉が未設定です"
-        case .unreachable(let detail): "サーバーにつながりません（\(detail)）。家の Wi-Fi か WireGuard に接続しているか確認してください"
-        case .server(_, let message): message
-        case .certificate: "サーバーの証明書を確認できません。ルート証明書を端末に入れるか、設定に貼り付けてください"
-        case .timeout: "サーバーの応答がありませんでした"
+        // 家のサーバーの問題は HomeServerProblem の文（原因とすること。ネットの様子に合わせる）。
+        case .notConfigured: HomeServerProblem.missing(["家のサーバーのアドレスか合言葉"]).currentMessage
+        case .unreachable: HomeServerProblem.unreachable.currentMessage
+        case .server(let status, let message):
+            [401, 403].contains(status) ? HomeServerProblem.wrongPassphrase(.serverKey).currentMessage : message
+        case .certificate: HomeServerProblem.certificate.currentMessage
+        case .timeout: HomeServerProblem.timeout.currentMessage
         }
     }
 

@@ -265,11 +265,19 @@ final class AgentNoticeCell: UITableViewCell {
     /// ドットのテーマの時は、くるくるの代わりに回る点の輪。
     private let dotRing = DotRingView()
     private let label = UILabel()
+    /// お知らせの下のボタン（家のサーバーにつながらないとき「つなぐ先を開く」）。
+    private let actionButton = UIButton(type: .system)
+    var onAction: (@MainActor () -> Void)?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         backgroundConfiguration = .clear()
         selectionStyle = .none
+        var buttonConfiguration = UIButton.Configuration.plain()
+        buttonConfiguration.buttonSize = .small
+        actionButton.configuration = buttonConfiguration
+        actionButton.isHidden = true
+        actionButton.addAction(UIAction { [weak self] _ in self?.onAction?() }, for: .primaryActionTriggered)
         label.font = .preferredFont(forTextStyle: .footnote)
         label.adjustsFontForContentSizeCategory = true
         label.numberOfLines = 0
@@ -282,7 +290,11 @@ final class AgentNoticeCell: UITableViewCell {
             dotRing.widthAnchor.constraint(equalToConstant: 18),
             dotRing.heightAnchor.constraint(equalToConstant: 18),
         ])
-        let stack = UIStackView(arrangedSubviews: [spinner, dotRing, label])
+        let texts = UIStackView(arrangedSubviews: [label, actionButton])
+        texts.axis = .vertical
+        texts.alignment = .center
+        texts.spacing = 2
+        let stack = UIStackView(arrangedSubviews: [spinner, dotRing, texts])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .horizontal
         stack.spacing = 8
@@ -301,10 +313,19 @@ final class AgentNoticeCell: UITableViewCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(text: String, isError: Bool, busy: Bool) {
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        onAction = nil
+    }
+
+    /// actionTitle があれば、お知らせの下にボタンを出す（押すと onAction）。
+    func configure(text: String, isError: Bool, busy: Bool, actionTitle: String? = nil) {
+        actionButton.configuration?.title = actionTitle
+        actionButton.isHidden = actionTitle == nil
         label.text = text
         let dot = DotTheme.isOn
         label.textColor = isError ? (dot ? DotTheme.accent : .systemRed) : .secondaryLabel
+        actionButton.tintColor = dot ? DotTheme.accent : nil
         spinner.isHidden = !busy || dot
         if busy && !dot { spinner.startAnimating() } else { spinner.stopAnimating() }
         dotRing.isHidden = !busy || !dot

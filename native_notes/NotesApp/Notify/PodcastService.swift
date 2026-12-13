@@ -168,7 +168,7 @@ final class PodcastService {
     ) async throws -> PodcastJob {
         let client = makeClient()
         guard client.settings.hasAI else {
-            throw NotifyServerError(message: "自宅サーバー（URLと合言葉）を設定してください")
+            throw NotifyServerError(problem: .missing(["家のサーバーのアドレスか「AIの合言葉」"]))
         }
         let limited = Array(pageImages.prefix(Self.maxPages))
         let body = try await Task.detached(priority: .userInitiated) {
@@ -183,6 +183,9 @@ final class PodcastService {
         guard response.ok else {
             if json["loggedIn"] as? Bool == false {
                 throw NotifyServerError(message: "サーバーのNotebookLMにログインしていません。Macで一度ログインしてください", statusCode: response.statusCode)
+            }
+            if [401, 403].contains(response.statusCode) {
+                throw NotifyServerError(problem: .wrongPassphrase(.aiToken), statusCode: response.statusCode)
             }
             throw NotifyServerError(
                 message: "Podcastを作り始められませんでした(\(response.statusCode)): \(json["error"] as? String ?? "")",
