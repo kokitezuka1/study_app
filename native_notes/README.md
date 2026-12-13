@@ -626,3 +626,15 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 文字の読み取りの言語（`Model/RecognitionLanguage.swift`）: 設定の「書く」に「文字の読み取りの言語」（端末に合わせる・日本語・英語・中国語・韓国語。今のアプリの `documentLanguage` と同じ対応）。`PageTextIndex` が Vision に渡す言語をこれで決める。もう読んだページは読み直さない。定規の単位とサイドバーの位置は、このアプリの定規（PencilKit）に目盛りの数字が無く、サイドバーも無いので入れていない。
 - 長い処理の知らせ（`Platform/ActivityStrip.swift`）: `ActivityCenter.shared.begin("…", progress:)` → `update` → `finish` で、画面の上に文字と細い帯を出す（触れない薄いウインドウなのでシートの上にも出る。長さがわからない間は光が流れる。ドット（黒）では点の列）。今は単語帳のページ探しで使う。
 - テスト `Tests/MemorizeExtrasTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。
+
+## 問題を解いて提出・録音の要約・小さな秘書の窓・クイックアクション（duet/problems-quick）
+
+- 問題を手書きで解く（`Agenda/AssignmentNotes.swift`）: 問題の画面の「手書きで解く」で、PDF の問題はサーバーから取って PDF のノート（背景が PDF）に、文章の問題は紙のページの絵にして、フォルダ「問題」に作って開く（今のアプリの `AssignmentService.open`）。サーバーの行に `note_id` を書き、未着手なら取り組み中にする。
+- 提出（`Agenda/AssignmentEditorBar.swift`）: 問題のノートを開くと上のバーに「提出」。確かめてから各ページを「問題と手書きを重ねた PNG」（長い辺 2400 画素まで）にして `assignments/<id>/submit-<時刻>/pNN.png` に置き、`answer_keys`・`submitted_at` を書いて採点待ちにし、`POST /ai/grade` で採点を頼む。採点待ちは「最新の状態にする／提出し直す」、採点済みは「点数」から結果・解答をノートの最後に加えて見る・×だった問題を単語帳に入れる。自分で採点する問題は「解答を見る」（解答を加えて「解答確認済み」に）。編集画面への手入れはボタン1つ分。
+- キーボードで答える: 問題の画面の「キーボードで答える」で `TypedAnswerViewController`（英文和訳・英語の演習・文章の問題を「## 」の見出しで分けたもの。数学・理科・本の PDF・自己採点は出さない。今のアプリの `keyboardSuited`・`splitProblems`）。提出は `content.typed_answers` に書く。
+- サーバーの口（`Agenda/AssignmentWork.swift`）: `AgendaRemote.assignmentServer`（同期と同じ PocketBase。`HomeSyncAssignmentServer`）。行の書き換えは「ある行だけ」（消された行を作り直さない）。`device`・`edited` を付ける。テストは `FakeHomeServer`・`FakeAITransport` で。
+- 録音の要約（`Recording/RecordingInsights.swift`）: 「要約する」で文字起こし（時刻つき）を家のサーバーの Claude に送る（今のアプリの `summarizeRecording` と同じ頼み方・10分まで）。自動の設定なら文字起こしの後に続けて要約。要約の間に文字起こしし直したら入れない。
+- ページの文字の書き起こし（`GlobalSearch/GlobalSearchAIRunner.swift`）: 全体の検索の「文字を読み取る」に「家のサーバーの AI で読み取る」（AI の設定があるとき）。軽いモデルにページの絵を送り、ページの `txt` に書く（同期でほかの端末にも届く）。開いているノートは飛ばす。
+- 小さな秘書の窓（`Secretary/SecretaryMiniPanel.swift`）: 本棚の外枠の右下に秘書ボタンを置き（今まで置かれていなかった。設定の「秘書を表示」で隠せる）、押すとボタンの上に幅 340 の窓。今日の声かけ3つ・最近の会話4つ・承認待ち・朝のまとめの気になる所・最後にやったこと（戻す）・ひとこと送る欄・「全部を開く」。
+- ホーム画面のクイックアクションと裏での同期（`Platform/AppDelegate.swift`）: `UIApplicationDelegateAdaptor` でつなぐ。項目は最近のノート・新規ノート・スキャン・今日の予定・秘書（ホーム画面は上から4つまでのことがある）。裏での同期は `BGAppRefreshTask`（`com.kokitezuka.printnote.notes.sync`、30分より後に iOS の都合で）が `HomeSyncController.syncNow()` を呼ぶ。Info.plist に `UIBackgroundModes` の `fetch` と `BGTaskSchedulerPermittedIdentifiers` を足した（権限・App Group は足していない）。
+- テスト `Tests/AssignmentWorkTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。

@@ -44,6 +44,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     lazy var editorTools = EditorToolsController(editor: self)
     /// ページのめくり方（縦・横・見開き・右とじ）・プレゼンテーション・解き直し・複製して読む（Editor/PageModeController.swift）。
     lazy var pageModes = PageModeController(editor: self)
+    /// 問題のノートの「提出」「採点待ち」「点数」のボタン（Agenda/AssignmentEditorBar.swift）。
+    lazy var assignmentBar = AssignmentEditorBar(editor: self)
     private var isRulerOn = false
     /// 暗記マーカーの色（次に作る帯の色）。今のアプリと同じく、ノートを開いている間だけ覚える。
     private var markerColor = MarkerPalette.defaultColor
@@ -2040,6 +2042,9 @@ extension NoteEditorViewController {
         var groups: [UIBarButtonItemGroup] = []
         if NoteRecorder.shared.isRecording, let recordItem = recordingItems?.recordItem {
             groups.append(UIBarButtonItemGroup.fixedGroup(items: [recordItem]))
+        }
+        if let assignmentItem = assignmentBar.barItem() {
+            groups.append(UIBarButtonItemGroup.fixedGroup(items: [assignmentItem]))
         }
         // 古典のノートでは「文法書のページを貼る」をすぐ押せる所に置く（今のアプリのツールバーと同じ）。
         if KobunTools.isClassical(document) {

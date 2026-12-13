@@ -260,6 +260,13 @@ protocol AgendaRemote: Sendable {
     func startAgendaJob(date: String, request: String) async throws -> String
     /// 予定づくりの進み具合（GET /ai/agenda/{job}: state・stage・partial・planReady・error）。
     func agendaJobStatus(_ job: String) async throws -> JSONValue
+    /// 問題の開く・提出に使う口（行の書き換え・ファイル・採点の依頼）。つながっていなければ nil。
+    var assignmentServer: (any AssignmentServer)? { get }
+}
+
+extension AgendaRemote {
+    /// 既定（端末の中だけ・テストの偽物）: 問題の提出はできない。
+    var assignmentServer: (any AssignmentServer)? { nil }
 }
 
 /// 家のサーバーにつながっていないとき。読み書きは端末の中だけで行う。

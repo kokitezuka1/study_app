@@ -194,6 +194,17 @@ final class AssignmentService {
     func forNote(_ noteId: String) -> Assignment? { items.first { $0.noteId == noteId } }
     var sections: AssignmentSections { AssignmentSections(items) }
 
+    /// 1件を新しい内容に入れ替える（開いた・提出したとき。一覧に無ければ先頭に足す）。
+    func apply(_ updated: Assignment) {
+        if let index = items.firstIndex(where: { $0.assignmentId == updated.assignmentId }) {
+            items[index] = updated
+        } else {
+            items.insert(updated, at: 0)
+        }
+        store.set(.array(items.map { $0.toRecord() }), for: Self.cacheKey)
+        changed()
+    }
+
     /// サーバーの行を入れる（同期の段・テスト用）。
     func replaceAll(records: [JSONValue]) {
         items = records.compactMap { Assignment(record: $0) }

@@ -60,6 +60,15 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
         isCollapsed ? compactNavigation : secondaryNavigation
     }
 
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        // 右下の秘書ボタン（本棚にもノートにも出す。押すと小さな秘書の窓。Secretary/SecretaryMiniPanel.swift）。
+        // 設定の「秘書を表示」で隠せる。UI テストでは置かない（下の行を押すのを邪魔しないように）。
+        if let env = AppServices.shared?.secretary, !ProcessInfo.processInfo.arguments.contains("-UITestTempStore") {
+            SecretaryMiniPanel.installDock(in: self, environment: env)
+        }
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         hasAppeared = true
@@ -100,6 +109,10 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
         let editor = currentNavigation.viewControllers.last { $0 is NoteEditorViewController } as? NoteEditorViewController
         view.window?.windowScene?.title = editor?.document.title
         onOpenNoteChange?(editor?.document.id)
+        if let editor {
+            // ホーム画面のクイックアクションの「最近のノート」。
+            QuickActions.shared.noteOpened(id: editor.document.id, title: editor.document.title)
+        }
     }
 
     /// 外から（「機能を探す」など）サイドバーの行を開く。
