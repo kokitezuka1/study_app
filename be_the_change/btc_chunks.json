@@ -1,0 +1,7139 @@
+{
+ "book": "Be the Change!",
+ "note": "区切り・区切りごとの訳・構文メモ・設問の答えはDuetが作成（教科書に解答なし）。",
+ "units": [
+  {
+   "unit": 1,
+   "reading_page": 14,
+   "blocks": [
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Goal 17 of the SDGs is called, \"Partnerships for the goals\".",
+       "chunks": [
+        {
+         "en": "Goal 17 of the SDGs",
+         "ja": "SDGsの目標17は"
+        },
+        {
+         "en": "is called, \"Partnerships for the goals\".",
+         "ja": "「パートナーシップで目標を達成しよう」と呼ばれている"
+        }
+       ],
+       "ja": "SDGsの目標17は「パートナーシップで目標を達成しよう」と呼ばれている。",
+       "notes": []
+      },
+      {
+       "en": "You may wonder why this book begins with the 17th and final goal of the SDGs.",
+       "chunks": [
+        {
+         "en": "You may wonder",
+         "ja": "あなたは不思議に思うかもしれない"
+        },
+        {
+         "en": "why this book begins",
+         "ja": "なぜこの本が始まるのかと"
+        },
+        {
+         "en": "with the 17th and final goal of the SDGs.",
+         "ja": "SDGsの17番目で最後の目標から"
+        }
+       ],
+       "ja": "なぜこの本がSDGsの17番目、最後の目標から始まるのか不思議に思うかもしれない。",
+       "notes": [
+        "wonder + 疑問詞節（間接疑問）「〜だろうかと思う」"
+       ]
+      },
+      {
+       "en": "If so, that is a good question to ask.",
+       "chunks": [
+        {
+         "en": "If so,",
+         "ja": "もしそうなら"
+        },
+        {
+         "en": "that is a good question to ask.",
+         "ja": "それは尋ねるべきよい問いだ"
+        }
+       ],
+       "ja": "そう思ったなら、それはいい問いだ。",
+       "notes": [
+        "If so = If you wonder so「もしそうなら」。a good question to ask：不定詞の形容詞的用法「尋ねるべき〜」"
+       ]
+      },
+      {
+       "en": "The answer is that unless people all over the world can work together, all of the 17 goals will fail.",
+       "chunks": [
+        {
+         "en": "The answer is that",
+         "ja": "答えは〜ということだ"
+        },
+        {
+         "en": "unless people all over the world can work together,",
+         "ja": "世界中の人々が協力できない限り"
+        },
+        {
+         "en": "all of the 17 goals will fail.",
+         "ja": "17の目標はすべて失敗する"
+        }
+       ],
+       "ja": "答えは、世界中の人々が協力できなければ、17の目標はすべて失敗するということだ。",
+       "notes": [
+        "The answer is that 〜「答えは〜ということだ」。unless 〜「〜しない限り」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "You can think of the SDGs as the world's \"to-do list\", which we must complete by the year 2030.",
+       "chunks": [
+        {
+         "en": "You can think of the SDGs",
+         "ja": "SDGsを考えることができる"
+        },
+        {
+         "en": "as the world's \"to-do list\",",
+         "ja": "世界の「やることリスト」として"
+        },
+        {
+         "en": "which we must complete",
+         "ja": "それを私たちはやり遂げなければならない"
+        },
+        {
+         "en": "by the year 2030.",
+         "ja": "2030年までに"
+        }
+       ],
+       "ja": "SDGsは、2030年までに私たちがやり遂げなければならない世界の「やることリスト」だと考えることができる。",
+       "notes": [
+        "think of A as B「AをBと考える」。, which：関係代名詞の非制限用法（補足説明）"
+       ]
+      },
+      {
+       "en": "This important to-do list includes tasks that affect every single person and every single millimeter on our planet.",
+       "chunks": [
+        {
+         "en": "This important to-do list",
+         "ja": "この大切なやることリストには"
+        },
+        {
+         "en": "includes tasks",
+         "ja": "課題が含まれている"
+        },
+        {
+         "en": "that affect every single person",
+         "ja": "すべての人に影響する"
+        },
+        {
+         "en": "and every single millimeter on our planet.",
+         "ja": "そして地球上のすべての場所に"
+        }
+       ],
+       "ja": "この大切なやることリストには、地球上のすべての人、すべての場所に影響する課題が含まれている。",
+       "notes": [
+        "tasks that affect 〜：主格の関係代名詞。every single 〜「ありとあらゆる〜」"
+       ]
+      },
+      {
+       "en": "Our actions can impact people and places on the other side of the world, thousands of kilometers away from us.",
+       "chunks": [
+        {
+         "en": "Our actions can impact",
+         "ja": "私たちの行動は影響を与えうる"
+        },
+        {
+         "en": "people and places",
+         "ja": "人々や場所に"
+        },
+        {
+         "en": "on the other side of the world,",
+         "ja": "世界の反対側の"
+        },
+        {
+         "en": "thousands of kilometers away from us.",
+         "ja": "私たちから何千キロも離れた"
+        }
+       ],
+       "ja": "私たちの行動は、何千キロも離れた世界の反対側の人々や場所にも影響を与えうる。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "That is why in 2015, 193 countries agreed to work together on the SDGs.",
+       "chunks": [
+        {
+         "en": "That is why in 2015,",
+         "ja": "だからこそ2015年に"
+        },
+        {
+         "en": "193 countries agreed",
+         "ja": "193か国が合意した"
+        },
+        {
+         "en": "to work together on the SDGs.",
+         "ja": "SDGsに協力して取り組むことに"
+        }
+       ],
+       "ja": "だからこそ2015年、193か国がSDGsに協力して取り組むことに合意した。",
+       "notes": [
+        "That is why 〜「そういうわけで〜、だからこそ〜」。agree to do「〜することに合意する」"
+       ]
+      },
+      {
+       "en": "People everywhere understand that there are urgent and pressing issues that are too big for only a few people to solve.",
+       "chunks": [
+        {
+         "en": "People everywhere understand",
+         "ja": "世界中の人々が理解している"
+        },
+        {
+         "en": "that there are urgent and pressing issues",
+         "ja": "緊急で差し迫った問題があることを"
+        },
+        {
+         "en": "that are too big",
+         "ja": "あまりに大きすぎる"
+        },
+        {
+         "en": "for only a few people to solve.",
+         "ja": "少数の人々だけで解決するには"
+        }
+       ],
+       "ja": "一部の人だけでは解決できないほど大きく、緊急で差し迫った問題があることを、世界中の人々が理解している。",
+       "notes": [
+        "too ... for A to do「Aが〜するには…すぎる」"
+       ]
+      },
+      {
+       "en": "For example, one in nine people in the world today are undernourished.",
+       "chunks": [
+        {
+         "en": "For example,",
+         "ja": "たとえば"
+        },
+        {
+         "en": "one in nine people in the world today",
+         "ja": "今日、世界の9人に1人が"
+        },
+        {
+         "en": "are undernourished.",
+         "ja": "栄養不足である"
+        }
+       ],
+       "ja": "たとえば今日、世界の9人に1人が栄養不足である。",
+       "notes": [
+        "one in nine「9人に1人」"
+       ]
+      },
+      {
+       "en": "Six million children still die before their fifth birthday every year.",
+       "chunks": [
+        {
+         "en": "Six million children still die",
+         "ja": "600万人の子どもが今も亡くなっている"
+        },
+        {
+         "en": "before their fifth birthday",
+         "ja": "5歳の誕生日を迎える前に"
+        },
+        {
+         "en": "every year.",
+         "ja": "毎年"
+        }
+       ],
+       "ja": "毎年600万人の子どもが、今も5歳の誕生日を迎える前に亡くなっている。",
+       "notes": []
+      },
+      {
+       "en": "As many as 836 million people live in extreme poverty.",
+       "chunks": [
+        {
+         "en": "As many as 836 million people",
+         "ja": "8億3600万人もの人々が"
+        },
+        {
+         "en": "live in extreme poverty.",
+         "ja": "極度の貧困の中で暮らしている"
+        }
+       ],
+       "ja": "8億3600万人もの人々が極度の貧困の中で暮らしている。",
+       "notes": [
+        "as many as + 数詞「〜もの（数の）」"
+       ]
+      },
+      {
+       "en": "These problems will never be fixed if we wait for someone else to fix them.",
+       "chunks": [
+        {
+         "en": "These problems will never be fixed",
+         "ja": "これらの問題は決して解決されないだろう"
+        },
+        {
+         "en": "if we wait for someone else",
+         "ja": "私たちがほかの誰かを待つなら"
+        },
+        {
+         "en": "to fix them.",
+         "ja": "それらを解決してくれるのを"
+        }
+       ],
+       "ja": "誰かが解決してくれるのを待っていては、これらの問題は決して解決しない。",
+       "notes": [
+        "wait for A to do「Aが〜するのを待つ」"
+       ]
+      },
+      {
+       "en": "The world's problems are all of our problems.",
+       "chunks": [
+        {
+         "en": "The world's problems",
+         "ja": "世界の問題は"
+        },
+        {
+         "en": "are all of our problems.",
+         "ja": "私たち全員の問題だ"
+        }
+       ],
+       "ja": "世界の問題は私たち全員の問題なのだ。",
+       "notes": []
+      },
+      {
+       "en": "That is why partnerships and cooperation are so important for the SDGs.",
+       "chunks": [
+        {
+         "en": "That is why",
+         "ja": "だからこそ"
+        },
+        {
+         "en": "partnerships and cooperation are so important",
+         "ja": "パートナーシップと協力がとても重要なのだ"
+        },
+        {
+         "en": "for the SDGs.",
+         "ja": "SDGsにとって"
+        }
+       ],
+       "ja": "だからこそ、SDGsにとってパートナーシップと協力がとても重要なのである。",
+       "notes": []
+      },
+      {
+       "en": "These can include partnerships between governments, NGOs (Non-governmental Organizations), private industries and individual citizens.",
+       "chunks": [
+        {
+         "en": "These can include partnerships",
+         "ja": "それには〜パートナーシップが含まれうる"
+        },
+        {
+         "en": "between governments, NGOs (Non-governmental Organizations),",
+         "ja": "政府、NGO（非政府組織）、"
+        },
+        {
+         "en": "private industries and individual citizens.",
+         "ja": "民間企業、そして個々の市民の間の"
+        }
+       ],
+       "ja": "それには政府、NGO（非政府組織）、民間企業、そして個々の市民の間のパートナーシップが含まれうる。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Finally, for people around the world to work together, a common method of communication is essential.",
+       "chunks": [
+        {
+         "en": "Finally,",
+         "ja": "最後に"
+        },
+        {
+         "en": "for people around the world to work together,",
+         "ja": "世界中の人々が協力するためには"
+        },
+        {
+         "en": "a common method of communication",
+         "ja": "共通のコミュニケーション手段が"
+        },
+        {
+         "en": "is essential.",
+         "ja": "欠かせない"
+        }
+       ],
+       "ja": "最後に、世界中の人々が協力するには、共通のコミュニケーション手段が欠かせない。",
+       "notes": [
+        "for A to do：不定詞の意味上の主語「Aが〜するために」"
+       ]
+      },
+      {
+       "en": "This is why English can be such a powerful tool to not only solve the SDGs but bring the world closer together.",
+       "chunks": [
+        {
+         "en": "This is why",
+         "ja": "だから"
+        },
+        {
+         "en": "English can be such a powerful tool",
+         "ja": "英語はとても強力な道具になりうる"
+        },
+        {
+         "en": "to not only solve the SDGs",
+         "ja": "SDGsを解決するためだけでなく"
+        },
+        {
+         "en": "but bring the world closer together.",
+         "ja": "世界をより近づけるためにも"
+        }
+       ],
+       "ja": "だから英語は、SDGsを達成するためだけでなく、世界をより近づけるためにも強力な道具になりうる。",
+       "notes": [
+        "not only A but (also) B「AだけでなくBも」。bring O closer together「Oをより近づける」"
+       ]
+      },
+      {
+       "en": "As an official language used in 59 countries and spoken by more than one billion people throughout the world, English is an essential tool for communication.",
+       "chunks": [
+        {
+         "en": "As an official language",
+         "ja": "公用語として"
+        },
+        {
+         "en": "used in 59 countries",
+         "ja": "59か国で使われ"
+        },
+        {
+         "en": "and spoken by more than one billion people",
+         "ja": "10億人以上の人々に話されている"
+        },
+        {
+         "en": "throughout the world,",
+         "ja": "世界中で"
+        },
+        {
+         "en": "English is an essential tool",
+         "ja": "英語は欠かせない道具だ"
+        },
+        {
+         "en": "for communication.",
+         "ja": "コミュニケーションにとって"
+        }
+       ],
+       "ja": "59か国で公用語として使われ、世界中で10億人以上が話す英語は、コミュニケーションに欠かせない道具である。",
+       "notes": [
+        "過去分詞の後置修飾：a language used in 〜 / spoken by 〜「〜で使われる／〜に話される言語」"
+       ]
+      }
+     ]
+    }
+   ],
+   "answers": {
+    "questions": [
+     {
+      "no": 1,
+      "q": "Why does the book begin with the 17th goal?",
+      "a_en": "Because unless people all over the world can work together, all of the 17 goals will fail.",
+      "a_ja": "世界中の人々が協力できなければ、17の目標はすべて失敗するから。",
+      "basis": "第1段落"
+     },
+     {
+      "no": 2,
+      "q": "What is one example of an urgent issue about children in this passage?",
+      "a_en": "Six million children still die before their fifth birthday every year.",
+      "a_ja": "毎年600万人の子どもが、5歳の誕生日を迎える前に亡くなっていること。",
+      "basis": "第3段落"
+     },
+     {
+      "no": 3,
+      "q": "Who can become partners for the goals?",
+      "a_en": "Governments, NGOs, private industries and individual citizens can.",
+      "a_ja": "政府、NGO（非政府組織）、民間企業、そして個々の市民。",
+      "basis": "第3段落"
+     },
+     {
+      "no": 4,
+      "q": "In your own words, why is English important for the SDGs?",
+      "a_en": "English is used as an official language in 59 countries and is spoken by more than one billion people, so it can be a common way for people around the world to communicate and work together on the SDGs.",
+      "a_ja": "（解答例）英語は59か国で公用語として使われ、10億人以上が話しているので、世界中の人々がコミュニケーションをとり、SDGsに協力して取り組むための共通の手段になりうるから。",
+      "basis": "第4段落"
+     }
+    ],
+    "summary": [
+     {
+      "no": 1,
+      "a": "goals"
+     },
+     {
+      "no": 2,
+      "a": "work"
+     },
+     {
+      "no": 3,
+      "a": "list"
+     },
+     {
+      "no": 4,
+      "a": "2030"
+     },
+     {
+      "no": 5,
+      "a": "communication"
+     }
+    ]
+   }
+  },
+  {
+   "unit": 2,
+   "reading_page": 22,
+   "blocks": [
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Hunger is a condition in which a person cannot get enough food.",
+       "chunks": [
+        {
+         "en": "Hunger is a condition",
+         "ja": "飢餓とは状態のことだ"
+        },
+        {
+         "en": "in which a person cannot get enough food.",
+         "ja": "人が十分な食べ物を得られない"
+        }
+       ],
+       "ja": "飢餓とは、人が十分な食べ物を得られない状態のことだ。",
+       "notes": [
+        "前置詞 + 関係代名詞 in which：a condition in which 〜「〜という状態」"
+       ]
+      },
+      {
+       "en": "According to the \"Action Against Hunger\" website, people need more than 1,800 calories per day.",
+       "chunks": [
+        {
+         "en": "According to the \"Action Against Hunger\" website,",
+         "ja": "「アクション・アゲインスト・ハンガー」のウェブサイトによると"
+        },
+        {
+         "en": "people need more than 1,800 calories per day.",
+         "ja": "人は1日に1,800キロカロリー以上を必要とする"
+        }
+       ],
+       "ja": "「アクション・アゲインスト・ハンガー」のウェブサイトによると、人は1日に1,800キロカロリー以上を必要とする。",
+       "notes": []
+      },
+      {
+       "en": "However, undernutrition is more than just a question of calories.",
+       "chunks": [
+        {
+         "en": "However,",
+         "ja": "しかし"
+        },
+        {
+         "en": "undernutrition is more than just a question of calories.",
+         "ja": "栄養不足は単なるカロリーの問題ではない"
+        }
+       ],
+       "ja": "しかし栄養不足は、単なるカロリーの問題にとどまらない。",
+       "notes": [
+        "more than just 〜「単なる〜にとどまらない」"
+       ]
+      },
+      {
+       "en": "We need to think about deficiencies in energy, protein, or essential vitamins and minerals.",
+       "chunks": [
+        {
+         "en": "We need to think about deficiencies",
+         "ja": "私たちは不足について考える必要がある"
+        },
+        {
+         "en": "in energy, protein, or essential vitamins and minerals.",
+         "ja": "エネルギーやたんぱく質、必須ビタミンやミネラルの"
+        }
+       ],
+       "ja": "エネルギーやたんぱく質、必須ビタミンやミネラルの不足についても考える必要がある。",
+       "notes": []
+      },
+      {
+       "en": "Our planet gives us many resources.",
+       "chunks": [
+        {
+         "en": "Our planet",
+         "ja": "地球は"
+        },
+        {
+         "en": "gives us many resources.",
+         "ja": "私たちに多くの資源を与えてくれる"
+        }
+       ],
+       "ja": "地球は私たちに多くの資源を与えてくれる。",
+       "notes": []
+      },
+      {
+       "en": "Unfortunately, unequal access and inefficient handling leaves millions of people undernourished.",
+       "chunks": [
+        {
+         "en": "Unfortunately,",
+         "ja": "残念ながら"
+        },
+        {
+         "en": "unequal access and inefficient handling",
+         "ja": "不平等な分配と非効率な扱いが"
+        },
+        {
+         "en": "leaves millions of people undernourished.",
+         "ja": "何百万もの人々を栄養不足のままにしている"
+        }
+       ],
+       "ja": "残念ながら、不平等な分配と非効率な扱いのせいで、何百万もの人々が栄養不足のままになっている。",
+       "notes": [
+        "leave + O + C「OをCのままにしておく」（無生物主語は「〜のせいで」と訳すと自然）"
+       ]
+      },
+      {
+       "en": "SDGs 1 & 2 try to solve these problems.",
+       "chunks": [
+        {
+         "en": "SDGs 1 & 2",
+         "ja": "SDGsの目標1と2は"
+        },
+        {
+         "en": "try to solve these problems.",
+         "ja": "これらの問題を解決しようとしている"
+        }
+       ],
+       "ja": "SDGsの目標1と2はこうした問題を解決しようとしている。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "A study by the UN has found that more people are going hungry.",
+       "chunks": [
+        {
+         "en": "A study by the UN has found",
+         "ja": "国連の調査で明らかになった"
+        },
+        {
+         "en": "that more people are going hungry.",
+         "ja": "飢えに苦しむ人が増えていることが"
+        }
+       ],
+       "ja": "国連の調査で、飢えに苦しむ人が増えていることがわかった。",
+       "notes": [
+        "go hungry「飢える」"
+       ]
+      },
+      {
+       "en": "The latest edition of *The State of Food Security and Nutrition in the World* estimates that about 690 million people went hungry in 2019.",
+       "chunks": [
+        {
+         "en": "The latest edition of *The State of Food Security and Nutrition in the World*",
+         "ja": "最新版の『世界の食料安全保障と栄養の現状』は"
+        },
+        {
+         "en": "estimates that about 690 million people",
+         "ja": "約6億9000万人が〜と推計している"
+        },
+        {
+         "en": "went hungry in 2019.",
+         "ja": "2019年に飢えていた"
+        }
+       ],
+       "ja": "最新版の『世界の食料安全保障と栄養の現状』は、2019年に約6億9000万人が飢えていたと推計している。",
+       "notes": []
+      },
+      {
+       "en": "This is an increase of more than 10 million from 2018.",
+       "chunks": [
+        {
+         "en": "This is an increase",
+         "ja": "これは増加である"
+        },
+        {
+         "en": "of more than 10 million from 2018.",
+         "ja": "2018年から1000万人以上の"
+        }
+       ],
+       "ja": "これは2018年から1000万人以上の増加である。",
+       "notes": []
+      },
+      {
+       "en": "Due to high costs and low incomes, billions of people cannot get healthy or nutritious food.",
+       "chunks": [
+        {
+         "en": "Due to high costs and low incomes,",
+         "ja": "高い費用と低い収入のせいで"
+        },
+        {
+         "en": "billions of people cannot get",
+         "ja": "何十億もの人々が手に入れられない"
+        },
+        {
+         "en": "healthy or nutritious food.",
+         "ja": "健康的で栄養のある食べ物を"
+        }
+       ],
+       "ja": "高い費用と低い収入のせいで、何十億もの人々が健康的で栄養のある食べ物を手に入れられない。",
+       "notes": [
+        "due to 〜「〜が原因で」。billions of 〜「何十億もの〜」"
+       ]
+      },
+      {
+       "en": "It was estimated that the COVID-19 pandemic would push another 130 million people into chronic hunger by the end of 2020.",
+       "chunks": [
+        {
+         "en": "It was estimated",
+         "ja": "推計された"
+        },
+        {
+         "en": "that the COVID-19 pandemic would push",
+         "ja": "新型コロナウイルスの大流行が追いやるだろうと"
+        },
+        {
+         "en": "another 130 million people into chronic hunger",
+         "ja": "さらに1億3000万人を慢性的な飢餓に"
+        },
+        {
+         "en": "by the end of 2020.",
+         "ja": "2020年末までに"
+        }
+       ],
+       "ja": "新型コロナウイルスの大流行により、2020年末までにさらに1億3000万人が慢性的な飢餓に陥ると推計された。",
+       "notes": [
+        "It was estimated that 〜「〜と推計された」（形式主語 it）。push A into B「AをBに追いやる」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Chronic hunger had steadily decreased for decades.",
+       "chunks": [
+        {
+         "en": "Chronic hunger had steadily decreased",
+         "ja": "慢性的な飢餓は着実に減ってきていた"
+        },
+        {
+         "en": "for decades.",
+         "ja": "何十年もの間"
+        }
+       ],
+       "ja": "慢性的な飢餓は何十年も着実に減ってきていた。",
+       "notes": [
+        "had + 過去分詞：過去完了（継続）「（2014年までは）ずっと〜していた」"
+       ]
+      },
+      {
+       "en": "However, it slowly began to rise in 2014 and continues to do so.",
+       "chunks": [
+        {
+         "en": "However,",
+         "ja": "しかし"
+        },
+        {
+         "en": "it slowly began to rise in 2014",
+         "ja": "2014年に少しずつ増え始め"
+        },
+        {
+         "en": "and continues to do so.",
+         "ja": "今もそうし続けている"
+        }
+       ],
+       "ja": "しかし2014年に少しずつ増え始め、今も増え続けている。",
+       "notes": [
+        "do so = rise（代動詞）"
+       ]
+      },
+      {
+       "en": "Asia has the greatest number of undernourished (381 million).",
+       "chunks": [
+        {
+         "en": "Asia has the greatest number",
+         "ja": "アジアが最も多い数を抱えている"
+        },
+        {
+         "en": "of undernourished (381 million).",
+         "ja": "栄養不足の人々の（3億8100万人）"
+        }
+       ],
+       "ja": "栄養不足の人が最も多いのはアジア（3億8100万人）だ。",
+       "notes": []
+      },
+      {
+       "en": "Africa follows (250 million), but is projected to occupy more than half of the world's chronically hungry by 2030.",
+       "chunks": [
+        {
+         "en": "Africa follows (250 million),",
+         "ja": "アフリカ（2億5000万人）が続くが"
+        },
+        {
+         "en": "but is projected to occupy",
+         "ja": "占めると予測されている"
+        },
+        {
+         "en": "more than half of the world's chronically hungry",
+         "ja": "世界の慢性的な飢餓人口の半分以上を"
+        },
+        {
+         "en": "by 2030.",
+         "ja": "2030年までに"
+        }
+       ],
+       "ja": "アフリカ（2億5000万人）が続くが、2030年までに世界の慢性的な飢餓人口の半分以上を占めると予測されている。",
+       "notes": [
+        "be projected to do「〜すると予測されている」。the chronically hungry：the + 形容詞「〜な人々」"
+       ]
+      },
+      {
+       "en": "Next on the list are Latin America and the Caribbean (48 million).",
+       "chunks": [
+        {
+         "en": "Next on the list",
+         "ja": "リストの次は"
+        },
+        {
+         "en": "are Latin America and the Caribbean (48 million).",
+         "ja": "ラテンアメリカ・カリブ地域（4800万人）だ"
+        }
+       ],
+       "ja": "その次がラテンアメリカ・カリブ地域（4800万人）だ。",
+       "notes": [
+        "倒置：Next on the list are S「次に来るのはSだ」（主語は後ろ）"
+       ]
+      },
+      {
+       "en": "The overall percentage of hungry people around the world has actually decreased a little at 8.9%.",
+       "chunks": [
+        {
+         "en": "The overall percentage of hungry people",
+         "ja": "飢えている人の全体の割合は"
+        },
+        {
+         "en": "around the world",
+         "ja": "世界中の"
+        },
+        {
+         "en": "has actually decreased a little",
+         "ja": "実はわずかに下がっている"
+        },
+        {
+         "en": "at 8.9%.",
+         "ja": "8.9%に"
+        }
+       ],
+       "ja": "世界全体で飢えている人の割合は、実は8.9%とわずかに下がっている。",
+       "notes": []
+      },
+      {
+       "en": "However, due to the growing world population, the absolute number has been increasing since 2014.",
+       "chunks": [
+        {
+         "en": "However,",
+         "ja": "しかし"
+        },
+        {
+         "en": "due to the growing world population,",
+         "ja": "世界人口の増加により"
+        },
+        {
+         "en": "the absolute number has been increasing",
+         "ja": "絶対数は増え続けている"
+        },
+        {
+         "en": "since 2014.",
+         "ja": "2014年から"
+        }
+       ],
+       "ja": "しかし世界人口の増加により、絶対数は2014年から増え続けている。",
+       "notes": [
+        "have been + -ing：現在完了進行形「ずっと〜し続けている」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Hunger is increasing in many nations where economic growth is poor, particularly in middle-income nations.",
+       "chunks": [
+        {
+         "en": "Hunger is increasing",
+         "ja": "飢餓は増えている"
+        },
+        {
+         "en": "in many nations",
+         "ja": "多くの国で"
+        },
+        {
+         "en": "where economic growth is poor,",
+         "ja": "経済成長が乏しい"
+        },
+        {
+         "en": "particularly in middle-income nations.",
+         "ja": "とくに中所得国で"
+        }
+       ],
+       "ja": "飢餓は経済成長の乏しい多くの国、とくに中所得国で増えている。",
+       "notes": [
+        "関係副詞 where：nations where 〜「〜である国々」"
+       ]
+      },
+      {
+       "en": "The annual UN report also found that income inequality is growing in countries where hunger is on the rise.",
+       "chunks": [
+        {
+         "en": "The annual UN report also found",
+         "ja": "国連の年次報告書はまた明らかにした"
+        },
+        {
+         "en": "that income inequality is growing",
+         "ja": "所得の不平等が拡大していることを"
+        },
+        {
+         "en": "in countries where hunger is on the rise.",
+         "ja": "飢餓が増えている国々で"
+        }
+       ],
+       "ja": "国連の年次報告書はまた、飢餓が増えている国では所得の不平等が拡大していることも明らかにした。",
+       "notes": [
+        "on the rise「増加して」"
+       ]
+      },
+      {
+       "en": "This has made it more difficult for poor, vulnerable, and marginalized people to survive in economic slowdowns.",
+       "chunks": [
+        {
+         "en": "This has made it more difficult",
+         "ja": "このことは〜をより難しくした"
+        },
+        {
+         "en": "for poor, vulnerable, and marginalized people",
+         "ja": "貧しく弱い立場にあり、社会の周辺に追いやられた人々が"
+        },
+        {
+         "en": "to survive in economic slowdowns.",
+         "ja": "景気後退の中で生き延びることを"
+        }
+       ],
+       "ja": "そのため、貧しく弱い立場にあり、社会の周辺に追いやられた人々が、景気後退の中で生き延びるのがより難しくなっている。",
+       "notes": [
+        "make it + 形容詞 + for A to do「Aが〜するのを…にする」（it は形式目的語）"
+       ]
+      },
+      {
+       "en": "Such people are also often affected by climate change and violent conflict.",
+       "chunks": [
+        {
+         "en": "Such people are also often affected",
+         "ja": "こうした人々はまたしばしば影響を受ける"
+        },
+        {
+         "en": "by climate change and violent conflict.",
+         "ja": "気候変動や暴力的な紛争の"
+        }
+       ],
+       "ja": "こうした人々は気候変動や暴力的な紛争の影響を受けることも多い。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Three factors have been identified behind the recent increase in hunger: conflict, climate, and economic slowdowns.",
+       "chunks": [
+        {
+         "en": "Three factors have been identified",
+         "ja": "3つの要因が特定されている"
+        },
+        {
+         "en": "behind the recent increase in hunger:",
+         "ja": "最近の飢餓の増加の背景に"
+        },
+        {
+         "en": "conflict, climate, and economic slowdowns.",
+         "ja": "紛争、気候、景気後退だ"
+        }
+       ],
+       "ja": "最近の飢餓の増加の背景には、紛争、気候、景気後退という3つの要因があるとされている。",
+       "notes": [
+        "have been + 過去分詞：現在完了の受動態「〜されている」"
+       ]
+      },
+      {
+       "en": "World leaders, working in cooperation, should do more to avoid conflicts, discuss climate changes, and revitalize their economy.",
+       "chunks": [
+        {
+         "en": "World leaders,",
+         "ja": "世界の指導者たちは"
+        },
+        {
+         "en": "working in cooperation,",
+         "ja": "協力して"
+        },
+        {
+         "en": "should do more",
+         "ja": "もっと努力すべきだ"
+        },
+        {
+         "en": "to avoid conflicts,",
+         "ja": "紛争を避けるために"
+        },
+        {
+         "en": "discuss climate changes,",
+         "ja": "気候変動について話し合うために"
+        },
+        {
+         "en": "and revitalize their economy.",
+         "ja": "そして経済を活性化させるために"
+        }
+       ],
+       "ja": "世界の指導者たちは協力して、紛争を避け、気候変動について話し合い、経済を活性化させるためにもっと努力すべきだ。",
+       "notes": [
+        "挿入された分詞構文 working in cooperation「協力して」。do more to do「〜するためにもっと努力する」"
+       ]
+      },
+      {
+       "en": "If they do so, we could reduce hunger and promote food security.",
+       "chunks": [
+        {
+         "en": "If they do so,",
+         "ja": "もし彼らがそうすれば"
+        },
+        {
+         "en": "we could reduce hunger",
+         "ja": "私たちは飢餓を減らせるだろう"
+        },
+        {
+         "en": "and promote food security.",
+         "ja": "そして食料安全保障を推進できるだろう"
+        }
+       ],
+       "ja": "そうすれば、飢餓を減らし、食料安全保障を推進できるだろう。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "extra",
+     "text": "（出典: What is Hunger? actionagainsthunger.org）"
+    }
+   ],
+   "answers": {
+    "questions": [
+     {
+      "no": 1,
+      "q": "According to the UN study, how many people went hungry in 2019?",
+      "a_en": "About 690 million people went hungry in 2019.",
+      "a_ja": "2019年には約6億9000万人が飢えていた。",
+      "basis": "第2段落"
+     },
+     {
+      "no": 2,
+      "q": "What happened to the number of people suffering from chronic hunger in 2014?",
+      "a_en": "It slowly began to rise (increase) in 2014, after decreasing for decades.",
+      "a_ja": "何十年も減り続けていたが、2014年に少しずつ増え始めた。",
+      "basis": "第3段落"
+     },
+     {
+      "no": 3,
+      "q": "Which area will probably have more than half of the world's chronically hungry by 2030?",
+      "a_en": "Africa will probably have more than half of them by 2030.",
+      "a_ja": "アフリカ。",
+      "basis": "第3段落"
+     },
+     {
+      "no": 4,
+      "q": "What are three main factors behind the recent increase in hunger?",
+      "a_en": "They are conflict, climate, and economic slowdowns.",
+      "a_ja": "紛争、気候、景気後退の3つ。",
+      "basis": "第5段落"
+     }
+    ],
+    "summary": [
+     {
+      "no": 1,
+      "a": "hungry"
+     },
+     {
+      "no": 2,
+      "a": "Africa"
+     },
+     {
+      "no": 3,
+      "a": "chronic"
+     },
+     {
+      "no": 4,
+      "a": "increasing"
+     },
+     {
+      "no": 5,
+      "a": "malnutrition"
+     }
+    ]
+   }
+  },
+  {
+   "unit": 3,
+   "reading_page": 30,
+   "blocks": [
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Clean water, basic toilets, and good hygiene practices are necessary for all people, especially for children.",
+       "chunks": [
+        {
+         "en": "Clean water, basic toilets, and good hygiene practices",
+         "ja": "きれいな水、基本的なトイレ、そして良い衛生習慣は"
+        },
+        {
+         "en": "are necessary for all people,",
+         "ja": "すべての人々にとって必要だ"
+        },
+        {
+         "en": "especially for children.",
+         "ja": "とりわけ子どもたちにとって"
+        }
+       ],
+       "ja": "きれいな水、基本的なトイレ、そして良い衛生習慣は、すべての人々、とりわけ子どもたちにとって必要です。",
+       "notes": []
+      },
+      {
+       "en": "Without these basic needs, we cannot survive, and children are especially at risk.",
+       "chunks": [
+        {
+         "en": "Without these basic needs,",
+         "ja": "こうした基本的なニーズがなければ"
+        },
+        {
+         "en": "we cannot survive,",
+         "ja": "私たちは生きていけない"
+        },
+        {
+         "en": "and children are especially at risk.",
+         "ja": "そして子どもたちは特に危険にさらされる"
+        }
+       ],
+       "ja": "こうした基本的なニーズがなければ私たちは生きていけず、子どもたちは特に危険にさらされます。",
+       "notes": [
+        "without 〜「〜がなければ」。at risk「危険にさらされて」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "According to the UNICEF website (2020), WASH is the collective word for water, sanitation, and hygiene.",
+       "chunks": [
+        {
+         "en": "According to the UNICEF website (2020),",
+         "ja": "ユニセフのウェブサイト（2020年）によると"
+        },
+        {
+         "en": "WASH is the collective word",
+         "ja": "WASHはまとめて表す言葉だ"
+        },
+        {
+         "en": "for water, sanitation, and hygiene.",
+         "ja": "水、公衆衛生、衛生を"
+        }
+       ],
+       "ja": "ユニセフのウェブサイト（2020年）によると、WASHとは水（water）、公衆衛生（sanitation）、衛生（hygiene）をまとめた言葉です。",
+       "notes": []
+      },
+      {
+       "en": "While each area of WASH can be discussed as a separate field of work, each is dependent on the others.",
+       "chunks": [
+        {
+         "en": "While each area of WASH can be discussed",
+         "ja": "WASHの各分野は論じることもできるが"
+        },
+        {
+         "en": "as a separate field of work,",
+         "ja": "別々の活動分野として"
+        },
+        {
+         "en": "each is dependent on the others.",
+         "ja": "それぞれがほかの分野に依存している"
+        }
+       ],
+       "ja": "WASHの各分野は別々の活動分野として論じることもできますが、それぞれが互いに依存しています。",
+       "notes": [
+        "while 〜「〜だけれども」（譲歩）。be dependent on 〜「〜に依存している」。each ... the others「それぞれが残りの全部に」"
+       ]
+      },
+      {
+       "en": "For example, water sources become dirty if there are no proper toilets.",
+       "chunks": [
+        {
+         "en": "For example,",
+         "ja": "たとえば"
+        },
+        {
+         "en": "water sources become dirty",
+         "ja": "水源は汚れてしまう"
+        },
+        {
+         "en": "if there are no proper toilets.",
+         "ja": "適切なトイレがなければ"
+        }
+       ],
+       "ja": "たとえば、適切なトイレがなければ水源は汚れてしまいます。",
+       "notes": []
+      },
+      {
+       "en": "Necessary hygiene practices are not possible without clean water.",
+       "chunks": [
+        {
+         "en": "Necessary hygiene practices are not possible",
+         "ja": "必要な衛生習慣は実行できない"
+        },
+        {
+         "en": "without clean water.",
+         "ja": "きれいな水がなければ"
+        }
+       ],
+       "ja": "きれいな水がなければ、必要な衛生習慣は実行できません。",
+       "notes": []
+      },
+      {
+       "en": "UNICEF has been working hard to help children in need and their families.",
+       "chunks": [
+        {
+         "en": "UNICEF has been working hard",
+         "ja": "ユニセフは懸命に取り組んできた"
+        },
+        {
+         "en": "to help children in need",
+         "ja": "困っている子どもたちを助けるために"
+        },
+        {
+         "en": "and their families.",
+         "ja": "そしてその家族を"
+        }
+       ],
+       "ja": "ユニセフは、困っている子どもたちとその家族を助けるために懸命に取り組んできました。",
+       "notes": [
+        "have been + -ing：現在完了進行形。in need「困っている」"
+       ]
+      },
+      {
+       "en": "Let us learn about the situation in Rwanda and examine these important needs one by one.",
+       "chunks": [
+        {
+         "en": "Let us learn about the situation in Rwanda",
+         "ja": "ルワンダの状況について学ぼう"
+        },
+        {
+         "en": "and examine these important needs",
+         "ja": "そしてこれらの重要なニーズを見ていこう"
+        },
+        {
+         "en": "one by one.",
+         "ja": "一つずつ"
+        }
+       ],
+       "ja": "ルワンダの状況を学び、これらの重要なニーズを一つずつ見ていきましょう。",
+       "notes": [
+        "Let us 〜「〜しよう」。one by one「一つずつ」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "heading",
+     "text": "**Water**"
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "In Rwanda, only 57% of the population have access to safe drinking water.",
+       "chunks": [
+        {
+         "en": "In Rwanda,",
+         "ja": "ルワンダでは"
+        },
+        {
+         "en": "only 57% of the population",
+         "ja": "人口の57%だけが"
+        },
+        {
+         "en": "have access to safe drinking water.",
+         "ja": "安全な飲み水を利用できる"
+        }
+       ],
+       "ja": "ルワンダでは、安全な飲み水を利用できるのは人口の57%にすぎません。",
+       "notes": [
+        "have access to 〜「〜を利用できる、〜が手に入る」"
+       ]
+      },
+      {
+       "en": "The rest must walk more than 30 minutes from their home to get water for their daily life.",
+       "chunks": [
+        {
+         "en": "The rest must walk more than 30 minutes",
+         "ja": "残りの人々は30分以上歩かなければならない"
+        },
+        {
+         "en": "from their home",
+         "ja": "家から"
+        },
+        {
+         "en": "to get water for their daily life.",
+         "ja": "日々の生活に使う水を得るために"
+        }
+       ],
+       "ja": "残りの人々は、日々の生活に使う水を得るために家から30分以上歩かなければなりません。",
+       "notes": []
+      },
+      {
+       "en": "When children spend time collecting water, it often prevents them from going to school.",
+       "chunks": [
+        {
+         "en": "When children spend time collecting water,",
+         "ja": "子どもたちが水くみに時間を費やすと"
+        },
+        {
+         "en": "it often prevents them",
+         "ja": "それはしばしば彼らを妨げる"
+        },
+        {
+         "en": "from going to school.",
+         "ja": "学校に行くことを"
+        }
+       ],
+       "ja": "子どもたちが水くみに時間を取られると、学校に行けなくなることがよくあります。",
+       "notes": [
+        "spend + 時間 + -ing「〜して時間を過ごす」。prevent O from -ing「Oが〜するのを妨げる」"
+       ]
+      },
+      {
+       "en": "This is especially true for girls.",
+       "chunks": [
+        {
+         "en": "This is especially true",
+         "ja": "これは特に当てはまる"
+        },
+        {
+         "en": "for girls.",
+         "ja": "女の子に"
+        }
+       ],
+       "ja": "これは特に女の子に当てはまります。",
+       "notes": [
+        "be true for 〜「〜に当てはまる」"
+       ]
+      },
+      {
+       "en": "They are often expected to take on most household jobs for their families.",
+       "chunks": [
+        {
+         "en": "They are often expected",
+         "ja": "彼女たちはしばしば期待される"
+        },
+        {
+         "en": "to take on most household jobs",
+         "ja": "家事の大半を担うことを"
+        },
+        {
+         "en": "for their families.",
+         "ja": "家族のために"
+        }
+       ],
+       "ja": "女の子は家族のために家事の大半を担うことを期待されることが多いのです。",
+       "notes": [
+        "be expected to do「〜することを期待される」。take on 〜「〜を引き受ける」"
+       ]
+      },
+      {
+       "en": "Even if water is available nearby, that water is often not safe to drink.",
+       "chunks": [
+        {
+         "en": "Even if water is available nearby,",
+         "ja": "たとえ近くで水が手に入っても"
+        },
+        {
+         "en": "that water is often not safe to drink.",
+         "ja": "その水は飲むには安全でないことが多い"
+        }
+       ],
+       "ja": "近くで水が手に入ったとしても、その水は安全に飲めないことがよくあります。",
+       "notes": [
+        "even if 〜「たとえ〜でも」。safe to drink「飲んでも安全な」"
+       ]
+      },
+      {
+       "en": "If children drink dirty water, they may suffer severe illnesses.",
+       "chunks": [
+        {
+         "en": "If children drink dirty water,",
+         "ja": "子どもが汚れた水を飲むと"
+        },
+        {
+         "en": "they may suffer severe illnesses.",
+         "ja": "重い病気にかかるかもしれない"
+        }
+       ],
+       "ja": "子どもが汚れた水を飲むと、重い病気にかかるかもしれません。",
+       "notes": []
+      },
+      {
+       "en": "They can even lose their lives.",
+       "chunks": [
+        {
+         "en": "They can even lose their lives.",
+         "ja": "命を落とすことさえある"
+        }
+       ],
+       "ja": "命を落とすことさえあります。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "heading",
+     "text": "**Sanitation**"
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "For sanitation, UNICEF works to make sure of access to basic toilets.",
+       "chunks": [
+        {
+         "en": "For sanitation,",
+         "ja": "公衆衛生については"
+        },
+        {
+         "en": "UNICEF works",
+         "ja": "ユニセフは取り組んでいる"
+        },
+        {
+         "en": "to make sure of access to basic toilets.",
+         "ja": "基本的なトイレを確実に利用できるように"
+        }
+       ],
+       "ja": "公衆衛生については、ユニセフは基本的なトイレを確実に利用できるよう取り組んでいます。",
+       "notes": [
+        "make sure of 〜「〜を確実にする」"
+       ]
+      },
+      {
+       "en": "They stress the importance of keeping people from contact with human waste.",
+       "chunks": [
+        {
+         "en": "They stress the importance",
+         "ja": "彼らは大切さを強調している"
+        },
+        {
+         "en": "of keeping people",
+         "ja": "人々を遠ざけておくことの"
+        },
+        {
+         "en": "from contact with human waste.",
+         "ja": "人間の排泄物との接触から"
+        }
+       ],
+       "ja": "人々を人間の排泄物に触れさせないことの大切さを強調しています。",
+       "notes": [
+        "keep O from 〜「Oを〜から遠ざける、Oに〜させない」"
+       ]
+      },
+      {
+       "en": "They also want to end the practice of \"open defecation,\" and encourage people to build and maintain clean toilets.",
+       "chunks": [
+        {
+         "en": "They also want to end",
+         "ja": "彼らはまた終わらせたいと考えている"
+        },
+        {
+         "en": "the practice of \"open defecation,\"",
+         "ja": "「屋外排泄」の習慣を"
+        },
+        {
+         "en": "and encourage people",
+         "ja": "そして人々に促したいと考えている"
+        },
+        {
+         "en": "to build and maintain clean toilets.",
+         "ja": "清潔なトイレを作って維持するよう"
+        }
+       ],
+       "ja": "また「屋外排泄」の習慣をなくし、清潔なトイレを作って維持するよう人々に促したいと考えています。",
+       "notes": [
+        "encourage O to do「Oに〜するよう促す」"
+       ]
+      },
+      {
+       "en": "Basic sanitation means that every family has its own toilet and does not share with another family.",
+       "chunks": [
+        {
+         "en": "Basic sanitation means",
+         "ja": "基本的な衛生設備とは〜を意味する"
+        },
+        {
+         "en": "that every family has its own toilet",
+         "ja": "各家庭が自分たちのトイレを持ち"
+        },
+        {
+         "en": "and does not share with another family.",
+         "ja": "ほかの家族と共用しないこと"
+        }
+       ],
+       "ja": "基本的な衛生設備とは、各家庭が自分たちのトイレを持ち、他の家族と共用しないことを意味します。",
+       "notes": []
+      },
+      {
+       "en": "However, only two-thirds of the population in Rwanda have access to these sanitation services.",
+       "chunks": [
+        {
+         "en": "However,",
+         "ja": "しかし"
+        },
+        {
+         "en": "only two-thirds of the population in Rwanda",
+         "ja": "ルワンダの人口の3分の2だけが"
+        },
+        {
+         "en": "have access to these sanitation services.",
+         "ja": "こうした衛生サービスを利用できる"
+        }
+       ],
+       "ja": "しかし、ルワンダでこうした衛生サービスを利用できるのは人口の3分の2にすぎません。",
+       "notes": [
+        "two-thirds「3分の2」（分子は基数、分母は序数で、分子が2以上なら複数形）"
+       ]
+      },
+      {
+       "en": "There is also a huge gap in availability of these services depending on the family's wealth.",
+       "chunks": [
+        {
+         "en": "There is also a huge gap",
+         "ja": "大きな差もある"
+        },
+        {
+         "en": "in availability of these services",
+         "ja": "これらのサービスの利用しやすさに"
+        },
+        {
+         "en": "depending on the family's wealth.",
+         "ja": "家庭の豊かさによって"
+        }
+       ],
+       "ja": "家庭の豊かさによって、これらのサービスの利用しやすさにも大きな差があります。",
+       "notes": [
+        "depending on 〜「〜によって、〜次第で」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "heading",
+     "text": "**Hygiene**"
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "UNICEF also asks people to follow good hygiene practices, especially handwashing with soap.",
+       "chunks": [
+        {
+         "en": "UNICEF also asks people",
+         "ja": "ユニセフはまた人々に求めている"
+        },
+        {
+         "en": "to follow good hygiene practices,",
+         "ja": "良い衛生習慣を実践するよう"
+        },
+        {
+         "en": "especially handwashing with soap.",
+         "ja": "特に石けんでの手洗いを"
+        }
+       ],
+       "ja": "ユニセフはまた、良い衛生習慣、特に石けんでの手洗いを実践するよう人々に求めています。",
+       "notes": [
+        "ask O to do「Oに〜するよう求める」"
+       ]
+      },
+      {
+       "en": "Although it sounds easy, this practice is important to prevent disease and ensure the health of children.",
+       "chunks": [
+        {
+         "en": "Although it sounds easy,",
+         "ja": "簡単に聞こえるが"
+        },
+        {
+         "en": "this practice is important",
+         "ja": "この習慣は重要だ"
+        },
+        {
+         "en": "to prevent disease",
+         "ja": "病気を防ぐために"
+        },
+        {
+         "en": "and ensure the health of children.",
+         "ja": "そして子どもの健康を守るために"
+        }
+       ],
+       "ja": "簡単なことに聞こえますが、この習慣は病気を防ぎ子どもの健康を守るために重要です。",
+       "notes": [
+        "although 〜「〜だけれども」。sound + 形容詞「〜に聞こえる」"
+       ]
+      },
+      {
+       "en": "Just 5% of the families in Rwanda have a place for family members to wash their hands with soap.",
+       "chunks": [
+        {
+         "en": "Just 5% of the families in Rwanda",
+         "ja": "ルワンダの家庭のわずか5%が"
+        },
+        {
+         "en": "have a place",
+         "ja": "場所を持っている"
+        },
+        {
+         "en": "for family members to wash their hands with soap.",
+         "ja": "家族が石けんで手を洗うための"
+        }
+       ],
+       "ja": "ルワンダで、家族が石けんで手を洗える場所を持っている家庭はわずか5%です。",
+       "notes": [
+        "a place for A to do「Aが〜するための場所」（for A は不定詞の意味上の主語）"
+       ]
+      },
+      {
+       "en": "Regular handwashing with soap is necessary for good health, especially that of children.",
+       "chunks": [
+        {
+         "en": "Regular handwashing with soap",
+         "ja": "石けんでの定期的な手洗いは"
+        },
+        {
+         "en": "is necessary for good health,",
+         "ja": "健康のために必要だ"
+        },
+        {
+         "en": "especially that of children.",
+         "ja": "とりわけ子どもの健康のために"
+        }
+       ],
+       "ja": "石けんでの定期的な手洗いは健康、とりわけ子どもの健康のために必要です。",
+       "notes": [
+        "that of 〜 = the health of 〜（名詞のくり返しを避ける that）"
+       ]
+      },
+      {
+       "en": "However, it is still an uncommon practice.",
+       "chunks": [
+        {
+         "en": "However,",
+         "ja": "しかし"
+        },
+        {
+         "en": "it is still an uncommon practice.",
+         "ja": "それはまだ一般的でない習慣だ"
+        }
+       ],
+       "ja": "しかし、それはまだ一般的な習慣ではありません。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "All of the three areas in WASH depend on one another.",
+       "chunks": [
+        {
+         "en": "All of the three areas in WASH",
+         "ja": "WASHの3つの分野はすべて"
+        },
+        {
+         "en": "depend on one another.",
+         "ja": "互いに依存している"
+        }
+       ],
+       "ja": "WASHの3つの分野はすべて互いに依存しています。",
+       "notes": [
+        "depend on 〜「〜に依存する」。one another「互いに」"
+       ]
+      },
+      {
+       "en": "If one is unsatisfactory, the others cannot be practiced properly.",
+       "chunks": [
+        {
+         "en": "If one is unsatisfactory,",
+         "ja": "一つが不十分だと"
+        },
+        {
+         "en": "the others cannot be practiced properly.",
+         "ja": "ほかの分野もきちんと実践できない"
+        }
+       ],
+       "ja": "一つが不十分だと、ほかの分野もきちんと実践できません。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "extra",
+     "text": "出典表記：Rwanda (https://www.unicef.org/rwanda/water-sanitation-and-hygiene)に基づく"
+    },
+    {
+     "type": "extra",
+     "text": "（この本文ページにNOTES欄はなし）"
+    }
+   ],
+   "answers": {
+    "questions": [
+     {
+      "no": 1,
+      "q": "What is essential for people to survive?",
+      "a_en": "Clean water, basic toilets, and good hygiene practices are essential for people to survive.",
+      "a_ja": "きれいな水、基本的なトイレ、そして良い衛生習慣。",
+      "basis": "第1段落"
+     },
+     {
+      "no": 2,
+      "q": "What percentage of the population must walk for longer than 30 minutes to get safe water in Rwanda?",
+      "a_en": "About 43% of the population must walk more than 30 minutes, because only 57% have access to safe drinking water.",
+      "a_ja": "安全な飲み水を利用できるのは57%だけなので、残りの約43%。",
+      "basis": "Water の段落（第3段落）"
+     },
+     {
+      "no": 3,
+      "q": "What practice should be ended for sanitation improvement in Rwanda?",
+      "a_en": "The practice of \"open defecation\" should be ended.",
+      "a_ja": "「屋外排泄」の習慣。",
+      "basis": "Sanitation の段落（第4段落）"
+     },
+     {
+      "no": 4,
+      "q": "What daily hygiene practice is necessary to prevent disease?",
+      "a_en": "Regular handwashing with soap is necessary to prevent disease.",
+      "a_ja": "石けんでの（定期的な）手洗い。",
+      "basis": "Hygiene の段落（第5段落）"
+     }
+    ],
+    "summary": [
+     {
+      "no": 1,
+      "a": "survival"
+     },
+     {
+      "no": 2,
+      "a": "hygiene"
+     },
+     {
+      "no": 3,
+      "a": "walk"
+     },
+     {
+      "no": 4,
+      "a": "open"
+     },
+     {
+      "no": 5,
+      "a": "handwashing"
+     }
+    ]
+   }
+  },
+  {
+   "unit": 4,
+   "reading_page": 38,
+   "blocks": [
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "As a young girl in Pakistan, Malala Yousafzai dreamt that girls would be allowed to receive an education.",
+       "chunks": [
+        {
+         "en": "As a young girl in Pakistan,",
+         "ja": "パキスタンの少女だったころ"
+        },
+        {
+         "en": "Malala Yousafzai dreamt",
+         "ja": "マララ・ユスフザイは夢見ていた"
+        },
+        {
+         "en": "that girls would be allowed",
+         "ja": "女の子が許されるようになることを"
+        },
+        {
+         "en": "to receive an education.",
+         "ja": "教育を受けることを"
+        }
+       ],
+       "ja": "パキスタンの少女だったころ、マララ・ユスフザイは女の子が教育を受けられるようになることを夢見ていました。",
+       "notes": [
+        "be allowed to 〜「〜することを許される」。would は時制の一致による will の過去形"
+       ]
+      },
+      {
+       "en": "Many girls in her country miss out on education due to things like political instability, war, and traditional gender norms.",
+       "chunks": [
+        {
+         "en": "Many girls in her country",
+         "ja": "彼女の国の多くの女の子は"
+        },
+        {
+         "en": "miss out on education",
+         "ja": "教育の機会を逃している"
+        },
+        {
+         "en": "due to things like political instability,",
+         "ja": "政治の不安定さなどが原因で"
+        },
+        {
+         "en": "war, and traditional gender norms.",
+         "ja": "戦争や伝統的な性別の規範など"
+        }
+       ],
+       "ja": "彼女の国では、政治の不安定さや戦争、伝統的な性別の規範などのために、多くの女の子が教育の機会を失っています。",
+       "notes": [
+        "miss out on 〜「〜の機会を逃す」。due to 〜「〜のために、〜が原因で」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "On October 9, 2012, Malala was shot in her head by a member of the Taliban because of her work to help girls receive an education.",
+       "chunks": [
+        {
+         "en": "On October 9, 2012,",
+         "ja": "2012年10月9日"
+        },
+        {
+         "en": "Malala was shot in her head",
+         "ja": "マララは頭を撃たれた"
+        },
+        {
+         "en": "by a member of the Taliban",
+         "ja": "タリバンの一員によって"
+        },
+        {
+         "en": "because of her work",
+         "ja": "彼女の活動のために"
+        },
+        {
+         "en": "to help girls receive an education.",
+         "ja": "女の子が教育を受けるのを助ける"
+        }
+       ],
+       "ja": "2012年10月9日、女の子が教育を受けられるよう支援する活動をしていたために、マララはタリバンの一員に頭を撃たれました。",
+       "notes": [
+        "help + O + 原形「Oが〜するのを助ける」。to help ... は work を修飾する不定詞（形容詞的用法）"
+       ]
+      },
+      {
+       "en": "Although multiple surgeries were required, she recovered without severe brain damage.",
+       "chunks": [
+        {
+         "en": "Although multiple surgeries were required,",
+         "ja": "何度も手術が必要だったが"
+        },
+        {
+         "en": "she recovered",
+         "ja": "彼女は回復した"
+        },
+        {
+         "en": "without severe brain damage.",
+         "ja": "深刻な脳の損傷を負うことなく"
+        }
+       ],
+       "ja": "何度も手術が必要でしたが、彼女は深刻な脳の損傷を負うことなく回復しました。",
+       "notes": []
+      },
+      {
+       "en": "In March of 2013, she was able to return to school.",
+       "chunks": [
+        {
+         "en": "In March of 2013,",
+         "ja": "2013年3月に"
+        },
+        {
+         "en": "she was able to return to school.",
+         "ja": "彼女は学校に戻ることができた"
+        }
+       ],
+       "ja": "2013年3月には学校に戻ることができました。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Several months after being shot, Malala gave a speech at the United Nations Youth Assembly on July 12th, 2013.",
+       "chunks": [
+        {
+         "en": "Several months after being shot,",
+         "ja": "撃たれてから数か月後"
+        },
+        {
+         "en": "Malala gave a speech",
+         "ja": "マララは演説をした"
+        },
+        {
+         "en": "at the United Nations Youth Assembly",
+         "ja": "国連ユース総会で"
+        },
+        {
+         "en": "on July 12th, 2013.",
+         "ja": "2013年7月12日に"
+        }
+       ],
+       "ja": "撃たれてから数か月後の2013年7月12日、マララは国連ユース総会で演説しました。",
+       "notes": [
+        "after being shot：前置詞 after + 受動態の動名詞（being + 過去分詞）「撃たれた後」"
+       ]
+      },
+      {
+       "en": "It was the day of her 16th birthday.",
+       "chunks": [
+        {
+         "en": "It was the day",
+         "ja": "その日は〜の日だった"
+        },
+        {
+         "en": "of her 16th birthday.",
+         "ja": "彼女の16歳の誕生日"
+        }
+       ],
+       "ja": "その日は彼女の16歳の誕生日でした。",
+       "notes": []
+      },
+      {
+       "en": "She spoke of the importance of giving access to education and protecting women's rights, appealing to world leaders to take action.",
+       "chunks": [
+        {
+         "en": "She spoke of the importance",
+         "ja": "彼女は大切さについて語った"
+        },
+        {
+         "en": "of giving access to education",
+         "ja": "教育を受ける機会を与えることの"
+        },
+        {
+         "en": "and protecting women's rights,",
+         "ja": "そして女性の権利を守ることの"
+        },
+        {
+         "en": "appealing to world leaders",
+         "ja": "世界のリーダーたちに訴えた"
+        },
+        {
+         "en": "to take action.",
+         "ja": "行動を起こすよう"
+        }
+       ],
+       "ja": "彼女は教育を受ける機会を与えることと女性の権利を守ることの大切さを語り、世界のリーダーたちに行動を起こすよう訴えました。",
+       "notes": [
+        "appealing to ...：分詞構文（付帯状況）「〜して、〜しながら」。appeal to A to do「Aに〜するよう訴える」"
+       ]
+      },
+      {
+       "en": "Recalling the attack, she said, \"... the terrorists thought that they would change my aims and my ambitions, but nothing changed in my life except this: weakness, fear and hopelessness died.",
+       "chunks": [
+        {
+         "en": "Recalling the attack,",
+         "ja": "襲撃を振り返って"
+        },
+        {
+         "en": "she said,",
+         "ja": "彼女は言った"
+        },
+        {
+         "en": "\"... the terrorists thought",
+         "ja": "「…テロリストたちは思った"
+        },
+        {
+         "en": "that they would change",
+         "ja": "自分たちが変えられるだろうと"
+        },
+        {
+         "en": "my aims and my ambitions,",
+         "ja": "私の目的や志を"
+        },
+        {
+         "en": "but nothing changed in my life",
+         "ja": "でも私の人生では何も変わらなかった"
+        },
+        {
+         "en": "except this:",
+         "ja": "次のこと以外は"
+        },
+        {
+         "en": "weakness, fear and hopelessness died.",
+         "ja": "弱さと恐怖と絶望が消えた"
+        }
+       ],
+       "ja": "襲撃を振り返って彼女はこう言いました。「…テロリストたちは私の目的や志を変えられると思ったのでしょう。でも私の人生で変わったのはただ一つ、弱さと恐怖と絶望が消えたことです。",
+       "notes": [
+        "Recalling the attack：分詞構文「〜を振り返って」。nothing ... except 〜「〜以外は何も…ない」"
+       ]
+      },
+      {
+       "en": "Strength, power and courage were born\".",
+       "chunks": [
+        {
+         "en": "Strength, power and courage",
+         "ja": "強さと力と勇気が"
+        },
+        {
+         "en": "were born\".",
+         "ja": "生まれた」"
+        }
+       ],
+       "ja": "強さと力と勇気が生まれたのです」。",
+       "notes": []
+      },
+      {
+       "en": "July 12th has now become known by the UN as Malala Day, in honor of this young activist.",
+       "chunks": [
+        {
+         "en": "July 12th has now become known",
+         "ja": "7月12日は今では知られるようになった"
+        },
+        {
+         "en": "by the UN as Malala Day,",
+         "ja": "国連によって「マララ・デー」として"
+        },
+        {
+         "en": "in honor of this young activist.",
+         "ja": "この若い活動家をたたえて"
+        }
+       ],
+       "ja": "7月12日は今では、この若い活動家をたたえて、国連によって「マララ・デー」と呼ばれています。",
+       "notes": [
+        "become known as 〜「〜として知られるようになる」。in honor of 〜「〜に敬意を表して、〜をたたえて」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "In 2014, Malala was awarded the Nobel Peace Prize for her dedication to advocating for human rights, especially the education of women and children.",
+       "chunks": [
+        {
+         "en": "In 2014,",
+         "ja": "2014年に"
+        },
+        {
+         "en": "Malala was awarded the Nobel Peace Prize",
+         "ja": "マララはノーベル平和賞を授与された"
+        },
+        {
+         "en": "for her dedication",
+         "ja": "献身に対して"
+        },
+        {
+         "en": "to advocating for human rights,",
+         "ja": "人権を擁護することへの"
+        },
+        {
+         "en": "especially the education of women and children.",
+         "ja": "とりわけ女性と子どもの教育"
+        }
+       ],
+       "ja": "2014年、マララは人権、とりわけ女性と子どもの教育を擁護する活動への献身により、ノーベル平和賞を受賞しました。",
+       "notes": [
+        "be awarded 〜「〜を授与される」。dedication to doing「〜することへの献身」（to は前置詞なので動名詞が続く）"
+       ]
+      },
+      {
+       "en": "This made her the youngest-ever Nobel Prize winner.",
+       "chunks": [
+        {
+         "en": "This made her",
+         "ja": "このことが彼女を〜にした"
+        },
+        {
+         "en": "the youngest-ever Nobel Prize winner.",
+         "ja": "史上最年少のノーベル賞受賞者に"
+        }
+       ],
+       "ja": "これにより、彼女は史上最年少のノーベル賞受賞者となりました。",
+       "notes": [
+        "make + O + C「OをCにする」（無生物主語は「〜により…になった」と訳すと自然）"
+       ]
+      },
+      {
+       "en": "In her Nobel Lecture in Oslo, she again emphasized the importance of education, stating that \"education is one of the blessings of life — and one of its necessities\".",
+       "chunks": [
+        {
+         "en": "In her Nobel Lecture in Oslo,",
+         "ja": "オスロでのノーベル賞受賞講演で"
+        },
+        {
+         "en": "she again emphasized the importance of education,",
+         "ja": "彼女は再び教育の大切さを強調した"
+        },
+        {
+         "en": "stating that \"education is one of the blessings of life",
+         "ja": "「教育は人生の恵みの一つであり"
+        },
+        {
+         "en": "— and one of its necessities\".",
+         "ja": "そして必需品の一つでもある」と述べて"
+        }
+       ],
+       "ja": "オスロでのノーベル賞受賞講演で、彼女は再び教育の大切さを強調し、「教育は人生の恵みの一つであり、そして必需品の一つでもある」と述べました。",
+       "notes": [
+        "stating that ...：分詞構文「〜と述べて」。one of the + 複数名詞「〜のうちの一つ」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Having helped to empower women all over the world, Malala is still fighting for women's and children's rights today.",
+       "chunks": [
+        {
+         "en": "Having helped to empower women all over the world,",
+         "ja": "世界中の女性が力をつける手助けをしてきて"
+        },
+        {
+         "en": "Malala is still fighting",
+         "ja": "マララは今も闘っている"
+        },
+        {
+         "en": "for women's and children's rights today.",
+         "ja": "女性と子どもの権利のために"
+        }
+       ],
+       "ja": "世界中の女性が力をつける手助けをしてきたマララは、今も女性と子どもの権利のために闘っています。",
+       "notes": [
+        "Having + 過去分詞：完了形の分詞構文（主節より前からのこと）「〜してきて」。empower「〜に力を与える」"
+       ]
+      },
+      {
+       "en": "She has published books and even opened a school.",
+       "chunks": [
+        {
+         "en": "She has published books",
+         "ja": "彼女は本を出版してきた"
+        },
+        {
+         "en": "and even opened a school.",
+         "ja": "そして学校まで開いた"
+        }
+       ],
+       "ja": "本を出版し、学校まで開きました。",
+       "notes": []
+      },
+      {
+       "en": "She also manages a charity fund.",
+       "chunks": [
+        {
+         "en": "She also manages a charity fund.",
+         "ja": "彼女はまた慈善基金も運営している"
+        }
+       ],
+       "ja": "また、慈善基金も運営しています。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "\"It is not time to tell the world leaders to realize how important education is — they already know it — their own children are in good schools.",
+       "chunks": [
+        {
+         "en": "\"It is not time",
+         "ja": "「今は〜時ではない"
+        },
+        {
+         "en": "to tell the world leaders",
+         "ja": "世界のリーダーたちに言う"
+        },
+        {
+         "en": "to realize how important education is",
+         "ja": "教育がどれほど大切かに気づくよう"
+        },
+        {
+         "en": "— they already know it",
+         "ja": "彼らはもう知っている"
+        },
+        {
+         "en": "— their own children are in good schools.",
+         "ja": "自分の子どもたちは良い学校に通っている"
+        }
+       ],
+       "ja": "「今は、教育がどれほど大切かを世界のリーダーたちに気づかせる時ではありません。彼らはもう知っています。自分の子どもたちは良い学校に通っているのですから。",
+       "notes": [
+        "tell + O + to do「Oに〜するよう言う」。how + 形容詞 + S + V「どれほど〜か」（間接疑問）"
+       ]
+      },
+      {
+       "en": "Now it is time to call them to take action for the rest of the world's children\".",
+       "chunks": [
+        {
+         "en": "Now it is time",
+         "ja": "今こそ〜時だ"
+        },
+        {
+         "en": "to call them",
+         "ja": "彼らに呼びかける"
+        },
+        {
+         "en": "to take action",
+         "ja": "行動を起こすよう"
+        },
+        {
+         "en": "for the rest of the world's children\".",
+         "ja": "世界のほかの子どもたちのために」"
+        }
+       ],
+       "ja": "今こそ、世界のほかの子どもたちのために行動するよう、彼らに呼びかける時なのです」",
+       "notes": [
+        "it is time to do「〜すべき時だ」。call (on) + O + to do「Oに〜するよう呼びかける」。the rest of 〜「〜の残り」"
+       ]
+      }
+     ]
+    }
+   ],
+   "answers": {
+    "questions": [
+     {
+      "no": 1,
+      "q": "Why are some girls in Pakistan unable to receive an education?",
+      "a_en": "Because of things like political instability, war, and traditional gender norms.",
+      "a_ja": "政治の不安定さや戦争、伝統的な性別の規範などのためです。",
+      "basis": "第1段落"
+     },
+     {
+      "no": 2,
+      "q": "Why was Malala shot by a member of the Taliban?",
+      "a_en": "Because of her work to help girls receive an education.",
+      "a_ja": "女の子が教育を受けられるよう支援する活動をしていたためです。",
+      "basis": "第2段落"
+     },
+     {
+      "no": 3,
+      "q": "What changed in Malala's life after being shot?",
+      "a_en": "Weakness, fear and hopelessness died, and strength, power and courage were born. Her aims and ambitions did not change.",
+      "a_ja": "弱さと恐怖と絶望が消え、強さと力と勇気が生まれました。目的や志は変わりませんでした。",
+      "basis": "第3段落"
+     },
+     {
+      "no": 4,
+      "q": "Why was Malala awarded the Nobel Peace Prize?",
+      "a_en": "She was awarded it for her dedication to advocating for human rights, especially the education of women and children.",
+      "a_ja": "人権、とりわけ女性と子どもの教育を擁護する活動に献身したためです。",
+      "basis": "第4段落"
+     }
+    ],
+    "summary": [
+     {
+      "no": 1,
+      "a": "girls"
+     },
+     {
+      "no": 2,
+      "a": "shot"
+     },
+     {
+      "no": 3,
+      "a": "action"
+     },
+     {
+      "no": 4,
+      "a": "Peace"
+     },
+     {
+      "no": 5,
+      "a": "rights"
+     }
+    ]
+   }
+  },
+  {
+   "unit": 5,
+   "reading_page": 48,
+   "blocks": [
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "According to a report by the Intergovernmental Panel on Climate Change (IPCC)*, it is \"unequivocal\" that human activities have influenced global warming.",
+       "chunks": [
+        {
+         "en": "According to a report",
+         "ja": "報告書によると"
+        },
+        {
+         "en": "by the Intergovernmental Panel on Climate Change (IPCC)*,",
+         "ja": "気候変動に関する政府間パネル（IPCC）の"
+        },
+        {
+         "en": "it is \"unequivocal\"",
+         "ja": "「疑う余地がない」"
+        },
+        {
+         "en": "that human activities have influenced global warming.",
+         "ja": "人間の活動が地球温暖化に影響を与えてきたことは"
+        }
+       ],
+       "ja": "気候変動に関する政府間パネル（IPCC）の報告書によると、人間の活動が地球温暖化に影響を与えてきたことは「疑う余地がない」とされています。",
+       "notes": [
+        "according to 〜「〜によると」。it is ... that 〜：形式主語構文「〜ということは…だ」"
+       ]
+      },
+      {
+       "en": "Greenhouse gases continue to warm the earth, decreasing the amount of snow and ice.",
+       "chunks": [
+        {
+         "en": "Greenhouse gases continue to warm the earth,",
+         "ja": "温室効果ガスは地球を温め続けている"
+        },
+        {
+         "en": "decreasing the amount of snow and ice.",
+         "ja": "そして雪や氷の量を減らしている"
+        }
+       ],
+       "ja": "温室効果ガスは地球を温め続け、雪や氷の量を減らしています。",
+       "notes": [
+        "decreasing ...：分詞構文（付帯状況・結果）「そして〜している」"
+       ]
+      },
+      {
+       "en": "This has raised the sea level.",
+       "chunks": [
+        {
+         "en": "This has raised the sea level.",
+         "ja": "これが海面を上昇させた"
+        }
+       ],
+       "ja": "これにより海面が上昇しました。",
+       "notes": [
+        "raise「〜を上げる」（他動詞）／rise「上がる」（自動詞）"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Global warming causes many problems, including the sinking of low-lying island nations and the increase of extreme weather disasters such as hurricanes, heavy rain, and droughts.",
+       "chunks": [
+        {
+         "en": "Global warming causes many problems,",
+         "ja": "地球温暖化は多くの問題を引き起こす"
+        },
+        {
+         "en": "including the sinking",
+         "ja": "水没を含めて"
+        },
+        {
+         "en": "of low-lying island nations",
+         "ja": "海抜の低い島国の"
+        },
+        {
+         "en": "and the increase of extreme weather disasters",
+         "ja": "そして極端な気象災害の増加を"
+        },
+        {
+         "en": "such as hurricanes, heavy rain, and droughts.",
+         "ja": "ハリケーン、豪雨、干ばつといった"
+        }
+       ],
+       "ja": "地球温暖化は、海抜の低い島国の水没や、ハリケーン・豪雨・干ばつといった極端な気象災害の増加など、多くの問題を引き起こします。",
+       "notes": [
+        "including 〜「〜を含めて」。A such as B「BのようなA」"
+       ]
+      },
+      {
+       "en": "It also affects the planetary ecosystem.",
+       "chunks": [
+        {
+         "en": "It also affects",
+         "ja": "それはまた影響を与える"
+        },
+        {
+         "en": "the planetary ecosystem.",
+         "ja": "地球の生態系に"
+        }
+       ],
+       "ja": "地球の生態系にも影響を与えます。",
+       "notes": []
+      },
+      {
+       "en": "For example, the IPCC warns that coral reefs will decline by 70-90% with a global temperature rise of 1.5°C.",
+       "chunks": [
+        {
+         "en": "For example,",
+         "ja": "たとえば"
+        },
+        {
+         "en": "the IPCC warns",
+         "ja": "IPCCは警告している"
+        },
+        {
+         "en": "that coral reefs will decline by 70-90%",
+         "ja": "サンゴ礁は70〜90%減少するだろうと"
+        },
+        {
+         "en": "with a global temperature rise of 1.5°C.",
+         "ja": "世界の気温が1.5℃上昇すると"
+        }
+       ],
+       "ja": "たとえばIPCCは、世界の気温が1.5℃上がるとサンゴ礁は70〜90%減少すると警告しています。",
+       "notes": [
+        "by + 数値：差・程度を表す「〜だけ」。with 〜「〜があれば」（条件）"
+       ]
+      },
+      {
+       "en": "Virtually all of them would be lost if there was a 2°C rise.",
+       "chunks": [
+        {
+         "en": "Virtually all of them would be lost",
+         "ja": "事実上それらすべてが失われるだろう"
+        },
+        {
+         "en": "if there was a 2°C rise.",
+         "ja": "もし2℃の上昇があれば"
+        }
+       ],
+       "ja": "2℃上昇すれば、事実上すべてが失われるでしょう。",
+       "notes": [
+        "仮定法過去 if + S + 過去形, S + would + 原形「もし〜なら…だろう」"
+       ]
+      },
+      {
+       "en": "As coral reefs form the foundation for marine life, their loss may lead to catastrophic results.",
+       "chunks": [
+        {
+         "en": "As coral reefs form the foundation",
+         "ja": "サンゴ礁は土台となっているので"
+        },
+        {
+         "en": "for marine life,",
+         "ja": "海の生き物の"
+        },
+        {
+         "en": "their loss may lead",
+         "ja": "それが失われるとつながるおそれがある"
+        },
+        {
+         "en": "to catastrophic results.",
+         "ja": "壊滅的な結果に"
+        }
+       ],
+       "ja": "サンゴ礁は海の生き物の土台となっているので、それが失われると壊滅的な結果につながるおそれがあります。",
+       "notes": [
+        "as 〜「〜なので」（理由）。lead to 〜「〜につながる、〜を引き起こす」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "To avoid these disasters, the United Nations agreed to the Paris Agreement in 2015, an international treaty on climate change.",
+       "chunks": [
+        {
+         "en": "To avoid these disasters,",
+         "ja": "こうした災害を避けるために"
+        },
+        {
+         "en": "the United Nations agreed to the Paris Agreement in 2015,",
+         "ja": "国連は2015年にパリ協定に合意した"
+        },
+        {
+         "en": "an international treaty on climate change.",
+         "ja": "気候変動に関する国際条約である"
+        }
+       ],
+       "ja": "こうした災害を避けるため、国連は2015年に気候変動に関する国際条約であるパリ協定に合意しました。",
+       "notes": [
+        "To avoid ...：目的を表す不定詞「〜するために」。the Paris Agreement と an international treaty ... は同格"
+       ]
+      },
+      {
+       "en": "The goal of the treaty is to keep global warming below 2°C.",
+       "chunks": [
+        {
+         "en": "The goal of the treaty",
+         "ja": "その条約の目標は"
+        },
+        {
+         "en": "is to keep global warming below 2°C.",
+         "ja": "地球温暖化を2℃未満に抑えることだ"
+        }
+       ],
+       "ja": "この条約の目標は、地球温暖化を2℃未満に抑えることです。",
+       "notes": [
+        "be to do：不定詞の名詞的用法（補語）「〜することだ」。keep + O + below 〜「Oを〜未満に保つ」"
+       ]
+      },
+      {
+       "en": "However, 1.5°C is ideal to respond to the threat of climate change.",
+       "chunks": [
+        {
+         "en": "However,",
+         "ja": "ただし"
+        },
+        {
+         "en": "1.5°C is ideal",
+         "ja": "1.5℃が理想だ"
+        },
+        {
+         "en": "to respond to the threat of climate change.",
+         "ja": "気候変動の脅威に対応するには"
+        }
+       ],
+       "ja": "ただし、気候変動の脅威に対応するには1.5℃が理想とされています。",
+       "notes": []
+      },
+      {
+       "en": "As of 2021, 191 countries have ratified the agreement.",
+       "chunks": [
+        {
+         "en": "As of 2021,",
+         "ja": "2021年時点で"
+        },
+        {
+         "en": "191 countries have ratified the agreement.",
+         "ja": "191か国がその協定を批准している"
+        }
+       ],
+       "ja": "2021年時点で、191か国がこの協定を批准しています。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "The key to success is to increase clean energy use because CO2 emissions that come from fossil fuels are the largest contributor to global warming.",
+       "chunks": [
+        {
+         "en": "The key to success",
+         "ja": "成功へのカギは"
+        },
+        {
+         "en": "is to increase clean energy use",
+         "ja": "クリーンエネルギーの利用を増やすことだ"
+        },
+        {
+         "en": "because CO2 emissions",
+         "ja": "なぜならCO2の排出が"
+        },
+        {
+         "en": "that come from fossil fuels",
+         "ja": "化石燃料から出る"
+        },
+        {
+         "en": "are the largest contributor",
+         "ja": "最大の原因だからだ"
+        },
+        {
+         "en": "to global warming.",
+         "ja": "地球温暖化の"
+        }
+       ],
+       "ja": "化石燃料から出るCO2の排出が地球温暖化の最大の原因なので、成功のカギはクリーンエネルギーの利用を増やすことです。",
+       "notes": [
+        "the key to 〜「〜へのカギ」（to は前置詞）。that come from ... は emissions を修飾する関係代名詞節"
+       ]
+      },
+      {
+       "en": "All countries must work together to promote affordable and clean energy.",
+       "chunks": [
+        {
+         "en": "All countries must work together",
+         "ja": "すべての国が協力しなければならない"
+        },
+        {
+         "en": "to promote affordable and clean energy.",
+         "ja": "手頃でクリーンなエネルギーを広めるために"
+        }
+       ],
+       "ja": "すべての国が協力して、手頃でクリーンなエネルギーを広めなければなりません。",
+       "notes": []
+      },
+      {
+       "en": "It is, however, also important to understand that different countries have different levels of responsibility.",
+       "chunks": [
+        {
+         "en": "It is, however, also important",
+         "ja": "しかし〜もまた大切だ"
+        },
+        {
+         "en": "to understand",
+         "ja": "理解すること"
+        },
+        {
+         "en": "that different countries have different levels of responsibility.",
+         "ja": "国によって責任の度合いが異なることを"
+        }
+       ],
+       "ja": "ただし、国によって責任の度合いが異なることを理解することも大切です。",
+       "notes": [
+        "it is ... to do：形式主語構文「〜することは…だ」。different A have different B「AによってBが異なる」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Raising awareness is another key to environmental protection.",
+       "chunks": [
+        {
+         "en": "Raising awareness",
+         "ja": "意識を高めることは"
+        },
+        {
+         "en": "is another key",
+         "ja": "もう一つのカギだ"
+        },
+        {
+         "en": "to environmental protection.",
+         "ja": "環境保護への"
+        }
+       ],
+       "ja": "意識を高めることも、環境保護のもう一つのカギです。",
+       "notes": []
+      },
+      {
+       "en": "We must decide whether to choose more environmentally friendly ways of life.",
+       "chunks": [
+        {
+         "en": "We must decide",
+         "ja": "私たちは決めなければならない"
+        },
+        {
+         "en": "whether to choose",
+         "ja": "選ぶかどうかを"
+        },
+        {
+         "en": "more environmentally friendly ways of life.",
+         "ja": "より環境にやさしい生き方を"
+        }
+       ],
+       "ja": "私たちは、より環境にやさしい生き方を選ぶかどうかを決めなければなりません。",
+       "notes": [
+        "whether to do「〜するかどうか」"
+       ]
+      },
+      {
+       "en": "People of young generations can help raise awareness in society.",
+       "chunks": [
+        {
+         "en": "People of young generations",
+         "ja": "若い世代の人々は"
+        },
+        {
+         "en": "can help raise awareness",
+         "ja": "意識を高める手助けができる"
+        },
+        {
+         "en": "in society.",
+         "ja": "社会の"
+        }
+       ],
+       "ja": "若い世代の人々は、社会の意識を高める手助けができます。",
+       "notes": []
+      },
+      {
+       "en": "For example, Greta Thunberg, a Swedish activist, has already contributed a lot to help bring the world's attention to the climate problem.",
+       "chunks": [
+        {
+         "en": "For example,",
+         "ja": "たとえば"
+        },
+        {
+         "en": "Greta Thunberg, a Swedish activist,",
+         "ja": "スウェーデンの活動家グレタ・トゥーンベリは"
+        },
+        {
+         "en": "has already contributed a lot",
+         "ja": "すでに大きく貢献してきた"
+        },
+        {
+         "en": "to help bring the world's attention",
+         "ja": "世界の目を向けさせるのに"
+        },
+        {
+         "en": "to the climate problem.",
+         "ja": "気候問題に"
+        }
+       ],
+       "ja": "たとえば、スウェーデンの活動家グレタ・トゥーンベリは、世界の目を気候問題に向けさせるのにすでに大きく貢献しています。",
+       "notes": [
+        "Greta Thunberg と a Swedish activist は同格。help + 原形「〜するのに役立つ」。bring A to B「AをBに向ける」"
+       ]
+      },
+      {
+       "en": "She became known when she stood in front of the Swedish parliament at the age of 15, calling for stronger action on climate change.",
+       "chunks": [
+        {
+         "en": "She became known",
+         "ja": "彼女は知られるようになった"
+        },
+        {
+         "en": "when she stood in front of the Swedish parliament",
+         "ja": "スウェーデン国会の前に立ったとき"
+        },
+        {
+         "en": "at the age of 15,",
+         "ja": "15歳で"
+        },
+        {
+         "en": "calling for stronger action",
+         "ja": "より強い対策を求めて"
+        },
+        {
+         "en": "on climate change.",
+         "ja": "気候変動への"
+        }
+       ],
+       "ja": "彼女は15歳のとき、スウェーデン国会の前に立ち、気候変動へのより強い対策を求めたことで知られるようになりました。",
+       "notes": [
+        "calling for ...：分詞構文（付帯状況）「〜を求めて」。call for 〜「〜を求める」"
+       ]
+      },
+      {
+       "en": "Her name and protest activities quickly became famous, thanks to the Internet and SNS.",
+       "chunks": [
+        {
+         "en": "Her name and protest activities",
+         "ja": "彼女の名前と抗議活動は"
+        },
+        {
+         "en": "quickly became famous,",
+         "ja": "すぐに有名になった"
+        },
+        {
+         "en": "thanks to the Internet and SNS.",
+         "ja": "インターネットとSNSのおかげで"
+        }
+       ],
+       "ja": "インターネットとSNSのおかげで、彼女の名前と抗議活動はすぐに有名になりました。",
+       "notes": []
+      },
+      {
+       "en": "This also helped people learn more about climate change itself.",
+       "chunks": [
+        {
+         "en": "This also helped people learn more",
+         "ja": "これは人々がもっと学ぶ助けにもなった"
+        },
+        {
+         "en": "about climate change itself.",
+         "ja": "気候変動そのものについて"
+        }
+       ],
+       "ja": "これは人々が気候変動そのものについて学ぶ助けにもなりました。",
+       "notes": []
+      },
+      {
+       "en": "Her story tells us that passion and commitment, not age, is what matters most to \"be the change\".",
+       "chunks": [
+        {
+         "en": "Her story tells us",
+         "ja": "彼女の話は私たちに教えてくれる"
+        },
+        {
+         "en": "that passion and commitment, not age,",
+         "ja": "年齢ではなく情熱と献身が"
+        },
+        {
+         "en": "is what matters most",
+         "ja": "最も大切なものだと"
+        },
+        {
+         "en": "to \"be the change\".",
+         "ja": "「変化を起こす」ために"
+        }
+       ],
+       "ja": "彼女の話は、「変化を起こす」ために最も大切なのは年齢ではなく、情熱と献身だということを教えてくれます。",
+       "notes": [
+        "A, not B「BではなくA」。what matters most「最も大切なこと」（関係代名詞 what、matter「重要である」）"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "extra",
+     "text": "*IPCC, 2021: Summary for Policymakers. In: Climate Change 2021: The Physical Science Basis. Contribution of Working Group I to the Sixth Assessment Report of the Intergovernmental Panel on Climate Change"
+    }
+   ],
+   "answers": {
+    "questions": [
+     {
+      "no": 1,
+      "q": "What does the IPCC report tell us?",
+      "a_en": "It tells us that it is \"unequivocal\" that human activities have influenced global warming.",
+      "a_ja": "人間の活動が地球温暖化に影響を与えてきたことは「疑う余地がない」ということです。",
+      "basis": "第1段落"
+     },
+     {
+      "no": 2,
+      "q": "What would happen to coral reefs if the temperature rose by 1.5°C?",
+      "a_en": "Coral reefs would decline by 70-90%.",
+      "a_ja": "サンゴ礁は70〜90%減少するでしょう。",
+      "basis": "第2段落"
+     },
+     {
+      "no": 3,
+      "q": "What is the purpose of the Paris Agreement?",
+      "a_en": "Its purpose is to keep global warming below 2°C (ideally 1.5°C) to avoid the disasters caused by climate change.",
+      "a_ja": "気候変動による災害を避けるため、地球温暖化を2℃未満（理想は1.5℃）に抑えることです。",
+      "basis": "第3段落"
+     },
+     {
+      "no": 4,
+      "q": "Why is it effective to increase clean energy use to respond to global warming?",
+      "a_en": "Because CO2 emissions that come from fossil fuels are the largest contributor to global warming.",
+      "a_ja": "化石燃料から出るCO2の排出が地球温暖化の最大の原因だからです。",
+      "basis": "第4段落"
+     }
+    ],
+    "summary": [
+     {
+      "no": 1,
+      "a": "cause"
+     },
+     {
+      "no": 2,
+      "a": "extreme"
+     },
+     {
+      "no": 3,
+      "a": "2"
+     },
+     {
+      "no": 4,
+      "a": "clean"
+     },
+     {
+      "no": 5,
+      "a": "awareness"
+     }
+    ]
+   }
+  },
+  {
+   "unit": 6,
+   "reading_page": 56,
+   "blocks": [
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "We often hear the term \"minority\".",
+       "chunks": [
+        {
+         "en": "We often hear",
+         "ja": "私たちはよく耳にする"
+        },
+        {
+         "en": "the term \"minority\".",
+         "ja": "「マイノリティ」という言葉を"
+        }
+       ],
+       "ja": "私たちはよく「マイノリティ（少数派）」という言葉を耳にします。",
+       "notes": []
+      },
+      {
+       "en": "Minorities usually consist of groups of people whose customs, races, religions, or other features are different from the main group.",
+       "chunks": [
+        {
+         "en": "Minorities usually consist of groups of people",
+         "ja": "マイノリティとは通常、人々の集団から成る"
+        },
+        {
+         "en": "whose customs, races, religions, or other features",
+         "ja": "その慣習や人種、宗教などの特徴が"
+        },
+        {
+         "en": "are different from the main group.",
+         "ja": "主流の集団とは異なる"
+        }
+       ],
+       "ja": "マイノリティとは通常、慣習や人種、宗教などの特徴が主流の集団とは異なる人々の集団のことです。",
+       "notes": [
+        "consist of 〜「〜から成る」。whose + 名詞：所有格の関係代名詞「その〜が…である」"
+       ]
+      },
+      {
+       "en": "However, a minority group can also refer to any group of people who face disadvantages compared to members of a socially dominant group.",
+       "chunks": [
+        {
+         "en": "However,",
+         "ja": "しかし"
+        },
+        {
+         "en": "a minority group can also refer to",
+         "ja": "マイノリティ集団は〜を指すこともある"
+        },
+        {
+         "en": "any group of people",
+         "ja": "人々の集団全般を"
+        },
+        {
+         "en": "who face disadvantages",
+         "ja": "不利な立場に置かれている"
+        },
+        {
+         "en": "compared to members",
+         "ja": "メンバーと比べて"
+        },
+        {
+         "en": "of a socially dominant group.",
+         "ja": "社会的に支配的な集団の"
+        }
+       ],
+       "ja": "しかし、マイノリティ集団は、社会的に支配的な集団のメンバーと比べて不利な立場に置かれている人々の集団全般を指すこともあります。",
+       "notes": [
+        "refer to 〜「〜を指す」。compared to 〜「〜と比べて」"
+       ]
+      },
+      {
+       "en": "Minority groups are often categorized by differences in their characteristics or practices: for example ethnicity, race, religion, sexual orientation, or disability.",
+       "chunks": [
+        {
+         "en": "Minority groups are often categorized",
+         "ja": "マイノリティ集団はよく分類される"
+        },
+        {
+         "en": "by differences in their characteristics or practices:",
+         "ja": "特徴や慣習の違いによって"
+        },
+        {
+         "en": "for example ethnicity, race, religion, sexual orientation, or disability.",
+         "ja": "たとえば民族、人種、宗教、性的指向、障がいなど"
+        }
+       ],
+       "ja": "マイノリティ集団は、民族、人種、宗教、性的指向、障がいなど、特徴や慣習の違いによって分類されることがよくあります。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "The term \"minority group\" is often used when discussing civil rights.",
+       "chunks": [
+        {
+         "en": "The term \"minority group\"",
+         "ja": "「マイノリティ集団」という言葉は"
+        },
+        {
+         "en": "is often used",
+         "ja": "よく使われる"
+        },
+        {
+         "en": "when discussing civil rights.",
+         "ja": "公民権を論じるときに"
+        }
+       ],
+       "ja": "「マイノリティ集団」という言葉は、公民権を論じるときによく使われます。",
+       "notes": [
+        "when discussing：when (people are) discussing の省略「〜を論じるときに」"
+       ]
+      },
+      {
+       "en": "Members of minority groups struggle against unfair treatment in the countries and societies in which they live.",
+       "chunks": [
+        {
+         "en": "Members of minority groups",
+         "ja": "マイノリティ集団の人々は"
+        },
+        {
+         "en": "struggle against unfair treatment",
+         "ja": "不当な扱いと闘っている"
+        },
+        {
+         "en": "in the countries and societies",
+         "ja": "国や社会で"
+        },
+        {
+         "en": "in which they live.",
+         "ja": "自分たちが暮らす"
+        }
+       ],
+       "ja": "マイノリティ集団の人々は、自分たちが暮らす国や社会での不当な扱いと闘っています。",
+       "notes": [
+        "前置詞 + 関係代名詞 in which「その中で〜する」（= where）。struggle against 〜「〜と闘う」"
+       ]
+      },
+      {
+       "en": "They often face discrimination in various areas of social life: housing, employment, healthcare, and education.",
+       "chunks": [
+        {
+         "en": "They often face discrimination",
+         "ja": "彼らはよく差別に直面する"
+        },
+        {
+         "en": "in various areas of social life:",
+         "ja": "社会生活のさまざまな場面で"
+        },
+        {
+         "en": "housing, employment, healthcare, and education.",
+         "ja": "住宅、雇用、医療、教育といった"
+        }
+       ],
+       "ja": "彼らは住宅、雇用、医療、教育といった社会生活のさまざまな場面で差別に直面することがよくあります。",
+       "notes": []
+      },
+      {
+       "en": "Acts of discrimination may be committed by individuals, but the root cause lies in inequalities related to the structure of society, such as social rank or gender.",
+       "chunks": [
+        {
+         "en": "Acts of discrimination",
+         "ja": "差別行為は"
+        },
+        {
+         "en": "may be committed by individuals,",
+         "ja": "個人によって行われることもある"
+        },
+        {
+         "en": "but the root cause lies",
+         "ja": "しかし根本的な原因はある"
+        },
+        {
+         "en": "in inequalities",
+         "ja": "不平等に"
+        },
+        {
+         "en": "related to the structure of society,",
+         "ja": "社会の構造に関わる"
+        },
+        {
+         "en": "such as social rank or gender.",
+         "ja": "社会的な地位や性別などの"
+        }
+       ],
+       "ja": "差別行為は個人によって行われることもありますが、根本的な原因は、社会的な地位や性別など、社会の構造に関わる不平等にあります。",
+       "notes": [
+        "may 〜, but ...「〜かもしれないが…」（譲歩）。lie in 〜「〜にある」。related to ...：過去分詞句が inequalities を後ろから修飾"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Traditional or conservative thinking often affects human rights, as it tends to contain fixed ideas and prejudice.",
+       "chunks": [
+        {
+         "en": "Traditional or conservative thinking",
+         "ja": "伝統的・保守的な考え方は"
+        },
+        {
+         "en": "often affects human rights,",
+         "ja": "人権に影響を与えることがよくある"
+        },
+        {
+         "en": "as it tends to contain",
+         "ja": "それは含みがちなので"
+        },
+        {
+         "en": "fixed ideas and prejudice.",
+         "ja": "固定観念や偏見を"
+        }
+       ],
+       "ja": "伝統的・保守的な考え方は、固定観念や偏見を含みがちなため、人権に影響を与えることがよくあります。",
+       "notes": [
+        "tend to do「〜する傾向がある、〜しがちだ」。as 〜「〜なので」（理由）"
+       ]
+      },
+      {
+       "en": "In this context, women can be called a minority group if they are unable to have access to equal opportunities.",
+       "chunks": [
+        {
+         "en": "In this context,",
+         "ja": "この意味で"
+        },
+        {
+         "en": "women can be called a minority group",
+         "ja": "女性はマイノリティ集団と呼ぶことができる"
+        },
+        {
+         "en": "if they are unable",
+         "ja": "もし彼女たちができないなら"
+        },
+        {
+         "en": "to have access to equal opportunities.",
+         "ja": "平等な機会を得ることが"
+        }
+       ],
+       "ja": "この意味で、女性は平等な機会を得られない場合、マイノリティ集団と呼ぶことができます。",
+       "notes": [
+        "be called C：call + O + C の受動態「Cと呼ばれる」。have access to 〜「〜を利用できる、〜を得られる」"
+       ]
+      },
+      {
+       "en": "Women still face enormous struggles in large parts of the world where their basic human rights are not recognized fully.",
+       "chunks": [
+        {
+         "en": "Women still face enormous struggles",
+         "ja": "女性は今も大変な苦労に直面している"
+        },
+        {
+         "en": "in large parts of the world",
+         "ja": "世界の多くの地域で"
+        },
+        {
+         "en": "where their basic human rights",
+         "ja": "そこでは基本的人権が"
+        },
+        {
+         "en": "are not recognized fully.",
+         "ja": "十分に認められていない"
+        }
+       ],
+       "ja": "基本的人権が十分に認められていない世界の多くの地域で、女性は今も大変な苦労に直面しています。",
+       "notes": [
+        "関係副詞 where「そこでは〜する」（先行詞は parts of the world）"
+       ]
+      },
+      {
+       "en": "A new United Nations report in 2020 looked at gender inequality and attitudes towards women.",
+       "chunks": [
+        {
+         "en": "A new United Nations report in 2020",
+         "ja": "2020年の新しい国連報告書は"
+        },
+        {
+         "en": "looked at gender inequality",
+         "ja": "ジェンダーの不平等を調べた"
+        },
+        {
+         "en": "and attitudes towards women.",
+         "ja": "そして女性に対する態度を"
+        }
+       ],
+       "ja": "2020年の新しい国連報告書は、ジェンダーの不平等と女性に対する態度を調べました。",
+       "notes": []
+      },
+      {
+       "en": "Here are the seven indicators for the survey:",
+       "chunks": [
+        {
+         "en": "Here are the seven indicators",
+         "ja": "次が7つの指標だ"
+        },
+        {
+         "en": "for the survey:",
+         "ja": "調査の"
+        }
+       ],
+       "ja": "調査の7つの指標は次のとおりです。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "(1) whether or not men make better political leaders;",
+       "chunks": [
+        {
+         "en": "(1) whether or not",
+         "ja": "(1) 〜かどうか"
+        },
+        {
+         "en": "men make better political leaders;",
+         "ja": "男性の方が良い政治指導者になる"
+        }
+       ],
+       "ja": "(1) 男性の方が良い政治指導者になるかどうか",
+       "notes": [
+        "whether or not 〜「〜かどうか」。make「（素質があって）〜になる」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "(2) whether or not women and men have the same rights;",
+       "chunks": [
+        {
+         "en": "(2) whether or not",
+         "ja": "(2) 〜かどうか"
+        },
+        {
+         "en": "women and men have the same rights;",
+         "ja": "女性と男性が同じ権利を持つ"
+        }
+       ],
+       "ja": "(2) 女性と男性が同じ権利を持つかどうか",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "(3) whether or not university is more important for men than women;",
+       "chunks": [
+        {
+         "en": "(3) whether or not",
+         "ja": "(3) 〜かどうか"
+        },
+        {
+         "en": "university is more important",
+         "ja": "大学はより重要だ"
+        },
+        {
+         "en": "for men than women;",
+         "ja": "女性より男性にとって"
+        }
+       ],
+       "ja": "(3) 大学は女性より男性にとって重要かどうか",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "(4) whether or not men should have more rights to a job than women;",
+       "chunks": [
+        {
+         "en": "(4) whether or not",
+         "ja": "(4) 〜かどうか"
+        },
+        {
+         "en": "men should have more rights to a job",
+         "ja": "男性の方が仕事に就く権利があるべきだ"
+        },
+        {
+         "en": "than women;",
+         "ja": "女性より"
+        }
+       ],
+       "ja": "(4) 男性の方が女性より仕事に就く権利があるべきかどうか",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "(5) whether or not men make better business executives;",
+       "chunks": [
+        {
+         "en": "(5) whether or not",
+         "ja": "(5) 〜かどうか"
+        },
+        {
+         "en": "men make better business executives;",
+         "ja": "男性の方が良い企業幹部になる"
+        }
+       ],
+       "ja": "(5) 男性の方が良い企業幹部になるかどうか",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "(6) whether or not physical violence by a partner is ever justified;",
+       "chunks": [
+        {
+         "en": "(6) whether or not",
+         "ja": "(6) 〜かどうか"
+        },
+        {
+         "en": "physical violence by a partner",
+         "ja": "パートナーによる身体的暴力が"
+        },
+        {
+         "en": "is ever justified;",
+         "ja": "正当化されることがある"
+        }
+       ],
+       "ja": "(6) パートナーによる身体的暴力が正当化されることがあるかどうか",
+       "notes": [
+        "ever：疑問・条件の意味を持つ節で「いつか、一度でも」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "(7) whether or not women should be granted full reproductive rights.",
+       "chunks": [
+        {
+         "en": "(7) whether or not",
+         "ja": "(7) 〜かどうか"
+        },
+        {
+         "en": "women should be granted",
+         "ja": "女性に認められるべきだ"
+        },
+        {
+         "en": "full reproductive rights.",
+         "ja": "性と生殖に関する権利が完全に"
+        }
+       ],
+       "ja": "(7) 女性に性と生殖に関する権利を完全に認めるべきかどうか",
+       "notes": [
+        "grant + O1 + O2「O1にO2を与える」の受動態 O1 be granted O2「O1がO2を与えられる」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "The survey found that even women themselves have fixed ideas in their thinking about women.",
+       "chunks": [
+        {
+         "en": "The survey found",
+         "ja": "調査でわかった"
+        },
+        {
+         "en": "that even women themselves",
+         "ja": "女性自身でさえ"
+        },
+        {
+         "en": "have fixed ideas",
+         "ja": "固定観念を持っていることが"
+        },
+        {
+         "en": "in their thinking about women.",
+         "ja": "女性についての考え方に"
+        }
+       ],
+       "ja": "調査では、女性自身でさえ女性について固定観念を持っていることがわかりました。",
+       "notes": [
+        "無生物主語 The survey found that 〜「調査で〜とわかった」。even「〜でさえ」"
+       ]
+      },
+      {
+       "en": "Only 14% of women and 10% of men are free of bias against women.",
+       "chunks": [
+        {
+         "en": "Only 14% of women and 10% of men",
+         "ja": "女性の14%と男性の10%だけが"
+        },
+        {
+         "en": "are free of bias",
+         "ja": "偏見がない"
+        },
+        {
+         "en": "against women.",
+         "ja": "女性に対する"
+        }
+       ],
+       "ja": "女性に対する偏見がないのは、女性の14%、男性の10%にすぎません。",
+       "notes": []
+      },
+      {
+       "en": "Inequality between genders is generally higher where biases against women are stronger.",
+       "chunks": [
+        {
+         "en": "Inequality between genders",
+         "ja": "男女間の不平等は"
+        },
+        {
+         "en": "is generally higher",
+         "ja": "一般により大きい"
+        },
+        {
+         "en": "where biases against women are stronger.",
+         "ja": "女性への偏見がより強いところでは"
+        }
+       ],
+       "ja": "女性への偏見が強い地域ほど、男女間の不平等は一般に大きくなっています。",
+       "notes": [
+        "where 〜「〜するところでは」（接続詞的に使う where）"
+       ]
+      },
+      {
+       "en": "In the past, people used to be more explicit about their prejudices.",
+       "chunks": [
+        {
+         "en": "In the past,",
+         "ja": "かつて"
+        },
+        {
+         "en": "people used to be more explicit",
+         "ja": "人々はもっとあからさまだった"
+        },
+        {
+         "en": "about their prejudices.",
+         "ja": "自分の偏見について"
+        }
+       ],
+       "ja": "かつて人々は自分の偏見をもっとあからさまに示していました。",
+       "notes": []
+      },
+      {
+       "en": "Today, it has become less socially acceptable to exhibit such biases.",
+       "chunks": [
+        {
+         "en": "Today,",
+         "ja": "今日では"
+        },
+        {
+         "en": "it has become less socially acceptable",
+         "ja": "社会的に受け入れられにくくなっている"
+        },
+        {
+         "en": "to exhibit such biases.",
+         "ja": "そうした偏見を表に出すことは"
+        }
+       ],
+       "ja": "今日では、そうした偏見を表に出すことは社会的に受け入れられにくくなっています。",
+       "notes": [
+        "it is ... to do：形式主語構文。less + 形容詞「より〜でない」"
+       ]
+      },
+      {
+       "en": "Therefore, prejudices, stereotypes, and discrimination have tended to become more implicit.",
+       "chunks": [
+        {
+         "en": "Therefore,",
+         "ja": "そのため"
+        },
+        {
+         "en": "prejudices, stereotypes, and discrimination",
+         "ja": "偏見、固定観念、差別は"
+        },
+        {
+         "en": "have tended to become more implicit.",
+         "ja": "より目に見えにくくなる傾向にある"
+        }
+       ],
+       "ja": "そのため、偏見、固定観念、差別はより目に見えにくい形になる傾向があります。",
+       "notes": [
+        "implicit「暗黙の、表に出ない」⇔ explicit「明白な、あからさまな」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "extra",
+     "text": "出典表記：UN study finds almost 90% of men and women are biased against を参照 https://qz.com/1812802/un-study-finds-almost-90-of-men-and-women-are-biased-against-women/"
+    }
+   ],
+   "answers": {
+    "questions": [
+     {
+      "no": 1,
+      "q": "What is the definition of \"minority group\" in most cases?",
+      "a_en": "It is a group of people whose customs, races, religions, or other features are different from the main group.",
+      "a_ja": "慣習や人種、宗教などの特徴が主流の集団とは異なる人々の集団のことです。",
+      "basis": "第1段落"
+     },
+     {
+      "no": 2,
+      "q": "What problem do members of the minority group have?",
+      "a_en": "They struggle against unfair treatment and often face discrimination in areas such as housing, employment, healthcare, and education.",
+      "a_ja": "不当な扱いを受け、住宅、雇用、医療、教育などの場面でしばしば差別に直面しています。",
+      "basis": "第2段落"
+     },
+     {
+      "no": 3,
+      "q": "What does the UN report say about bias against women?",
+      "a_en": "It says that even women have fixed ideas about women, and only 14% of women and 10% of men are free of bias against women.",
+      "a_ja": "女性自身でさえ女性について固定観念を持っており、女性に対する偏見がないのは女性の14%、男性の10%にすぎないということです。",
+      "basis": "第5段落（第3段落末〜指標(1)〜(7)も参照）"
+     },
+     {
+      "no": 4,
+      "q": "What can we say about how people exhibit their biases today?",
+      "a_en": "It has become less socially acceptable to exhibit biases, so prejudices, stereotypes, and discrimination have tended to become more implicit.",
+      "a_ja": "偏見を表に出すことは社会的に受け入れられにくくなったので、偏見や固定観念、差別はより目に見えにくい形になる傾向があります。",
+      "basis": "第5段落"
+     }
+    ],
+    "summary": [
+     {
+      "no": 1,
+      "a": "smaller"
+     },
+     {
+      "no": 2,
+      "a": "discrimination"
+     },
+     {
+      "no": 3,
+      "a": "Women"
+     },
+     {
+      "no": 4,
+      "a": "free"
+     },
+     {
+      "no": 5,
+      "a": "implicit"
+     }
+    ]
+   }
+  },
+  {
+   "unit": 7,
+   "reading_page": 64,
+   "blocks": [
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Young girls throughout Asia are being forced to marry by families suffering from poverty.",
+       "chunks": [
+        {
+         "en": "Young girls throughout Asia",
+         "ja": "アジア各地の幼い少女たちが"
+        },
+        {
+         "en": "are being forced to marry",
+         "ja": "結婚を強いられている"
+        },
+        {
+         "en": "by families",
+         "ja": "家族によって"
+        },
+        {
+         "en": "suffering from poverty.",
+         "ja": "貧困に苦しむ"
+        }
+       ],
+       "ja": "アジア各地で、貧困に苦しむ家族によって幼い少女たちが結婚を強いられています。",
+       "notes": [
+        "be being + 過去分詞「〜されている（最中だ）」（進行形の受動態）。force + O + to do「Oに〜するよう強いる」の受動態。suffering from poverty は families を後ろから修飾する現在分詞句"
+       ]
+      },
+      {
+       "en": "Child marriage is common in some communities in countries such as Indonesia, India, and Vietnam.",
+       "chunks": [
+        {
+         "en": "Child marriage is common",
+         "ja": "児童婚は一般的だ"
+        },
+        {
+         "en": "in some communities",
+         "ja": "一部の地域社会では"
+        },
+        {
+         "en": "in countries",
+         "ja": "国々の"
+        },
+        {
+         "en": "such as Indonesia, India, and Vietnam.",
+         "ja": "インドネシア、インド、ベトナムといった"
+        }
+       ],
+       "ja": "インドネシア、インド、ベトナムなどの国の一部の地域では、児童婚が一般的です。",
+       "notes": []
+      },
+      {
+       "en": "In recent years, child marriages had been decreasing thanks to improved education and women's health services.",
+       "chunks": [
+        {
+         "en": "In recent years,",
+         "ja": "近年"
+        },
+        {
+         "en": "child marriages had been decreasing",
+         "ja": "児童婚は減ってきていた"
+        },
+        {
+         "en": "thanks to improved education",
+         "ja": "改善された教育のおかげで"
+        },
+        {
+         "en": "and women's health services.",
+         "ja": "そして女性の保健サービスの"
+        }
+       ],
+       "ja": "近年、教育や女性の保健サービスが改善されたおかげで、児童婚は減ってきていました。",
+       "notes": [
+        "had been + -ing（過去完了進行形）「（その時まで）ずっと〜していた」。thanks to 〜「〜のおかげで」"
+       ]
+      },
+      {
+       "en": "However, the COVID-19 pandemic has created many job losses, causing many parents to struggle to feed their families.",
+       "chunks": [
+        {
+         "en": "However,",
+         "ja": "しかし"
+        },
+        {
+         "en": "the COVID-19 pandemic has created",
+         "ja": "新型コロナウイルスの世界的流行は生み出した"
+        },
+        {
+         "en": "many job losses,",
+         "ja": "多くの失業を"
+        },
+        {
+         "en": "causing many parents",
+         "ja": "その結果多くの親に"
+        },
+        {
+         "en": "to struggle to feed their families.",
+         "ja": "家族を養うのに苦労させている"
+        }
+       ],
+       "ja": "しかし、新型コロナウイルスの世界的流行で多くの人が職を失い、多くの親が家族を養うのに苦労するようになりました。",
+       "notes": [
+        ", causing ...（結果を表す分詞構文）「そしてその結果〜」。cause + O + to do「Oが〜する原因となる」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Indonesia has one of the highest numbers of child marriages in the world.",
+       "chunks": [
+        {
+         "en": "Indonesia has one of the highest numbers",
+         "ja": "インドネシアは最多の部類に入る"
+        },
+        {
+         "en": "of child marriages",
+         "ja": "児童婚の件数が"
+        },
+        {
+         "en": "in the world.",
+         "ja": "世界で"
+        }
+       ],
+       "ja": "インドネシアは世界でも児童婚が最も多い国の一つです。",
+       "notes": []
+      },
+      {
+       "en": "In 2019, the government raised the age to marry from 16 to 19 for both men and women in an effort to tackle the problem.",
+       "chunks": [
+        {
+         "en": "In 2019,",
+         "ja": "2019年に"
+        },
+        {
+         "en": "the government raised the age to marry",
+         "ja": "政府は結婚できる年齢を引き上げた"
+        },
+        {
+         "en": "from 16 to 19",
+         "ja": "16歳から19歳に"
+        },
+        {
+         "en": "for both men and women",
+         "ja": "男女ともに"
+        },
+        {
+         "en": "in an effort to tackle the problem.",
+         "ja": "その問題に取り組むために"
+        }
+       ],
+       "ja": "2019年、政府はこの問題に取り組むため、男女とも結婚できる年齢を16歳から19歳に引き上げました。",
+       "notes": [
+        "in an effort to do「〜しようとして、〜するために」。tackle「（問題）に取り組む」"
+       ]
+      },
+      {
+       "en": "Unfortunately, this law has not been effective enough because local religious courts can still approve child marriages.",
+       "chunks": [
+        {
+         "en": "Unfortunately,",
+         "ja": "残念ながら"
+        },
+        {
+         "en": "this law has not been effective enough",
+         "ja": "この法律は十分に効果を上げていない"
+        },
+        {
+         "en": "because local religious courts",
+         "ja": "なぜなら地元の宗教裁判所が"
+        },
+        {
+         "en": "can still approve child marriages.",
+         "ja": "今でも児童婚を認めることができるからだ"
+        }
+       ],
+       "ja": "残念ながら、地元の宗教裁判所が今でも児童婚を認めることができるため、この法律は十分な効果を上げていません。",
+       "notes": [
+        "形容詞 + enough「十分に〜」（enough は形容詞の後ろに置く）"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Islamic authorities in Indonesia officially allowed more than 33,000 child marriages between January and June of 2020.",
+       "chunks": [
+        {
+         "en": "Islamic authorities in Indonesia",
+         "ja": "インドネシアのイスラム当局は"
+        },
+        {
+         "en": "officially allowed",
+         "ja": "正式に認めた"
+        },
+        {
+         "en": "more than 33,000 child marriages",
+         "ja": "3万3000件以上の児童婚を"
+        },
+        {
+         "en": "between January and June of 2020.",
+         "ja": "2020年1月から6月までの間に"
+        }
+       ],
+       "ja": "インドネシアのイスラム当局は、2020年1月から6月までの間に3万3000件以上の児童婚を正式に認めました。",
+       "notes": []
+      },
+      {
+       "en": "This is 11,000 more child marriages than in all of 2019, according to the Women's Empowerment and Child Protection Ministry.",
+       "chunks": [
+        {
+         "en": "This is 11,000 more child marriages",
+         "ja": "これは1万1000件多い児童婚だ"
+        },
+        {
+         "en": "than in all of 2019,",
+         "ja": "2019年1年間よりも"
+        },
+        {
+         "en": "according to the Women's Empowerment and Child Protection Ministry.",
+         "ja": "女性エンパワーメント・児童保護省によると"
+        }
+       ],
+       "ja": "女性エンパワーメント・児童保護省によると、これは2019年1年間の件数より1万1000件多いということです。",
+       "notes": [
+        "数量 + more ... than 〜「〜より（数量）だけ多い」。according to 〜「〜によると」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Indian leader Narendra Modi has also said the country will raise its legal age to marry from 18 to 21, but experts say that such laws are often ignored.",
+       "chunks": [
+        {
+         "en": "Indian leader Narendra Modi has also said",
+         "ja": "インドの指導者ナレンドラ・モディも述べている"
+        },
+        {
+         "en": "the country will raise its legal age to marry",
+         "ja": "同国は法定の結婚年齢を引き上げると"
+        },
+        {
+         "en": "from 18 to 21,",
+         "ja": "18歳から21歳に"
+        },
+        {
+         "en": "but experts say",
+         "ja": "しかし専門家たちは言う"
+        },
+        {
+         "en": "that such laws are often ignored.",
+         "ja": "そうした法律はしばしば無視されると"
+        }
+       ],
+       "ja": "インドの指導者ナレンドラ・モディも、法定の結婚年齢を18歳から21歳に引き上げると述べていますが、専門家はこうした法律はしばしば無視されると言います。",
+       "notes": []
+      },
+      {
+       "en": "In Vietnam, the legal age to marry is 18, but UNICEF says that one in ten girls are married before turning 18.",
+       "chunks": [
+        {
+         "en": "In Vietnam,",
+         "ja": "ベトナムでは"
+        },
+        {
+         "en": "the legal age to marry is 18,",
+         "ja": "法定の結婚年齢は18歳だ"
+        },
+        {
+         "en": "but UNICEF says",
+         "ja": "しかしユニセフは言う"
+        },
+        {
+         "en": "that one in ten girls",
+         "ja": "女の子の10人に1人が"
+        },
+        {
+         "en": "are married",
+         "ja": "結婚している"
+        },
+        {
+         "en": "before turning 18.",
+         "ja": "18歳になる前に"
+        }
+       ],
+       "ja": "ベトナムでは法定の結婚年齢は18歳ですが、ユニセフによると、女の子の10人に1人が18歳になる前に結婚しています。",
+       "notes": [
+        "one in ten 〜「10人に1人の〜」。before turning 18 は前置詞 before + 動名詞「18歳になる前に」"
+       ]
+      },
+      {
+       "en": "Among ethnic minorities, the number is almost double.",
+       "chunks": [
+        {
+         "en": "Among ethnic minorities,",
+         "ja": "少数民族の間では"
+        },
+        {
+         "en": "the number is almost double.",
+         "ja": "その数はほぼ2倍だ"
+        }
+       ],
+       "ja": "少数民族ではその数はほぼ2倍です。",
+       "notes": []
+      },
+      {
+       "en": "A local organization, Blue Dragon, says they have seen girls as young as 14 get married and that child marriages have increased since schools closed due to the COVID-19 pandemic.",
+       "chunks": [
+        {
+         "en": "A local organization, Blue Dragon,",
+         "ja": "地元の団体ブルー・ドラゴンは"
+        },
+        {
+         "en": "says they have seen girls",
+         "ja": "少女たちを見てきたと言う"
+        },
+        {
+         "en": "as young as 14",
+         "ja": "14歳という若さの"
+        },
+        {
+         "en": "get married",
+         "ja": "結婚するのを"
+        },
+        {
+         "en": "and that child marriages have increased",
+         "ja": "そして児童婚が増えたと（言う）"
+        },
+        {
+         "en": "since schools closed",
+         "ja": "学校が閉鎖されて以来"
+        },
+        {
+         "en": "due to the COVID-19 pandemic.",
+         "ja": "新型コロナの世界的流行のために"
+        }
+       ],
+       "ja": "地元の団体ブルー・ドラゴンは、14歳という若さで結婚する少女を目にしてきたこと、そして新型コロナの流行で学校が閉鎖されて以来、児童婚が増えたことを伝えています。",
+       "notes": [
+        "see + O + 原形「Oが〜するのを見る」。as young as 14「14歳という若さの」。says (that) ... and that ...：says の目的語の2つの that 節が and で並列。due to 〜「〜のために」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "May, a 15-year-old ethnic minority from the northern part of Vietnam, married a 25-year-old construction worker after getting pregnant when the virus swept through Vietnam.",
+       "chunks": [
+        {
+         "en": "May,",
+         "ja": "メイは"
+        },
+        {
+         "en": "a 15-year-old ethnic minority",
+         "ja": "15歳の少数民族の少女で"
+        },
+        {
+         "en": "from the northern part of Vietnam,",
+         "ja": "ベトナム北部出身の"
+        },
+        {
+         "en": "married a 25-year-old construction worker",
+         "ja": "25歳の建設作業員と結婚した"
+        },
+        {
+         "en": "after getting pregnant",
+         "ja": "妊娠した後に"
+        },
+        {
+         "en": "when the virus swept through Vietnam.",
+         "ja": "ウイルスがベトナム中に広がったときに"
+        }
+       ],
+       "ja": "ベトナム北部の少数民族の15歳の少女メイは、ウイルスがベトナム中に広がったときに妊娠し、25歳の建設作業員と結婚しました。",
+       "notes": [
+        "May, a 15-year-old ... は同格（コンマで名詞を言い換える）。marry 〜「〜と結婚する」（with は不要）。sweep through 〜「〜中に広がる」"
+       ]
+      },
+      {
+       "en": "Her parents could not afford to keep her and the baby, so she moved far away to her husband's family farm.",
+       "chunks": [
+        {
+         "en": "Her parents could not afford",
+         "ja": "彼女の両親には余裕がなかった"
+        },
+        {
+         "en": "to keep her and the baby,",
+         "ja": "彼女と赤ちゃんを養う"
+        },
+        {
+         "en": "so she moved far away",
+         "ja": "それで彼女は遠くへ移った"
+        },
+        {
+         "en": "to her husband's family farm.",
+         "ja": "夫の家族の農場へ"
+        }
+       ],
+       "ja": "両親には彼女と赤ちゃんを養う余裕がなかったため、彼女は遠く離れた夫の家族の農場へ移りました。",
+       "notes": [
+        "can't afford to do「〜する（経済的）余裕がない」"
+       ]
+      },
+      {
+       "en": "\"They're farmers and they could not earn enough for us,\" she explains.",
+       "chunks": [
+        {
+         "en": "\"They're farmers",
+         "ja": "「両親は農家で"
+        },
+        {
+         "en": "and they could not earn enough for us,\"",
+         "ja": "私たちのために十分に稼ぐことができなかったんです」と"
+        },
+        {
+         "en": "she explains.",
+         "ja": "彼女は説明する"
+        }
+       ],
+       "ja": "「両親は農家で、私たちのために十分に稼ぐことができなかったんです」と彼女は説明します。",
+       "notes": []
+      },
+      {
+       "en": "Now, instead of homework assignments, she does housework and helps on the farm.",
+       "chunks": [
+        {
+         "en": "Now,",
+         "ja": "今では"
+        },
+        {
+         "en": "instead of homework assignments,",
+         "ja": "宿題の代わりに"
+        },
+        {
+         "en": "she does housework",
+         "ja": "彼女は家事をし"
+        },
+        {
+         "en": "and helps on the farm.",
+         "ja": "農場を手伝っている"
+        }
+       ],
+       "ja": "今では宿題の代わりに家事をし、農場を手伝っています。",
+       "notes": []
+      },
+      {
+       "en": "\"I don't think much about my future\", she admits.",
+       "chunks": [
+        {
+         "en": "\"I don't think much",
+         "ja": "「あまり考えていません"
+        },
+        {
+         "en": "about my future\",",
+         "ja": "自分の将来については」と"
+        },
+        {
+         "en": "she admits.",
+         "ja": "彼女は打ち明ける"
+        }
+       ],
+       "ja": "「自分の将来についてはあまり考えていません」と彼女は打ち明けます。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "UNICEF says ending child marriage will help break the cycle of poverty.",
+       "chunks": [
+        {
+         "en": "UNICEF says",
+         "ja": "ユニセフは言う"
+        },
+        {
+         "en": "ending child marriage",
+         "ja": "児童婚をなくすことは"
+        },
+        {
+         "en": "will help break the cycle of poverty.",
+         "ja": "貧困の連鎖を断ち切る助けになると"
+        }
+       ],
+       "ja": "ユニセフは、児童婚をなくすことが貧困の連鎖を断ち切る助けになると言います。",
+       "notes": [
+        "動名詞句 ending child marriage が that 節の主語。help + 原形「〜するのに役立つ」"
+       ]
+      },
+      {
+       "en": "It states, \"Empowered and educated girls are better able to nourish and care for their children, leading to healthier, smaller families.",
+       "chunks": [
+        {
+         "en": "It states,",
+         "ja": "ユニセフは述べている"
+        },
+        {
+         "en": "\"Empowered and educated girls",
+         "ja": "「力をつけ教育を受けた女の子は"
+        },
+        {
+         "en": "are better able to",
+         "ja": "よりよく〜することができる"
+        },
+        {
+         "en": "nourish and care for their children,",
+         "ja": "子どもに栄養を与え世話をすること"
+        },
+        {
+         "en": "leading to healthier, smaller families.",
+         "ja": "そしてより健康で少人数の家族につながる"
+        }
+       ],
+       "ja": "ユニセフは次のように述べています。「力をつけ教育を受けた女の子は、子どもにより十分な栄養を与え世話をすることができ、より健康で少人数の家族につながります。",
+       "notes": [
+        "be better able to do「よりうまく〜できる」（be able to の比較級）。, leading to 〜（結果を表す分詞構文）「その結果〜につながる」"
+       ]
+      },
+      {
+       "en": "When girls are allowed to be girls, everybody wins\".",
+       "chunks": [
+        {
+         "en": "When girls are allowed",
+         "ja": "女の子が許されれば"
+        },
+        {
+         "en": "to be girls,",
+         "ja": "女の子でいることを"
+        },
+        {
+         "en": "everybody wins\".",
+         "ja": "みんなが得をする」"
+        }
+       ],
+       "ja": "女の子が女の子でいられるなら、みんなが得をするのです」",
+       "notes": [
+        "be allowed to do「〜することを許される」（allow + O + to do の受動態）"
+       ]
+      }
+     ]
+    }
+   ],
+   "answers": {
+    "questions": [
+     {
+      "no": 1,
+      "q": "Why have child marriages in Asia increased recently?",
+      "a_en": "Because the COVID-19 pandemic caused many job losses, so many poor parents are struggling to feed their families (and schools have closed).",
+      "a_ja": "新型コロナウイルスの世界的流行で多くの人が職を失い、貧しい親の多くが家族を養うのに苦労しているから（また学校が閉鎖されたから）。",
+      "basis": "第1段落最終文・第4段落最終文"
+     },
+     {
+      "no": 2,
+      "q": "Why haven't laws in Indonesia been effective to stop child marriages?",
+      "a_en": "Because local religious courts can still approve child marriages.",
+      "a_ja": "地元の宗教裁判所が今でも児童婚を認めることができるから。",
+      "basis": "第2段落最終文"
+     },
+     {
+      "no": 3,
+      "q": "Which groups of people often have the highest numbers of child marriages in Vietnam?",
+      "a_en": "Ethnic minorities do. Their number of child marriages is almost double.",
+      "a_ja": "少数民族。彼らの間では児童婚の数がほぼ2倍である。",
+      "basis": "第4段落第2〜3文"
+     },
+     {
+      "no": 4,
+      "q": "What are some of the benefits for society if child marriage is ended?",
+      "a_en": "It will help break the cycle of poverty. Educated girls can better nourish and care for their children, which leads to healthier, smaller families.",
+      "a_ja": "貧困の連鎖を断ち切る助けになる。教育を受けた女の子は子どもにより十分な栄養を与え世話をすることができ、より健康で少人数の家族につながる。",
+      "basis": "第6段落"
+     }
+    ],
+    "summary": [
+     {
+      "no": 1,
+      "a": "pandemic"
+     },
+     {
+      "no": 2,
+      "a": "child"
+     },
+     {
+      "no": 3,
+      "a": "ignored"
+     },
+     {
+      "no": 4,
+      "a": "minorities"
+     },
+     {
+      "no": 5,
+      "a": "poverty"
+     }
+    ]
+   }
+  },
+  {
+   "unit": 8,
+   "reading_page": 72,
+   "blocks": [
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "From bento boxes to individually wrapped bananas, plastic wrap can be seen everywhere in Japan.",
+       "chunks": [
+        {
+         "en": "From bento boxes",
+         "ja": "弁当箱から"
+        },
+        {
+         "en": "to individually wrapped bananas,",
+         "ja": "1本ずつ包装されたバナナまで"
+        },
+        {
+         "en": "plastic wrap can be seen",
+         "ja": "プラスチックの包装が見られる"
+        },
+        {
+         "en": "everywhere in Japan.",
+         "ja": "日本のいたるところで"
+        }
+       ],
+       "ja": "弁当から1本ずつ包装されたバナナまで、日本ではいたるところでプラスチックの包装が見られます。",
+       "notes": [
+        "from A to B「AからBまで」。can be + 過去分詞「〜されうる」（助動詞＋受動態）"
+       ]
+      },
+      {
+       "en": "Japan creates more plastic packaging waste per capita than any other country except for the United States.",
+       "chunks": [
+        {
+         "en": "Japan creates more plastic packaging waste",
+         "ja": "日本はより多くのプラスチック包装ごみを出している"
+        },
+        {
+         "en": "per capita",
+         "ja": "1人あたり"
+        },
+        {
+         "en": "than any other country",
+         "ja": "ほかのどの国よりも"
+        },
+        {
+         "en": "except for the United States.",
+         "ja": "アメリカを除いて"
+        }
+       ],
+       "ja": "日本は、アメリカを除くどの国よりも1人あたりのプラスチック包装ごみを多く出しています。",
+       "notes": [
+        "比較級 + than any other + 単数名詞「ほかのどの〜よりも…」（最上級の意味）。except for 〜「〜を除いて」"
+       ]
+      },
+      {
+       "en": "However, a new Japanese law could help end the country's love affair with plastic.",
+       "chunks": [
+        {
+         "en": "However,",
+         "ja": "しかし"
+        },
+        {
+         "en": "a new Japanese law",
+         "ja": "新しい日本の法律が"
+        },
+        {
+         "en": "could help end",
+         "ja": "終わらせる助けになるかもしれない"
+        },
+        {
+         "en": "the country's love affair with plastic.",
+         "ja": "この国のプラスチックへの愛着を"
+        }
+       ],
+       "ja": "しかし、新しい日本の法律が、この国のプラスチック好きに終止符を打つ助けになるかもしれません。",
+       "notes": []
+      },
+      {
+       "en": "In July 2020, a new law requiring retail stores to charge customers a fee for plastic bags was introduced.",
+       "chunks": [
+        {
+         "en": "In July 2020,",
+         "ja": "2020年7月に"
+        },
+        {
+         "en": "a new law",
+         "ja": "新しい法律が"
+        },
+        {
+         "en": "requiring retail stores",
+         "ja": "小売店に義務づける"
+        },
+        {
+         "en": "to charge customers a fee",
+         "ja": "客に料金を請求するよう"
+        },
+        {
+         "en": "for plastic bags",
+         "ja": "レジ袋の"
+        },
+        {
+         "en": "was introduced.",
+         "ja": "導入された"
+        }
+       ],
+       "ja": "2020年7月、小売店に客からレジ袋の料金を取るよう義務づける新しい法律が導入されました。",
+       "notes": [
+        "requiring 〜 bags が a new law を後ろから修飾する現在分詞句（長い主語）。require + O + to do「Oに〜するよう義務づける」。charge + 人 + 料金「人に料金を請求する」"
+       ]
+      },
+      {
+       "en": "It is part of the Japanese government's goal of reducing the country's plastic waste by 25% (9.4 million tons per year) by 2030.",
+       "chunks": [
+        {
+         "en": "It is part of the Japanese government's goal",
+         "ja": "これは日本政府の目標の一部だ"
+        },
+        {
+         "en": "of reducing the country's plastic waste",
+         "ja": "国のプラスチックごみを減らすという"
+        },
+        {
+         "en": "by 25%",
+         "ja": "25%だけ"
+        },
+        {
+         "en": "(9.4 million tons per year)",
+         "ja": "（年間940万トン）"
+        },
+        {
+         "en": "by 2030.",
+         "ja": "2030年までに"
+        }
+       ],
+       "ja": "これは、2030年までに国内のプラスチックごみを25%（年間940万トン）減らすという日本政府の目標の一部です。",
+       "notes": [
+        "goal of -ing「〜するという目標」（同格の of）。by 25%「25%だけ」（差を表す by）、by 2030「2030年までに」（期限）"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "This is part of the government's effort to keep plastic from destroying the world's oceans.",
+       "chunks": [
+        {
+         "en": "This is part of the government's effort",
+         "ja": "これは政府の取り組みの一環だ"
+        },
+        {
+         "en": "to keep plastic",
+         "ja": "プラスチックにさせないための"
+        },
+        {
+         "en": "from destroying the world's oceans.",
+         "ja": "世界の海を破壊すること"
+        }
+       ],
+       "ja": "これは、プラスチックが世界の海を破壊するのを防ごうとする政府の取り組みの一環です。",
+       "notes": [
+        "keep + O + from -ing「Oが〜するのを防ぐ」"
+       ]
+      },
+      {
+       "en": "However, plastic bags only make up 2% of Japan's total plastic waste.",
+       "chunks": [
+        {
+         "en": "However,",
+         "ja": "しかし"
+        },
+        {
+         "en": "plastic bags only make up",
+         "ja": "レジ袋は〜を占めるにすぎない"
+        },
+        {
+         "en": "2% of Japan's total plastic waste.",
+         "ja": "日本のプラスチックごみ全体の2%"
+        }
+       ],
+       "ja": "しかし、レジ袋は日本のプラスチックごみ全体の2%にすぎません。",
+       "notes": [
+        "make up 〜「〜を占める、構成する」"
+       ]
+      },
+      {
+       "en": "Government officials admit that they have started to tackle the plastic problem much later than many other countries.",
+       "chunks": [
+        {
+         "en": "Government officials admit",
+         "ja": "政府関係者は認めている"
+        },
+        {
+         "en": "that they have started",
+         "ja": "自分たちが始めたことを"
+        },
+        {
+         "en": "to tackle the plastic problem",
+         "ja": "プラスチック問題に取り組むのを"
+        },
+        {
+         "en": "much later than many other countries.",
+         "ja": "他の多くの国よりずっと遅く"
+        }
+       ],
+       "ja": "政府関係者は、他の多くの国よりもずっと遅れてプラスチック問題に取り組み始めたことを認めています。",
+       "notes": [
+        "much + 比較級「ずっと〜」（比較級の強調）"
+       ]
+      },
+      {
+       "en": "Some countries have already required businesses to charge for plastic bags and have even completely banned their use.",
+       "chunks": [
+        {
+         "en": "Some countries have already required businesses",
+         "ja": "一部の国はすでに事業者に義務づけている"
+        },
+        {
+         "en": "to charge for plastic bags",
+         "ja": "レジ袋の料金を取るよう"
+        },
+        {
+         "en": "and have even completely banned their use.",
+         "ja": "そしてその使用を全面的に禁止さえしている"
+        }
+       ],
+       "ja": "すでに事業者にレジ袋の有料化を義務づけたり、使用を全面的に禁止したりしている国もあります。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "While the national government has moved slowly, local governments and businesses in Japan have begun to tackle the problem by themselves.",
+       "chunks": [
+        {
+         "en": "While the national government",
+         "ja": "国の政府が"
+        },
+        {
+         "en": "has moved slowly,",
+         "ja": "ゆっくりとしか動いていない一方で"
+        },
+        {
+         "en": "local governments and businesses in Japan",
+         "ja": "日本の自治体や企業は"
+        },
+        {
+         "en": "have begun to tackle the problem",
+         "ja": "その問題に取り組み始めている"
+        },
+        {
+         "en": "by themselves.",
+         "ja": "独自に"
+        }
+       ],
+       "ja": "国の動きが遅い一方で、日本の自治体や企業は独自にこの問題に取り組み始めています。",
+       "notes": [
+        "while S V「〜する一方で」（対比）。by oneself「自分たちで、独力で」"
+       ]
+      },
+      {
+       "en": "The town of Kamikatsu in Tokushima Prefecture set a goal of zero plastic waste by 2020, while Kyoto City has required large businesses to charge for plastic bags for many years.",
+       "chunks": [
+        {
+         "en": "The town of Kamikatsu",
+         "ja": "上勝町は"
+        },
+        {
+         "en": "in Tokushima Prefecture",
+         "ja": "徳島県の"
+        },
+        {
+         "en": "set a goal of zero plastic waste",
+         "ja": "プラスチックごみゼロという目標を掲げた"
+        },
+        {
+         "en": "by 2020,",
+         "ja": "2020年までに"
+        },
+        {
+         "en": "while Kyoto City has required large businesses",
+         "ja": "一方、京都市は大企業に求めてきた"
+        },
+        {
+         "en": "to charge for plastic bags",
+         "ja": "レジ袋の料金を取るよう"
+        },
+        {
+         "en": "for many years.",
+         "ja": "長年にわたり"
+        }
+       ],
+       "ja": "徳島県上勝町は2020年までにプラスチックごみゼロという目標を掲げ、京都市は長年、大企業にレジ袋の有料化を求めてきました。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "At a supermarket in Makuhari, east of Tokyo, customers line up with their groceries and reusable shopping bags.",
+       "chunks": [
+        {
+         "en": "At a supermarket in Makuhari,",
+         "ja": "幕張のあるスーパーでは"
+        },
+        {
+         "en": "east of Tokyo,",
+         "ja": "東京の東にある"
+        },
+        {
+         "en": "customers line up",
+         "ja": "客が列に並んでいる"
+        },
+        {
+         "en": "with their groceries",
+         "ja": "食料品を持って"
+        },
+        {
+         "en": "and reusable shopping bags.",
+         "ja": "そして繰り返し使える買い物袋を"
+        }
+       ],
+       "ja": "東京の東にある幕張のスーパーでは、客が食料品とエコバッグを持って列に並んでいます。",
+       "notes": []
+      },
+      {
+       "en": "The store belongs to the Aeon group.",
+       "chunks": [
+        {
+         "en": "The store belongs to the Aeon group.",
+         "ja": "その店はイオングループに属している"
+        }
+       ],
+       "ja": "この店はイオングループに属しています。",
+       "notes": []
+      },
+      {
+       "en": "Since November 2013, it has been charging customers for plastic bags at all 1,631 of its supermarkets.",
+       "chunks": [
+        {
+         "en": "Since November 2013,",
+         "ja": "2013年11月以来"
+        },
+        {
+         "en": "it has been charging customers",
+         "ja": "イオンは客に料金を請求し続けている"
+        },
+        {
+         "en": "for plastic bags",
+         "ja": "レジ袋に対して"
+        },
+        {
+         "en": "at all 1,631 of its supermarkets.",
+         "ja": "系列の1631店すべてのスーパーで"
+        }
+       ],
+       "ja": "2013年11月以来、イオンは系列の1631店すべてのスーパーでレジ袋を有料にしてきました。",
+       "notes": [
+        "has been + -ing（現在完了進行形）「（ずっと）〜し続けている」"
+       ]
+      },
+      {
+       "en": "\"Most customers understand the purpose of it [the new policy] and bring their own bags.",
+       "chunks": [
+        {
+         "en": "\"Most customers understand",
+         "ja": "「ほとんどのお客様は理解している"
+        },
+        {
+         "en": "the purpose of it [the new policy]",
+         "ja": "それ（新しい方針）の目的を"
+        },
+        {
+         "en": "and bring their own bags.",
+         "ja": "そして自分の袋を持ってくる"
+        }
+       ],
+       "ja": "「ほとんどのお客様はこの（新しい）方針の目的を理解して、自分の袋を持ってきてくださいます。",
+       "notes": []
+      },
+      {
+       "en": "Even if they forget to, they are willing to pay a little bit for a plastic one\", said Haruko Kanamaru, division manager of Aeon's corporate social responsibility unit.",
+       "chunks": [
+        {
+         "en": "Even if they forget to,",
+         "ja": "たとえ忘れても"
+        },
+        {
+         "en": "they are willing to pay a little bit",
+         "ja": "少しのお金を払うのをいとわない"
+        },
+        {
+         "en": "for a plastic one\",",
+         "ja": "レジ袋に」と"
+        },
+        {
+         "en": "said Haruko Kanamaru,",
+         "ja": "金丸治子さんは言った"
+        },
+        {
+         "en": "division manager of Aeon's corporate social responsibility unit.",
+         "ja": "イオンの社会貢献部門の部長である"
+        }
+       ],
+       "ja": "忘れた場合でも、少しのお金を払ってレジ袋を買ってくださいます」と、イオンの社会貢献部門の部長、金丸治子さんは言います。",
+       "notes": [
+        "even if 〜「たとえ〜でも」。forget to の後に bring their own bags が省略（代不定詞）。be willing to do「〜するのをいとわない」。one = bag"
+       ]
+      },
+      {
+       "en": "Her company estimates that the policy saved 270 million plastic bags in 2017.",
+       "chunks": [
+        {
+         "en": "Her company estimates",
+         "ja": "彼女の会社は推計している"
+        },
+        {
+         "en": "that the policy saved",
+         "ja": "その方針が節約したと"
+        },
+        {
+         "en": "270 million plastic bags",
+         "ja": "2億7000万枚のレジ袋を"
+        },
+        {
+         "en": "in 2017.",
+         "ja": "2017年に"
+        }
+       ],
+       "ja": "同社の推計では、この方針により2017年に2億7000万枚のレジ袋が削減されました。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Greenpeace and other environmental NGOs want Japan to work towards a more aggressive goal of reducing plastic waste by 50% by 2030.",
+       "chunks": [
+        {
+         "en": "Greenpeace and other environmental NGOs",
+         "ja": "グリーンピースなどの環境NGOは"
+        },
+        {
+         "en": "want Japan to work",
+         "ja": "日本に取り組んでほしいと思っている"
+        },
+        {
+         "en": "towards a more aggressive goal",
+         "ja": "より積極的な目標に向けて"
+        },
+        {
+         "en": "of reducing plastic waste",
+         "ja": "プラスチックごみを減らすという"
+        },
+        {
+         "en": "by 50% by 2030.",
+         "ja": "2030年までに50%"
+        }
+       ],
+       "ja": "グリーンピースなどの環境NGOは、2030年までにプラスチックごみを50%減らすという、より積極的な目標に向けて取り組むよう日本に求めています。",
+       "notes": [
+        "want + O + to do「Oに〜してほしい」"
+       ]
+      },
+      {
+       "en": "They recommend other actions, including bans on other single-use plastics like straws and cups.",
+       "chunks": [
+        {
+         "en": "They recommend other actions,",
+         "ja": "彼らはほかの対策を勧めている"
+        },
+        {
+         "en": "including bans",
+         "ja": "禁止を含めて"
+        },
+        {
+         "en": "on other single-use plastics",
+         "ja": "ほかの使い捨てプラスチックの"
+        },
+        {
+         "en": "like straws and cups.",
+         "ja": "ストローやカップのような"
+        }
+       ],
+       "ja": "ストローやカップなど、ほかの使い捨てプラスチックの禁止を含む対策も勧めています。",
+       "notes": []
+      },
+      {
+       "en": "While some may say the government has done too little, too late, this new law may help prevent up to 200,000 tons of plastic from entering the ocean per year.",
+       "chunks": [
+        {
+         "en": "While some may say",
+         "ja": "〜と言う人もいるかもしれないが"
+        },
+        {
+         "en": "the government has done too little, too late,",
+         "ja": "政府の対応は少なすぎ、遅すぎる"
+        },
+        {
+         "en": "this new law may help prevent",
+         "ja": "この新しい法律は防ぐ助けになるかもしれない"
+        },
+        {
+         "en": "up to 200,000 tons of plastic",
+         "ja": "最大20万トンのプラスチックが"
+        },
+        {
+         "en": "from entering the ocean",
+         "ja": "海に流れ込むのを"
+        },
+        {
+         "en": "per year.",
+         "ja": "1年あたり"
+        }
+       ],
+       "ja": "政府の対応は少なすぎるし遅すぎると言う人もいるかもしれませんが、この新しい法律によって、年間最大20万トンのプラスチックが海に流れ込むのを防げるかもしれません。",
+       "notes": [
+        "while S V「〜だが」（譲歩）。prevent + O + from -ing「Oが〜するのを防ぐ」。up to 〜「最大〜まで」"
+       ]
+      }
+     ]
+    }
+   ],
+   "answers": {
+    "questions": [
+     {
+      "no": 1,
+      "q": "According to the passage, which country uses the most plastic per capita?",
+      "a_en": "The United States does. (Japan creates the second most plastic packaging waste per capita.)",
+      "a_ja": "アメリカ。（日本は1人あたりのプラスチック包装ごみがアメリカに次いで2番目に多い。）",
+      "basis": "第1段落第2文"
+     },
+     {
+      "no": 2,
+      "q": "What percentage of total plastic waste in Japan comes from bags?",
+      "a_en": "Only 2% of Japan's total plastic waste comes from plastic bags.",
+      "a_ja": "日本のプラスチックごみ全体のうち、レジ袋はわずか2%である。",
+      "basis": "第2段落第2文"
+     },
+     {
+      "no": 3,
+      "q": "What is the Japanese government's goal for this new law?",
+      "a_en": "Its goal is to reduce the country's plastic waste by 25% (9.4 million tons per year) by 2030, and to keep plastic from destroying the world's oceans.",
+      "a_ja": "2030年までに国内のプラスチックごみを25%（年間940万トン）減らし、プラスチックが世界の海を破壊するのを防ぐこと。",
+      "basis": "第1段落最終文・第2段落第1文"
+     },
+     {
+      "no": 4,
+      "q": "What does Greenpeace recommend as some other ways to reduce plastic?",
+      "a_en": "It recommends a more aggressive goal of reducing plastic waste by 50% by 2030, and bans on other single-use plastics like straws and cups.",
+      "a_ja": "2030年までにプラスチックごみを50%減らすというより積極的な目標と、ストローやカップなどほかの使い捨てプラスチックの禁止を勧めている。",
+      "basis": "第5段落第1〜2文"
+     }
+    ],
+    "summary": [
+     {
+      "no": 1,
+      "a": "except"
+     },
+     {
+      "no": 2,
+      "a": "law"
+     },
+     {
+      "no": 3,
+      "a": "fee"
+     },
+     {
+      "no": 4,
+      "a": "reduce"
+     },
+     {
+      "no": 5,
+      "a": "25%"
+     }
+    ]
+   }
+  },
+  {
+   "unit": 9,
+   "reading_page": 82,
+   "blocks": [
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Nemonte Nenquimo has a dream that her five-year-old daughter will someday be able to live in a beautiful land in Ecuador's Amazonian jungle.",
+       "chunks": [
+        {
+         "en": "Nemonte Nenquimo has a dream",
+         "ja": "ネモンテ・ネンキモには夢がある"
+        },
+        {
+         "en": "that her five-year-old daughter",
+         "ja": "5歳の娘が"
+        },
+        {
+         "en": "will someday be able to live",
+         "ja": "いつか暮らせるようになるという"
+        },
+        {
+         "en": "in a beautiful land",
+         "ja": "美しい土地で"
+        },
+        {
+         "en": "in Ecuador's Amazonian jungle.",
+         "ja": "エクアドルのアマゾンのジャングルにある"
+        }
+       ],
+       "ja": "ネモンテ・ネンキモには、5歳の娘がいつかエクアドルのアマゾンのジャングルにある美しい土地で暮らせるようにという夢があります。",
+       "notes": [
+        "a dream that 〜「〜という夢」（同格の that）。will be able to do「〜できるようになるだろう」"
+       ]
+      },
+      {
+       "en": "Her determination was noticed by TIME magazine.",
+       "chunks": [
+        {
+         "en": "Her determination was noticed",
+         "ja": "彼女の決意は注目された"
+        },
+        {
+         "en": "by TIME magazine.",
+         "ja": "タイム誌に"
+        }
+       ],
+       "ja": "彼女の強い決意はタイム誌の目に留まりました。",
+       "notes": []
+      },
+      {
+       "en": "They decided to include her on their list of the 100 most influential people in the world in 2020.",
+       "chunks": [
+        {
+         "en": "They decided to include her",
+         "ja": "同誌は彼女を含めることに決めた"
+        },
+        {
+         "en": "on their list",
+         "ja": "そのリストに"
+        },
+        {
+         "en": "of the 100 most influential people",
+         "ja": "最も影響力のある100人の"
+        },
+        {
+         "en": "in the world",
+         "ja": "世界で"
+        },
+        {
+         "en": "in 2020.",
+         "ja": "2020年の"
+        }
+       ],
+       "ja": "同誌は2020年の「世界で最も影響力のある100人」に彼女を選びました。",
+       "notes": []
+      },
+      {
+       "en": "Nenquimo lives in the Ecuadorian jungle region, which she and her Waorani tribe have been fighting to protect from oil companies and farmers.",
+       "chunks": [
+        {
+         "en": "Nenquimo lives",
+         "ja": "ネンキモは住んでいる"
+        },
+        {
+         "en": "in the Ecuadorian jungle region,",
+         "ja": "エクアドルのジャングル地帯に"
+        },
+        {
+         "en": "which she and her Waorani tribe",
+         "ja": "そしてそこを彼女とワオラニ族は"
+        },
+        {
+         "en": "have been fighting",
+         "ja": "ずっと闘ってきた"
+        },
+        {
+         "en": "to protect",
+         "ja": "守るために"
+        },
+        {
+         "en": "from oil companies and farmers.",
+         "ja": "石油会社や農業者から"
+        }
+       ],
+       "ja": "ネンキモはエクアドルのジャングル地帯に住んでおり、彼女とワオラニ族は石油会社や農業者からこの地域を守るために闘ってきました。",
+       "notes": [
+        ", which ...（非制限用法の関係代名詞）：which は protect の目的語。protect A from B「AをBから守る」。have been -ing「ずっと〜している」"
+       ]
+      },
+      {
+       "en": "In 2019, she led a legal challenge by the Waorani to prevent oil companies from entering their territory.",
+       "chunks": [
+        {
+         "en": "In 2019,",
+         "ja": "2019年に"
+        },
+        {
+         "en": "she led a legal challenge",
+         "ja": "彼女は訴訟を率いた"
+        },
+        {
+         "en": "by the Waorani",
+         "ja": "ワオラニ族による"
+        },
+        {
+         "en": "to prevent oil companies",
+         "ja": "石油会社を阻止するための"
+        },
+        {
+         "en": "from entering their territory.",
+         "ja": "彼らの領地に入ることを"
+        }
+       ],
+       "ja": "2019年、彼女は石油会社が自分たちの領地に入るのを阻止するため、ワオラニ族による訴訟を率いました。",
+       "notes": [
+        "prevent + O + from -ing「Oが〜するのを妨げる」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "The 35-year-old Nenquimo speaks Wao-terero, a Waorani language.",
+       "chunks": [
+        {
+         "en": "The 35-year-old Nenquimo speaks Wao-terero,",
+         "ja": "35歳のネンキモはワオ・テレロ語を話す"
+        },
+        {
+         "en": "a Waorani language.",
+         "ja": "ワオラニ族の言語である"
+        }
+       ],
+       "ja": "35歳のネンキモはワオラニ族の言語であるワオ・テレロ語を話します。",
+       "notes": []
+      },
+      {
+       "en": "The national language of Ecuador is Spanish, so she struggles to express herself in it.",
+       "chunks": [
+        {
+         "en": "The national language of Ecuador",
+         "ja": "エクアドルの公用語は"
+        },
+        {
+         "en": "is Spanish,",
+         "ja": "スペイン語だ"
+        },
+        {
+         "en": "so she struggles",
+         "ja": "だから彼女は苦労している"
+        },
+        {
+         "en": "to express herself in it.",
+         "ja": "その言語で自分の考えを表現するのに"
+        }
+       ],
+       "ja": "エクアドルの公用語はスペイン語なので、彼女はスペイン語で自分の考えを表すのに苦労しています。",
+       "notes": [
+        "struggle to do「〜しようと苦労する」。express oneself「自分の考えを表現する」"
+       ]
+      },
+      {
+       "en": "Despite this, she traveled more than 250 kilometers to the capital, Quito.",
+       "chunks": [
+        {
+         "en": "Despite this,",
+         "ja": "それにもかかわらず"
+        },
+        {
+         "en": "she traveled more than 250 kilometers",
+         "ja": "彼女は250キロ以上移動した"
+        },
+        {
+         "en": "to the capital, Quito.",
+         "ja": "首都キトまで"
+        }
+       ],
+       "ja": "それでも彼女は250キロ以上離れた首都キトまで出向きました。",
+       "notes": [
+        "despite 〜「〜にもかかわらず」（前置詞なので後ろは名詞）。the capital, Quito は同格"
+       ]
+      },
+      {
+       "en": "She went to negotiate with Ecuador's Environment and Energy Ministries in order to protect her people's land.",
+       "chunks": [
+        {
+         "en": "She went to negotiate",
+         "ja": "彼女は交渉しに行った"
+        },
+        {
+         "en": "with Ecuador's Environment and Energy Ministries",
+         "ja": "エクアドルの環境省とエネルギー省と"
+        },
+        {
+         "en": "in order to protect her people's land.",
+         "ja": "自分の民族の土地を守るために"
+        }
+       ],
+       "ja": "自分の民族の土地を守るため、エクアドルの環境省とエネルギー省と交渉しに行ったのです。",
+       "notes": [
+        "in order to do「〜するために」"
+       ]
+      },
+      {
+       "en": "Her efforts helped the Waorani people win a judgement by the Ecuadorian government to protect a large amount of their land.",
+       "chunks": [
+        {
+         "en": "Her efforts helped the Waorani people",
+         "ja": "彼女の努力はワオラニの人々を助けた"
+        },
+        {
+         "en": "win a judgement",
+         "ja": "判決を勝ち取るのを"
+        },
+        {
+         "en": "by the Ecuadorian government",
+         "ja": "エクアドル政府による"
+        },
+        {
+         "en": "to protect a large amount of their land.",
+         "ja": "彼らの土地の大部分を守るという"
+        }
+       ],
+       "ja": "彼女の努力のおかげで、ワオラニの人々はエクアドル政府から土地の大部分を守るという判決を勝ち取りました。",
+       "notes": [
+        "help + O + 原形「Oが〜するのを助ける」。無生物主語「彼女の努力のおかげで〜」と訳すと自然"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "\"I have a daughter and if I don't protect (the land) they will destroy it ...",
+       "chunks": [
+        {
+         "en": "\"I have a daughter",
+         "ja": "「私には娘がいます"
+        },
+        {
+         "en": "and if I don't protect (the land)",
+         "ja": "そしてもし私が（土地を）守らなければ"
+        },
+        {
+         "en": "they will destroy it ...",
+         "ja": "彼らはそれを破壊してしまうでしょう…"
+        }
+       ],
+       "ja": "「私には娘がいます。私が（土地を）守らなければ、彼らはそれを破壊してしまうでしょう…。",
+       "notes": []
+      },
+      {
+       "en": "Everything that we're preserving is not just for the [Waorani].",
+       "chunks": [
+        {
+         "en": "Everything that we're preserving",
+         "ja": "私たちが守っているものすべては"
+        },
+        {
+         "en": "is not just for the [Waorani].",
+         "ja": "（ワオラニ族）だけのためではない"
+        }
+       ],
+       "ja": "私たちが守っているものはすべて、（ワオラニ族）だけのためではありません。",
+       "notes": [
+        "Everything that 〜「〜するものすべて」（関係代名詞 that）。not just A「Aだけではない」"
+       ]
+      },
+      {
+       "en": "The jungle has given the world pure air\", said Nenquimo, who grew up in the remote village of Nemompare.",
+       "chunks": [
+        {
+         "en": "The jungle has given the world pure air\",",
+         "ja": "ジャングルは世界にきれいな空気を与えてきた」と"
+        },
+        {
+         "en": "said Nenquimo,",
+         "ja": "ネンキモは言った"
+        },
+        {
+         "en": "who grew up",
+         "ja": "彼女は育った"
+        },
+        {
+         "en": "in the remote village of Nemompare.",
+         "ja": "人里離れたネモンパレ村で"
+        }
+       ],
+       "ja": "ジャングルは世界にきれいな空気を与えてきたのです」と、人里離れたネモンパレ村で育ったネンキモは言いました。",
+       "notes": [
+        "give + 人 + 物「人に物を与える」。said Nenquimo は引用文の後の倒置。, who ...（非制限用法の関係代名詞）"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "The village is a 40-minute airplane ride from the southeastern town of Shell, a former home to the Royal Dutch Shell multinational oil and gas company.",
+       "chunks": [
+        {
+         "en": "The village is a 40-minute airplane ride",
+         "ja": "その村は飛行機で40分のところにある"
+        },
+        {
+         "en": "from the southeastern town of Shell,",
+         "ja": "南東部の町シェルから"
+        },
+        {
+         "en": "a former home",
+         "ja": "かつての拠点"
+        },
+        {
+         "en": "to the Royal Dutch Shell multinational oil and gas company.",
+         "ja": "多国籍石油・ガス会社ロイヤル・ダッチ・シェルの"
+        }
+       ],
+       "ja": "その村は、多国籍石油・ガス会社ロイヤル・ダッチ・シェルのかつての拠点だった南東部の町シェルから飛行機で40分のところにあります。",
+       "notes": [
+        "a former home to 〜 は the town of Shell と同格「〜のかつての本拠地」"
+       ]
+      },
+      {
+       "en": "Crude oil is Ecuador's main export and the largest source of money for the country.",
+       "chunks": [
+        {
+         "en": "Crude oil is Ecuador's main export",
+         "ja": "原油はエクアドルの主要な輸出品であり"
+        },
+        {
+         "en": "and the largest source of money",
+         "ja": "最大の収入源だ"
+        },
+        {
+         "en": "for the country.",
+         "ja": "その国にとって"
+        }
+       ],
+       "ja": "原油はエクアドルの主要な輸出品であり、国の最大の収入源です。",
+       "notes": []
+      },
+      {
+       "en": "However, Amazonian communities are suffering from the pollution of water sources, deforestation and the increasing difficulty to hunt animals that have been scared off by humans.",
+       "chunks": [
+        {
+         "en": "However,",
+         "ja": "しかし"
+        },
+        {
+         "en": "Amazonian communities are suffering",
+         "ja": "アマゾンの地域社会は苦しんでいる"
+        },
+        {
+         "en": "from the pollution of water sources, deforestation",
+         "ja": "水源の汚染や森林破壊に"
+        },
+        {
+         "en": "and the increasing difficulty to hunt animals",
+         "ja": "そして動物を狩るのがますます難しくなっていることに"
+        },
+        {
+         "en": "that have been scared off by humans.",
+         "ja": "人間に脅かされて逃げてしまった"
+        }
+       ],
+       "ja": "しかし、アマゾンの地域社会は、水源の汚染、森林破壊、そして人間に脅かされて逃げてしまった動物を狩ることがますます難しくなっていることに苦しんでいます。",
+       "notes": [
+        "suffer from 〜「〜に苦しむ」：from の目的語は A, B and C の3つ。that have been scared off は animals を修飾する関係代名詞節（scare off「おどして追い払う」）"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "\"They come to destroy our lives, to pollute our water, to destroy everything we have; [our] wealth, even our own language.",
+       "chunks": [
+        {
+         "en": "\"They come to destroy our lives,",
+         "ja": "「彼らは私たちの生活を壊しに来る"
+        },
+        {
+         "en": "to pollute our water,",
+         "ja": "私たちの水を汚しに"
+        },
+        {
+         "en": "to destroy everything we have;",
+         "ja": "私たちの持っているものすべてを壊しに"
+        },
+        {
+         "en": "[our] wealth, even our own language.",
+         "ja": "（私たちの）富や、私たち自身の言語さえも"
+        }
+       ],
+       "ja": "「彼らは私たちの生活を壊し、水を汚し、私たちの持っているものすべてを壊しに来ます。（私たちの）富も、私たち自身の言語さえも。",
+       "notes": [
+        "to destroy ..., to pollute ..., to destroy ...：目的を表す不定詞の並列。everything (that) we have（目的格の関係代名詞の省略）"
+       ]
+      },
+      {
+       "en": "Without any territory, without the jungle, we don't exist as indigenous people\", said Nenquimo.",
+       "chunks": [
+        {
+         "en": "Without any territory,",
+         "ja": "土地がなければ"
+        },
+        {
+         "en": "without the jungle,",
+         "ja": "ジャングルがなければ"
+        },
+        {
+         "en": "we don't exist",
+         "ja": "私たちは存在しない"
+        },
+        {
+         "en": "as indigenous people\",",
+         "ja": "先住民として」と"
+        },
+        {
+         "en": "said Nenquimo.",
+         "ja": "ネンキモは言った"
+        }
+       ],
+       "ja": "土地がなければ、ジャングルがなければ、私たちは先住民として存在できないのです」とネンキモは言いました。",
+       "notes": [
+        "without 〜「〜がなければ」（条件の意味）"
+       ]
+      },
+      {
+       "en": "She proudly states that her community still has \"many animals, many fish, lots of fruit, and we have clean air and water\".",
+       "chunks": [
+        {
+         "en": "She proudly states",
+         "ja": "彼女は誇らしげに述べる"
+        },
+        {
+         "en": "that her community still has",
+         "ja": "自分の地域には今も〜があると"
+        },
+        {
+         "en": "\"many animals, many fish, lots of fruit,",
+         "ja": "「たくさんの動物、たくさんの魚、たくさんの果物"
+        },
+        {
+         "en": "and we have clean air and water\".",
+         "ja": "そしてきれいな空気と水がある」"
+        }
+       ],
+       "ja": "彼女は、自分たちの地域には今も「たくさんの動物、たくさんの魚、たくさんの果物があり、きれいな空気と水がある」と誇らしげに語ります。",
+       "notes": []
+      },
+      {
+       "en": "That's the way she hopes it will be for her daughter Daime, whose name means \"rainbow\" in Wao-terero.",
+       "chunks": [
+        {
+         "en": "That's the way",
+         "ja": "それがあり方だ"
+        },
+        {
+         "en": "she hopes it will be",
+         "ja": "彼女がそうあってほしいと願う"
+        },
+        {
+         "en": "for her daughter Daime,",
+         "ja": "娘のダイメにとって"
+        },
+        {
+         "en": "whose name means \"rainbow\"",
+         "ja": "その名前は「虹」を意味する"
+        },
+        {
+         "en": "in Wao-terero.",
+         "ja": "ワオ・テレロ語で"
+        }
+       ],
+       "ja": "それが、ワオ・テレロ語で「虹」を意味する名前を持つ娘ダイメのためにも続いてほしいと彼女が願う姿です。",
+       "notes": [
+        "the way (that) S V「SがVするあり方」。, whose name ...（所有格の関係代名詞・非制限用法）「その名前は〜」"
+       ]
+      },
+      {
+       "en": "Nenquimo hopes that Daime will be able to live in a place that is still a \"green jungle, full of animals, full of ancestral medicines, full of joy and freedom\".",
+       "chunks": [
+        {
+         "en": "Nenquimo hopes",
+         "ja": "ネンキモは願っている"
+        },
+        {
+         "en": "that Daime will be able to live",
+         "ja": "ダイメが暮らせるようになることを"
+        },
+        {
+         "en": "in a place",
+         "ja": "場所で"
+        },
+        {
+         "en": "that is still a \"green jungle,",
+         "ja": "今も「緑のジャングルであり"
+        },
+        {
+         "en": "full of animals,",
+         "ja": "動物にあふれ"
+        },
+        {
+         "en": "full of ancestral medicines,",
+         "ja": "先祖から伝わる薬にあふれ"
+        },
+        {
+         "en": "full of joy and freedom\".",
+         "ja": "喜びと自由にあふれた」"
+        }
+       ],
+       "ja": "ネンキモは、ダイメが今も「緑のジャングルで、動物にあふれ、先祖から伝わる薬にあふれ、喜びと自由にあふれた」場所で暮らせることを願っています。",
+       "notes": [
+        "full of 〜「〜でいっぱいの」：形容詞句が jungle を後ろから修飾"
+       ]
+      }
+     ]
+    }
+   ],
+   "answers": {
+    "questions": [
+     {
+      "no": 1,
+      "q": "What is the Waorani tribe trying to protect their homeland from?",
+      "a_en": "They are trying to protect it from oil companies and farmers.",
+      "a_ja": "石油会社や農業者から守ろうとしている。",
+      "basis": "第1段落第4〜5文"
+     },
+     {
+      "no": 2,
+      "q": "What is the national language of Ecuador?",
+      "a_en": "It is Spanish.",
+      "a_ja": "スペイン語。",
+      "basis": "第2段落第2文"
+     },
+     {
+      "no": 3,
+      "q": "Why did Nenquimo go to the capital?",
+      "a_en": "She went there to negotiate with Ecuador's Environment and Energy Ministries in order to protect her people's land.",
+      "a_ja": "自分の民族の土地を守るため、エクアドルの環境省とエネルギー省と交渉しに行った。",
+      "basis": "第2段落第3〜4文"
+     },
+     {
+      "no": 4,
+      "q": "What is Ecuador's main export?",
+      "a_en": "Crude oil is Ecuador's main export.",
+      "a_ja": "原油。",
+      "basis": "第4段落第2文"
+     }
+    ],
+    "summary": [
+     {
+      "no": 1,
+      "a": "tribe"
+     },
+     {
+      "no": 2,
+      "a": "influential"
+     },
+     {
+      "no": 3,
+      "a": "traveled"
+     },
+     {
+      "no": 4,
+      "a": "protect"
+     },
+     {
+      "no": 5,
+      "a": "daughter"
+     }
+    ]
+   }
+  },
+  {
+   "unit": 10,
+   "reading_page": 90,
+   "blocks": [
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Earth has a rich variety of species below water and on land.",
+       "chunks": [
+        {
+         "en": "Earth has a rich variety of species",
+         "ja": "地球には豊かで多様な種が存在する"
+        },
+        {
+         "en": "below water and on land.",
+         "ja": "水中にも陸上にも"
+        }
+       ],
+       "ja": "地球には水中にも陸上にも豊かで多様な種が存在する。",
+       "notes": []
+      },
+      {
+       "en": "However, we have been losing biological diversity, also called biodiversity, at a very fast pace.",
+       "chunks": [
+        {
+         "en": "However, we have been losing",
+         "ja": "しかし私たちは失い続けている"
+        },
+        {
+         "en": "biological diversity,",
+         "ja": "生物学的多様性を"
+        },
+        {
+         "en": "also called biodiversity,",
+         "ja": "生物多様性とも呼ばれる"
+        },
+        {
+         "en": "at a very fast pace.",
+         "ja": "非常に速いペースで"
+        }
+       ],
+       "ja": "しかし私たちは、生物多様性とも呼ばれる生物学的多様性を非常に速いペースで失い続けている。",
+       "notes": [
+        "have been -ing（現在完了進行形）「ずっと〜し続けている」。also called 〜 は過去分詞句の挿入「〜とも呼ばれる」"
+       ]
+      },
+      {
+       "en": "The extinction of species can happen naturally, but science suggests that human actions are making this process much worse.",
+       "chunks": [
+        {
+         "en": "The extinction of species",
+         "ja": "種の絶滅は"
+        },
+        {
+         "en": "can happen naturally,",
+         "ja": "自然にも起こりうる"
+        },
+        {
+         "en": "but science suggests",
+         "ja": "しかし科学は示している"
+        },
+        {
+         "en": "that human actions",
+         "ja": "人間の活動が"
+        },
+        {
+         "en": "are making this process much worse.",
+         "ja": "この過程をはるかに悪化させていることを"
+        }
+       ],
+       "ja": "種の絶滅は自然にも起こりうるが、科学は人間の活動がこの過程をはるかに悪化させていることを示している。",
+       "notes": [
+        "make + O + C「OをCにする」。much + 比較級「はるかに〜」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Why is biodiversity important to us?",
+       "chunks": [
+        {
+         "en": "Why is biodiversity important",
+         "ja": "なぜ生物多様性は重要なのか"
+        },
+        {
+         "en": "to us?",
+         "ja": "私たちにとって"
+        }
+       ],
+       "ja": "なぜ生物多様性は私たちにとって重要なのか。",
+       "notes": []
+      },
+      {
+       "en": "First, it provides all living creatures the food we need in order to live.",
+       "chunks": [
+        {
+         "en": "First, it provides all living creatures",
+         "ja": "第一に、それはすべての生き物に与えてくれる"
+        },
+        {
+         "en": "the food we need",
+         "ja": "私たちが必要とする食物を"
+        },
+        {
+         "en": "in order to live.",
+         "ja": "生きるために"
+        }
+       ],
+       "ja": "第一に、それはすべての生き物に、生きるために必要な食物を与えてくれる。",
+       "notes": [
+        "provide + 人 + 物「人に物を与える」（provide 人 with 物 が一般的）。the food (that) we need は目的格関係代名詞の省略。in order to 〜「〜するために」"
+       ]
+      },
+      {
+       "en": "Second, it is an important part of the ecosystem that supplies clean air and water and helps with the pollination of plants.",
+       "chunks": [
+        {
+         "en": "Second, it is an important part",
+         "ja": "第二に、それは重要な一部である"
+        },
+        {
+         "en": "of the ecosystem",
+         "ja": "生態系の"
+        },
+        {
+         "en": "that supplies clean air and water",
+         "ja": "きれいな空気と水を供給し"
+        },
+        {
+         "en": "and helps with the pollination of plants.",
+         "ja": "植物の授粉を助ける"
+        }
+       ],
+       "ja": "第二に、それはきれいな空気と水を供給し、植物の授粉を助ける生態系の重要な一部である。",
+       "notes": [
+        "that は主格の関係代名詞で the ecosystem を修飾し、supplies と helps が並列。help with 〜「〜を助ける、〜に役立つ」"
+       ]
+      },
+      {
+       "en": "Third, it supports our recreational activities such as hiking, fishing and camping.",
+       "chunks": [
+        {
+         "en": "Third, it supports our recreational activities",
+         "ja": "第三に、それは私たちの娯楽活動を支えている"
+        },
+        {
+         "en": "such as hiking, fishing and camping.",
+         "ja": "ハイキングや釣り、キャンプといった"
+        }
+       ],
+       "ja": "第三に、それはハイキングや釣り、キャンプといった私たちの娯楽活動を支えている。",
+       "notes": []
+      },
+      {
+       "en": "Some people believe that every species on earth should have a value and a right to exist.",
+       "chunks": [
+        {
+         "en": "Some people believe",
+         "ja": "〜と考える人もいる"
+        },
+        {
+         "en": "that every species on earth",
+         "ja": "地球上のすべての種には"
+        },
+        {
+         "en": "should have a value",
+         "ja": "価値があるはずだ"
+        },
+        {
+         "en": "and a right to exist.",
+         "ja": "そして存在する権利が"
+        }
+       ],
+       "ja": "地球上のすべての種には価値と存在する権利があるはずだと考える人もいる。",
+       "notes": [
+        "Some people 〜「〜する人もいる」。a right to 〜「〜する権利」（不定詞の形容詞的用法）"
+       ]
+      },
+      {
+       "en": "It is therefore very important to protect biodiversity.",
+       "chunks": [
+        {
+         "en": "It is therefore very important",
+         "ja": "したがって、とても重要である"
+        },
+        {
+         "en": "to protect biodiversity.",
+         "ja": "生物多様性を守ることは"
+        }
+       ],
+       "ja": "だからこそ、生物多様性を守ることはとても重要なのだ。",
+       "notes": [
+        "It is ... to 〜「〜することは…だ」（形式主語 it）"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "The problem of biodiversity loss can be traced back to the Industrial Revolution at the end of the 18th century.",
+       "chunks": [
+        {
+         "en": "The problem of biodiversity loss",
+         "ja": "生物多様性の喪失という問題は"
+        },
+        {
+         "en": "can be traced back",
+         "ja": "さかのぼることができる"
+        },
+        {
+         "en": "to the Industrial Revolution",
+         "ja": "産業革命にまで"
+        },
+        {
+         "en": "at the end of the 18th century.",
+         "ja": "18世紀末の"
+        }
+       ],
+       "ja": "生物多様性の喪失という問題は、18世紀末の産業革命にまでさかのぼることができる。",
+       "notes": [
+        "trace A back to B「Aの起源をBにさかのぼる」の受動態 A can be traced back to B"
+       ]
+      },
+      {
+       "en": "In those days, people started using machines and chemicals such as pesticides and fertilizers much more heavily.",
+       "chunks": [
+        {
+         "en": "In those days,",
+         "ja": "当時"
+        },
+        {
+         "en": "people started using machines and chemicals",
+         "ja": "人々は機械や化学物質を使い始めた"
+        },
+        {
+         "en": "such as pesticides and fertilizers",
+         "ja": "殺虫剤や肥料などの"
+        },
+        {
+         "en": "much more heavily.",
+         "ja": "ずっと大量に"
+        }
+       ],
+       "ja": "当時、人々は機械や、殺虫剤・肥料などの化学物質をずっと大量に使い始めた。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "According to the United Nations Food and Agricultural Organization*, we lost 178 million hectares** of forest area between 1990 and 2010.",
+       "chunks": [
+        {
+         "en": "According to the United Nations Food and Agricultural Organization*,",
+         "ja": "国連食糧農業機関によると"
+        },
+        {
+         "en": "we lost 178 million hectares** of forest area",
+         "ja": "私たちは1億7800万ヘクタールの森林面積を失った"
+        },
+        {
+         "en": "between 1990 and 2010.",
+         "ja": "1990年から2010年の間に"
+        }
+       ],
+       "ja": "国連食糧農業機関によると、1990年から2010年の間に私たちは1億7800万ヘクタールの森林面積を失った。",
+       "notes": [
+        "according to 〜「〜によると」。※教科書の注では 1 hectare = 1,000m² とあるが、実際は1ヘクタール＝10,000m²"
+       ]
+      },
+      {
+       "en": "This is a loss of an area about the size of Libya.",
+       "chunks": [
+        {
+         "en": "This is a loss of an area",
+         "ja": "これは面積を失ったことになる"
+        },
+        {
+         "en": "about the size of Libya.",
+         "ja": "リビアほどの広さの"
+        }
+       ],
+       "ja": "これはリビアほどの広さの面積を失ったことになる。",
+       "notes": []
+      },
+      {
+       "en": "It is said that the extinction of species is happening 100 to 1,000 times faster than what is normal.",
+       "chunks": [
+        {
+         "en": "It is said that",
+         "ja": "〜といわれている"
+        },
+        {
+         "en": "the extinction of species is happening",
+         "ja": "種の絶滅は起きている"
+        },
+        {
+         "en": "100 to 1,000 times faster",
+         "ja": "100倍から1000倍の速さで"
+        },
+        {
+         "en": "than what is normal.",
+         "ja": "通常よりも"
+        }
+       ],
+       "ja": "種の絶滅は通常の100倍から1000倍の速さで起きているといわれる。",
+       "notes": [
+        "It is said that 〜「〜といわれている」。X times + 比較級 + than 〜「〜よりX倍…」。what is normal「通常の状態」（関係代名詞 what）"
+       ]
+      },
+      {
+       "en": "Recent research indicates that around 1 million species are currently threatened by extinction.",
+       "chunks": [
+        {
+         "en": "Recent research indicates",
+         "ja": "最近の研究は示している"
+        },
+        {
+         "en": "that around 1 million species",
+         "ja": "およそ100万種が"
+        },
+        {
+         "en": "are currently threatened by extinction.",
+         "ja": "現在、絶滅の危機にさらされていることを"
+        }
+       ],
+       "ja": "最近の研究では、現在およそ100万種が絶滅の危機にさらされていることが示されている。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Efforts have been made for environmental conservation.",
+       "chunks": [
+        {
+         "en": "Efforts have been made",
+         "ja": "努力はなされてきた"
+        },
+        {
+         "en": "for environmental conservation.",
+         "ja": "環境保全のために"
+        }
+       ],
+       "ja": "環境保全のための努力はなされてきた。",
+       "notes": [
+        "make an effort「努力する」の受動態（現在完了）Efforts have been made「努力がなされてきた」"
+       ]
+      },
+      {
+       "en": "We have regulations to restrict human activities leading to overexploitation.",
+       "chunks": [
+        {
+         "en": "We have regulations",
+         "ja": "規制がある"
+        },
+        {
+         "en": "to restrict human activities",
+         "ja": "人間の活動を制限する"
+        },
+        {
+         "en": "leading to overexploitation.",
+         "ja": "乱獲・乱開発につながる"
+        }
+       ],
+       "ja": "乱獲・乱開発につながる人間の活動を制限する規制がある。",
+       "notes": [
+        "to restrict は regulations を修飾する形容詞的用法。leading to 〜 は現在分詞句で activities を修飾。lead to 〜「〜につながる」"
+       ]
+      },
+      {
+       "en": "Attention is paid to invasive species, as they may drive wild species to extinction.",
+       "chunks": [
+        {
+         "en": "Attention is paid",
+         "ja": "注意が払われている"
+        },
+        {
+         "en": "to invasive species,",
+         "ja": "侵入種に"
+        },
+        {
+         "en": "as they may drive wild species",
+         "ja": "それらは野生種を追いやるおそれがあるので"
+        },
+        {
+         "en": "to extinction.",
+         "ja": "絶滅に"
+        }
+       ],
+       "ja": "侵入種は野生種を絶滅に追いやるおそれがあるため、注意が払われている。",
+       "notes": [
+        "pay attention to 〜 の受動態 Attention is paid to 〜。理由の as「〜なので」。drive A to B「AをBに追いやる」"
+       ]
+      },
+      {
+       "en": "We must also put more effort into working to restore destroyed forests.",
+       "chunks": [
+        {
+         "en": "We must also put more effort",
+         "ja": "私たちはもっと力を注がなければならない"
+        },
+        {
+         "en": "into working to restore destroyed forests.",
+         "ja": "破壊された森林を回復させる取り組みにも"
+        }
+       ],
+       "ja": "私たちは破壊された森林を回復させる取り組みにも、もっと力を注がなければならない。",
+       "notes": [
+        "put effort into 〜「〜に力を注ぐ」"
+       ]
+      },
+      {
+       "en": "Other problems, such as materials that create pollution (e.g., plastic) and environmental degradation (e.g., desertification) still remain.",
+       "chunks": [
+        {
+         "en": "Other problems,",
+         "ja": "他の問題は"
+        },
+        {
+         "en": "such as materials that create pollution (e.g., plastic)",
+         "ja": "汚染を生む素材（例：プラスチック）や"
+        },
+        {
+         "en": "and environmental degradation (e.g., desertification)",
+         "ja": "環境の悪化（例：砂漠化）といった"
+        },
+        {
+         "en": "still remain.",
+         "ja": "依然として残っている"
+        }
+       ],
+       "ja": "汚染を生む素材（例：プラスチック）や環境の悪化（例：砂漠化）といった他の問題は、依然として残っている。",
+       "notes": [
+        "主語 Other problems と動詞 still remain の間に such as 〜 が挿入されている。e.g. = for example「例えば」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Biodiversity is the planet's life-support system.",
+       "chunks": [
+        {
+         "en": "Biodiversity is",
+         "ja": "生物多様性は"
+        },
+        {
+         "en": "the planet's life-support system.",
+         "ja": "地球の生命維持システムである"
+        }
+       ],
+       "ja": "生物多様性は地球の生命維持システムである。",
+       "notes": []
+      },
+      {
+       "en": "We can only maintain this great system with a strong commitment, effective solutions, and by working together.",
+       "chunks": [
+        {
+         "en": "We can only maintain this great system",
+         "ja": "私たちがこの偉大なシステムを維持できるのは"
+        },
+        {
+         "en": "with a strong commitment,",
+         "ja": "強い決意と"
+        },
+        {
+         "en": "effective solutions,",
+         "ja": "効果的な解決策"
+        },
+        {
+         "en": "and by working together.",
+         "ja": "そして協力し合うことによってのみだ"
+        }
+       ],
+       "ja": "この偉大なシステムは、強い決意と効果的な解決策、そして協力し合うことによってのみ維持できる。",
+       "notes": [
+        "can only 〜 with A / by B「AやBによってのみ〜できる」（only は後ろの手段を限定）"
+       ]
+      },
+      {
+       "en": "We need to take action immediately to make sure the earth's rich biodiversity is not lost.",
+       "chunks": [
+        {
+         "en": "We need to take action immediately",
+         "ja": "私たちはただちに行動を起こす必要がある"
+        },
+        {
+         "en": "to make sure",
+         "ja": "確実にするために"
+        },
+        {
+         "en": "the earth's rich biodiversity is not lost.",
+         "ja": "地球の豊かな生物多様性が失われないことを"
+        }
+       ],
+       "ja": "地球の豊かな生物多様性が失われないよう、私たちはただちに行動を起こす必要がある。",
+       "notes": [
+        "make sure (that) 〜「確実に〜するようにする」。take action「行動を起こす」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "extra",
+     "text": "*FAO. 2020. Global Forest Resources Assessment 2020 – Key Findings."
+    }
+   ],
+   "answers": {
+    "questions": [
+     {
+      "no": 1,
+      "q": "How does biodiversity help us to live?",
+      "a_en": "It provides the food we need to live, it is an important part of the ecosystem that supplies clean air and water and helps with the pollination of plants, and it supports our recreational activities.",
+      "a_ja": "生きるために必要な食物を与えてくれるうえ、きれいな空気と水を供給し植物の授粉を助ける生態系の重要な一部であり、さらに私たちの娯楽活動も支えている。",
+      "basis": "第2段落"
+     },
+     {
+      "no": 2,
+      "q": "When did human activities begin to greatly increase the loss of biodiversity?",
+      "a_en": "They began at the time of the Industrial Revolution at the end of the 18th century, when people started using machines and chemicals much more heavily.",
+      "a_ja": "18世紀末の産業革命の時期で、人々が機械や化学物質をずっと大量に使い始めたころである。",
+      "basis": "第3段落"
+     },
+     {
+      "no": 3,
+      "q": "Why is the present rate of extinction of species a problem?",
+      "a_en": "Because species are becoming extinct 100 to 1,000 times faster than normal, and around 1 million species are now threatened by extinction.",
+      "a_ja": "種の絶滅が通常の100倍から1000倍の速さで起きており、現在およそ100万種が絶滅の危機にさらされているから。",
+      "basis": "第4段落"
+     },
+     {
+      "no": 4,
+      "q": "Why do we need to pay attention to invasive species?",
+      "a_en": "Because they may drive wild species to extinction.",
+      "a_ja": "侵入種は野生種を絶滅に追いやるおそれがあるから。",
+      "basis": "第5段落"
+     }
+    ],
+    "summary": [
+     {
+      "no": 1,
+      "a": "species"
+     },
+     {
+      "no": 2,
+      "a": "biodiversity"
+     },
+     {
+      "no": 3,
+      "a": "1"
+     },
+     {
+      "no": 4,
+      "a": "restore"
+     },
+     {
+      "no": 5,
+      "a": "life-support"
+     }
+    ]
+   }
+  },
+  {
+   "unit": 11,
+   "reading_page": 98,
+   "blocks": [
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "The number of people living in extreme poverty has greatly decreased in past decades.",
+       "chunks": [
+        {
+         "en": "The number of people",
+         "ja": "人の数は"
+        },
+        {
+         "en": "living in extreme poverty",
+         "ja": "極度の貧困の中で暮らす"
+        },
+        {
+         "en": "has greatly decreased",
+         "ja": "大きく減少した"
+        },
+        {
+         "en": "in past decades.",
+         "ja": "過去数十年で"
+        }
+       ],
+       "ja": "極度の貧困の中で暮らす人の数は、過去数十年で大きく減少した。",
+       "notes": [
+        "the number of 〜「〜の数」（単数扱いなので has）。living 〜 は現在分詞句で people を修飾"
+       ]
+      },
+      {
+       "en": "However, many people still live without a job.",
+       "chunks": [
+        {
+         "en": "However, many people still live",
+         "ja": "しかし、いまだに多くの人が暮らしている"
+        },
+        {
+         "en": "without a job.",
+         "ja": "仕事のないまま"
+        }
+       ],
+       "ja": "しかし、いまだに多くの人が仕事のないまま暮らしている。",
+       "notes": []
+      },
+      {
+       "en": "The International Labour Organization (ILO) reported that about 172 million people did not have a job in 2018.",
+       "chunks": [
+        {
+         "en": "The International Labour Organization (ILO) reported",
+         "ja": "国際労働機関（ILO）は報告した"
+        },
+        {
+         "en": "that about 172 million people",
+         "ja": "約1億7200万人が"
+        },
+        {
+         "en": "did not have a job",
+         "ja": "職に就いていなかったと"
+        },
+        {
+         "en": "in 2018.",
+         "ja": "2018年に"
+        }
+       ],
+       "ja": "国際労働機関（ILO）は、2018年に約1億7200万人が職に就いていなかったと報告した。",
+       "notes": []
+      },
+      {
+       "en": "It says that 470 million new jobs must be created by 2030.",
+       "chunks": [
+        {
+         "en": "It says that",
+         "ja": "ILOは〜としている"
+        },
+        {
+         "en": "470 million new jobs must be created",
+         "ja": "4億7000万の新たな雇用が生み出されなければならない"
+        },
+        {
+         "en": "by 2030.",
+         "ja": "2030年までに"
+        }
+       ],
+       "ja": "ILOは、2030年までに4億7000万の新たな雇用を生み出さなければならないとしている。",
+       "notes": [
+        "助動詞 + 受動態 must be created「生み出されなければならない」。by 〜「〜までに」（期限）"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Job creation is important, but jobs must be decent.",
+       "chunks": [
+        {
+         "en": "Job creation is important,",
+         "ja": "雇用の創出は重要だ"
+        },
+        {
+         "en": "but jobs must be decent.",
+         "ja": "しかしその仕事はディーセントでなければならない"
+        }
+       ],
+       "ja": "雇用の創出は重要だが、その仕事はディーセント（働きがいのある人間らしいもの）でなければならない。",
+       "notes": []
+      },
+      {
+       "en": "Decent work is defined by ILO as \"productive work for women and men in conditions of freedom, equity, security and human dignity\".",
+       "chunks": [
+        {
+         "en": "Decent work is defined by ILO",
+         "ja": "ディーセント・ワークはILOによって定義されている"
+        },
+        {
+         "en": "as \"productive work for women and men",
+         "ja": "「女性と男性のための生産的な仕事」として"
+        },
+        {
+         "en": "in conditions of freedom, equity, security and human dignity\".",
+         "ja": "自由、公平、安全、人間の尊厳が保たれた条件のもとでの"
+        }
+       ],
+       "ja": "ILOはディーセント・ワークを「自由、公平、安全、人間の尊厳が保たれた条件のもとでの、女性と男性のための生産的な仕事」と定義している。",
+       "notes": [
+        "define A as B「AをBと定義する」の受動態 A is defined (by 〜) as B"
+       ]
+      },
+      {
+       "en": "However, 160 million children were engaged in child labor at the beginning of 2020*.",
+       "chunks": [
+        {
+         "en": "However, 160 million children",
+         "ja": "しかし、1億6000万人の子どもが"
+        },
+        {
+         "en": "were engaged in child labor",
+         "ja": "児童労働に従事していた"
+        },
+        {
+         "en": "at the beginning of 2020*.",
+         "ja": "2020年初めの時点で"
+        }
+       ],
+       "ja": "しかし2020年初めの時点で、1億6000万人の子どもが児童労働に従事していた。",
+       "notes": [
+        "be engaged in 〜「〜に従事している」"
+       ]
+      },
+      {
+       "en": "79 million of them work in hazardous job conditions involving night work, work underground, sexual abuse, and more.",
+       "chunks": [
+        {
+         "en": "79 million of them work",
+         "ja": "そのうち7900万人は働いている"
+        },
+        {
+         "en": "in hazardous job conditions",
+         "ja": "危険な労働条件のもとで"
+        },
+        {
+         "en": "involving night work, work underground,",
+         "ja": "夜間労働や地下での労働"
+        },
+        {
+         "en": "sexual abuse, and more.",
+         "ja": "性的虐待などを伴う"
+        }
+       ],
+       "ja": "そのうち7900万人は、夜間労働や地下での労働、性的虐待などを伴う危険な労働条件のもとで働いている。",
+       "notes": [
+        "involving 〜 は現在分詞句で conditions を後ろから修飾「〜を伴う」"
+       ]
+      },
+      {
+       "en": "These jobs threaten their health, safety, and psychological development.",
+       "chunks": [
+        {
+         "en": "These jobs threaten",
+         "ja": "こうした仕事はおびやかす"
+        },
+        {
+         "en": "their health, safety, and psychological development.",
+         "ja": "子どもたちの健康や安全、心の発達を"
+        }
+       ],
+       "ja": "こうした仕事は子どもたちの健康や安全、心の発達をおびやかす。",
+       "notes": []
+      },
+      {
+       "en": "The ILO** also reported that about 20.5 million adults were forced into work.",
+       "chunks": [
+        {
+         "en": "The ILO** also reported",
+         "ja": "ILOはまた報告した"
+        },
+        {
+         "en": "that about 20.5 million adults",
+         "ja": "約2050万人の大人が"
+        },
+        {
+         "en": "were forced into work.",
+         "ja": "強制労働をさせられていたと"
+        }
+       ],
+       "ja": "ILOはまた、約2050万人の大人が強制労働をさせられていたと報告した。",
+       "notes": [
+        "force A into B「AにBを無理やりさせる」の受動態 A is forced into B"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "It is important to know that forced labor and other work-related problems do not only happen in low-income countries.",
+       "chunks": [
+        {
+         "en": "It is important to know",
+         "ja": "知っておくことが大切だ"
+        },
+        {
+         "en": "that forced labor and other work-related problems",
+         "ja": "強制労働やその他の労働に関する問題は"
+        },
+        {
+         "en": "do not only happen",
+         "ja": "起きているわけではない"
+        },
+        {
+         "en": "in low-income countries.",
+         "ja": "低所得国だけで"
+        }
+       ],
+       "ja": "強制労働やその他の労働問題は低所得国だけで起きているわけではないと知っておくことが大切だ。",
+       "notes": [
+        "It is ... to 〜（形式主語）「〜することは…だ」。not only 〜「〜だけではない」"
+       ]
+      },
+      {
+       "en": "In 2016, 2 million child-laborers lived in high-income countries.",
+       "chunks": [
+        {
+         "en": "In 2016,",
+         "ja": "2016年には"
+        },
+        {
+         "en": "2 million child-laborers lived",
+         "ja": "200万人の児童労働者が暮らしていた"
+        },
+        {
+         "en": "in high-income countries.",
+         "ja": "高所得国で"
+        }
+       ],
+       "ja": "2016年には、200万人の児童労働者が高所得国で暮らしていた。",
+       "notes": []
+      },
+      {
+       "en": "Even in developed nations such as Japan, problems like overwork, not enough parental leave, and limited opportunities for migrant workers have existed for many decades.",
+       "chunks": [
+        {
+         "en": "Even in developed nations such as Japan,",
+         "ja": "日本のような先進国でさえ"
+        },
+        {
+         "en": "problems like overwork, not enough parental leave,",
+         "ja": "過重労働や不十分な育児休暇"
+        },
+        {
+         "en": "and limited opportunities for migrant workers",
+         "ja": "そして出稼ぎ労働者の機会の少なさといった問題が"
+        },
+        {
+         "en": "have existed for many decades.",
+         "ja": "何十年も存在してきた"
+        }
+       ],
+       "ja": "日本のような先進国でさえ、過重労働、育児休暇の不足、出稼ぎ労働者の機会の少なさといった問題が何十年も続いてきた。",
+       "notes": [
+        "現在完了（継続）have existed for 〜「〜の間ずっと存在してきた」。like 〜「〜のような」"
+       ]
+      },
+      {
+       "en": "In thinking about decent work, we must not forget about people with disabilities.",
+       "chunks": [
+        {
+         "en": "In thinking about decent work,",
+         "ja": "ディーセント・ワークを考えるうえで"
+        },
+        {
+         "en": "we must not forget",
+         "ja": "私たちは忘れてはならない"
+        },
+        {
+         "en": "about people with disabilities.",
+         "ja": "障害のある人々のことを"
+        }
+       ],
+       "ja": "ディーセント・ワークを考えるうえで、障害のある人々のことも忘れてはならない。",
+       "notes": [
+        "in -ing「〜するときに、〜するうえで」"
+       ]
+      },
+      {
+       "en": "According to the United Nations, over 1 billion people live with some form of disability.",
+       "chunks": [
+        {
+         "en": "According to the United Nations,",
+         "ja": "国連によると"
+        },
+        {
+         "en": "over 1 billion people live",
+         "ja": "10億人以上が暮らしている"
+        },
+        {
+         "en": "with some form of disability.",
+         "ja": "何らかの障害とともに"
+        }
+       ],
+       "ja": "国連によると、10億人以上が何らかの障害とともに暮らしている。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "One way to address these problems is to utilize modern technology.",
+       "chunks": [
+        {
+         "en": "One way to address these problems",
+         "ja": "これらの問題に取り組む方法の一つは"
+        },
+        {
+         "en": "is to utilize modern technology.",
+         "ja": "現代のテクノロジーを活用することだ"
+        }
+       ],
+       "ja": "これらの問題に取り組む方法の一つは、現代のテクノロジーを活用することだ。",
+       "notes": [
+        "way to 〜「〜する方法」（形容詞的用法）。is to 〜「〜することだ」（名詞的用法・補語）"
+       ]
+      },
+      {
+       "en": "Robots are already doing some dangerous jobs instead of humans.",
+       "chunks": [
+        {
+         "en": "Robots are already doing",
+         "ja": "ロボットはすでにこなしている"
+        },
+        {
+         "en": "some dangerous jobs",
+         "ja": "危険な仕事の一部を"
+        },
+        {
+         "en": "instead of humans.",
+         "ja": "人間に代わって"
+        }
+       ],
+       "ja": "ロボットはすでに、人間に代わって危険な仕事の一部をこなしている。",
+       "notes": []
+      },
+      {
+       "en": "Virtual assistants with artificial intelligence such as Siri can help people manage their schedule more efficiently.",
+       "chunks": [
+        {
+         "en": "Virtual assistants with artificial intelligence",
+         "ja": "人工知能を備えたバーチャルアシスタントは"
+        },
+        {
+         "en": "such as Siri",
+         "ja": "Siriのような"
+        },
+        {
+         "en": "can help people manage their schedule",
+         "ja": "人々が予定を管理するのを助けることができる"
+        },
+        {
+         "en": "more efficiently.",
+         "ja": "より効率的に"
+        }
+       ],
+       "ja": "Siriのような人工知能を備えたバーチャルアシスタントは、人々がより効率的に予定を管理する手助けになる。",
+       "notes": [
+        "help + O + 原形「Oが〜するのを助ける」"
+       ]
+      },
+      {
+       "en": "Information and communications technology can help people work remotely while caring for their children at home.",
+       "chunks": [
+        {
+         "en": "Information and communications technology",
+         "ja": "情報通信技術は"
+        },
+        {
+         "en": "can help people work remotely",
+         "ja": "人々が遠隔で働くのを助けることができる"
+        },
+        {
+         "en": "while caring for their children at home.",
+         "ja": "家で子どもの世話をしながら"
+        }
+       ],
+       "ja": "情報通信技術は、家で子どもの世話をしながら遠隔で働くことを可能にする。",
+       "notes": [
+        "while -ing「〜しながら」（接続詞＋分詞）。care for 〜「〜の世話をする」"
+       ]
+      },
+      {
+       "en": "People nowadays can start a business with just a smartphone connected to the Internet by using financial services such as online and mobile payments.",
+       "chunks": [
+        {
+         "en": "People nowadays can start a business",
+         "ja": "今では人々は事業を始めることができる"
+        },
+        {
+         "en": "with just a smartphone",
+         "ja": "スマートフォン1台だけで"
+        },
+        {
+         "en": "connected to the Internet",
+         "ja": "インターネットにつながった"
+        },
+        {
+         "en": "by using financial services",
+         "ja": "金融サービスを使うことによって"
+        },
+        {
+         "en": "such as online and mobile payments.",
+         "ja": "オンライン決済やモバイル決済などの"
+        }
+       ],
+       "ja": "今ではオンライン決済やモバイル決済などの金融サービスを使えば、インターネットにつながったスマートフォン1台で事業を始めることもできる。",
+       "notes": [
+        "connected to 〜 は過去分詞句で smartphone を修飾。by -ing「〜することによって」"
+       ]
+      },
+      {
+       "en": "Assistive technology such as robotic arms and legs or electric wheelchairs are now helping people with disabilities to pursue a variety of career goals.",
+       "chunks": [
+        {
+         "en": "Assistive technology",
+         "ja": "支援技術は"
+        },
+        {
+         "en": "such as robotic arms and legs or electric wheelchairs",
+         "ja": "ロボットの腕や脚、電動車いすといった"
+        },
+        {
+         "en": "are now helping people with disabilities",
+         "ja": "今、障害のある人々を助けている"
+        },
+        {
+         "en": "to pursue a variety of career goals.",
+         "ja": "さまざまなキャリアの目標を追い求めるのを"
+        }
+       ],
+       "ja": "ロボットの腕や脚、電動車いすといった支援技術は、障害のある人々がさまざまなキャリアの目標を追い求めるのを助けている。",
+       "notes": [
+        "help + O + to 〜「Oが〜するのを助ける」（to は省略可）。a variety of 〜「さまざまな〜」"
+       ]
+      },
+      {
+       "en": "Technology cannot solve all problems, but by using our creative thinking skills it can help build a more sustainable society, full of decent work.",
+       "chunks": [
+        {
+         "en": "Technology cannot solve all problems,",
+         "ja": "テクノロジーがすべての問題を解決できるわけではない"
+        },
+        {
+         "en": "but by using our creative thinking skills",
+         "ja": "しかし創造的な思考力を使うことで"
+        },
+        {
+         "en": "it can help build a more sustainable society,",
+         "ja": "より持続可能な社会を築く助けになりうる"
+        },
+        {
+         "en": "full of decent work.",
+         "ja": "ディーセント・ワークにあふれた"
+        }
+       ],
+       "ja": "テクノロジーですべての問題が解決できるわけではないが、創造的な思考力を使えば、ディーセント・ワークにあふれた、より持続可能な社会を築く助けになる。",
+       "notes": [
+        "not ... all「すべてが〜というわけではない」（部分否定）。help + 原形「〜するのに役立つ」。full of 〜 が society を後ろから修飾"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "extra",
+     "text": "*ILO (2021). Child Labour: Global estimates 2020, trends and the road forward"
+    },
+    {
+     "type": "extra",
+     "text": "**ILO (2018). Ending forced labour by 2030: A review of policies and programmes"
+    }
+   ],
+   "answers": {
+    "questions": [
+     {
+      "no": 1,
+      "q": "According to the ILO, how many people lived without a job in 2018?",
+      "a_en": "About 172 million people lived without a job in 2018.",
+      "a_ja": "2018年には約1億7200万人が仕事のないまま暮らしていた。",
+      "basis": "第1段落"
+     },
+     {
+      "no": 2,
+      "q": "How can hazardous work affect children?",
+      "a_en": "It can threaten their health, safety, and psychological development.",
+      "a_ja": "子どもたちの健康や安全、心の発達をおびやかすおそれがある。",
+      "basis": "第2段落"
+     },
+     {
+      "no": 3,
+      "q": "According to the ILO, how many children were engaged in child labor in high-income countries in 2016?",
+      "a_en": "About 2 million children were engaged in child labor in high-income countries in 2016.",
+      "a_ja": "2016年には約200万人の子どもが高所得国で児童労働に従事していた。",
+      "basis": "第3段落"
+     },
+     {
+      "no": 4,
+      "q": "How can technology help people work and care for children at the same time?",
+      "a_en": "Information and communications technology can help people work remotely while caring for their children at home.",
+      "a_ja": "情報通信技術によって、家で子どもの世話をしながら遠隔で働くことができる。",
+      "basis": "第4段落"
+     }
+    ],
+    "summary": [
+     {
+      "no": 1,
+      "a": "job"
+     },
+     {
+      "no": 2,
+      "a": "decent"
+     },
+     {
+      "no": 3,
+      "a": "child"
+     },
+     {
+      "no": 4,
+      "a": "disabilities"
+     },
+     {
+      "no": 5,
+      "a": "technology"
+     }
+    ]
+   }
+  },
+  {
+   "unit": 12,
+   "reading_page": 106,
+   "blocks": [
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Strong institutions are necessary for promoting peace and justice around the world.",
+       "chunks": [
+        {
+         "en": "Strong institutions are necessary",
+         "ja": "強固な制度・機関が必要だ"
+        },
+        {
+         "en": "for promoting peace and justice",
+         "ja": "平和と正義を推進するためには"
+        },
+        {
+         "en": "around the world.",
+         "ja": "世界中で"
+        }
+       ],
+       "ja": "世界中で平和と正義を推進するには、強固な制度・機関が必要だ。",
+       "notes": []
+      },
+      {
+       "en": "Let us learn about some of these.",
+       "chunks": [
+        {
+         "en": "Let us learn about",
+         "ja": "学んでみよう"
+        },
+        {
+         "en": "some of these.",
+         "ja": "そのいくつかについて"
+        }
+       ],
+       "ja": "そのいくつかについて学んでみよう。",
+       "notes": [
+        "Let us 〜「〜しよう」（= Let's 〜）"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Fairtrade International is an organization that helps producers in developing countries sell goods with fairness and sustainability.",
+       "chunks": [
+        {
+         "en": "Fairtrade International is an organization",
+         "ja": "フェアトレード・インターナショナルは組織である"
+        },
+        {
+         "en": "that helps producers in developing countries",
+         "ja": "途上国の生産者を助ける"
+        },
+        {
+         "en": "sell goods",
+         "ja": "商品を売るのを"
+        },
+        {
+         "en": "with fairness and sustainability.",
+         "ja": "公正さと持続可能性をもって"
+        }
+       ],
+       "ja": "フェアトレード・インターナショナルは、途上国の生産者が公正さと持続可能性をもって商品を売れるよう支援する組織である。",
+       "notes": [
+        "that は主格の関係代名詞。help + O + 原形「Oが〜するのを助ける」"
+       ]
+      },
+      {
+       "en": "It focuses on products that are usually sent from developing to developed countries.",
+       "chunks": [
+        {
+         "en": "It focuses on products",
+         "ja": "それは産品に焦点を当てている"
+        },
+        {
+         "en": "that are usually sent",
+         "ja": "通常送られる"
+        },
+        {
+         "en": "from developing to developed countries.",
+         "ja": "途上国から先進国へ"
+        }
+       ],
+       "ja": "主に途上国から先進国へ送られる産品に焦点を当てている。",
+       "notes": [
+        "focus on 〜「〜に焦点を当てる」。from developing (countries) to developed countries（繰り返しの省略）"
+       ]
+      },
+      {
+       "en": "They promote eco-friendly farming and fair labor practices.",
+       "chunks": [
+        {
+         "en": "They promote",
+         "ja": "彼らは推進している"
+        },
+        {
+         "en": "eco-friendly farming and fair labor practices.",
+         "ja": "環境にやさしい農業と公正な労働慣行を"
+        }
+       ],
+       "ja": "環境にやさしい農業と公正な労働慣行を推進している。",
+       "notes": []
+      },
+      {
+       "en": "One example of a product targeted by Fairtrade International is cacao, the main ingredient in chocolate.",
+       "chunks": [
+        {
+         "en": "One example of a product",
+         "ja": "産品の一例は"
+        },
+        {
+         "en": "targeted by Fairtrade International",
+         "ja": "フェアトレード・インターナショナルが対象とする"
+        },
+        {
+         "en": "is cacao,",
+         "ja": "カカオである"
+        },
+        {
+         "en": "the main ingredient in chocolate.",
+         "ja": "チョコレートの主原料である"
+        }
+       ],
+       "ja": "フェアトレード・インターナショナルが対象とする産品の一例が、チョコレートの主原料であるカカオだ。",
+       "notes": [
+        "targeted by 〜 は過去分詞句で a product を修飾。cacao, the main ingredient 〜 は同格「〜であるカカオ」"
+       ]
+      },
+      {
+       "en": "Small family farmers grow 90% of the world's cacao.",
+       "chunks": [
+        {
+         "en": "Small family farmers grow",
+         "ja": "小規模な家族経営の農家が育てている"
+        },
+        {
+         "en": "90% of the world's cacao.",
+         "ja": "世界のカカオの90%を"
+        }
+       ],
+       "ja": "世界のカカオの90%は小規模な家族経営の農家が育てている。",
+       "notes": []
+      },
+      {
+       "en": "However, they receive very little for their production.",
+       "chunks": [
+        {
+         "en": "However, they receive very little",
+         "ja": "しかし彼らが受け取る額はごくわずかだ"
+        },
+        {
+         "en": "for their production.",
+         "ja": "生産に対して"
+        }
+       ],
+       "ja": "しかし彼らが生産に対して受け取る額はごくわずかだ。",
+       "notes": []
+      },
+      {
+       "en": "Most of the profit from chocolate goes to major manufacturers in developed countries.",
+       "chunks": [
+        {
+         "en": "Most of the profit from chocolate",
+         "ja": "チョコレートの利益の大部分は"
+        },
+        {
+         "en": "goes to major manufacturers",
+         "ja": "大手メーカーに渡る"
+        },
+        {
+         "en": "in developed countries.",
+         "ja": "先進国の"
+        }
+       ],
+       "ja": "チョコレートの利益の大部分は先進国の大手メーカーに渡る。",
+       "notes": [
+        "most of the 〜「〜の大部分」"
+       ]
+      },
+      {
+       "en": "By purchasing fair trade products, we can help stop these unfair situations.",
+       "chunks": [
+        {
+         "en": "By purchasing fair trade products,",
+         "ja": "フェアトレード製品を買うことで"
+        },
+        {
+         "en": "we can help stop",
+         "ja": "私たちは止める手助けができる"
+        },
+        {
+         "en": "these unfair situations.",
+         "ja": "こうした不公正な状況を"
+        }
+       ],
+       "ja": "フェアトレード製品を買うことで、私たちはこうした不公正な状況を止める手助けができる。",
+       "notes": [
+        "by -ing「〜することで」。help + 原形「〜するのに役立つ」"
+       ]
+      },
+      {
+       "en": "The organization also aims to stop child labor and forced labor.",
+       "chunks": [
+        {
+         "en": "The organization also aims",
+         "ja": "この組織はまた目指している"
+        },
+        {
+         "en": "to stop child labor and forced labor.",
+         "ja": "児童労働や強制労働をなくすことを"
+        }
+       ],
+       "ja": "この組織は児童労働や強制労働をなくすことも目指している。",
+       "notes": [
+        "aim to 〜「〜することを目指す」"
+       ]
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Another important institution is Doctors Without Borders (Médecins Sans Frontières).",
+       "chunks": [
+        {
+         "en": "Another important institution is",
+         "ja": "もう一つの重要な機関は"
+        },
+        {
+         "en": "Doctors Without Borders (Médecins Sans Frontières).",
+         "ja": "国境なき医師団（MSF）だ"
+        }
+       ],
+       "ja": "もう一つの重要な機関が国境なき医師団（MSF）だ。",
+       "notes": []
+      },
+      {
+       "en": "It was started in France in 1971.",
+       "chunks": [
+        {
+         "en": "It was started",
+         "ja": "それは設立された"
+        },
+        {
+         "en": "in France in 1971.",
+         "ja": "1971年にフランスで"
+        }
+       ],
+       "ja": "1971年にフランスで設立された。",
+       "notes": []
+      },
+      {
+       "en": "Almost 50,000 doctors and nurses provided medical assistance in more than 70 nations in 2020.",
+       "chunks": [
+        {
+         "en": "Almost 50,000 doctors and nurses",
+         "ja": "約5万人の医師や看護師が"
+        },
+        {
+         "en": "provided medical assistance",
+         "ja": "医療援助を行った"
+        },
+        {
+         "en": "in more than 70 nations",
+         "ja": "70か国以上で"
+        },
+        {
+         "en": "in 2020.",
+         "ja": "2020年に"
+        }
+       ],
+       "ja": "2020年には約5万人の医師や看護師が70か国以上で医療援助を行った。",
+       "notes": []
+      },
+      {
+       "en": "They work to save lives and lower the suffering of people in serious situations.",
+       "chunks": [
+        {
+         "en": "They work to save lives",
+         "ja": "彼らは命を救うために活動している"
+        },
+        {
+         "en": "and lower the suffering",
+         "ja": "そして苦しみを和らげるために"
+        },
+        {
+         "en": "of people in serious situations.",
+         "ja": "深刻な状況にある人々の"
+        }
+       ],
+       "ja": "彼らは深刻な状況にある人々の命を救い、苦しみを和らげるために活動している。",
+       "notes": [
+        "to save と (to) lower が並列（目的を表す副詞的用法「〜するために」）"
+       ]
+      },
+      {
+       "en": "Doctors Without Borders provides necessary medical services for people in conflict, natural disasters, and poverty.",
+       "chunks": [
+        {
+         "en": "Doctors Without Borders provides",
+         "ja": "国境なき医師団は提供している"
+        },
+        {
+         "en": "necessary medical services",
+         "ja": "必要な医療サービスを"
+        },
+        {
+         "en": "for people in conflict, natural disasters, and poverty.",
+         "ja": "紛争や自然災害、貧困のもとにある人々に"
+        }
+       ],
+       "ja": "国境なき医師団は、紛争や自然災害、貧困のもとにある人々に必要な医療サービスを提供している。",
+       "notes": []
+      },
+      {
+       "en": "They also protect people in highly infectious areas.",
+       "chunks": [
+        {
+         "en": "They also protect people",
+         "ja": "彼らはまた人々を守っている"
+        },
+        {
+         "en": "in highly infectious areas.",
+         "ja": "感染症が非常に広がりやすい地域の"
+        }
+       ],
+       "ja": "また、感染症が非常に広がりやすい地域の人々も守っている。",
+       "notes": []
+      },
+      {
+       "en": "Vaccines are not easily accessible there.",
+       "chunks": [
+        {
+         "en": "Vaccines are not easily accessible there.",
+         "ja": "そうした地域ではワクチンが簡単には手に入らない"
+        }
+       ],
+       "ja": "そうした地域ではワクチンが簡単には手に入らない。",
+       "notes": [
+        "not easily「簡単には〜ない」。accessible「入手できる、利用できる」"
+       ]
+      },
+      {
+       "en": "One of their main goals is to save vulnerable babies and children in poor health.",
+       "chunks": [
+        {
+         "en": "One of their main goals",
+         "ja": "彼らの主な目標の一つは"
+        },
+        {
+         "en": "is to save vulnerable babies and children",
+         "ja": "弱い立場の乳幼児や子どもを救うことだ"
+        },
+        {
+         "en": "in poor health.",
+         "ja": "健康状態の悪い"
+        }
+       ],
+       "ja": "主な目標の一つは、健康状態の悪い弱い立場の乳幼児や子どもを救うことだ。",
+       "notes": [
+        "one of + 複数名詞「〜のうちの一つ」。is to 〜「〜することだ」（名詞的用法・補語）"
+       ]
+      },
+      {
+       "en": "Also, in order to keep independence from political groups, about 90% of the budget comes from the donations of ordinary people.",
+       "chunks": [
+        {
+         "en": "Also, in order to keep independence",
+         "ja": "また、独立を保つために"
+        },
+        {
+         "en": "from political groups,",
+         "ja": "政治的な団体からの"
+        },
+        {
+         "en": "about 90% of the budget comes",
+         "ja": "予算の約90%はまかなわれている"
+        },
+        {
+         "en": "from the donations of ordinary people.",
+         "ja": "一般の人々からの寄付で"
+        }
+       ],
+       "ja": "また、政治的な団体からの独立を保つため、予算の約90%は一般の人々からの寄付でまかなわれている。",
+       "notes": [
+        "in order to 〜「〜するために」"
+       ]
+      },
+      {
+       "en": "The group won the Nobel Peace Prize in 1999 for its humanitarian activities.",
+       "chunks": [
+        {
+         "en": "The group won the Nobel Peace Prize",
+         "ja": "この団体はノーベル平和賞を受賞した"
+        },
+        {
+         "en": "in 1999",
+         "ja": "1999年に"
+        },
+        {
+         "en": "for its humanitarian activities.",
+         "ja": "その人道的な活動により"
+        }
+       ],
+       "ja": "この団体は人道的な活動により、1999年にノーベル平和賞を受賞した。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "para",
+     "sentences": [
+      {
+       "en": "Finally, let us learn about ICAN.",
+       "chunks": [
+        {
+         "en": "Finally, let us learn about ICAN.",
+         "ja": "最後にICANについて学ぼう"
+        }
+       ],
+       "ja": "最後にICANについて学ぼう。",
+       "notes": []
+      },
+      {
+       "en": "ICAN stands for the International Campaign to Abolish Nuclear Weapons.",
+       "chunks": [
+        {
+         "en": "ICAN stands for",
+         "ja": "ICANは〜の略称である"
+        },
+        {
+         "en": "the International Campaign to Abolish Nuclear Weapons.",
+         "ja": "核兵器廃絶国際キャンペーン"
+        }
+       ],
+       "ja": "ICANは核兵器廃絶国際キャンペーンの略称である。",
+       "notes": [
+        "stand for 〜「〜を表す、〜の略である」"
+       ]
+      },
+      {
+       "en": "It is a global network to promote and implement the Treaty on the Prohibition of Nuclear Weapons.",
+       "chunks": [
+        {
+         "en": "It is a global network",
+         "ja": "それは世界的なネットワークだ"
+        },
+        {
+         "en": "to promote and implement",
+         "ja": "推進し実行するための"
+        },
+        {
+         "en": "the Treaty on the Prohibition of Nuclear Weapons.",
+         "ja": "核兵器禁止条約を"
+        }
+       ],
+       "ja": "核兵器禁止条約を推進し実行するための世界的なネットワークだ。",
+       "notes": [
+        "to promote and implement 〜 は a global network を修飾する形容詞的用法「〜するための」"
+       ]
+      },
+      {
+       "en": "It was established in 2007 and has 541 partner organizations in 103 countries as of 2019.",
+       "chunks": [
+        {
+         "en": "It was established in 2007",
+         "ja": "それは2007年に設立された"
+        },
+        {
+         "en": "and has 541 partner organizations",
+         "ja": "そして541のパートナー団体を持つ"
+        },
+        {
+         "en": "in 103 countries",
+         "ja": "103か国に"
+        },
+        {
+         "en": "as of 2019.",
+         "ja": "2019年時点で"
+        }
+       ],
+       "ja": "2007年に設立され、2019年時点で103か国に541のパートナー団体を持つ。",
+       "notes": [
+        "as of 〜「〜時点で」"
+       ]
+      },
+      {
+       "en": "The campaign received the Nobel Peace Prize in 2017 for its work to shed light on the terrible consequences of nuclear weapons.",
+       "chunks": [
+        {
+         "en": "The campaign received the Nobel Peace Prize",
+         "ja": "このキャンペーンはノーベル平和賞を受賞した"
+        },
+        {
+         "en": "in 2017",
+         "ja": "2017年に"
+        },
+        {
+         "en": "for its work",
+         "ja": "その活動により"
+        },
+        {
+         "en": "to shed light on the terrible consequences",
+         "ja": "恐ろしい結果を明らかにする"
+        },
+        {
+         "en": "of nuclear weapons.",
+         "ja": "核兵器の"
+        }
+       ],
+       "ja": "このキャンペーンは、核兵器がもたらす恐ろしい結果を明らかにした活動により、2017年にノーベル平和賞を受賞した。",
+       "notes": [
+        "shed light on 〜「〜を明らかにする」。to shed 〜 は work を修飾する形容詞的用法"
+       ]
+      },
+      {
+       "en": "It has also made continuous efforts to achieve a treaty-based ban of nuclear weapons.",
+       "chunks": [
+        {
+         "en": "It has also made continuous efforts",
+         "ja": "それはまた継続的な努力を重ねてきた"
+        },
+        {
+         "en": "to achieve a treaty-based ban",
+         "ja": "条約に基づく禁止を実現するために"
+        },
+        {
+         "en": "of nuclear weapons.",
+         "ja": "核兵器の"
+        }
+       ],
+       "ja": "また、条約に基づく核兵器の禁止を実現するため、継続的な努力を重ねてきた。",
+       "notes": [
+        "make efforts to 〜「〜しようと努力する」"
+       ]
+      },
+      {
+       "en": "ICAN focuses on the dangers of nuclear weapons, rather than disarmament.",
+       "chunks": [
+        {
+         "en": "ICAN focuses on the dangers",
+         "ja": "ICANは危険性に焦点を当てている"
+        },
+        {
+         "en": "of nuclear weapons,",
+         "ja": "核兵器の"
+        },
+        {
+         "en": "rather than disarmament.",
+         "ja": "軍縮よりも"
+        }
+       ],
+       "ja": "ICANは軍縮よりも、核兵器の危険性に焦点を当てている。",
+       "notes": [
+        "A rather than B「BよりもむしろA」"
+       ]
+      },
+      {
+       "en": "The treaty needed at least 50 states to enter into force.",
+       "chunks": [
+        {
+         "en": "The treaty needed at least 50 states",
+         "ja": "その条約は少なくとも50か国を必要とした"
+        },
+        {
+         "en": "to enter into force.",
+         "ja": "発効するために"
+        }
+       ],
+       "ja": "この条約が発効するには少なくとも50か国（の批准）が必要だった。",
+       "notes": [
+        "enter into force「（条約などが）発効する」。at least「少なくとも」"
+       ]
+      },
+      {
+       "en": "On October 24, 2020, Honduras became the 50th state to ratify the treaty.",
+       "chunks": [
+        {
+         "en": "On October 24, 2020,",
+         "ja": "2020年10月24日"
+        },
+        {
+         "en": "Honduras became the 50th state",
+         "ja": "ホンジュラスは50番目の国になった"
+        },
+        {
+         "en": "to ratify the treaty.",
+         "ja": "条約を批准する"
+        }
+       ],
+       "ja": "2020年10月24日、ホンジュラスが50番目の国として条約を批准した。",
+       "notes": [
+        "the + 序数 + 名詞 + to 〜「〜する…番目の（名詞）」（形容詞的用法）"
+       ]
+      },
+      {
+       "en": "It finally became official on January 22, 2021.",
+       "chunks": [
+        {
+         "en": "It finally became official",
+         "ja": "それはついに正式に発効した"
+        },
+        {
+         "en": "on January 22, 2021.",
+         "ja": "2021年1月22日に"
+        }
+       ],
+       "ja": "そしてついに2021年1月22日に発効した。",
+       "notes": []
+      }
+     ]
+    },
+    {
+     "type": "extra",
+     "text": "*fair trade, fair-tradeは「公正な取引き」全般を，Fair Tradeは特定の組織を表します。"
+    }
+   ],
+   "answers": {
+    "questions": [
+     {
+      "no": 1,
+      "q": "What is the goal for Fairtrade International?",
+      "a_en": "Its goal is to help producers in developing countries sell goods with fairness and sustainability.",
+      "a_ja": "途上国の生産者が公正さと持続可能性をもって商品を売れるよう支援すること。",
+      "basis": "第2段落"
+     },
+     {
+      "no": 2,
+      "q": "What does Fair Trade try to stop?",
+      "a_en": "It tries to stop unfair situations in which small farmers receive very little for their production, and it also aims to stop child labor and forced labor.",
+      "a_ja": "小規模農家が生産に対してごくわずかしか受け取れないという不公正な状況を止めようとしており、児童労働や強制労働をなくすことも目指している。",
+      "basis": "第2段落"
+     },
+     {
+      "no": 3,
+      "q": "What is the goal for Doctors Without Borders?",
+      "a_en": "Its goal is to save lives and lower the suffering of people in serious situations, such as conflict, natural disasters, and poverty. One of its main goals is to save vulnerable babies and children in poor health.",
+      "a_ja": "紛争や自然災害、貧困など深刻な状況にある人々の命を救い、苦しみを和らげること。主な目標の一つは、健康状態の悪い弱い立場の乳幼児や子どもを救うことである。",
+      "basis": "第3段落"
+     },
+     {
+      "no": 4,
+      "q": "Why was ICAN awarded the Nobel Peace Prize?",
+      "a_en": "It was awarded the prize for its work to shed light on the terrible consequences of nuclear weapons.",
+      "a_ja": "核兵器がもたらす恐ろしい結果を明らかにした活動が評価されたから。",
+      "basis": "第4段落"
+     }
+    ],
+    "summary": [
+     {
+      "no": 1,
+      "a": "fairness"
+     },
+     {
+      "no": 2,
+      "a": "child"
+     },
+     {
+      "no": 3,
+      "a": "donations"
+     },
+     {
+      "no": 4,
+      "a": "Nuclear"
+     },
+     {
+      "no": 5,
+      "a": "50th"
+     }
+    ]
+   }
+  }
+ ]
+}
