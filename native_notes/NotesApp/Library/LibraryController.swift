@@ -205,6 +205,19 @@ final class LibraryController {
         return document
     }
 
+    /// フリーボードのノートを作る（白紙1枚・無限に広がる。今のアプリの _createFreeboard と同じ。Model/PageBoard.swift）。
+    func createFreeboardNote(in folder: String) throws -> StudyDocument {
+        let base = StudyDocument.freeboardTitle()
+        let document = StudyDocument.freeboard(
+            title: LibraryOperations.uniqueTitle(base, existing: (documents + trash).map(\.title)),
+            folder: folder
+        )
+        try store.saveImported(document, rawJSON: nil)
+        loadDocuments()
+        notify()
+        return document
+    }
+
     /// 読み込んだノートを、今のフォルダに入れる（元に戻すには入れない）。
     func placeImported(id: String, in folder: String) {
         guard !folder.isEmpty else { return }

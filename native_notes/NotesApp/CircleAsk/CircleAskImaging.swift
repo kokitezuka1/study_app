@@ -46,11 +46,14 @@ struct CircleAskPageRenderer: Sendable {
         }
     }
 
-    /// 枠の中を描く（裏のキューで呼ぶ）。白地。枠がページの外なら nil。
-    nonisolated static func render(page: StudyPage, pdfPage: PDFPage?, rect: CGRect, maxPixel: Int, imageDirectory: URL) -> CGImage? {
-        guard page.imageWidth > 0, page.imageHeight > 0 else { return nil }
+    /// 枠の中を描く（裏のキューで呼ぶ）。白地。枠がページ（広げたページは広げた所まで）の外なら nil。
+    /// 隠した層・レイヤーは描かない。
+    nonisolated static func render(page original: StudyPage, pdfPage sourcePDF: PDFPage?, rect: CGRect, maxPixel: Int, imageDirectory: URL) -> CGImage? {
+        guard original.imageWidth > 0, original.imageHeight > 0 else { return nil }
+        let page = original.visibleForRendering
+        let pdfPage = page.showsBackground ? sourcePDF : nil
         let pageRect = CGRect(x: 0, y: 0, width: page.imageWidth, height: page.imageHeight)
-        let crop = rect.standardized.intersection(pageRect)
+        let crop = rect.standardized.intersection(page.boardRect)
         guard !crop.isNull, crop.width >= 1, crop.height >= 1 else { return nil }
         let scale = CircleAskGeometry.renderScale(for: crop, maxPixel: maxPixel)
         let size = CGSize(width: max(1, (crop.width * scale).rounded()), height: max(1, (crop.height * scale).rounded()))

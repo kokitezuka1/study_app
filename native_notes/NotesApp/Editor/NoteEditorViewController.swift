@@ -44,6 +44,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     lazy var editorTools = EditorToolsController(editor: self)
     /// ページのめくり方（縦・横・見開き・右とじ）・プレゼンテーション・解き直し・複製して読む（Editor/PageModeController.swift）。
     lazy var pageModes = PageModeController(editor: self)
+    /// フリーボード（ページの外に広げる）とレイヤー（Editor/PageBoardController.swift）。
+    lazy var pageBoards = PageBoardController(editor: self)
     /// 問題のノートの「提出」「採点待ち」「点数」のボタン（Agenda/AssignmentEditorBar.swift）。
     lazy var assignmentBar = AssignmentEditorBar(editor: self)
     private var isRulerOn = false
@@ -519,10 +521,11 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         // ボタンの大きさは拡大率で変えない（文字の大きさはシステムのまま）。
         let layout = pageModes.layout(
             mode: mode, viewport: viewport, safeArea: view.safeAreaInsets, zoom: committedZoom,
-            pageSizes: pageViews.map { $0.imageSize }, buttonSize: addPageButton.intrinsicContentSize
+            pageSizes: pageViews.map { $0.boardSize }, buttonSize: addPageButton.intrinsicContentSize
         )
         for (page, frame) in zip(pageViews, layout.pageFrames) {
-            page.frame = frame
+            // ページの外に広げたページは、ボードの枠の中のページの枠に置く（PageCanvasView+Board.swift）。
+            page.frame = page.paperFrame(inBoardFrame: frame)
             page.layoutIfNeeded()
         }
         addPageButton.isHidden = layout.buttonFrame == .zero
@@ -552,7 +555,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         let marginX = pageModes.pagedLayout == nil ? 0 : scrollView.bounds.width
         let visible = pageContainer.convert(scrollView.bounds, from: scrollView).insetBy(dx: -marginX, dy: -margin)
         for page in pageViews {
-            if page.frame.intersects(visible) {
+            if page.boardFrame.intersects(visible) {
                 page.attachCanvas(undoManager: inkUndoManager)
             } else {
                 page.detachCanvas()
@@ -644,6 +647,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             stickers: page.stickers,
             textNotes: page.textNotes
         )
+        view.configureBoardAndLayers(from: page)
         view.textStyle = textStyle
         view.setRevealedStickerIDs(revealedStickers)
         view.delegate = self
@@ -1089,6 +1093,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             // 別のウインドウが同じノートを書いていたら、ページごとに合わせた版を保存する。
             store.scheduleSave(openSession?.commit(document) ?? document)
             AppServices.shared?.sync.noteSaved(document.id)
+            // 無限フリーボードは、書いたものが端に近づいたら広げる（少し待ってから。Editor/PageBoardController.swift）。
+            pageBoards.documentDidChange()
         }
         updateUndoButtons()
         if isShowingSearch {
@@ -1481,6 +1487,26 @@ extension NoteEditorViewController: PageListDelegate {
         updateUndoButtons()
     }
 
+    /// ページの設定（`extra` の項目）を、元に戻す履歴に入れずに変える（無限フリーボードが広がった時）。
+    /// 絵は作り直さずに当てる。当てられなければ作り直す（この時だけ、そのページの線の元に戻す履歴は続かない）。
+    func changePageSettingsWithoutUndo(pageID: String, _ change: (inout StudyPage) -> Void) {
+        guard let index = document.pages.firstIndex(where: { $0.id == pageID }) else { return }
+        var page = document.pages[index]
+        change(&page)
+        guard page != document.pages[index] else { return }
+        document.pages[index] = page
+        if let i = pageViews.firstIndex(where: { $0.pageID == pageID }), !pageViews[i].adopt(page) {
+            let old = pageViews[i]
+            old.syncStrokesFromCanvas()
+            document.pages[index].strokes = old.strokes
+            let fresh = makePageView(for: document.pages[index])
+            retire(old)
+            pageViews[i] = fresh
+        }
+        relayoutPages()
+        documentDidChange()
+    }
+
     private func registerPagesUndo(pages: [StudyPage], extraPatch: ExtraUndoPatch, redoPages: [StudyPage], redoExtraPatch: ExtraUndoPatch, actionName: String) {
         inkUndoManager.registerUndo(withTarget: self) { target in
             target.endTextEditing()
@@ -1505,7 +1531,8 @@ extension NoteEditorViewController: PageListDelegate {
         for page in pages {
             // 今の絵か、取っておいた絵を使う。中身が違えば作り直す（古い絵は下でまとめて外す）。
             let candidate = existing.removeValue(forKey: page.id) ?? retiredPageViews.removeValue(forKey: page.id)
-            if let view = candidate, Self.view(view, matches: page) {
+            // フリーボードとレイヤーの設定は、作り直さずに当てられれば当てる（adopt）。
+            if let view = candidate, Self.view(view, matches: page), view.adopt(page) {
                 if view.superview == nil { revive(view) }
                 ordered.append(view)
             } else {
@@ -2032,7 +2059,7 @@ extension NoteEditorViewController {
             UIAction(title: "ページへ移動…", image: UIImage(systemName: "arrow.right.doc.on.clipboard")) { [weak self] _ in
                 self?.goToPageKeyPressed()
             },
-        ] + editorTools.pageMenuElements() + pageModes.menuElements()
+        ] + editorTools.pageMenuElements() + pageBoards.menuElements() + pageModes.menuElements()
     }
 
     // MARK: 右の並び・機能を探す

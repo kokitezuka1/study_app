@@ -94,26 +94,35 @@ enum NotePDFExporter {
         }
         let scale = CGFloat(NotePageGeometry.pointsPerPixel)
 
-        for page in document.pages {
+        for original in document.pages {
             if progress.isCancelled { throw ExportError.cancelled }
             autoreleasepool {
-                let width = CGFloat(page.imageWidth) * scale
-                let height = CGFloat(page.imageHeight) * scale
+                // 隠した層・レイヤーは書き出さない（Model/PageLayers.swift）。
+                let page = original.visibleForRendering
+                // ページの外に広げたページは、使った所まで広げて書き出す（Model/PageBoard.swift）。
+                let area = PageExportArea.rect(for: page)
+                let width = area.width * scale
+                let height = area.height * scale
                 var box = CGRect(x: 0, y: 0, width: width, height: height)
                 context.beginPage(mediaBox: &box)
 
-                // 背景（白地の上に画像）。まだ上下を戻していない座標で描く。
+                // 背景（白地の上に画像）。まだ上下を戻していない座標で描く（y が上向き）。
                 context.setFillColor(gray: 1, alpha: 1)
                 context.fill(box)
-                if let image = background?(page) {
-                    context.draw(image, in: box)
+                if original.showsBackground, let image = background?(page) {
+                    let paper = PageExportArea.paperRect(in: area, page: page)
+                    context.draw(image, in: CGRect(
+                        x: paper.minX * scale, y: height - paper.maxY * scale,
+                        width: paper.width * scale, height: paper.height * scale
+                    ))
                 }
 
                 // ここから先は、ページの画像ピクセル座標（左上が原点）で描く。
                 context.saveGState()
                 context.translateBy(x: 0, y: height)
                 context.scaleBy(x: scale, y: -scale)
-                drawInk(page.strokes, width: page.imageWidth, height: page.imageHeight, in: context)
+                context.translateBy(x: -area.minX, y: -area.minY)
+                drawInk(page.strokes, in: area, context: context)
                 layers.images?(page, context)
                 layers.texts?(page, context)
                 layers.studyMarks?(page, context)
@@ -132,10 +141,16 @@ enum NotePDFExporter {
     /// 線を描く（ページの画像ピクセル座標の中）。画面と同じ見た目にするため、PencilKit の PKDrawing を
     /// 画像にして重ねる。描き方は InkBridge（画面と同じ PKStroke）と同じ。
     static func drawInk(_ strokes: [Stroke], width: Double, height: Double, in context: CGContext) {
-        guard !strokes.isEmpty else { return }
-        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        drawInk(strokes, in: CGRect(x: 0, y: 0, width: width, height: height), context: context)
+    }
+
+    /// 線を、画像座標の範囲 `rect` の中に描く（ページの外に広げた所も描ける）。
+    static func drawInk(_ strokes: [Stroke], in rect: CGRect, context: CGContext) {
+        guard !strokes.isEmpty, rect.width > 0, rect.height > 0 else { return }
         let drawing = InkBridge.drawing(from: strokes)
-        let image = drawing.image(from: rect, scale: inkScale)
+        // 大きく広げたボードでも、線の画像が 8192 画素に収まるよう倍率を下げる。
+        let scale = min(inkScale, 8192 / max(rect.width, rect.height, 1))
+        let image = drawing.image(from: rect, scale: scale)
         guard let cgImage = image.cgImage else { return }
         drawUpright(cgImage, in: rect, in: context)
     }

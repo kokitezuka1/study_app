@@ -74,7 +74,10 @@ struct AIPageImageRenderer: Sendable {
         }
     }
 
-    nonisolated func render(_ page: StudyPage, pdfPage: PDFPage?) -> Data? {
+    /// 隠した層・レイヤーは描かない（AI には見えている物だけを渡す）。
+    nonisolated func render(_ original: StudyPage, pdfPage sourcePDF: PDFPage?) -> Data? {
+        let page = original.visibleForRendering
+        let pdfPage = page.showsBackground ? sourcePDF : nil
         let width = max(1, page.imageWidth), height = max(1, page.imageHeight)
         let scale = min(1.5, Self.maxSide / max(width, height))
         let size = CGSize(width: (width * scale).rounded(), height: (height * scale).rounded())

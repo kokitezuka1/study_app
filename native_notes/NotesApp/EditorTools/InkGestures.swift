@@ -219,10 +219,10 @@ final class InkGestureController: NSObject, InkStrokeEffectsHandling {
         // 丸で囲んで選ぶ（覚えておくだけ。線はそのまま残す）。
         if InkGestureSettings.circleToLasso(), !pen.type.isMarker, page.inkScale > 0,
            ClosedStroke.isClosed(points, minSize: page.imageSize.width * 0.02 * page.inkScale) {
-            let scale = page.inkScale
+            // キャンバスの座標 → 画像の座標（ページの外に広げたページでは、受け持つ範囲の左上の分もずらす）。
             circle = RememberedCircle(
                 pageID: page.pageID, created: created,
-                polygon: points.map { CGPoint(x: $0.x / scale, y: $0.y / scale) }, at: Date()
+                polygon: points.map { page.imagePoint(fromCanvas: $0) }, at: Date()
             )
         }
 

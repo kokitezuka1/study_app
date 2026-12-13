@@ -638,3 +638,14 @@ UI テストのスクリーンショットを残すときは、`TEST_RUNNER_SCRE
 - 小さな秘書の窓（`Secretary/SecretaryMiniPanel.swift`）: 本棚の外枠の右下に秘書ボタンを置き（今まで置かれていなかった。設定の「秘書を表示」で隠せる）、押すとボタンの上に幅 340 の窓。今日の声かけ3つ・最近の会話4つ・承認待ち・朝のまとめの気になる所・最後にやったこと（戻す）・ひとこと送る欄・「全部を開く」。
 - ホーム画面のクイックアクションと裏での同期（`Platform/AppDelegate.swift`）: `UIApplicationDelegateAdaptor` でつなぐ。項目は最近のノート・新規ノート・スキャン・今日の予定・秘書（ホーム画面は上から4つまでのことがある）。裏での同期は `BGAppRefreshTask`（`com.kokitezuka.printnote.notes.sync`、30分より後に iOS の都合で）が `HomeSyncController.syncNow()` を呼ぶ。Info.plist に `UIBackgroundModes` の `fetch` と `BGTaskSchedulerPermittedIdentifiers` を足した（権限・App Group は足していない）。
 - テスト `Tests/AssignmentWorkTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。
+
+## フリーボード・レイヤー・フリーボードのノート（duet/freeboard-layers）
+
+- フリーボード（`Model/PageBoard.swift`）: ページの長押しの「フリーボード」で、四方へ 10〜100% 広げる・無限に広げる。保存は今のアプリと同じ `boardExpansion`（毎回・小数2桁）・`inf`（true の時だけ）・`board`（広がった分 [左, 上, 右, 下]）。範囲と広がり方は `freeboard_layout.dart` と同じ計算（端から幅の 30% に入ると 80% 広げる）。キーの無いページは 0% で読む（今のアプリは 18%）。
+- 絵への当て方（`Canvas/PageCanvasView+Board.swift`）: ページの枠はページのまま、広げた所は枠の外に載せる（白地・ページの縁の細い線。`point(inside:)` で触れる所も広げる）。キャンバスは「受け持つ範囲」（`PageBoardLayout.inkRegion`。無限のページは3回分広がる余白を先に持つ）の大きさで置き、`canvasTransform`（範囲の左上だけずらして `inkScale` を掛ける）で画像座標と行き来する。並べ方は `boardSize` で並べてからページの枠を求める。
+- 無限フリーボードが広がる（`Editor/PageBoardController.swift`）: 書いて 0.7 秒置いたら確かめ、描いている・打っている間は待つ。広げるのは元に戻すに入れない（今のアプリと同じ）。受け持つ範囲を超えた時だけ、そのページの絵を作り直す（そのページの、それまでの線の元に戻すは続かない）。
+- レイヤー（`Model/PageLayers.swift`・`Editor/LayerPanelViewController.swift`）: 今のアプリの5つの層（元ページ・配置画像・手書き・テキスト・付箋と質問）の表示とロックを `layers` の `visible`・`locked` に同じ形で持つ。手書きのレイヤー（足す・消す・並べ替え・名前・表示・ロック・書くレイヤー）はこのアプリで足したもので、`layers` に `ink`（下から上）と `active`、線に `ly` を足す（いちばん下の決まったレイヤー `base` の線には書かないので、レイヤーを使わないノートは形が変わらない）。今のアプリで保存すると `ink`・`active`・`ly` は消え、線は1つのレイヤーに戻る。レイヤーごとに `PKCanvasView` を重ね、書くレイヤーだけ触れる。どのキャンバスもノートの元に戻すを共有する。設定の変更はどれも元に戻せる。
+- 描く物: `StudyPage.visibleForRendering`（隠した層・レイヤーを外す）を PDF・PNG・サムネイル・ページの一覧・AI に渡す絵・囲んで質問・検索の読み取りに使う。PDF・PNG・本棚とページの一覧のサムネイルは、広げたページを使った所まで描く（`PageExportArea`）。付箋の切り抜き・AI の絵など、ページの座標のままの絵が要る所は `NoteThumbnailRenderer.draw(usedArea: false)` のまま。
+- フリーボードのノート: 新規のメニューの「フリーボード」（`StudyDocument.freeboard`。今のアプリの `_createFreeboard` と同じ 2400×1600 の白紙1枚・まわりに半分ずつ広がった無限フリーボード・題は「フリーボード 月/日」）。
+- できないこと: テキストボックスはページの外に新しく置けない。線のあるレイヤーが2つ以上のページでは、投げ縄で選んだ線の色の変更・削除が線には効かない（選んだ線を番号で探すため。テキストなどには効く）。あとで質問の印は付箋・質問の層を隠しても画面からは消えない（書き出しには出ない）。
+- テスト `Tests/PageBoardTests.swift`・`Tests/PageLayersTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。
