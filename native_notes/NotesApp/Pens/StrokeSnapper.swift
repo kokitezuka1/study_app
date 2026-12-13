@@ -112,6 +112,8 @@ final class StrokeSnapper {
     private let recognizer = StrokeShapeRecognizer()
     private let previewLayer = CAShapeLayer()
     private let feedback = UISelectionFeedbackGenerator()
+    /// 描き終えた線のあとの処理（線の種類・こすって消す・丸で囲んで選ぶ。EditorTools/InkGestures.swift）。
+    weak var effects: (any InkStrokeEffectsHandling)?
 
     /// いま描いている線の、描き始めのキャンバスの線の数。
     private var strokeCountAtBegin: Int?
@@ -219,11 +221,17 @@ final class StrokeSnapper {
         } else {
             replacement = nil
         }
-        guard let replacement else { return false }
+        guard let replacement else {
+            // 図形にしない線は、線の種類・こすって消す・丸で囲んで選ぶに回す（ペンの時だけ）。
+            guard let pen, let effects else { return false }
+            return effects.strokeFinished(last, at: begin, pen: pen, on: page)
+        }
         // 図形は画像の座標で作るので、キャンバスの座標（PageCanvasView.inkScale）に直して置く。
         let points = StrokeShapeGeometry.densePolyline(replacement, imageWidth: page.imageSize.width).map { page.canvasPoint($0) }
         guard points.count >= 2 else { return false }
-        let snapped = StrokeBox(stroke: Self.pkStroke(points: points, like: last))
+        let shaped = Self.pkStroke(points: points, like: last)
+        // 破線・点線のペンなら、図形の線も分ける。
+        let snapped = PKStrokesBox(strokes: effects?.patterned(shaped, pen: pen) ?? [shaped])
         let created = last.path.creationDate
         let actionName = shape == nil ? "直線" : "図形"
         Task { @MainActor [weak page] in
@@ -232,7 +240,7 @@ final class StrokeSnapper {
             var updated = canvas.drawing
             guard updated.strokes.count == begin + 1,
                   let current = updated.strokes.last, current.path.creationDate == created else { return }
-            updated.strokes[updated.strokes.count - 1] = snapped.stroke
+            updated.strokes.replaceSubrange((updated.strokes.count - 1)..., with: snapped.strokes)
             page.replaceDrawing(updated, actionName: actionName)
         }
         return true
@@ -291,9 +299,4 @@ final class StrokeSnapper {
         previewLayer.isHidden = true
         previewLayer.path = nil
     }
-}
-
-/// PKStroke を Task に渡すための箱。
-private struct StrokeBox: @unchecked Sendable {
-    let stroke: PKStroke
 }

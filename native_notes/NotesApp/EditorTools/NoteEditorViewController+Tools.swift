@@ -57,6 +57,18 @@ final class EditorToolsController: NSObject {
     /// 指が触れ始めた時の線の数（指で描く設定で、タップの指が点を描いてしまったかを見る）。
     private var strokeCountAtFingerDown = 0
     private var editMenu: UIEditMenuInteraction?
+    /// こすって消す・丸で囲んで選ぶ・線の種類（InkGestures.swift）。
+    private var inkGestures: InkGestureController?
+    /// 文字をなぞって選ぶ（Live Text。LiveTextSelection.swift）。
+    private(set) var liveText: LiveTextController?
+    /// ペン先を浮かせた時の位置（PencilHoverIndicator.swift）。
+    private var hoverIndicator: PencilHoverIndicator?
+    /// ツールバーに出す道具の面の道具のボタン（EditorToolbarLayout.swift で選ぶ）。
+    private var overlayBarItems: [OverlayTool: UIBarButtonItem] = [:]
+    /// 囲んで選ぶの設定（形・選ぶもの。LassoSettings.swift）。
+    private var lassoSettings = LassoSettings.load()
+    /// 色を作る画面の受け手（画面が閉じるまで持っておく）。
+    private var colorRelay: ColorPickRelay?
 
     /// ドラッグの途中の形。
     private enum Drag {
@@ -157,6 +169,22 @@ final class EditorToolsController: NSObject {
         }
         NotificationCenter.default.addObserver(self, selector: #selector(nightViewChanged),
                                                name: NightViewSettings.didChange, object: nil)
+
+        let gestures = InkGestureController(editor: editor, tools: self)
+        gestures.install()
+        inkGestures = gestures
+        let live = LiveTextController(editor: editor)
+        live.onChange = { [weak self] in self?.editor?.refreshTool() }
+        liveText = live
+        let hover = PencilHoverIndicator(editor: editor)
+        hover.install()
+        hoverIndicator = hover
+        NotificationCenter.default.addObserver(self, selector: #selector(toolbarLayoutChanged),
+                                               name: EditorToolbarLayout.didChange, object: nil)
+    }
+
+    @objc private func toolbarLayoutChanged() {
+        editor?.applyBarLayout()
     }
 
     // MARK: 道具を選ぶ
@@ -168,6 +196,8 @@ final class EditorToolsController: NSObject {
         let next: OverlayTool? = toggle && overlayTool == tool ? nil : tool
         resetTransientState()
         overlayTool = next
+        // 道具の面の道具と、文字をなぞって選ぶは同時に使わない。
+        if next != nil { liveText?.setOn(false) }
         editor.refreshTool()
     }
 
@@ -193,6 +223,11 @@ final class EditorToolsController: NSObject {
         item.image = UIImage(systemName: overlayTool.map { $0 == .shape ? shapeKind.symbolName : $0.symbolName } ?? "plus.circle")
         item.accessibilityValue = overlayTool?.title
         if overlayTool != .laser { laserView.clear() }
+        for (tool, barItem) in overlayBarItems {
+            barItem.isSelected = overlayTool == tool
+            if tool == .shape { barItem.image = UIImage(systemName: shapeKind.symbolName) }
+        }
+        hoverIndicator?.hide()
         pagesDidUpdate()
     }
 
@@ -217,7 +252,9 @@ final class EditorToolsController: NSObject {
             decoration.isNight = isNight
             let markers = pagesByID[view.pageID]?.questionMarkers ?? []
             decoration.setMarkers(markers, imageSize: view.imageSize, emphasized: overlayTool == .question)
+            inkGestures?.attach(to: view)
         }
+        liveText?.pagesDidUpdate()
         redrawHandles()
         redrawSelection()
     }
@@ -300,6 +337,7 @@ final class EditorToolsController: NSObject {
             drawQuestionDraft()
         case .select:
             clearSelection()
+            lassoSettings = LassoSettings.load()
             drag = .select(pageID: page.pageID, points: [point, current])
             drawSelectDraft()
         }
@@ -329,7 +367,13 @@ final class EditorToolsController: NSObject {
             drawQuestionDraft()
         case .select(let pageID, var points):
             guard let page = pageView(id: pageID) else { return }
-            points.append(ShapeToolGeometry.clamped(imagePoint(gesture.location(in: page), on: page), pageSize: page.imageSize))
+            let next = ShapeToolGeometry.clamped(imagePoint(gesture.location(in: page), on: page), pageSize: page.imageSize)
+            // 四角で囲む時は、始めの点と今の点だけを持つ。
+            if lassoSettings.rectangle, let first = points.first {
+                points = [first, next]
+            } else {
+                points.append(next)
+            }
             self.drag = .select(pageID: pageID, points: points)
             drawSelectDraft()
         }
@@ -673,7 +717,7 @@ final class EditorToolsController: NSObject {
         place(draftLayer, on: page)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        draftLayer.path = path(points, closed: false, scale: scale(page))
+        draftLayer.path = path(lassoSettings.polygon(from: points), closed: lassoSettings.rectangle, scale: scale(page))
         draftLayer.strokeColor = UIColor.systemBlue.cgColor
         draftLayer.fillColor = UIColor.systemBlue.withAlphaComponent(0.06).cgColor
         draftLayer.lineWidth = 2
@@ -682,11 +726,13 @@ final class EditorToolsController: NSObject {
         CATransaction.commit()
     }
 
-    private func finishSelect(points: [CGPoint], on page: PageCanvasView) {
+    /// なぞり終えた（`freeform` のときは、設定が四角でも点のとおりの囲みで選ぶ）。
+    private func finishSelect(points: [CGPoint], on page: PageCanvasView, freeform: Bool = false) {
         guard let editor else { return }
         page.syncStrokesFromCanvas()
         guard let model = editor.document.pages.first(where: { $0.id == page.pageID }) else { return }
-        let picked = NoteClipboard.select(in: model, polygon: points)
+        let polygon = freeform ? points : lassoSettings.polygon(from: points)
+        let picked = NoteClipboard.select(in: model, polygon: polygon, picks: lassoSettings.picks)
         guard !picked.isEmpty else {
             clearSelection()
             return
@@ -695,6 +741,15 @@ final class EditorToolsController: NSObject {
         selection = CurrentSelection(pageID: page.pageID, selection: picked, bounds: bounds)
         redrawSelection()
         showSelectionMenu()
+    }
+
+    /// 丸で囲んで選ぶ（InkGestures.swift）: 囲んで選ぶ道具にして、丸（画像座標の多角形）の中を選ぶ。
+    func selectEnclosed(by polygon: [CGPoint], pageID: String) {
+        guard let page = pageView(id: pageID) else { return }
+        select(.select)
+        lassoSettings = LassoSettings.load()
+        // 丸は自由線の囲み（設定が四角でも、書いた丸のとおりに選ぶ）。
+        finishSelect(points: polygon, on: page, freeform: true)
     }
 
     private func clearSelection() {
@@ -732,8 +787,85 @@ final class EditorToolsController: NSObject {
             UIAction(title: "コピー", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in self?.copySelection(cut: false) },
             UIAction(title: "切り取り", image: UIImage(systemName: "scissors")) { [weak self] _ in self?.copySelection(cut: true) },
             UIAction(title: "画像としてコピー", image: UIImage(systemName: "photo.on.rectangle")) { [weak self] _ in self?.copySelectionAsImage() },
+            recolorMenu(),
             UIAction(title: "削除", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in self?.deleteSelection() },
         ])
+    }
+
+    /// 「色を変える」: ペンの設定の色の並びと、色を作る（手書きとテキストの色を変える。画像・暗記マーカーは変わらない）。
+    private func recolorMenu() -> UIMenu {
+        var items: [UIMenuElement] = SelectionRecolor.paletteColors.map { argb in
+            UIAction(title: PenPalette.name(of: argb), image: NoteEditorViewController.swatch(argb)) { [weak self] _ in
+                self?.recolorSelection(to: argb)
+            }
+        }
+        items.append(UIAction(title: "色を作る…", image: UIImage(systemName: "eyedropper")) { [weak self] _ in
+            self?.presentRecolorPicker()
+        })
+        return UIMenu(title: "色を変える", image: UIImage(systemName: "paintpalette"), children: items)
+    }
+
+    private func presentRecolorPicker() {
+        guard let editor, selection != nil else { return }
+        let initial = selectionColor() ?? 0xFF00_0000
+        let relay = ColorPickRelay(initial: initial) { [weak self] argb in
+            self?.recolorSelection(to: argb)
+            self?.colorRelay = nil
+        }
+        colorRelay = relay
+        let picker = UIColorPickerViewController()
+        picker.title = "色を変える"
+        picker.supportsAlpha = false
+        picker.selectedColor = InkBridge.uiColor(initial)
+        picker.delegate = relay
+        picker.modalPresentationStyle = .formSheet
+        editor.present(picker, animated: true)
+    }
+
+    /// 選んだものの今の色（最初の手書き、無ければ最初のテキスト）。色を作る画面の初めの色。
+    private func selectionColor() -> Int? {
+        guard let editor, let current = selection,
+              let model = editor.document.pages.first(where: { $0.id == current.pageID }) else { return nil }
+        if let index = current.selection.strokeIndices.first, model.strokes.indices.contains(index) {
+            return model.strokes[index].color | 0xFF00_0000
+        }
+        return model.textNotes.first { current.selection.textIDs.contains($0.id) }?.color
+    }
+
+    /// 選んだ手書きとテキストの色を変える（1回の操作として元に戻せる。線は元の透明度を残す。今のアプリの recolorSelection）。
+    func recolorSelection(to argb: Int) {
+        guard let editor, let current = selection, let page = pageView(id: current.pageID) else { return }
+        if page.canvas == nil { page.attachCanvas(undoManager: editor.inkUndoManager) }
+        page.syncStrokesFromCanvas()
+        guard let model = editor.document.pages.first(where: { $0.id == current.pageID }) else { return }
+        let picked = current.selection
+        let undo = editor.inkUndoManager
+        undo.beginUndoGrouping()
+        if !picked.strokeIndices.isEmpty, let canvas = page.canvas, canvas.drawing.strokes.count == model.strokes.count {
+            var drawing = canvas.drawing
+            var changed = false
+            for index in picked.strokeIndices where drawing.strokes.indices.contains(index) {
+                let ink = drawing.strokes[index].ink
+                let old = InkBridge.argb(from: ink.color)
+                let next = SelectionRecolor.color(argb, keepingAlphaOf: old)
+                guard next != old else { continue }
+                drawing.strokes[index].ink = PKInk(ink.inkType, color: InkBridge.uiColor(next))
+                changed = true
+            }
+            if changed { page.replaceDrawing(drawing, actionName: "色の変更") }
+        }
+        let texts = model.textNotes.map { note -> TextNote in
+            guard picked.textIDs.contains(note.id), note.color != argb else { return note }
+            var copy = note
+            copy.color = argb
+            return copy
+        }
+        if texts != model.textNotes {
+            editor.changeTextNotes(pageID: model.id, from: model.textNotes, to: texts)
+        }
+        undo.setActionName("色の変更")
+        undo.endUndoGrouping()
+        redrawSelection()
     }
 
     // MARK: コピー・切り取り・削除
@@ -1039,7 +1171,8 @@ final class EditorToolsController: NSObject {
             UIMenu(title: OverlayTool.shape.title, image: UIImage(systemName: OverlayTool.shape.symbolName), children: shapes),
             toolAction(.laser, subtitle: "跡は残らない（L）"),
             toolAction(.question, subtitle: "囲んだ所に印を付ける（Q）"),
-            toolAction(.select, subtitle: "囲んでコピー・切り取り"),
+            toolAction(.select, subtitle: "囲んでコピー・切り取り・色の変更"),
+            lassoSettingsMenu(),
         ]
         return [
             UIMenu(title: "道具", options: .displayInline, children: tools),
@@ -1049,7 +1182,114 @@ final class EditorToolsController: NSObject {
 
     /// 投げ縄の長押しに足すもの。
     func lassoMenuElements() -> [UIMenuElement] {
-        [toolAction(.select, subtitle: "画像・テキスト・暗記マーカーも一緒に"), pasteAction()]
+        [toolAction(.select, subtitle: "画像・テキスト・暗記マーカーも一緒に"), lassoSettingsMenu(), pasteAction()]
+    }
+
+    /// 囲んで選ぶの設定（形: 自由線・四角、選ぶもの: 手書き・画像・テキスト・暗記マーカー）。
+    func lassoSettingsMenu() -> UIMenu {
+        let current = LassoSettings.load()
+        let shapes: [UIMenuElement] = [false, true].map { rectangle in
+            UIAction(title: rectangle ? "四角" : "自由線", image: UIImage(systemName: rectangle ? "rectangle.dashed" : "lasso"),
+                     state: current.rectangle == rectangle ? .on : .off) { [weak self] _ in
+                var settings = LassoSettings.load()
+                settings.rectangle = rectangle
+                settings.save()
+                self?.lassoSettings = settings
+            }
+        }
+        let picks: [UIMenuElement] = LassoPickKind.allCases.map { kind in
+            UIAction(title: kind.label, image: UIImage(systemName: kind.symbolName),
+                     attributes: current.includes(kind) && current.picks.count == 1 ? .disabled : [],
+                     state: current.includes(kind) ? .on : .off) { [weak self] _ in
+                var settings = LassoSettings.load()
+                settings.toggle(kind)
+                settings.save()
+                self?.lassoSettings = settings
+            }
+        }
+        return UIMenu(title: "囲んで選ぶの設定", image: UIImage(systemName: "slider.horizontal.3"), children: [
+            UIMenu(title: "形", options: .displayInline, children: shapes),
+            UIMenu(title: "選ぶもの", options: .displayInline, children: picks),
+        ])
+    }
+
+    /// 「⋯」の「書き込み」（丸で囲んで選ぶ・こすって消す・ペン先の位置・文字をなぞって選ぶ・ツールバー。この端末だけ）。
+    func inkSettingsMenu() -> UIMenu {
+        var items: [UIMenuElement] = [
+            UIAction(title: "丸で囲んで選ぶ", subtitle: "丸を書いたあと、その線を長押しすると中を選ぶ",
+                     state: InkGestureSettings.circleToLasso() ? .on : .off) { _ in
+                InkGestureSettings.setCircleToLasso(!InkGestureSettings.circleToLasso())
+            },
+            UIAction(title: "こすって消す", subtitle: "塗りつぶすように往復して書くと、その下の線を消す",
+                     state: InkGestureSettings.scrubToErase() ? .on : .off) { _ in
+                InkGestureSettings.setScrubToErase(!InkGestureSettings.scrubToErase())
+            },
+            UIAction(title: "ペン先の位置を示す", subtitle: "Apple Pencil を浮かせた所に、ペンの色と太さの丸",
+                     state: InkGestureSettings.hoverIndicator() ? .on : .off) { [weak self] _ in
+                InkGestureSettings.setHoverIndicator(!InkGestureSettings.hoverIndicator())
+                self?.hoverIndicator?.hide()
+            },
+        ]
+        if LiveTextController.isSupported {
+            items.append(UIAction(title: "文字をなぞって選ぶ（Live Text）", subtitle: "プリント・PDF の文字を選んでコピー・調べる",
+                                  image: UIImage(systemName: "text.viewfinder"),
+                                  state: liveText?.isOn == true ? .on : .off) { [weak self] _ in
+                self?.toggleLiveText()
+            })
+        }
+        items.append(UIAction(title: "ツールバーをカスタマイズ…", image: UIImage(systemName: "slider.horizontal.below.rectangle")) { [weak self] _ in
+            self?.presentToolbarSettings()
+        })
+        return UIMenu(title: "書き込み", image: UIImage(systemName: "pencil.and.scribble"), children: items)
+    }
+
+    /// 文字をなぞって選ぶの入れ・切り（入れる時は、道具の面の道具をやめる）。
+    func toggleLiveText() {
+        guard let editor, let liveText else { return }
+        if !liveText.isOn, overlayTool != nil {
+            resetTransientState()
+            overlayTool = nil
+        }
+        editor.endTextEditing()
+        liveText.setOn(!liveText.isOn)
+    }
+
+    private func presentToolbarSettings() {
+        guard let editor else { return }
+        let settings = EditorToolbarSettingsViewController(totalPens: editor.systemPickerPens.count)
+        let navigation = UINavigationController(rootViewController: settings)
+        navigation.modalPresentationStyle = .formSheet
+        editor.present(navigation, animated: true)
+    }
+
+    /// ツールバーに出す道具の面の道具のボタン（同じ道具には同じボタン。押すと選ぶ・やめる）。
+    func barItem(for tool: OverlayTool) -> UIBarButtonItem {
+        if let existing = overlayBarItems[tool] { return existing }
+        let item = UIBarButtonItem(
+            image: UIImage(systemName: tool == .shape ? shapeKind.symbolName : tool.symbolName),
+            primaryAction: UIAction(title: tool.title) { [weak self] _ in self?.select(tool, toggle: true) }
+        )
+        if tool == .shape {
+            item.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+                guard let self else { return completion([]) }
+                completion(ShapeToolKind.allCases.map { kind in
+                    UIAction(title: kind.label, image: UIImage(systemName: kind.symbolName),
+                             state: self.overlayTool == .shape && self.shapeKind == kind ? .on : .off) { [weak self] _ in
+                        self?.selectShape(kind)
+                    }
+                })
+            }])
+        } else if tool == .select {
+            item.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+                guard let self else { return completion([]) }
+                completion([self.lassoSettingsMenu()])
+            }])
+        }
+        item.accessibilityIdentifier = "tool.\(tool.rawValue)"
+        item.accessibilityLabel = tool.title
+        item.isSelected = overlayTool == tool
+        overlayBarItems[tool] = item
+        return item
     }
 
     private func toolAction(_ tool: OverlayTool, subtitle: String?) -> UIAction {

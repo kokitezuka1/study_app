@@ -1033,17 +1033,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     /// ペンの数・並びが変わった時、ツールバーのペンのボタンを作り直す。
     private func rebuildPenItems() {
-        let old = penItems
         penItems = makePenItems()
-        if isCompactWidth {
-            applyBarLayout()
-            return
-        }
-        var groups = navigationItem.centerItemGroups
-        if let index = groups.firstIndex(where: { group in group.barButtonItems.contains { item in item === eraserItem || old.contains(item) } }) {
-            groups[index] = UIBarButtonItemGroup.fixedGroup(items: penItems + [eraserItem, lassoItem, textItem])
-            navigationItem.centerItemGroups = groups
-        }
+        applyBarLayout()
     }
 
     /// 消しゴムで消し終えた時（「自動で選択解除」）。前のペンに戻る。
@@ -1785,7 +1776,8 @@ extension NoteEditorViewController: PenToolboxHost {
     }
 
     func penToolbox(_ toolbox: PenToolbox, barItemForPenAt index: Int) -> UIBarButtonItem? {
-        penItems.indices.contains(index) ? penItems[index] : nil
+        // バーに出していないペン（ツールバーのカスタマイズ・狭い画面）のボタンは、画面に無いので使わない。
+        penItems.indices.contains(index) && index < compactPenCount ? penItems[index] : nil
     }
 }
 
@@ -1988,6 +1980,9 @@ extension NoteEditorViewController {
             deleteStudyGuide: { [weak self] id in self?.deleteStudyGuide(id) }
         )
         var elements: [UIMenuElement] = isCompactWidth ? compactMenuElements() : []
+        if !isCompactWidth, let pensMenu = hiddenPenMenu() {
+            elements.append(UIMenu(options: .displayInline, children: [pensMenu]))
+        }
         if includeFinder {
             elements.append(UIMenu(options: .displayInline, children: [
                 UIAction(title: "機能を探す…", subtitle: "名前で探して、そのまま使う（⌘K）", image: UIImage(systemName: "magnifyingglass.circle")) { [weak self] _ in
@@ -2005,6 +2000,7 @@ extension NoteEditorViewController {
             UIMenu(options: .displayInline, children: [
                 fingerDrawingMenu(),
                 editorTools.fingerTapMenu(),
+                editorTools.inkSettingsMenu(),
                 UIAction(title: "Apple Pencil の設定", image: UIImage(systemName: "applepencil")) { [weak self] _ in
                     self?.present(PencilSettingsViewController.make(), animated: true)
                 },
@@ -2475,25 +2471,43 @@ extension NoteEditorViewController {
 
     /// 道具の並べ方を幅に合わせる。広い時は今までどおりナビゲーションバーの真ん中に、
     /// 狭い時は書く道具を下のツールバーへ移し、右の検索・ページ・AI は「⋯」の上に入れる。
-    fileprivate func applyBarLayout() {
+    /// 真ん中の道具の並び・ペンの本数は、ツールバーのカスタマイズ（EditorTools/EditorToolbarLayout.swift）に従う。
+    func applyBarLayout() {
+        let layout = EditorToolbarLayout.load()
+        let shownPens = layout.visiblePenCount(total: penItems.count)
+        // 並びの順に、道具のボタンを並べる（ペンは本数ぶん）。
+        func row(pens: Int, skipping: Set<EditorToolbarItemID>) -> [UIBarButtonItem] {
+            layout.items.filter { !skipping.contains($0) }.flatMap { id -> [UIBarButtonItem] in
+                switch id {
+                case .pens: Array(penItems.prefix(pens))
+                case .eraser: [eraserItem]
+                case .lasso: [lassoItem]
+                case .text: [textItem]
+                case .marker: [markerItem]
+                case .reveal: [revealItem]
+                case .ruler: [rulerItem]
+                case .image: [imageItem]
+                case .shape, .laser, .question, .select: id.overlayTool.map { [editorTools.barItem(for: $0)] } ?? []
+                }
+            }
+        }
         if isCompactWidth {
             navigationItem.centerItemGroups = []
-            let tools = [eraserItem, lassoItem, textItem, markerItem, insertItem]
+            // 見せる・隠すは、狭い画面では「⋯」の上に入れる。
+            let fixedTools = row(pens: 0, skipping: [.reveal]).count + 1
             compactToolbarWidth = view.bounds.width
-            compactPenCount = EditorCompactToolbar.visiblePenCount(
-                totalPens: penItems.count, fixedTools: tools.count, width: view.bounds.width
-            )
-            let items = Array(penItems.prefix(compactPenCount)) + tools
+            compactPenCount = min(shownPens, EditorCompactToolbar.visiblePenCount(
+                totalPens: penItems.count, fixedTools: fixedTools, width: view.bounds.width
+            ))
+            let items = row(pens: compactPenCount, skipping: [.reveal]) + [insertItem]
             setToolbarItems(EditorCompactToolbar.spaced(items) { UIBarButtonItem.flexibleSpace() }, animated: false)
         } else {
-            compactPenCount = penItems.count
+            compactPenCount = shownPens
             compactToolbarWidth = 0
             setToolbarItems(nil, animated: false)
-            navigationItem.centerItemGroups = [
-                UIBarButtonItemGroup.fixedGroup(items: penItems + [eraserItem, lassoItem, textItem]),
-                UIBarButtonItemGroup.fixedGroup(items: [markerItem, revealItem]),
-                UIBarButtonItemGroup.fixedGroup(items: [insertItem]),
-            ]
+            let tools = row(pens: shownPens, skipping: [])
+            navigationItem.centerItemGroups = (tools.isEmpty ? [] : [UIBarButtonItemGroup.fixedGroup(items: tools)])
+                + [UIBarButtonItemGroup.fixedGroup(items: [insertItem])]
         }
         updateTrailingItems()
         if view.window != nil, navigationController?.topViewController === self {
@@ -2514,16 +2528,20 @@ extension NoteEditorViewController {
                 self?.toggleStickersOnMostVisiblePage()
             },
         ]
-        if compactPenCount < pens.count {
-            let penActions: [UIMenuElement] = pens.indices.map { index in
-                UIAction(title: "ペン\(index + 1)", image: UIImage(systemName: pens[index].type.symbolName),
-                         state: toolKind == .pen && activePen == index ? .on : .off) { [weak self] _ in
-                    self?.selectPen(index)
-                }
-            }
-            tools.append(UIMenu(title: "ペン", image: UIImage(systemName: "pencil.tip"), children: penActions))
-        }
+        if let pensMenu = hiddenPenMenu() { tools.append(pensMenu) }
         return [UIMenu(options: .displayInline, children: tools)]
+    }
+
+    /// バーに出しきれない・出さないことにしたペンがある時の「⋯ › ペン」。
+    fileprivate func hiddenPenMenu() -> UIMenu? {
+        guard compactPenCount < pens.count else { return nil }
+        let penActions: [UIMenuElement] = pens.indices.map { index in
+            UIAction(title: "ペン\(index + 1)", image: UIImage(systemName: pens[index].type.symbolName),
+                     state: toolKind == .pen && activePen == index ? .on : .off) { [weak self] _ in
+                self?.selectPen(index)
+            }
+        }
+        return UIMenu(title: "ペン", image: UIImage(systemName: "pencil.tip"), children: penActions)
     }
 
     /// 「⋯」の「指で描く」（Mac では「マウス・トラックパッドで描く」）。自動・オン・オフ。

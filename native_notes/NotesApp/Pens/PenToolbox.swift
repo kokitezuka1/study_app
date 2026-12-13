@@ -223,6 +223,17 @@ final class PenToolbox: NSObject, UIColorPickerViewControllerDelegate {
             UIMenu(title: "色", options: .displayInline, children: colorItems),
             UIMenu(title: "太さ", options: .displayInline, children: sizes),
             UIMenu(title: "種類", image: UIImage(systemName: pen.type.symbolName), children: types),
+            // 線の種類（実線・破線・点線。EditorTools/InkPatterns.swift）。開くたびに今の値を読む。
+            UIMenu(title: "線の種類", image: UIImage(systemName: "line.diagonal"), children: [
+                UIDeferredMenuElement.uncached { completion in
+                    let current = InkPatternStore.pattern(forPen: id)
+                    completion(InkPattern.allCases.map { pattern in
+                        UIAction(title: pattern.label, state: pattern == current ? .on : .off) { _ in
+                            InkPatternStore.set(pattern, forPen: id)
+                        }
+                    })
+                },
+            ]),
             UIMenu(title: "図形", options: .displayInline, children: shapeItems),
             UIMenu(title: "", options: .displayInline, children: manage),
         ])
