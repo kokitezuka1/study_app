@@ -340,14 +340,10 @@ final class PageTextIndex: @unchecked Sendable {
         return lines
     }
 
-    /// 端末の言語に合わせた、Vision の読む言語（優先順）。今のアプリの「文書の言語」の既定と同じく日本語を先に。
+    /// Vision の読む言語（優先順）。設定の「文字の読み取りの言語」（今のアプリの「文書の言語」）に従い、
+    /// 「端末に合わせる」なら端末の言語から（日本語を先に）。
     nonisolated static var recognitionLanguages: [String] {
-        switch Locale.preferredLanguages.first?.prefix(2) {
-        case "en": ["en-US", "ja-JP"]
-        case "zh": ["zh-Hans", "en-US"]
-        case "ko": ["ko-KR", "en-US"]
-        default: ["ja-JP", "en-US"]
-        }
+        RecognitionLanguage.load().languages()
     }
 
     /// PDF に入っている文字を、ページの画像座標の行にする。改行と、行が大きく上下に飛んだ所で行を分ける。

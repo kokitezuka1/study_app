@@ -3,6 +3,8 @@ import UIKit
 /// ノートの単語帳（今のアプリの vocabulary_screen.dart）。単語・読み・意味・例文と、元のプリントのページ。
 /// タップで編集、左へスワイプで削除（下の「元に戻す」か ⌘Z で戻せる）、長押しで編集・削除。
 /// 右上の＋で手入力で追加、…から単語帳のカードにして、めくって覚えられる。
+/// …の「ページで探して追加」で、語句をノートのページの上で探し（ノート内検索と同じ文字の配置）、見つけた場所ごと
+/// 単語帳に入れられる。場所のある単語は、長押しから暗記マーカーで隠せる（今のアプリの _locateVocabularyEntry）。
 ///
 /// 変えるたびに onChange で全部の単語を返す。呼ぶ側（編集画面）が
 /// `NoteVocabulary.write(entries, into: &document)` してノートを保存する。
@@ -14,6 +16,14 @@ final class VocabularyViewController: UITableViewController {
     private let onChange: ([NoteVocabularyEntry]) -> Void
     /// あれば「カードにしてめくる」を出す。
     var cardLibrary: CardLibrary?
+    /// あれば「ページで探して追加」「ページで場所を探す」を出す（編集画面の文字の配置）。
+    var textIndex: PageTextIndex?
+    /// あれば、場所のある単語を暗記マーカーで隠せる（ページの id と、ページの画像座標の枠）。
+    var onMarkSticker: ((String, CGRect) -> Void)?
+    /// ページの文字を読んでいる回（画面を閉じたら止める）。
+    private var indexRun: PageTextIndex.Run?
+    private var indexActivity: ActivityItem?
+    private var moreItem: UIBarButtonItem?
     private let undo = UndoManager()
     private var undoHideTask: Task<Void, Never>?
 
@@ -36,9 +46,12 @@ final class VocabularyViewController: UITableViewController {
 
     /// ナビゲーションに包んだ画面（シートで出す用）。閉じるボタン付き。
     static func make(document: StudyDocument, currentPageID: String?, cardLibrary: CardLibrary? = nil,
+                     textIndex: PageTextIndex? = nil, onMarkSticker: ((String, CGRect) -> Void)? = nil,
                      onChange: @escaping ([NoteVocabularyEntry]) -> Void) -> UIViewController {
         let vc = VocabularyViewController(document: document, currentPageID: currentPageID, onChange: onChange)
         vc.cardLibrary = cardLibrary
+        vc.textIndex = textIndex
+        vc.onMarkSticker = onMarkSticker
         vc.showsCloseButton = true
         let nav = UINavigationController(rootViewController: vc)
         nav.modalPresentationStyle = .formSheet
@@ -53,14 +66,22 @@ final class VocabularyViewController: UITableViewController {
         let add = UIBarButtonItem(systemItem: .add, primaryAction: UIAction { [weak self] _ in self?.edit(nil) })
         add.accessibilityLabel = "手入力で追加"
         var right = [add]
+        var moreActions: [UIMenuElement] = []
+        if textIndex != nil {
+            moreActions.append(UIAction(title: "ページで探して追加", image: UIImage(systemName: "text.magnifyingglass")) { [weak self] _ in
+                self?.askFindOnPages()
+            })
+        }
         if cardLibrary != nil {
-            let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: [
-                UIAction(title: "カードにしてめくる", image: UIImage(systemName: "rectangle.on.rectangle.angled")) { [weak self] _ in
-                    self?.studyAsCards()
-                },
-            ]))
+            moreActions.append(UIAction(title: "カードにしてめくる", image: UIImage(systemName: "rectangle.on.rectangle.angled")) { [weak self] _ in
+                self?.studyAsCards()
+            })
+        }
+        if !moreActions.isEmpty {
+            let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: moreActions))
             more.accessibilityLabel = "そのほか"
             right.append(more)
+            moreItem = more
         }
         navigationItem.rightBarButtonItems = right
         if showsCloseButton {
@@ -74,6 +95,17 @@ final class VocabularyViewController: UITableViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         becomeFirstResponder()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // 閉じたら、ページの文字を読むのをやめる（読み終えたページは覚えたまま）。
+        if let run = indexRun {
+            indexRun = nil
+            textIndex?.cancel(run)
+        }
+        indexActivity?.finish()
+        indexActivity = nil
     }
 
     private func reload() {
@@ -113,7 +145,7 @@ final class VocabularyViewController: UITableViewController {
         if !e.reading.isEmpty { lines.append(e.reading) }
         if !e.meaning.isEmpty { lines.append(e.meaning) }
         if !e.example.isEmpty { lines.append(e.example) }
-        if let page = pageNumber(e) { lines.append("元のプリント: \(page)ページ目") }
+        if let page = pageNumber(e) { lines.append("元のプリント: \(page)ページ目" + (e.sourceRect != nil ? "（場所あり）" : "")) }
         content.secondaryText = lines.joined(separator: "\n")
         content.secondaryTextProperties.color = .secondaryLabel
         content.textToSecondaryTextVerticalPadding = 4
@@ -152,13 +184,26 @@ final class VocabularyViewController: UITableViewController {
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
         let e = entries[indexPath.row]
+        let canFind = textIndex != nil
+        let canMark = onMarkSticker != nil && e.pageID != nil && e.sourceRect != nil
         return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
-            UIMenu(children: [
+            var items: [UIMenuElement] = [
                 UIAction(title: "編集", image: UIImage(systemName: "pencil")) { _ in self?.edit(e) },
-                UIMenu(options: .displayInline, children: [
-                    UIAction(title: "削除", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in self?.remove(e) },
-                ]),
-            ])
+            ]
+            if canFind {
+                items.append(UIAction(title: "ページで場所を探す", image: UIImage(systemName: "text.magnifyingglass")) { _ in
+                    self?.findOnPages(e.word, for: e)
+                })
+            }
+            if canMark {
+                items.append(UIAction(title: "暗記マーカーで隠す", image: UIImage(systemName: "highlighter")) { _ in
+                    self?.mark(e)
+                })
+            }
+            items.append(UIMenu(options: .displayInline, children: [
+                UIAction(title: "削除", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in self?.remove(e) },
+            ]))
+            return UIMenu(children: items)
         })
     }
 
@@ -174,8 +219,13 @@ final class VocabularyViewController: UITableViewController {
     }
 
     private func save(_ entry: NoteVocabularyEntry?, word: String, reading: String, meaning: String, example: String) {
-        guard let saved = NoteVocabulary.edited(entry, word: word, reading: reading, meaning: meaning,
+        guard var saved = NoteVocabulary.edited(entry, word: word, reading: reading, meaning: meaning,
                                                 example: example, pageID: currentPageID) else { return }
+        // 場所がまだなら、もう読んであるページの文字から探しておく（読み直しはしない）。
+        if saved.sourceRect == nil, let found = locateInCachedPages(saved) {
+            saved.pageID = found.pageID
+            saved.sourceRect = found.rect
+        }
         if let i = entries.firstIndex(where: { $0.id == saved.id }) {
             entries[i] = saved
         } else {
@@ -219,6 +269,130 @@ final class VocabularyViewController: UITableViewController {
         undoHideTask?.cancel()
         undoHideTask = nil
         navigationController?.setToolbarHidden(true, animated: true)
+    }
+
+    // MARK: ページで探す
+
+    /// 単語のページ（無ければ全部のページ）の、もう読んである文字から語句を探す。
+    private func locateInCachedPages(_ entry: NoteVocabularyEntry) -> VocabularyLocator.Hit? {
+        guard let index = textIndex else { return nil }
+        let pages = entry.pageID.flatMap { id in document.pages.first { $0.id == id } }.map { [$0] } ?? document.pages
+        return VocabularyLocator.hits(entry.word, pages: pages, layouts: index.cachedLayouts(for: pages), limit: 1).first
+    }
+
+    private func askFindOnPages() {
+        let alert = UIAlertController(title: "ページで探して追加", message: "ノートのページの上で語句を探して、見つけた場所ごと単語帳に入れます。",
+                                      preferredStyle: .alert)
+        alert.addTextField { field in
+            field.placeholder = "語句"
+            field.clearButtonMode = .whileEditing
+            field.autocorrectionType = .no
+            field.autocapitalizationType = .none
+            field.returnKeyType = .search
+        }
+        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        alert.addAction(UIAlertAction(title: "探す", style: .default) { [weak self, weak alert] _ in
+            let term = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !term.isEmpty else { return }
+            self?.findOnPages(term, for: nil)
+        })
+        present(alert, animated: true)
+    }
+
+    /// 語句をすべてのページで探す。まだ文字を読んでいないページは読んでから（画面の上に進み具合を出す）。
+    /// entry があれば、その単語の場所を直す。無ければ、見つけた場所で新しく足す。
+    private func findOnPages(_ term: String, for entry: NoteVocabularyEntry?) {
+        guard let index = textIndex, indexRun == nil else { return }
+        let pages = document.pages
+        let pending = index.pending(pages)
+        guard !pending.isEmpty else {
+            showHits(term, for: entry)
+            return
+        }
+        let total = pending.count
+        let activity = ActivityCenter.shared.begin("ページの文字を読んでいます 0/\(total)", progress: 0, in: view.window)
+        indexActivity = activity
+        indexRun = index.index(pages, progress: { [weak activity] done, all in
+            activity?.update("ページの文字を読んでいます \(done)/\(all)", progress: Double(done) / Double(max(all, 1)))
+        }, completion: { [weak self, weak activity] in
+            activity?.finish()
+            guard let self, self.indexRun != nil else { return }
+            self.indexRun = nil
+            self.indexActivity = nil
+            self.showHits(term, for: entry)
+        })
+    }
+
+    private func showHits(_ term: String, for entry: NoteVocabularyEntry?) {
+        guard let index = textIndex, view.window != nil else { return }
+        let pages = document.pages
+        let hits = VocabularyLocator.hits(term, pages: pages, layouts: index.cachedLayouts(for: pages), limit: 12)
+        guard !hits.isEmpty else {
+            let alert = UIAlertController(title: "見つかりませんでした",
+                                          message: "「\(term)」はページの文字の中にありませんでした。写真や手書きは、読み取れていないこともあります。",
+                                          preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+            present(alert, animated: true)
+            return
+        }
+        let sheet = UIAlertController(title: "「\(term)」が見つかった所", message: "\(hits.count)か所\(hits.count >= 12 ? "以上" : "")",
+                                      preferredStyle: .actionSheet)
+        for hit in hits {
+            let line = hit.line.replacingOccurrences(of: "\n", with: " ")
+            let short = line.count > 28 ? String(line.prefix(28)) + "…" : line
+            sheet.addAction(UIAlertAction(title: "\(hit.pageIndex + 1)ページ目: \(short)", style: .default) { [weak self] _ in
+                self?.useHit(hit, term: term, for: entry)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        if let popover = sheet.popoverPresentationController {
+            if let moreItem {
+                popover.sourceItem = moreItem
+            } else {
+                popover.sourceView = view
+                popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+                popover.permittedArrowDirections = []
+            }
+        }
+        present(sheet, animated: true)
+    }
+
+    /// 見つけた場所を単語に付ける（無ければ足す）。そのあと、暗記マーカーで隠すか・意味を書くかを聞く。
+    private func useHit(_ hit: VocabularyLocator.Hit, term: String, for entry: NoteVocabularyEntry?) {
+        var saved: NoteVocabularyEntry
+        if let entry, let i = entries.firstIndex(where: { $0.id == entry.id }) {
+            saved = entries[i]
+            saved.pageID = hit.pageID
+            saved.sourceRect = hit.rect
+            entries[i] = saved
+        } else {
+            let example = hit.line == term ? "" : hit.line
+            guard let made = NoteVocabulary.edited(nil, word: term, reading: "", meaning: "", example: example,
+                                                   pageID: hit.pageID) else { return }
+            saved = made
+            saved.sourceRect = hit.rect
+            entries.append(saved)
+            // 英単語なら「調べた英単語」にも入れる（家のサーバーが次の日からカードにする。今のアプリの調べる・訳すと同じ）。
+            StudyLogStore.shared.recordLookup(term, context: hit.line)
+        }
+        commit()
+        let result = saved
+        let done = UIAlertController(title: "「\(result.word)」の場所を覚えました",
+                                     message: "\(hit.pageIndex + 1)ページ目", preferredStyle: .alert)
+        if onMarkSticker != nil {
+            done.addAction(UIAlertAction(title: "暗記マーカーで隠す", style: .default) { [weak self] _ in self?.mark(result) })
+        }
+        if result.meaning.isEmpty {
+            done.addAction(UIAlertAction(title: "意味を書く", style: .default) { [weak self] _ in self?.edit(result) })
+        }
+        done.addAction(UIAlertAction(title: "閉じる", style: .cancel))
+        present(done, animated: true)
+    }
+
+    /// 単語の場所に暗記マーカーを置く（編集画面がページに足す。取り消せる）。
+    private func mark(_ entry: NoteVocabularyEntry) {
+        guard let pageID = entry.pageID, let rect = entry.sourceRect, let onMarkSticker else { return }
+        onMarkSticker(pageID, rect)
     }
 
     // MARK: カードにする

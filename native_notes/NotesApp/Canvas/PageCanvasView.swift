@@ -189,6 +189,8 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     private var stickerAccessibilityViews: [String: UIView] = [:]
     /// 暗記マーカーでなぞっている途中の点（画像座標）。
     private var markerDraft: [CGPoint]?
+    /// いまのなぞりが四角（MarkerShapeMode.rectangle）か。なぞり始めに設定から決める。
+    private var markerDraftIsRectangle = false
     /// 長押しのメニューが何の操作か（画像か付箋か）。
     private enum MenuTarget { case image, sticker, text }
     private var menuTarget: MenuTarget = .image
@@ -810,8 +812,12 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     /// なぞった点（画像座標）から、暗記マーカーの帯を1本作る。作った帯を選び、1回の変更として知らせる。
     /// 帯は隠れた状態で作る（Dart と同じ）。
     func addMarkerBand(points: [CGPoint], color: Int) {
+        addMarkerSticker(MarkerSticker.band(points: points, width: markerWidth, color: color))
+    }
+
+    /// 付箋（帯・四角）を1枚足す。作った付箋を選び、1回の変更として知らせる。隠れた状態で作る。
+    func addMarkerSticker(_ band: MarkerSticker) {
         let before = stickers
-        let band = MarkerSticker.band(points: points, width: markerWidth, color: color)
         stickers.append(band)
         selectedStickerID = band.id
         selectImage(nil)
@@ -912,12 +918,22 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         return path
     }
 
-    /// 暗記マーカーでなぞった点から、帯の下書きを描く（画面の pt）。
+    /// 暗記マーカーでなぞった点から、帯の下書きを描く（画面の pt）。四角のときは、始めの点と今の点の四角。
     private func drawMarkerDraft(color: Int, scale k: CGFloat) {
         guard let points = markerDraft, !points.isEmpty else {
             markerDraftLayer.path = nil
             return
         }
+        if markerDraftIsRectangle, let first = points.first, let last = points.last {
+            let rect = CGRect(x: min(first.x, last.x) * k, y: min(first.y, last.y) * k,
+                              width: abs(last.x - first.x) * k, height: abs(last.y - first.y) * k)
+            markerDraftLayer.path = CGPath(rect: rect, transform: nil)
+            markerDraftLayer.lineWidth = 1.5
+            markerDraftLayer.fillColor = InkBridge.uiColor(color).withAlphaComponent(0.45).cgColor
+            markerDraftLayer.strokeColor = InkBridge.uiColor(color).cgColor
+            return
+        }
+        markerDraftLayer.fillColor = nil
         let path = CGMutablePath()
         let first = CGPoint(x: points[0].x * k, y: points[0].y * k)
         path.move(to: first)
@@ -942,6 +958,14 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         let points = markerDraft ?? []
         cancelMarkerDraft()
         guard k > 0, points.count >= 1 else { return }
+        if markerDraftIsRectangle {
+            // 四角: 辺が画面で10pt未満なら作らない（今のアプリの付箋と同じ）。
+            if let first = points.first, let last = points.last,
+               let sticker = MarkerSticker.rectangle(from: first, to: last, pageSize: imageSize, scale: k, color: color) {
+                addMarkerSticker(sticker)
+            }
+            return
+        }
         var length: CGFloat = 0
         for i in stride(from: 1, to: points.count, by: 1) {
             length += hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
@@ -1020,11 +1044,18 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         guard k > 0 else { return }
         switch gesture.state {
         case .began:
+            markerDraftIsRectangle = MarkerShapeMode.load() == .rectangle
             markerDraft = [CGPoint(x: gesture.startLocation.x / k, y: gesture.startLocation.y / k)]
             drawMarkerDraft(color: color, scale: k)
         case .changed:
             let p = gesture.location(in: self)
-            markerDraft?.append(CGPoint(x: p.x / k, y: p.y / k))
+            let point = CGPoint(x: p.x / k, y: p.y / k)
+            if markerDraftIsRectangle, let first = markerDraft?.first {
+                // 四角は始めの点と今の点だけを持つ。
+                markerDraft = [first, point]
+            } else {
+                markerDraft?.append(point)
+            }
             drawMarkerDraft(color: color, scale: k)
         case .ended:
             finishMarkerDraft(color: color)

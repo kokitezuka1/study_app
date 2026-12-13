@@ -58,6 +58,10 @@ final class HomeSyncController {
     private(set) lazy var quizProgress = QuizProgressSyncBridge(store: QuizProgressStore.shared)
     /// フォルダの AI 問題の kv `groupQuiz:{id}`。
     private(set) lazy var groupQuizzes = GroupQuizSyncBridge(store: GroupQuizStore.shared)
+    /// カードをやった時間 `cardTime:{日}:{端末}`・調べた英単語 `lookupWord:{語}`（送るだけ）。
+    private(set) lazy var studyLog = StudyLogSyncBridge(
+        store: .shared, device: CardLibrary.deviceName(defaults),
+        titles: { [weak self] id in self?.cards?.library.store.decks[id]?.title })
     /// フォルダ（ノートの無いフォルダ・色・お気に入り）の kv `library:folders`。
     private(set) lazy var folders = FolderSyncBridge(
         directory: notesDirectory.appendingPathComponent("library", isDirectory: true), defaults: defaults)
@@ -131,6 +135,7 @@ final class HomeSyncController {
         let classQuestions = self.classQuestions
         let quizProgress = self.quizProgress
         let folders = self.folders
+        let studyLog = self.studyLog
         let agenda = (agendaHub ?? AppServices.shared?.agenda).map { AgendaSyncBridge(hub: $0) }
         self.agenda = agenda
         let recordings = RecordingSyncBridge(store: RecordingStore.shared, state: state)
@@ -163,6 +168,7 @@ final class HomeSyncController {
             await groupQuizzes.flush(to: engine)
             await folders.attach(to: engine)
             await folders.flush(to: engine)
+            await studyLog.flush(to: engine)
             if let agenda { await agenda.attach(to: engine, api: api) }
             await recordings.attach(to: engine)
             if let pdfs { await pdfs.attach(to: engine) }
@@ -304,6 +310,7 @@ final class HomeSyncController {
         await quizProgress.flush(to: engine)
         await groupQuizzes.flush(to: engine)
         await folders.flush(to: engine)
+        await studyLog.flush(to: engine)
     }
 
     /// 単語帳が変わった（CardLibrary の保存と同じ時に呼ぶと、すぐ送る）。
@@ -316,7 +323,7 @@ final class HomeSyncController {
     func smallKvChanged() {
         guard let engine else { return }
         let pending = (cards?.hasPending ?? false) || refBooks.hasPending || classQuestions.hasPending
-            || quizProgress.hasPending || groupQuizzes.hasPending || folders.hasPending
+            || quizProgress.hasPending || groupQuizzes.hasPending || folders.hasPending || studyLog.hasPending
         guard pending else { return }
         Task { await self.flushSmallKv(to: engine) }
     }

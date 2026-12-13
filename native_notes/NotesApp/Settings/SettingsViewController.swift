@@ -98,6 +98,9 @@ final class SettingsViewController: UITableViewController {
                 Row(title: FingerDrawingSettings.title(on: DevicePlatform.kind), symbol: "hand.draw.fill", color: .systemIndigo,
                     value: { FingerDrawingSettings.load().label(on: DevicePlatform.kind) },
                     action: { $0.chooseFingerDrawing() }),
+                Row(title: "文字の読み取りの言語", symbol: "text.viewfinder", color: .systemTeal,
+                    value: { RecognitionLanguage.load().title },
+                    action: { $0.chooseRecognitionLanguage() }),
             ]),
             Group(title: "電池", footer: "低電力モードで電源につながっていない間は、文字の読み取りなどの裏の重い処理を控えます。", rows: [
                 Row(title: "省電力", symbol: "battery.25percent", color: .systemGreen,
@@ -163,6 +166,27 @@ extension SettingsViewController {
             let title = mode.label(on: kind) + (mode == current ? " ✓" : "")
             alert.addAction(UIAlertAction(title: title, style: .default) { _ in
                 FingerDrawingSettings.save(mode)
+            })
+        }
+        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        present(alert, animated: true)
+    }
+}
+
+// MARK: - 文字の読み取りの言語（Model/RecognitionLanguage.swift）
+
+extension SettingsViewController {
+    /// ページの写真・手書きを読むときの言語を選ぶ（今のアプリの「文書の言語」）。
+    fileprivate func chooseRecognitionLanguage() {
+        let current = RecognitionLanguage.load()
+        let alert = UIAlertController(title: "文字の読み取りの言語",
+                                      message: "ページの写真・手書き・スキャンした PDF を読むときの言語です。次に読むページから効きます。",
+                                      preferredStyle: .alert)
+        for language in RecognitionLanguage.allCases {
+            let title = language.title + (language == current ? " ✓" : "")
+            alert.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+                RecognitionLanguage.save(language)
+                self?.tableView.reloadData()
             })
         }
         alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))

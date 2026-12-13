@@ -129,6 +129,8 @@ final class AssignmentDetailViewController: UITableViewController {
         case openNote
         case resultItem(no: String, tag: String, correct: Bool, comment: String)
         case weak(String)
+        /// ×だった問題を単語帳の束に入れる（Cards/GradingMistakes.swift）。
+        case importMistakes(Int)
     }
 
     private var sections: [(title: String?, footer: String?, rows: [Row])] = []
@@ -175,6 +177,11 @@ final class AssignmentDetailViewController: UITableViewController {
                                comment: item["comment"]?.stringValue ?? "")
         }
         if !items.isEmpty { sections.append(("問題ごと", nil, items)) }
+        let wrong = GradingMistakes.wrongItems(of: a).count
+        if wrong > 0, hub.cards != nil {
+            sections.append((nil, "「\(GradingMistakes.deckTitle(subject: a.subject))」の束に入れ、次の日からカードでめくれます。",
+                             [.importMistakes(wrong)]))
+        }
         if !a.problemsText.isEmpty {
             sections.append(("問題", nil, [.text(a.problemsText)]))
         }
@@ -224,6 +231,11 @@ final class AssignmentDetailViewController: UITableViewController {
         case .weak(let tag):
             config.text = tag
             config.image = UIImage(systemName: "tag")
+        case .importMistakes(let count):
+            config.text = "×だった\(count)問を単語帳に入れる"
+            config.image = UIImage(systemName: "xmark.seal")
+            config.textProperties.color = .tintColor
+            cell.selectionStyle = .default
         }
         cell.contentConfiguration = config
         return cell
@@ -231,9 +243,28 @@ final class AssignmentDetailViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
+        if case .importMistakes = sections[indexPath.section].rows[indexPath.row] {
+            importMistakes()
+            return
+        }
         guard case .openNote = sections[indexPath.section].rows[indexPath.row],
               let store = hub.documents, let doc = try? store.load(id: assignment.noteId) else { return }
         navigationController?.pushViewController(NoteEditorViewController(store: store, document: doc), animated: true)
+    }
+
+    /// ×だった問題を、教科の「間違えた問題」の束に入れる（もう入っている問題は入れ直さない）。
+    private func importMistakes() {
+        guard let library = hub.cards else { return }
+        let result = GradingMistakes.add(assignment, to: library.store)
+        if result.added > 0 { library.saveNow() }
+        let message = result.added > 0
+            ? "「\(result.deckTitle)」に\(result.added)問入れました。次の日からカードでめくれます。"
+                + (result.skipped > 0 ? "（\(result.skipped)問はもう入っていました）" : "")
+            : "この問題の×だった所は、もう「\(result.deckTitle)」に入っています。"
+        let alert = UIAlertController(title: "単語帳に入れました", message: message, preferredStyle: .alert)
+        if result.added == 0 { alert.title = "もう入っています" }
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
     }
 }
 
