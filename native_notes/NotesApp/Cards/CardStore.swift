@@ -290,6 +290,24 @@ final class CardStore {
         return next
     }
 
+    /// ほかのアプリ（学びのたねの書き出しなど）の覚え具合を、この端末の覚え具合に入れる。
+    /// どの端末の記録よりも新しい（touched が大きい）カードだけ入れ、送る分にする。入れた数を返す。
+    @discardableResult
+    func mergeImportedProgress(_ deck: String, _ given: DeviceCardProgress) -> Int {
+        var mine = progress[deck]?[device] ?? DeviceCardProgress()
+        var changed = 0
+        for id in given.cards.keys.sorted() {
+            guard let next = given.cards[id], next.touched > stateOf(deck, id).touched else { continue }
+            mine.cards[id] = next
+            changed += 1
+        }
+        guard changed > 0 else { return 0 }
+        progress[deck, default: [:]][device] = mine
+        dirtyProgress.insert(deck)
+        onChange?()
+        return changed
+    }
+
     /// 答えを取り消したとき、覚え具合を答える前に戻す。ほかの端末でも戻るように、
     /// 時刻（touched）は今にする（今のアプリの restoreProgressBulk と同じ）。
     func restore(_ deck: String, _ cardId: String, to before: CardProgress, now: Date = Date()) {

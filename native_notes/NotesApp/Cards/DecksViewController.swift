@@ -11,6 +11,13 @@ final class DecksViewController: UITableViewController, UIDocumentPickerDelegate
     var noteStore: DocumentStore?
     /// 苦手の記録からノートを開く（ページの id があればそのページへ）。ノート一覧がつなぐ。
     var onOpenNote: ((_ noteID: String, _ pageID: String?) -> Void)?
+    /// 学びのたねと合わせる設定と、書き出しの読み込み。
+    private lazy var manabiItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(image: UIImage(systemName: "arrow.triangle.2.circlepath"), menu: nil)
+        item.accessibilityIdentifier = "manabiSyncButton"
+        item.accessibilityLabel = "学びのたね"
+        return item
+    }()
 
     init(library: CardLibrary) {
         self.library = library
@@ -36,7 +43,8 @@ final class DecksViewController: UITableViewController, UIDocumentPickerDelegate
         )
         weakItem.accessibilityIdentifier = "weakPointsButton"
         weakItem.accessibilityLabel = "苦手の記録"
-        navigationItem.rightBarButtonItems = [importItem, weakItem]
+        updateManabiMenu()
+        navigationItem.rightBarButtonItems = [importItem, weakItem, manabiItem]
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "deck")
     }
 
@@ -142,6 +150,23 @@ final class DecksViewController: UITableViewController, UIDocumentPickerDelegate
         navigationController?.pushViewController(dashboard, animated: true)
     }
 
+    // MARK: 学びのたね
+
+    private func updateManabiMenu() {
+        let on = ManabiSyncBridge.isEnabled()
+        let toggle = UIAction(title: "学びのたねと合わせる（試し）",
+                              subtitle: "ノートで作った束を家のサーバーにも置き、カードごとに合わせます",
+                              state: on ? .on : .off) { [weak self] _ in
+            ManabiSyncBridge.setEnabled(!on)
+            if !on { HomeSyncController.shared?.smallKvChanged() }
+            self?.updateManabiMenu()
+        }
+        let load = UIAction(title: "学びのたねの書き出しを読み込む", image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
+            self?.presentImporter()
+        }
+        manabiItem.menu = UIMenu(title: "学びのたね", children: [toggle, load])
+    }
+
     // MARK: 読み込み
 
     private func presentImporter() {
@@ -160,19 +185,35 @@ final class DecksViewController: UITableViewController, UIDocumentPickerDelegate
     func importFiles(_ urls: [URL]) {
         var added = 0
         var skipped = 0
+        var encrypted = 0
         for url in urls {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            guard let data = try? Data(contentsOf: url) else {
+                skipped += 1
+                continue
+            }
+            // 暗号化されたものは解かずに飛ばす。
+            if ManabiEncryptionCheck.looksEncrypted(data) {
+                encrypted += 1
+                continue
+            }
+            guard let text = String(data: data, encoding: .utf8) else {
                 skipped += 1
                 continue
             }
             let result = DeckFileImport.importText(text, into: library.store)
             added += result.decks
             skipped += result.skipped
+            encrypted += result.encrypted
         }
         reload()
-        if added == 0 {
+        if encrypted > 0 {
+            var text = "暗号化されたファイルが\(encrypted)個あったので、読み込みませんでした（暗号は解きません）。"
+                + "学びのたねから、暗号化していない形で書き出したファイルを選んでください。"
+            if added > 0 { text += "\n\(added)冊は読み込みました。" }
+            showMessage(text)
+        } else if added == 0 {
             showMessage("読み込める単語帳がありませんでした。学びのたねの decks.js を選んでください。")
         } else if skipped > 0 {
             showMessage("\(added)冊を読み込みました。\(skipped)個は形が違うので読み込めませんでした。")
@@ -187,32 +228,20 @@ final class DecksViewController: UITableViewController, UIDocumentPickerDelegate
 }
 
 /// 単語帳のファイルの読み込み（画面から切り離して単体テストする）。
+/// ノートアプリの束はカード id ごとに合わせ、本の束は今までどおり置き換える（ManabiImport）。
 enum DeckFileImport {
     struct Result: Equatable, Sendable {
         var decks = 0
         var skipped = 0
+        /// 暗号化されていて読まなかった数（解かない）。
+        var encrypted = 0
     }
 
-    /// decks.js（CARD_DECKS.push）か、束の JSON（1冊 {id, title, cards} か、その配列）を読む。
+    /// decks.js（CARD_DECKS.push）か、束の JSON（1冊 {id, title, cards} か、その配列、
+    /// または {decks, progress} のまとめ）を読む。暗号化されたものは読まない。
     @MainActor
     static func importText(_ text: String, into store: CardStore) -> Result {
-        if text.contains("CARD_DECKS") {
-            let r = store.importManabi(text)
-            return Result(decks: r.decks.count, skipped: r.skipped)
-        }
-        guard let value = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) else {
-            return Result(decks: 0, skipped: 1)
-        }
-        let list: [JSONValue] = value.arrayValue ?? [value]
-        var result = Result()
-        for item in list {
-            if let deck = ManabiDeckFormat.deck(from: item) {
-                store.setDeck(deck.info, cards: deck.cards)
-                result.decks += 1
-            } else {
-                result.skipped += 1
-            }
-        }
-        return result
+        let r = ManabiImport.importText(text, into: store)
+        return Result(decks: r.decks, skipped: r.skipped, encrypted: r.encrypted)
     }
 }

@@ -9,6 +9,8 @@ final class CardSyncBridge {
     static let prefixes = ["decks", "deck:", "cardProgress:", "testRanges", "cardSession:"]
 
     let library: CardLibrary
+    /// 届いた kv を先に見る口（学びのたねとの合わせ方。オンのときだけ。true なら取り込み済み）。
+    var deckInterceptor: (@MainActor (String, JSONValue?) -> Bool)?
 
     init(library: CardLibrary) {
         self.library = library
@@ -34,6 +36,7 @@ final class CardSyncBridge {
 
     /// 他の端末から届いた kv を取り込む。
     func receive(prefix: String, key: String, value: JSONValue?) {
+        if let deckInterceptor, deckInterceptor(prefix + key, value) { return }
         library.store.applyKv(key: prefix + key, value: value)
     }
 

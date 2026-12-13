@@ -741,3 +741,11 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 - サイドバーの「学習」を今のアプリの順（今日の予定・秘書・問題・カード・受講予定表・今朝の音声、その後に今日の復習・苦手・エージェント）にし、残りの予定・秘書の知らせ・未提出・今日のカードの数を強調の色で出す。
 - iPhone・Slide Over でも最初の画面をホームにした（サイドバーの一覧は左上の戻るボタンから）。ノートもフォルダも無い時は「最初のノートを作成」と［新しいノート］。「今日」の欄を閉じる印は外した（「⋯」で隠すのは残す）。
 - 新しいファイル: `Library/HomeLayout.swift`・`Tests/HomeLayoutTests.swift`・`docs/OLD-HOME-LAYOUT.md`。`xcodegen generate` が要る。
+
+## 学びのたねと合わせる（duet/manabi-sync、`docs/MANABI-SYNC.md`）
+
+- 親はノートアプリ。ノートで作った束（`chat-`・`vocab-`・`grading-`、source が chat / note / grading / manabi）はカード id ごとに合わせる（重ならない・両方で変わったら `edited` の新しいほう・同じならノート・消したものは前にそろえた指紋で見分ける）。本の束は今までどおり届いた形のまま。
+- `Cards/ManabiSync.swift`: 暗号化されたファイルの見分け（解かずに飛ばす）、合わせ方（`ManabiCardMerge`）、学びのたねの書き出しの読み込み（`ManabiImport`。decks.js・束の JSON・`{decks, progress}` のまとめ。覚え具合も入れる）。単語帳の読み込み（`DeckFileImport`）はこれを使う。
+- `Sync/ManabiSyncBridge.swift`: 設定 `manabi.sync.enabled`（既定オフ。単語帳の右上「学びのたね」メニュー）。オンのときだけ、ノートの束を家のサーバーの `decks`・`deck:{束}:{部分}` と合わせて送り、受け取るときも置き換えずに合わせる。基準は同期の状態フォルダの `manabi-sync.json`。`CardSyncBridge.deckInterceptor`・`HomeSyncController` から呼ぶ。
+- 学びのたねのリポジトリ・サーバーには書かない。暗号は解かない。決めてほしいことは `docs/MANABI-SYNC.md` の 7。
+- テスト `Tests/ManabiSyncTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。
