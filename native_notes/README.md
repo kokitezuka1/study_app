@@ -749,3 +749,4 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 - `Sync/ManabiSyncBridge.swift`: 設定 `manabi.sync.enabled`（既定オフ。単語帳の右上「学びのたね」メニュー）。オンのときだけ、ノートの束を家のサーバーの `decks`・`deck:{束}:{部分}` と合わせて送り、受け取るときも置き換えずに合わせる。基準は同期の状態フォルダの `manabi-sync.json`。`CardSyncBridge.deckInterceptor`・`HomeSyncController` から呼ぶ。
 - 学びのたねのリポジトリ・サーバーには書かない。暗号は解かない。決めてほしいことは `docs/MANABI-SYNC.md` の 7。
 - テスト `Tests/ManabiSyncTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。
+- 学びのたね用の書き出し（duet/manabi-export）: 単語帳の右上「学びのたね」メニュー › 「学びのたね用に書き出す」。「ノートで作ったカードだけ」（既定）か「すべてのカード」を選ぶと、`{format, version, exportedAt, scope, decks, progress}` の1つの JSON（`manabi-cards-YYYYMMDD.json`、暗号にしない）を作って共有シート（Mac は書き出しの画面）へ渡す。選ぶ画面で「公開の場所には置かない」と出す。形は `docs/MANABI-SYNC.md` の 6b（読み込みと同じ形なので、そのまま読み込み直せる）。作るのは `Cards/ManabiExport.swift`、テスト `Tests/ManabiExportTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。

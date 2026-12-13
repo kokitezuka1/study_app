@@ -164,7 +164,59 @@ final class DecksViewController: UITableViewController, UIDocumentPickerDelegate
         let load = UIAction(title: "学びのたねの書き出しを読み込む", image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
             self?.presentImporter()
         }
-        manabiItem.menu = UIMenu(title: "学びのたね", children: [toggle, load])
+        let export = UIAction(title: "学びのたね用に書き出す",
+                              subtitle: "暗号化しない1つのファイル（JSON）にして、共有・ファイルに保存します",
+                              image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+            self?.askManabiExport()
+        }
+        manabiItem.menu = UIMenu(title: "学びのたね", children: [toggle, load, export])
+    }
+
+    // MARK: 学びのたね用の書き出し
+
+    /// どの束を書き出すかを選ぶ（既定はノートで作ったカードだけ）。公開の場所に置かないよう、ここで一言出す。
+    private func askManabiExport() {
+        let alert = UIAlertController(
+            title: "学びのたね用に書き出す",
+            message: "本の内容を含むので、公開の場所には置かないでください。",
+            preferredStyle: .alert
+        )
+        let notes = UIAlertAction(title: "ノートで作ったカードだけ", style: .default) { [weak self] _ in
+            self?.exportForManabi(.notes)
+        }
+        alert.addAction(notes)
+        alert.addAction(UIAlertAction(title: "すべてのカード", style: .default) { [weak self] _ in
+            self?.exportForManabi(.all)
+        })
+        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        alert.preferredAction = notes
+        present(alert, animated: true)
+    }
+
+    /// ファイルを作って、共有シート（Mac は書き出しの画面）へ渡す。暗号にはしない・どこへも送らない。
+    private func exportForManabi(_ scope: ManabiExport.Scope) {
+        guard !ManabiExport.deckIDs(in: library.store, scope: scope).isEmpty else {
+            showMessage(scope == .notes
+                ? "ノートで作ったカードはまだありません。本の束も書き出すときは「すべてのカード」を選んでください。"
+                : "書き出せる単語帳がありません。")
+            return
+        }
+        let url: URL
+        do {
+            url = try ManabiExport.writeFile(from: library.store, scope: scope).url
+        } catch {
+            showMessage(FileErrorText.message("書き出せませんでした", error))
+            return
+        }
+        #if targetEnvironment(macCatalyst)
+        // Mac は「書き出す」画面で保存先を選ぶ（読み込みと取り違えないよう、delegate は付けない）。
+        let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+        present(picker, animated: true)
+        #else
+        let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        share.popoverPresentationController?.barButtonItem = manabiItem
+        present(share, animated: true)
+        #endif
     }
 
     // MARK: 読み込み
