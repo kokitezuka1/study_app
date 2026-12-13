@@ -1520,7 +1520,8 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     }
 
     func collectionView(_ collectionView: UICollectionView, canHandle session: UIDropSession) -> Bool {
-        session.localDragSession != nil
+        // 本棚の中の並べ替えと、外の app（ファイル・Finder）から落とした元データの zip。
+        session.localDragSession != nil || NoteArchiveImportFlow.canAccept(session)
     }
 
     func collectionView(
@@ -1528,6 +1529,9 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         dropSessionDidUpdate session: UIDropSession,
         withDestinationIndexPath destinationIndexPath: IndexPath?
     ) -> UICollectionViewDropProposal {
+        if NoteArchiveImportFlow.canAccept(session) {
+            return UICollectionViewDropProposal(operation: .copy)
+        }
         let items = LibraryDragItem.items(in: session)
         guard !items.isEmpty, let destinationIndexPath,
               case .folder(let path)? = dataSource.itemIdentifier(for: destinationIndexPath) else {
@@ -1546,6 +1550,15 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     }
 
     func collectionView(_ collectionView: UICollectionView, performDropWith coordinator: UICollectionViewDropCoordinator) {
+        if NoteArchiveImportFlow.canAccept(coordinator.session) {
+            let providers = coordinator.session.items.map(\.itemProvider)
+            Task { @MainActor [weak self] in
+                let urls = await NoteArchiveImportFlow.loadDroppedArchives(providers)
+                guard let self, !urls.isEmpty else { return }
+                self.importArchives(urls, folder: self.scope.folderForNewNotes, removesSources: true)
+            }
+            return
+        }
         let items = LibraryDragItem.items(in: coordinator.session)
         guard !items.isEmpty, let destinationIndexPath = coordinator.destinationIndexPath,
               case .folder(let path)? = dataSource.itemIdentifier(for: destinationIndexPath) else { return }
@@ -1661,25 +1674,12 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         }
     }
 
-    /// 元データの zip を読み込む。1冊なら今のフォルダに入れて開き、何冊もなら zip の中のフォルダのまま並べる。
-    private func importArchives(_ urls: [URL], folder: String) {
-        Task { @MainActor in
-            do {
-                let documents = try await NoteExportCoordinator.importArchives(urls, into: store)
-                if documents.count == 1, let document = documents.first {
-                    if folder.isEmpty {
-                        library.reload()
-                    } else {
-                        library.placeImported(id: document.id, in: folder)
-                    }
-                    openNote(document.id)
-                } else {
-                    library.reload()
-                    showMessage("\(documents.count)冊のノートを読み込みました。")
-                }
-            } catch {
-                showMessage(NoteExportCoordinator.importErrorMessage(error))
-            }
+    /// 元データの zip（今のアプリ・このアプリの書き出し）を読み込む。1冊なら今のフォルダに入れ、何冊もなら zip の中のフォルダのまま並べる。
+    /// 同じノートがあれば「新しく取り込む／置き換える」を聞き、終わったら何を取り込んだかを知らせる（Import/NoteArchiveImportFlow.swift）。
+    private func importArchives(_ urls: [URL], folder: String, removesSources: Bool = false) {
+        NoteArchiveImportFlow.start(urls: urls, library: library, presenter: self, folder: folder,
+                                    removesSources: removesSources) { [weak self] id in
+            self?.openNote(id)
         }
     }
 

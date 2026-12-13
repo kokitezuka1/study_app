@@ -307,24 +307,7 @@ final class NoteExportCoordinator {
         }
     }
 
-    /// 元データの zip を読み込んで、新しいノートとして保存する（id と画像のキーは新しくする）。
-    static func importArchives(_ urls: [URL], into store: DocumentStore) async throws -> [StudyDocument] {
-        let locations = RawNoteArchive.Locations(notes: store.directory, images: store.images.directory, pdf: store.pdfDirectory)
-        // ファイルアプリの外のファイルは、読んでいる間だけ開いておく。
-        let opened = urls.filter { $0.startAccessingSecurityScopedResource() }
-        defer { opened.forEach { $0.stopAccessingSecurityScopedResource() } }
-        var notes: [RawNoteArchive.ImportedNote] = []
-        for url in urls {
-            let prepared = try await Task.detached(priority: .userInitiated) {
-                try RawNoteArchive.prepareImport(url: url, into: locations)
-            }.value
-            notes += prepared
-        }
-        for note in notes {
-            try store.saveImported(note.document, rawJSON: note.json)
-        }
-        return notes.map(\.document)
-    }
+    // 元データの zip の読み込みは Import/NoteArchiveImportFlow.swift（同じノートの確かめ・進み具合・終わりの知らせつき）。
 
     /// 読み込みの失敗を、人に分かる言葉にする。
     static func importErrorMessage(_ error: Error) -> String {
@@ -339,6 +322,10 @@ final class NoteExportCoordinator {
             return "この zip は読めません（\(what)）。"
         case ZipArchive.ZipError.checksumMismatch:
             return "zip の中身が壊れています。"
+        case ZipArchive.ZipError.limitExceeded(let what):
+            return "この zip は読み込めません（\(what)）。"
+        case ZipArchive.ZipError.tooLarge:
+            return "zip が大きすぎて読めません。"
         default:
             return FileErrorText.message("読み込めませんでした", error)
         }

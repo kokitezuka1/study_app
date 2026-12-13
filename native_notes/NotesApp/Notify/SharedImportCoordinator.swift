@@ -36,6 +36,14 @@ final class SharedImportCoordinator {
     @discardableResult
     func handleOpenURL(_ url: URL) -> Bool {
         if url.isFileURL {
+            // 元データの zip（今のアプリの書き出し）は、ノートとして取り込む（同じノートの確かめ・終わりの知らせつき）。
+            if url.pathExtension.lowercased() == "zip", let split = NotesWindowRouter.shared.activeSplit() {
+                NoteArchiveImportFlow.start(urls: [url], library: split.library, presenter: split.currentNavigation,
+                                            folder: "") { [weak split] id in
+                    split?.openNote(id: id)
+                }
+                return true
+            }
             importFiles([url])
             return true
         }

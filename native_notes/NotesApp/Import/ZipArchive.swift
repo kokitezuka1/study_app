@@ -20,6 +20,8 @@ enum ZipArchive {
         case checksumMismatch(String)
         /// 大きすぎる（4GB 以上・65535 個より多い）。
         case tooLarge
+        /// 読む時の上限を超えた（大きすぎる・多すぎる・縮み方がおかしい）。
+        case limitExceeded(String)
     }
 
     /// 読んだ中身の1つ。
@@ -177,73 +179,171 @@ enum ZipArchive {
 
     // MARK: 読む
 
-    /// zip の中身を全部読む（フォルダの印は飛ばす）。
-    static func read(_ data: Data) throws -> [Entry] {
-        let bytes = ByteReader(data)
-        guard data.count >= 22 else { throw ZipError.notAZip }
-        // 終わりの印は、後ろからコメント（最大 65535）の分だけ探す。
-        var endOffset: Int?
-        var position = data.count - 22
-        let lowest = max(0, data.count - 22 - 65_535)
-        while position >= lowest {
-            if bytes.u32(position) == 0x0605_4B50 {
-                endOffset = position
-                break
+    /// 読む時の上限（壊れた・わざと作った zip で、メモリや空き容量を使い切らないため）。
+    struct Limits: Equatable, Sendable {
+        /// 1つの中身の元の大きさの上限（PDF の背景が大きくても入る 1GB）。
+        var maxEntryBytes: Int = 1 << 30
+        /// 全部の中身の元の大きさの合計の上限。
+        var maxTotalBytes: Int = 4 << 30
+        /// 中身の数の上限。
+        var maxEntries: Int = 20_000
+        /// 縮み方の上限（元の大きさ ÷ 縮めた大きさ）。1MB より大きい中身だけ見る（zip 爆弾よけ）。
+        var maxRatio: Int = 1_000
+
+        static let standard = Limits()
+    }
+
+    /// 目次の1行（中身はまだほどいていない）。
+    struct Item: Equatable, Sendable {
+        var name: String
+        var method: UInt16
+        var flags: UInt16
+        var crc: UInt32
+        var compressedSize: Int
+        var size: Int
+        var localOffset: Int
+    }
+
+    /// zip の目次だけを先に読み、中身は1つずつほどく（大きな zip でも、手元に持つのは1つ分だけ）。
+    /// 中身の名前は、フォルダの外を指すもの（`..`・`/` で始まる・`\`）を `skippedNames` に分け、`items` に入れない。
+    /// 同じ名前が2つあれば最初のものを使う。
+    struct Reader: Sendable {
+        let data: Data
+        /// 読める中身（フォルダの印・危ない名前・Mac の `__MACOSX/` は入れない）。
+        let items: [Item]
+        /// 危ない名前で読み飛ばしたもの。
+        let skippedNames: [String]
+        private let byName: [String: Int]
+
+        init(_ data: Data, limits: Limits = .standard) throws {
+            self.data = data
+            let bytes = ByteReader(data)
+            guard data.count >= 22 else { throw ZipError.notAZip }
+            // 終わりの印は、後ろからコメント（最大 65535）の分だけ探す。
+            var endOffset: Int?
+            var position = data.count - 22
+            let lowest = max(0, data.count - 22 - 65_535)
+            while position >= lowest {
+                if bytes.u32(position) == 0x0605_4B50 {
+                    endOffset = position
+                    break
+                }
+                position -= 1
             }
-            position -= 1
-        }
-        guard let end = endOffset else { throw ZipError.notAZip }
-        let total = Int(bytes.u16(end + 10))
-        let directorySize = Int(bytes.u32(end + 12))
-        let directoryOffset = Int(bytes.u32(end + 16))
-        if total == 0xFFFF || directoryOffset == 0xFFFF_FFFF || directorySize == 0xFFFF_FFFF {
-            throw ZipError.unsupported("ZIP64")
-        }
-        guard directoryOffset + directorySize <= end else { throw ZipError.corrupted }
-
-        var entries: [Entry] = []
-        var cursor = directoryOffset
-        for _ in 0..<total {
-            guard cursor + 46 <= data.count, bytes.u32(cursor) == 0x0201_4B50 else { throw ZipError.corrupted }
-            let flags = bytes.u16(cursor + 8)
-            let method = bytes.u16(cursor + 10)
-            let crc = bytes.u32(cursor + 16)
-            let compressedSize = Int(bytes.u32(cursor + 20))
-            let size = Int(bytes.u32(cursor + 24))
-            let nameLength = Int(bytes.u16(cursor + 28))
-            let extraLength = Int(bytes.u16(cursor + 30))
-            let commentLength = Int(bytes.u16(cursor + 32))
-            let localOffset = Int(bytes.u32(cursor + 42))
-            guard cursor + 46 + nameLength <= data.count else { throw ZipError.corrupted }
-            let nameBytes = bytes.slice(cursor + 46, nameLength)
-            let name = String(data: nameBytes, encoding: .utf8)
-                ?? String(data: nameBytes, encoding: .shiftJIS)
-                ?? String(decoding: nameBytes, as: UTF8.self)
-            cursor += 46 + nameLength + extraLength + commentLength
-
-            if name.hasSuffix("/") { continue }
-            if flags & 0x0001 != 0 { throw ZipError.unsupported("暗号") }
-            if compressedSize == 0xFFFF_FFFF || size == 0xFFFF_FFFF || localOffset == 0xFFFF_FFFF {
+            guard let end = endOffset else { throw ZipError.notAZip }
+            let total = Int(bytes.u16(end + 10))
+            let directorySize = Int(bytes.u32(end + 12))
+            let directoryOffset = Int(bytes.u32(end + 16))
+            if total == 0xFFFF || directoryOffset == 0xFFFF_FFFF || directorySize == 0xFFFF_FFFF {
                 throw ZipError.unsupported("ZIP64")
             }
+            guard directoryOffset + directorySize <= end else { throw ZipError.corrupted }
+            guard total <= limits.maxEntries else { throw ZipError.limitExceeded("中身が多すぎます（\(total)個）") }
+
+            var items: [Item] = []
+            var skipped: [String] = []
+            var byName: [String: Int] = [:]
+            var totalBytes = 0
+            var cursor = directoryOffset
+            for _ in 0..<total {
+                guard cursor + 46 <= data.count, bytes.u32(cursor) == 0x0201_4B50 else { throw ZipError.corrupted }
+                let flags = bytes.u16(cursor + 8)
+                let method = bytes.u16(cursor + 10)
+                let crc = bytes.u32(cursor + 16)
+                let compressedSize = Int(bytes.u32(cursor + 20))
+                let size = Int(bytes.u32(cursor + 24))
+                let nameLength = Int(bytes.u16(cursor + 28))
+                let extraLength = Int(bytes.u16(cursor + 30))
+                let commentLength = Int(bytes.u16(cursor + 32))
+                let localOffset = Int(bytes.u32(cursor + 42))
+                guard cursor + 46 + nameLength <= data.count else { throw ZipError.corrupted }
+                let nameBytes = bytes.slice(cursor + 46, nameLength)
+                let name = String(data: nameBytes, encoding: .utf8)
+                    ?? String(data: nameBytes, encoding: .shiftJIS)
+                    ?? String(decoding: nameBytes, as: UTF8.self)
+                cursor += 46 + nameLength + extraLength + commentLength
+
+                if name.hasSuffix("/") { continue }
+                if compressedSize == 0xFFFF_FFFF || size == 0xFFFF_FFFF || localOffset == 0xFFFF_FFFF {
+                    throw ZipError.unsupported("ZIP64")
+                }
+                guard ZipArchive.isSafeEntryName(name) else {
+                    skipped.append(name)
+                    continue
+                }
+                if name.hasPrefix("__MACOSX/") || byName[name] != nil { continue }
+                guard size <= limits.maxEntryBytes else { throw ZipError.limitExceeded("大きすぎる中身があります（\(name)）") }
+                totalBytes += size
+                guard totalBytes <= limits.maxTotalBytes else { throw ZipError.limitExceeded("中身の合計が大きすぎます") }
+                if size > 1 << 20, size / max(compressedSize, 1) > limits.maxRatio {
+                    throw ZipError.limitExceeded("縮み方がおかしい中身があります（\(name)）")
+                }
+                byName[name] = items.count
+                items.append(Item(name: name, method: method, flags: flags, crc: crc,
+                                  compressedSize: compressedSize, size: size, localOffset: localOffset))
+            }
+            self.items = items
+            self.skippedNames = skipped
+            self.byName = byName
+        }
+
+        init(url: URL, limits: Limits = .standard) throws {
+            try self.init(Data(contentsOf: url, options: .mappedIfSafe), limits: limits)
+        }
+
+        /// 名前で目次の行を探す。
+        func item(named name: String) -> Item? {
+            byName[name].map { items[$0] }
+        }
+
+        /// 1つほどく（CRC32 で確かめる）。
+        func extract(_ item: Item) throws -> Data {
+            let bytes = ByteReader(data)
+            if item.flags & 0x0001 != 0 { throw ZipError.unsupported("暗号") }
             // 中身の始まり（ファイルごとの見出しの後ろ）。
-            guard localOffset + 30 <= data.count, bytes.u32(localOffset) == 0x0403_4B50 else { throw ZipError.corrupted }
-            let start = localOffset + 30 + Int(bytes.u16(localOffset + 26)) + Int(bytes.u16(localOffset + 28))
-            guard start + compressedSize <= data.count else { throw ZipError.corrupted }
-            let stored = bytes.slice(start, compressedSize)
+            let offset = item.localOffset
+            guard offset >= 0, offset + 30 <= data.count, bytes.u32(offset) == 0x0403_4B50 else { throw ZipError.corrupted }
+            let start = offset + 30 + Int(bytes.u16(offset + 26)) + Int(bytes.u16(offset + 28))
+            guard start + item.compressedSize <= data.count else { throw ZipError.corrupted }
+            let stored = bytes.slice(start, item.compressedSize)
             let content: Data
-            switch method {
+            switch item.method {
             case 0:
+                guard stored.count == item.size else { throw ZipError.corrupted }
                 content = stored
             case 8:
-                content = try inflate(stored, size: size)
+                content = try ZipArchive.inflate(stored, size: item.size)
             default:
-                throw ZipError.unsupported("圧縮の方式 \(method)")
+                throw ZipError.unsupported("圧縮の方式 \(item.method)")
             }
-            guard crc32(content) == crc else { throw ZipError.checksumMismatch(name) }
-            entries.append(Entry(name: name, data: content))
+            guard ZipArchive.crc32(content) == item.crc else { throw ZipError.checksumMismatch(item.name) }
+            return content
         }
-        return entries
+
+        /// 名前でほどく（無ければ nil）。
+        func data(named name: String) throws -> Data? {
+            guard let item = item(named: name) else { return nil }
+            return try extract(item)
+        }
+    }
+
+    /// zip の中の名前が、フォルダの外を指さないか（zip-slip よけ。`..`・`.`・空の区切り・`/` で始まる・`\\`・NUL は不可）。
+    /// 読み込みでは中身の名前をそのままファイルの場所に使わないが、念のため入口で落とす。
+    static func isSafeEntryName(_ name: String) -> Bool {
+        guard !name.isEmpty, !name.hasPrefix("/"), !name.contains("\\"), !name.contains("\u{0}") else { return false }
+        let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+        for (index, part) in parts.enumerated() {
+            if part == ".." || part == "." { return false }
+            // 途中の空の区切り（a//b）は不可。最後の空（フォルダの印 a/）はよい。
+            if part.isEmpty && index != parts.count - 1 { return false }
+        }
+        return true
+    }
+
+    /// zip の中身を全部読む（フォルダの印・危ない名前・`__MACOSX/` は飛ばす。テスト・小さい zip 用）。
+    static func read(_ data: Data) throws -> [Entry] {
+        let reader = try Reader(data)
+        return try reader.items.map { Entry(name: $0.name, data: try reader.extract($0)) }
     }
 
     static func read(url: URL) throws -> [Entry] {
