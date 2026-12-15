@@ -649,6 +649,11 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
                 page.setBackground(rendered)
             }
         }
+        // 全体の画像では細かさが足りない時（大きく拡大した時）は、見えている所だけタイルで重ねる（PDFTileView）。
+        backgrounds.updateTiles(
+            pages: pageViews, viewport: pageContainer.convert(scrollView.bounds, from: scrollView),
+            isZooming: isZooming, displayScale: scale, excluded: templated
+        )
     }
 
     @discardableResult
@@ -1597,6 +1602,7 @@ extension NoteEditorViewController: PageListDelegate {
         view.moveGesture.isEnabled = false
         view.delegate = nil
         view.removeFromSuperview()
+        view.removePDFTiles()
         retiredPageViews[view.pageID] = view
         // 取っておくのは最近の分だけ（メモリのため）。
         if retiredPageViews.count > 40, let oldest = retiredPageViews.keys.first(where: { $0 != view.pageID }) {

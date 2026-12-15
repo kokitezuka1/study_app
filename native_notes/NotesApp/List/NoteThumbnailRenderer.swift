@@ -5,7 +5,11 @@ import UIKit
 /// 一覧に出す、ノートの1ページ目の小さな絵（フリーボードのボードや、メモのギャラリー表示と同じ見せ方）。
 ///
 /// 白地 → PDF の背景 → 手書き → 画像 → テキスト の順に描く（PDF の書き出しと同じ順・同じ描き方）。
-/// 裏の直列キューで描き、出来たらメインスレッドで返す。ノートの id と更新日時で覚えておく。
+/// 裏の直列キューで描き、出来たらメインスレッドで返す。
+/// - メモリ: ノートの id と更新日時で覚えておく（すぐ返せる）。
+/// - ディスク: Caches/Thumbnails/notes に、1ページ目の中身と背景の PDF の版から作った指紋で置く
+///   （起動し直しても描かずに出せる。名前の変更など、1ページ目が変わらない更新でも描き直さない）。
+/// - 開いた PDF は少しの間覚えておく（前はノートごと・描くたびに開き直していた）。
 final class NoteThumbnailRenderer: @unchecked Sendable {
     /// 絵の幅（ピクセル）。一覧の1枚は 185〜330 点（iPhone は3倍、iPad・Mac は2倍の画面）なので、
     /// 引き伸ばしてぼやけない大きさにする（前は 480 で、本人の「画質が少し低い」の元になっていた）。
@@ -18,11 +22,16 @@ final class NoteThumbnailRenderer: @unchecked Sendable {
     private let imageDirectory: URL
     private let pdfURL: @Sendable (String) -> URL
     private let pageMapURL: @Sendable (String) -> URL
+    /// 裏のキューの中だけで使う。
+    private let pdfs = PDFImporterCache()
+    private let disk: ThumbnailDiskCache
 
-    init(imageDirectory: URL, pdfURL: @escaping @Sendable (String) -> URL, pageMapURL: @escaping @Sendable (String) -> URL) {
+    init(imageDirectory: URL, pdfURL: @escaping @Sendable (String) -> URL, pageMapURL: @escaping @Sendable (String) -> URL,
+         disk: ThumbnailDiskCache = ThumbnailDiskCache(name: "notes", maxFiles: 600, keepsOnePerNote: true)) {
         self.imageDirectory = imageDirectory
         self.pdfURL = pdfURL
         self.pageMapURL = pageMapURL
+        self.disk = disk
         cache.countLimit = 200
         cache.totalCostLimit = Self.cacheLimitBytes
     }
@@ -42,26 +51,41 @@ final class NoteThumbnailRenderer: @unchecked Sendable {
         let key = Self.key(document)
         let noteID = document.id
         queue.async { [self] in
-            let background = pdfBackground(noteID: noteID, page: page)
-                ?? PageBackgroundImage.load(page, directory: imageDirectory, maxPixel: Int(Self.pixelWidth * 1.5))
-            guard let image = Self.draw(page: page, background: background, imageDirectory: imageDirectory, usedArea: true) else { return }
+            // 同じノートの頼みが続いた時（一覧の描き直し）、先の分で描けていれば使う。
+            if let done = cache.object(forKey: key as NSString) {
+                Task { @MainActor in completion(done.image) }
+                return
+            }
+            let background = pdfBackgroundSource(noteID: noteID, page: page)
+            let fingerprint = ThumbnailFingerprint.of(page, extra: "note|\(Self.pixelWidth)|\(background?.stamp ?? "")")
+            let image: UIImage
+            if let stored = disk.image(noteID: noteID, fingerprint: fingerprint) {
+                image = stored
+            } else {
+                let backgroundImage = background.flatMap { source in
+                    try? source.importer.renderImage(pageAt: source.index, pixelsPerPoint: Self.pixelWidth / source.width)
+                } ?? PageBackgroundImage.load(page, directory: imageDirectory, maxPixel: Int(Self.pixelWidth * 1.5))
+                guard let drawn = Self.draw(page: page, background: backgroundImage, imageDirectory: imageDirectory, usedArea: true) else { return }
+                disk.store(drawn, noteID: noteID, fingerprint: fingerprint)
+                image = drawn
+            }
             let rendered = RenderedThumbnail(image: image)
             cache.setObject(rendered, forKey: key as NSString, cost: rendered.byteCost)
             Task { @MainActor in completion(rendered.image) }
         }
     }
 
-    /// PDF から作ったページなら、その PDF のページを小さく描く。
-    private func pdfBackground(noteID: String, page: StudyPage) -> CGImage? {
-        guard !page.usesTemplate,
-              let data = try? Data(contentsOf: pageMapURL(noteID)),
-              let map = try? JSONDecoder().decode([String: Int].self, from: data),
-              let index = map[page.id],
-              let importer = try? PDFPageImporter(url: pdfURL(noteID)),
+    /// PDF から作ったページなら、その PDF のページ（開いた PDF・ページ番号・幅・PDF の版）。裏のキューの中だけで呼ぶ。
+    private func pdfBackgroundSource(noteID: String, page: StudyPage) -> PDFThumbnailSource? {
+        guard !page.usesTemplate else { return nil }
+        let url = pdfURL(noteID)
+        guard let index = pdfs.pageMap(at: pageMapURL(noteID))[page.id],
+              let importer = pdfs.importer(at: url),
               let size = try? importer.pageSize(at: index),
-              size.width > 0
+              size.width > 0,
+              let stamp = PDFImporterCache.stamp(of: url)
         else { return nil }
-        return try? importer.renderImage(pageAt: index, pixelsPerPoint: Self.pixelWidth / size.width)
+        return PDFThumbnailSource(importer: importer, index: index, width: size.width, stamp: "\(stamp)#\(index)")
     }
 
     /// ページを幅 `pixelWidth` の画像にする（縦は、ページの縦横比のまま）。
@@ -119,4 +143,14 @@ final class RenderedThumbnail: @unchecked Sendable {
         let pixels = image.size.width * image.scale * image.size.height * image.scale
         return max(Int(pixels) * 4, 1)
     }
+}
+
+/// 小さな絵の背景にする PDF のページ。
+struct PDFThumbnailSource {
+    let importer: PDFPageImporter
+    let index: Int
+    /// ページの幅（PDF の点）。
+    let width: Double
+    /// PDF の版とページ番号（指紋に入れる）。
+    let stamp: String
 }

@@ -8,13 +8,20 @@ import UIKit
 /// `pdf/<id>.pages.json` に置かれる（NoteFileImporter）。ここではそれを読み、
 /// 見えているページだけを、いまの拡大率に合った細かさで、裏のキューで画像にする。
 ///
-/// PDFPageImporter（PDFDocument）は同時に複数のスレッドで使えないので、描くのは1本の直列キューだけ。
+/// 2段で描く（GoodNotes のような大きな PDF の拡大のため）:
+/// - 下: ページ全体の画像。ピクセル数に上限（A4 で 1点 3 ピクセルまで）があり、拡大しすぎると粗い。
+/// - 上: それより細かさが要る時だけ、見えている所のタイル（PDFTileView・PDFTileRenderer）。
+///   拡大の途中は前のタイルをそのまま拡大して見せ、止まったら新しい段のタイルを描く。
+///   新しいタイルがそろうまで前のタイル・下の画像を出したままにするので、ちらつかない。
+///
+/// PDFPageImporter（PDFDocument）は同時に複数のスレッドで使えないので、ページ全体の画像は1本の直列キューで描く。
+/// タイルは別の作業キューで、キューごとに別の PDFDocument を開いて描く。
 final class PDFPageBackgrounds: @unchecked Sendable {
-    /// 1ページの背景画像のピクセル数の上限（メモリを使いすぎないため。A4 なら横 2900 ピクセルほど）。
-    /// これより拡大すると背景は少しぼやける（細かい所だけを描き分けるのは、後の改善）。
-    static let maxPixelsPerPage: Double = 12_000_000
-    /// 描いた画像を覚えておく量の上限（バイト）。
-    static let cacheLimitBytes = 160 * 1024 * 1024
+    /// 1ページの全体の画像のピクセル数の上限（A4 なら 1点 3 ピクセル・横 1785 ピクセルまで。約 18MB）。
+    /// これより細かさが要る時は、見えている所だけタイルで重ねる（前は 1200 万ピクセルまで全体を描き、それより先はぼやけていた）。
+    static let maxPixelsPerPage: Double = 4_600_000
+    /// 描いた全体の画像を覚えておく量の上限（バイト）。
+    static let cacheLimitBytes = 96 * 1024 * 1024
 
     private let importer: PDFPageImporter
     /// ページの id → PDF のページ番号。読み書きはメインスレッドだけ（ページの複製で増える）。
@@ -24,11 +31,22 @@ final class PDFPageBackgrounds: @unchecked Sendable {
     private let lock = NSLock()
     /// いま欲しい細かさ（ページの id → 1点あたりのピクセル数）。見えなくなったページは消す。
     private var wanted: [String: Double] = [:]
+    /// 拡大した時に重ねるタイル。
+    let tiles: PDFTileRenderer
+    /// メモリが足りない知らせの見張り（メインスレッドで1回だけ付ける）。
+    private var memoryObserver: (any NSObjectProtocol)?
 
-    init(importer: PDFPageImporter, pageMap: [String: Int]) {
+    init(importer: PDFPageImporter, pageMap: [String: Int], pdfURL: URL) {
         self.importer = importer
         self.pageMap = pageMap
+        tiles = PDFTileRenderer(url: pdfURL)
         cache.totalCostLimit = Self.cacheLimitBytes
+    }
+
+    deinit {
+        if let memoryObserver {
+            NotificationCenter.default.removeObserver(memoryObserver)
+        }
     }
 
     /// ノートの PDF と対応表を読む。PDF から作ったノートでなければ nil。
@@ -41,7 +59,7 @@ final class PDFPageBackgrounds: @unchecked Sendable {
         else { return nil }
         let valid = map.filter { $0.value >= 0 && $0.value < importer.pageCount }
         guard !valid.isEmpty else { return nil }
-        return PDFPageBackgrounds(importer: importer, pageMap: valid)
+        return PDFPageBackgrounds(importer: importer, pageMap: valid, pdfURL: pdfURL)
     }
 
     /// このページに PDF の背景があるか。
@@ -108,6 +126,75 @@ final class PDFPageBackgrounds: @unchecked Sendable {
     private static func cacheKey(pageID: String, pixelsPerPoint: Double) -> NSString {
         "\(pageID)@\(pixelsPerPoint)" as NSString
     }
+
+    // MARK: タイル
+
+    /// 見えているページに、要るだけタイルを重ねる（いらなくなったページのタイルは外す）。
+    /// - Parameters:
+    ///   - pages: 並んでいるページの絵。
+    ///   - viewport: 画面に見えている所（ページの入れ物の座標。余裕は足さない）。
+    ///   - isZooming: 拡大の途中か。途中は段を変えず、新しく描かない（覚えているタイルだけ出す）。
+    ///   - displayScale: 画面の1点あたりのピクセル数。
+    ///   - excluded: PDF の背景を使わないページ（テンプレートに替えたページ）。
+    @MainActor
+    func updateTiles(pages: [PageCanvasView], viewport: CGRect, isZooming: Bool,
+                     displayScale: Double, excluded: Set<String>) {
+        observeMemoryWarnings()
+        // 見えている所の上下左右に 1/4 画面の余裕（スクロールの先を少し先に描く）。
+        let area = viewport.insetBy(dx: -viewport.width / 4, dy: -viewport.height / 4)
+        for page in pages {
+            guard let index = pageMap[page.pageID], !excluded.contains(page.pageID),
+                  let container = page.superview, page.frame.intersects(area)
+            else {
+                page.removePDFTiles()
+                continue
+            }
+            let pageSize = PDFBackgroundResolution.pdfPageSize(imageSize: page.imageSize)
+            var tileView = page.pdfTileView
+            if let current = tileView,
+               current.renderer !== tiles || current.pdfPageIndex != index || current.pageSize != pageSize {
+                // PDF が読み直された・ページの大きさが変わった: 作り直す。
+                page.removePDFTiles()
+                tileView = nil
+            }
+            let level: Double
+            if isZooming, let current = tileView?.level {
+                level = current
+            } else {
+                let width = Double(page.frame.width)
+                let needed = PDFBackgroundResolution.neededPixelsPerPoint(
+                    viewWidth: width, displayScale: displayScale, pageSize: pageSize
+                )
+                let base = PDFBackgroundResolution.pixelsPerPoint(
+                    viewWidth: width, displayScale: displayScale, pageSize: pageSize
+                )
+                guard let chosen = PDFTileGeometry.level(needed: needed, base: base) else {
+                    page.removePDFTiles()
+                    continue
+                }
+                level = chosen
+            }
+            let view = tileView ?? page.installPDFTiles(pdfPageIndex: index, pageSize: pageSize, renderer: tiles)
+            view.update(visible: page.convert(area, from: container), level: level, rendersMissing: !isZooming)
+        }
+    }
+
+    /// メモリが足りない知らせで、覚えている画像とタイルを捨てる（出しているタイルは PDFTileView が自分で減らす）。
+    @MainActor
+    private func observeMemoryWarnings() {
+        guard memoryObserver == nil else { return }
+        memoryObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            self?.purgeMemory()
+        }
+    }
+
+    /// 覚えている全体の画像とタイルを捨てる（いま敷いている画像はページの絵が持っているので消えない）。
+    func purgeMemory() {
+        cache.removeAllObjects()
+        tiles.purge()
+    }
 }
 
 /// 描いた背景画像と、その細かさ。
@@ -141,6 +228,12 @@ enum PDFBackgroundResolution {
             return step
         }
         return steps.last(where: { $0 <= cap + 0.0001 }) ?? steps[0]
+    }
+
+    /// 上限で丸めない、いまの拡大率でくっきり出すのに要る細かさ（タイルの段を選ぶのに使う）。
+    static func neededPixelsPerPoint(viewWidth: Double, displayScale: Double, pageSize: PDFPageSize) -> Double {
+        guard viewWidth > 0, displayScale > 0, pageSize.width > 0 else { return 0 }
+        return viewWidth * displayScale / pageSize.width
     }
 
     /// ノートのページの大きさ（150dpi のピクセル）から、PDF のページの大きさ（点）を戻す。
