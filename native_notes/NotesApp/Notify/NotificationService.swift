@@ -69,6 +69,11 @@ final class NotificationService {
     }
 
     private func handleTap(_ payload: String) {
+        // 毎日の復習の通知は、今日の復習をすぐ始める（起動したばかりなら本棚が出るまで待つ。Cards/TodayReviewStart.swift）。
+        if TodayReviewStart.isReviewNotification(payload) {
+            TodayReviewLauncher.startWhenReady()
+            return
+        }
         if let onTap {
             onTap(payload)
         } else {
@@ -126,7 +131,7 @@ final class NotificationService {
         content.title = ReminderSchedule.reminderTitle
         content.body = ReminderSchedule.reminderBody
         content.sound = .default
-        content.userInfo = ["payload": "review"]
+        content.userInfo = ["payload": TodayReviewStart.notificationPayload]
         var time = DateComponents()
         time.hour = settings.hour
         time.minute = settings.minute

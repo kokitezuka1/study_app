@@ -5,6 +5,7 @@ import UIKit
 /// 押した所から、予定・今日の復習・単語帳・問題・目標の画面を開く。
 /// その上の Swift だけの欄（今からやること・最近開いたノート。Library/HomeLayout.swift の HomeNow・HomeRecent）と、
 /// 時間割に合わせて前に出すノート（HomeClassBoost・Library/ClassTimetableStore.swift）もここでつなぐ。
+/// いちばん上の「今日の復習を始める」は、押すとすぐ今日の復習を始める（startTodayReview）。
 extension NotesListViewController {
     /// 「今日」の欄を出すか: 「すべて」の一覧で、探していない時。「⋯」で隠せる（今日・今からやること・最近開いたノートを全部隠した時）。
     /// ノートもフォルダも無い時は、今のアプリと同じく「最初のノートを作成」だけを出す（isEmpty）。
@@ -59,6 +60,7 @@ extension NotesListViewController {
             self?.refreshTodayDashboard()
         }
         view.onNowItem = { [weak self] item in self?.performHomeNowItem(item) }
+        view.onStartReview = { [weak self] in self?.startTodayReview() }
         view.onOpenRecent = { [weak self] id in self?.openNote(id) }
         view.recentMenu = { [weak self] id, source in
             guard let self, let note = self.library.document(id: id) else { return nil }
@@ -103,7 +105,9 @@ extension NotesListViewController {
                     focus: pick.focus, noteID: note.id, noteTitle: note.title, otherCount: pick.noteIDs.count - 1
                 )
             }
-            let items = HomeClassPick.prepend(classItem, to: collectHomeNow(dashboard: dashboard, now: now))
+            // 「今日」の欄があれば、今日の復習はいちばん上の「今日の復習を始める」に出すので、ここには入れない（二重にしない）。
+            let nowItems = collectHomeNow(dashboard: dashboard, now: now, includesReview: !top.showsToday)
+            let items = HomeClassPick.prepend(classItem, to: nowItems)
             // 予定の置き場が無く、やることも無い時は、欄ごと出さない（いつも「ありません」になるため）。
             top.now = items.isEmpty && AppServices.shared?.agenda == nil ? nil : items
         }
@@ -129,8 +133,8 @@ extension NotesListViewController {
         present(navigation, animated: true)
     }
 
-    /// 今からやることを選ぶ（復習の数は「今日」の欄で数えたものを使う）。
-    func collectHomeNow(dashboard: TodayDashboard, now: Date = Date()) -> [HomeNowItem] {
+    /// 今からやることを選ぶ（復習の数は「今日」の欄で数えたものを使う。includesReview が false なら今日の復習の行を入れない）。
+    func collectHomeNow(dashboard: TodayDashboard, now: Date = Date(), includesReview: Bool = true) -> [HomeNowItem] {
         let hub = AppServices.shared?.agenda
         let calendar = Calendar.current
         let today = hub?.agenda.today ?? AgendaTime.dateKey(now, calendar: calendar)
@@ -141,8 +145,8 @@ extension NotesListViewController {
             isChecked: { agendaService?.isChecked(today, $0) ?? false },
             assignments: hub?.assignments.items ?? [],
             classQuestions: questions.open,
-            stickersDue: dashboard.stickersDue,
-            cardsDue: dashboard.cardsDue ?? 0,
+            stickersDue: includesReview ? dashboard.stickersDue : 0,
+            cardsDue: includesReview ? (dashboard.cardsDue ?? 0) : 0,
             today: today,
             nowMinutes: HomeNow.minutes(of: now, calendar: calendar)
         )
@@ -168,7 +172,7 @@ extension NotesListViewController {
         case .assignment(let id, let noteID):
             openHomeAssignment(id, noteID: noteID)
         case .review:
-            openTodayDestination(.todayReview)
+            startTodayReview()
         case .classQuestion(let noteID, let page):
             if !noteID.isEmpty, store.exists(id: noteID) {
                 AppNavigation.openNote(id: noteID, store: store, in: navigationController, pageIndex: page)
@@ -200,6 +204,12 @@ extension NotesListViewController {
         let navigation = hub.makeRootViewController(showsDoneButton: true)
         navigation.pushViewController(AssignmentDetailViewController(hub: hub, assignment: assignment), animated: false)
         present(navigation, animated: true)
+    }
+
+    /// 今日の復習をすぐ始める（ホームの「今日の復習を始める」・今からやることの「復習」・機能を探す）。
+    /// 今日の復習の画面を裏で読み、その上に最初の段（暗記マーカーかカード）を重ねて積む（Cards/TodayReviewStart.swift）。
+    func startTodayReview() {
+        TodayReviewLauncher.start(in: navigationController, library: library.cards, notes: library.store)
     }
 
     /// 欄の押した所の画面を開く。

@@ -368,6 +368,26 @@ struct AddAgendaIntent: AppIntent {
     }
 }
 
+// MARK: - 今日の復習
+
+/// アプリを開いて、今日の復習をすぐ始める（ホームの「今日の復習を始める」と同じ。Cards/TodayReviewStart.swift）。
+/// 読むだけで何も書き換えないので、外からの書き込みの確認は通さない。
+struct StartTodayReviewIntent: AppIntent {
+    static var title: LocalizedStringResource { "今日の復習を始める" }
+    static var description: IntentDescription {
+        IntentDescription("アプリを開いて、今日の復習（期限の来た暗記マーカーと単語帳のカード）をすぐ始めます。")
+    }
+    static var openAppWhenRun: Bool { true }
+
+    init() {}
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        TodayReviewLauncher.startWhenReady()
+        return .result()
+    }
+}
+
 // MARK: - Siri・Spotlight の言い方
 
 struct PrintNoteShortcuts: AppShortcutsProvider {
@@ -398,6 +418,10 @@ struct PrintNoteShortcuts: AppShortcutsProvider {
         AppShortcut(intent: AddAgendaIntent(), phrases: [
             "\(.applicationName)に予定を足す",
         ], shortTitle: "予定を足す", systemImageName: "calendar.badge.plus")
+        AppShortcut(intent: StartTodayReviewIntent(), phrases: [
+            "\(.applicationName)で今日の復習を始める",
+            "\(.applicationName)で復習する",
+        ], shortTitle: "今日の復習を始める", systemImageName: "play.circle")
     }
 }
 

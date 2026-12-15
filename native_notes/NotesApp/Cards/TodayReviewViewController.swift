@@ -1,7 +1,8 @@
 import UIKit
 
 /// 教科横断の「今日の復習」（今のアプリのホームの「暗記マーカー」と「カード」を1つの画面に）。
-/// 本棚のサイドバーの「今日の復習」から開く。
+/// 本棚のサイドバーの「今日の復習」から開く。ホームの「今日の復習を始める」（TodayReviewStart.swift）からは、
+/// 裏で読んでから最初の段を上に重ねて積む（prepareFirstStep）。
 /// - 暗記マーカー: 全部のノートの、期限の来た付箋（期限の古い順・30問）。答えは付箋の記録と暗記の記録に書く。
 ///   最後まで答えると、今日は済み（日付が変わると戻る）。途中で閉じたら、今日のうちは続きから。
 /// - 単語帳のカード: 全部の単語帳の今日の復習を続けてめくる。
@@ -28,6 +29,8 @@ final class TodayReviewViewController: UITableViewController {
     private var loadGeneration = 0
     /// 最後に保存を頼んだノート（DocumentStore は1冊ずつしか待たないので、別のノートの前に送り出す）。
     private var lastSavedNoteID: String?
+    /// 次に読み終えた時に1回だけ呼ぶ（prepareFirstStep）。
+    private var onNextLoad: (@MainActor () -> Void)?
 
     init(library: CardLibrary?, notes: DocumentStore, progressStore: QuizProgressStore = .shared,
          doneStore: TodayReviewDoneStore = TodayReviewDoneStore()) {
@@ -111,6 +114,35 @@ final class TodayReviewViewController: UITableViewController {
         sections = list
         contentUnavailableConfiguration = nil
         tableView.reloadData()
+        let pending = onNextLoad
+        onNextLoad = nil
+        pending?()
+    }
+
+    // MARK: すぐ始める（ホームの「今日の復習を始める」）
+
+    /// 画面を出す前に読み、最初の段（暗記マーカー、今日の分を済ませていればカード）の画面を作って返す。
+    /// 今日の分が無ければ nil（この画面だけを出す）。
+    func prepareFirstStep(_ completion: @escaping @MainActor (UIViewController?) -> Void) {
+        onNextLoad = { [weak self] in
+            completion(self?.makeFirstStep())
+        }
+        load()
+    }
+
+    private func makeFirstStep() -> UIViewController? {
+        let done = doneStore.isDone() || (AppServices.shared?.agenda.reviewDone.todayReviewDone ?? false)
+        let step = TodayReviewStart.firstStep(
+            stickers: plan.stickers.count, stickersDone: done, cards: library == nil ? 0 : plan.cards.count
+        )
+        switch step {
+        case .stickers:
+            return makeStickers(plan.stickers, progressKey: QuizProgress.keyForToday(Date()), marksDone: true, title: "今日の復習")
+        case .cards:
+            return makeCards(plan.cards, name: Self.allCardsSessionName)
+        case .overview:
+            return nil
+        }
     }
 
     // MARK: 表
@@ -213,7 +245,7 @@ final class TodayReviewViewController: UITableViewController {
         case .stickers:
             startStickers(plan.stickers, progressKey: QuizProgress.keyForToday(Date()), marksDone: true, title: "今日の復習")
         case .cards:
-            startCards(plan.cards, name: "今日の復習（すべての単語帳）")
+            startCards(plan.cards, name: Self.allCardsSessionName)
         case .subject(let s):
             let picked = TodayReview.filter(plan, subject: s.subject, noteSubjects: noteSubjects, deckSubjects: deckSubjects)
             chooseSubject(s.subject, stickers: picked.stickers, cards: picked.cards, from: cell)
@@ -254,8 +286,17 @@ final class TodayReviewViewController: UITableViewController {
         present(sheet, animated: true)
     }
 
+    /// 全部の単語帳の今日の復習の名前（途中で閉じた続きを覚える鍵にもなる）。
+    static let allCardsSessionName = "今日の復習（すべての単語帳）"
+
     private func startStickers(_ targets: [StickerQuizTarget], progressKey: String?, marksDone: Bool, title: String) {
-        guard !targets.isEmpty else { return }
+        guard let quiz = makeStickers(targets, progressKey: progressKey, marksDone: marksDone, title: title) else { return }
+        navigationController?.pushViewController(quiz, animated: true)
+    }
+
+    private func makeStickers(_ targets: [StickerQuizTarget], progressKey: String?, marksDone: Bool,
+                              title: String) -> UIViewController? {
+        guard !targets.isEmpty else { return nil }
         let quiz = StickerQuizViewController(
             targets: targets, imageDirectory: notes.images.directory, pdfDirectory: notes.pdfDirectory,
             progressKey: progressKey, progressStore: progressStore
@@ -268,16 +309,20 @@ final class TodayReviewViewController: UITableViewController {
             let done = doneStore
             quiz.onFinished = { done.markDone() }
         }
-        navigationController?.pushViewController(quiz, animated: true)
+        return quiz
     }
 
     private func startCards(_ items: [StudySession.Item], name: String) {
-        guard let library, !items.isEmpty else { return }
+        guard let study = makeCards(items, name: name) else { return }
+        navigationController?.pushViewController(study, animated: true)
+    }
+
+    private func makeCards(_ items: [StudySession.Item], name: String) -> UIViewController? {
+        guard let library, !items.isEmpty else { return nil }
         // 前回途中で閉じていれば、その続きから（単語帳の1冊の画面と同じ）。
         let session = library.store.session(name).flatMap { StudySession(items: items, resume: $0, now: Date()) }
             ?? StudySession(items: items)
-        let study = StudyViewController(library: library, title: name, session: session)
-        navigationController?.pushViewController(study, animated: true)
+        return StudyViewController(library: library, title: name, session: session)
     }
 
     /// 付箋への答えをノートに記録して保存する（苦手の記録の画面と同じ）。
