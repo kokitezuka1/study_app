@@ -300,10 +300,10 @@ final class AssignmentWorkTests: XCTestCase {
 
     func testQuickActionSpecsAndTypes() {
         let specs = QuickAction.specs(recent: (id: "n1", title: "化学"), scanAvailable: true)
-        XCTAssertEqual(specs.map(\.action), [.recentNote, .newNote, .scan, .agenda, .secretary])
+        XCTAssertEqual(specs.map(\.action), [.recentNote, .newNote, .todayReview, .scan, .agenda, .secretary])
         XCTAssertEqual(specs.first?.title, "化学")
         XCTAssertEqual(specs.first?.noteID, "n1")
-        XCTAssertEqual(QuickAction.specs(recent: nil, scanAvailable: false).map(\.action), [.newNote, .agenda, .secretary])
+        XCTAssertEqual(QuickAction.specs(recent: nil, scanAvailable: false).map(\.action), [.newNote, .todayReview, .agenda, .secretary])
         XCTAssertEqual(QuickAction.specs(recent: (id: "n2", title: " "), scanAvailable: false).first?.title, "無題のノート")
 
         for action in QuickAction.allCases {

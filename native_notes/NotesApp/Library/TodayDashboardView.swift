@@ -41,6 +41,8 @@ final class TodayDashboardView: UIView {
     var onOpenRecent: (@MainActor (String) -> Void)?
     /// 「最近開いたノート」の長押しのメニュー（ノートの id と、元にする絵）。
     var recentMenu: (@MainActor (String, UIView) -> UIMenu?)?
+    /// 「今日の復習を始める」を押した（今日の復習をすぐ始める。Cards/TodayReviewStart.swift）。
+    var onStartReview: (@MainActor () -> Void)?
     /// ノートの表紙の絵を頼む（出来たら2つ目の閉包で返す。覚えていればすぐ）。
     var thumbnailProvider: (@MainActor (String, @escaping @MainActor @Sendable (UIImage) -> Void) -> Void)?
 
@@ -105,6 +107,13 @@ final class TodayDashboardView: UIView {
         // 予定への影響の知らせは、いちばん上のまま。
         if let reason = brief.changeReason {
             stack.addArrangedSubview(changeBanner(reason))
+        }
+        // 「今日の復習を始める」（ワンタップで今日の復習を始める。今日の分が無い日は「今日の復習は終わり」）。
+        // 「今日」の欄を隠した時は出さない（その時は今からやることに「今日の復習」の行が出る）。
+        if top.showsToday {
+            let start = reviewStartCard()
+            stack.addArrangedSubview(start)
+            stack.setCustomSpacing(16, after: start)
         }
         // Swift だけの欄: 今からやること → 最近開いたノート（iPhone も同じ順）。
         if let now = top.now {
@@ -717,6 +726,106 @@ final class TodayDashboardView: UIView {
         button.accessibilityIdentifier = "dash-questions"
         button.contentHorizontalAlignment = .leading
         return padded(button, top: 6, bottom: 6, leading: 10, trailing: 16)
+    }
+
+    // MARK: 今日の復習を始める
+
+    /// いちばん上の1枠。押せる時: 左に印、「今日の復習」と内訳、右に数と「始める」（枠のどこを押しても始める）。
+    /// 無い時: 落ち着いた色で「今日の復習は終わり」と、済んだこと・次の復習の日（押せない）。高さはどちらも同じ2行。
+    private func reviewStartCard() -> UIView {
+        let d = dashboard
+        let active = d.canStartReview
+        let icon = UIImageView(image: UIImage(systemName: active ? "play.circle.fill" : "checkmark.circle"))
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .title2)
+        icon.tintColor = active ? accent : secondaryText
+        icon.setContentHuggingPriority(.required, for: .horizontal)
+        icon.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        let heading = label(d.reviewStartHeading, style: .headline, weight: .semibold,
+                            color: active ? primaryText : secondaryText)
+        heading.lineBreakMode = .byTruncatingTail
+        let detail = label(d.reviewStartDetail(), style: .caption1, color: secondaryText)
+        detail.lineBreakMode = .byTruncatingTail
+        let texts = UIStackView(arrangedSubviews: [heading, detail])
+        texts.axis = .vertical
+        texts.alignment = .leading
+        texts.spacing = 2
+        texts.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        texts.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        var parts: [UIView] = [icon, texts]
+        if active {
+            parts.append(reviewCountView(d.reviewTotal, unit: d.reviewUnit))
+            parts.append(reviewStartPill())
+        }
+        let row = UIStackView(arrangedSubviews: parts)
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 12
+        let card = surface(row, insets: NSDirectionalEdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
+        guard active else {
+            card.isAccessibilityElement = true
+            card.accessibilityTraits = .staticText
+            card.accessibilityLabel = d.reviewStartSpoken()
+            card.accessibilityIdentifier = "home-review-start"
+            return card
+        }
+        let control = tappable(card) { [weak self] in self?.onStartReview?() }
+        control.isAccessibilityElement = true
+        control.accessibilityLabel = d.reviewStartSpoken()
+        control.accessibilityHint = "今日の復習をすぐ始めます"
+        control.accessibilityIdentifier = "home-review-start"
+        return control
+    }
+
+    /// 今日の分の数（ドットなら点の数字、標準なら太い数字）と単位。
+    private func reviewCountView(_ n: Int, unit: String) -> UIView {
+        let valueView: UIView
+        if dot {
+            let number = DotMatrixLabel(pitch: 3, color: DotTheme.accent)
+            number.text = "\(n)"
+            number.isAccessibilityElement = false
+            valueView = number
+        } else {
+            let number = UILabel()
+            number.text = "\(n)"
+            number.font = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .monospacedDigitSystemFont(ofSize: 24, weight: .semibold))
+            number.adjustsFontForContentSizeCategory = true
+            number.textColor = .tintColor
+            valueView = number
+        }
+        let unitLabel = label(unit, style: .caption1, weight: .medium, color: secondaryText)
+        let row = UIStackView(arrangedSubviews: [valueView, unitLabel])
+        row.axis = .horizontal
+        row.alignment = dot ? .bottom : .lastBaseline
+        row.spacing = 2
+        row.setContentHuggingPriority(.required, for: .horizontal)
+        row.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return row
+    }
+
+    /// 「▶ 始める」の札（見た目だけ。押すのは枠全体）。
+    private func reviewStartPill() -> UIView {
+        var config = UIButton.Configuration.filled()
+        config.title = "始める"
+        config.image = UIImage(systemName: "play.fill")
+        config.imagePadding = 4
+        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        config.cornerStyle = .capsule
+        config.baseBackgroundColor = accent
+        config.baseForegroundColor = dot ? DotTheme.background : .white
+        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 14)
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var a = attributes
+            a.font = UIFont.preferredFont(forTextStyle: .subheadline).withWeight(.semibold)
+            return a
+        }
+        let button = UIButton(configuration: config)
+        button.isUserInteractionEnabled = false
+        button.isAccessibilityElement = false
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return button
     }
 
     // MARK: 今からやること・最近開いたノート（Swift だけ）

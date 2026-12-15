@@ -765,3 +765,9 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 - 学びのたねのリポジトリ・サーバーには書かない。暗号は解かない。決めてほしいことは `docs/MANABI-SYNC.md` の 7。
 - テスト `Tests/ManabiSyncTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。
 - 学びのたね用の書き出し（duet/manabi-export）: 単語帳の右上「学びのたね」メニュー › 「学びのたね用に書き出す」。「ノートで作ったカードだけ」（既定）か「すべてのカード」を選ぶと、`{format, version, exportedAt, scope, decks, progress}` の1つの JSON（`manabi-cards-YYYYMMDD.json`、暗号にしない）を作って共有シート（Mac は書き出しの画面）へ渡す。選ぶ画面で「公開の場所には置かない」と出す。形は `docs/MANABI-SYNC.md` の 6b（読み込みと同じ形なので、そのまま読み込み直せる）。作るのは `Cards/ManabiExport.swift`、テスト `Tests/ManabiExportTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。
+
+## ホームからワンタップで今日の復習（duet/review-now。Swift だけ、本人の頼み。`docs/OLD-HOME-LAYOUT.md` の 6b）
+- ホームのいちばん上に「今日の復習 12件 ［▶ 始める］」の枠（ドット・標準とも）。押すと今日の復習（期限の来た暗記マーカー → カード。中身は今までの `TodayReview`）の最初の段をすぐ始める。今日の分が無い日は「今日の復習は終わり」（押せない、高さは同じ）。
+- 始め方は `Cards/TodayReviewStart.swift`（`TodayReviewStart.firstStep`・`TodayReviewLauncher`・枠の字は `TodayDashboard` の拡張）。`TodayReviewViewController.prepareFirstStep` が裏で読んで最初の段の画面を作り、今日の復習の画面とまとめて積む。
+- 同じ始め方を、機能を探す・今からやることの「復習」・毎日の復習の通知（目印 `review`）・クイックアクション「今日の復習」・ショートカット `StartTodayReviewIntent`（Siri「（アプリ名）で今日の復習を始める」）・メニューの ⌘R から使う。
+- 1分ごとの見直しで今日の復習の数も見直す（日付が変わった・ほかの端末でめくった）。試験は `Tests/TodayReviewStartTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。

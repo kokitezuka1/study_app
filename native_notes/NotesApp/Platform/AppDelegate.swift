@@ -42,9 +42,10 @@ final class QuickActionSceneDelegate: NSObject, UIWindowSceneDelegate {
 
 // MARK: - クイックアクション
 
-/// ホーム画面のクイックアクションの項目（新規ノート・スキャン・今日の予定・秘書・最近のノート）。
+/// ホーム画面のクイックアクションの項目（新規ノート・今日の復習・スキャン・今日の予定・秘書・最近のノート）。
 enum QuickAction: String, CaseIterable, Sendable {
     case newNote
+    case todayReview
     case scan
     case agenda
     case secretary
@@ -78,6 +79,8 @@ enum QuickAction: String, CaseIterable, Sendable {
                               subtitle: "最近のノート", symbol: "clock.arrow.circlepath", noteID: recent.id))
         }
         specs.append(Spec(action: .newNote, title: "新規ノート", symbol: "square.and.pencil"))
+        // 今日の復習をすぐ始める（ホームの「今日の復習を始める」と同じ）。
+        specs.append(Spec(action: .todayReview, title: "今日の復習", subtitle: "今日の復習を始める", symbol: "play.circle"))
         if scanAvailable {
             specs.append(Spec(action: .scan, title: "スキャン", subtitle: "スキャンして新規ノート", symbol: "doc.viewfinder"))
         }
@@ -152,6 +155,8 @@ final class QuickActions {
         switch request.action {
         case .newNote:
             split.createNoteFromMenu()
+        case .todayReview:
+            split.startTodayReview(dismissingSheets: true)
         case .scan:
             startScan(in: split)
         case .agenda:

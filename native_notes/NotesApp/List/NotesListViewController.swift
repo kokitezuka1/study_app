@@ -248,7 +248,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         stopHomeClock()
     }
 
-    /// 見えている間だけ、分の変わり目ごとに上の2つの欄を見直す（数え直しはせず、変わった時だけ描き直す）。
+    /// 見えている間だけ、分の変わり目ごとに上の欄（今日の復習の数・今からやること・最近開いたノート）を見直す（変わった時だけ描き直す）。
     private func startHomeClock() {
         stopHomeClock()
         let now = Date()
@@ -268,7 +268,9 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
 
     private func homeClockTick() {
         guard isViewLoaded, view.window != nil, layoutShowsTodayDashboard else { return }
-        if collectHomeTop(dashboard: todayDashboard) != shownHomeTop {
+        // 今日の復習の数（日付が変わった・ほかの端末でカードをめくった）も見直す。
+        let fresh = collectTodayDashboard()
+        if fresh != todayDashboard || collectHomeTop(dashboard: fresh) != shownHomeTop {
             refreshTodayDashboard()
         }
     }
@@ -762,6 +764,10 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 self?.setEditing(true, animated: true)
             })
         }
+        // 今日の復習をすぐ始める（ホームのいちばん上の枠・メニューの ⌘R と同じ）。
+        entries.append(FeatureFinder.entry("今日の復習を始める", place: "ホームのいちばん上（⌘R）", symbol: "play.circle") { [weak self] in
+            self?.startTodayReview()
+        })
         let split = splitViewController as? LibrarySplitViewController
         let sidebar: [(String, String, LibrarySidebarViewController.Item)] = [
             ("今日の予定", "calendar", .agenda),
