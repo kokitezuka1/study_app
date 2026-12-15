@@ -29,6 +29,8 @@ enum PageRotation {
         page.strokes = source.strokes.map { stroke in
             var s = stroke
             s.points = stroke.points.map(turn)
+            // ペンの向き（万年筆・鉛筆の傾き）も一緒に時計回りに90°回す。
+            s.pointDetail = stroke.pointDetail?.rotated(by: .pi / 2)
             return s
         }
         page.stickers = source.stickers.map { sticker in

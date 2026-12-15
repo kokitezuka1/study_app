@@ -12,6 +12,11 @@ func roundedTwoDecimals(_ value: Double) -> Double {
     (value * 100).rounded() / 100
 }
 
+/// 小数3桁の丸め（点ごとの太さの割合・時刻）。
+func roundedThreeDecimals(_ value: Double) -> Double {
+    (value * 1000).rounded() / 1000
+}
+
 /// 手書きの1本の線。JSON では `pts` に x,y を平らに並べる（Dart の toJson と同じ）。
 struct Stroke: Equatable, Identifiable, Sendable {
     var id: String
@@ -28,8 +33,74 @@ struct Stroke: Equatable, Identifiable, Sendable {
     var shape: String?
     /// ペンの種類（"pencil" など。段1では作らない）。
     var kind: String?
+    /// 点ごとの細かい値（太さ・濃さ・ペンの傾き・時刻）。PencilKit で描いた線を、開き直しても同じ見た目で描くため。
+    /// 無い線（今のアプリの線・古い線）は、今までどおり一定の太さで描く（docs/INK-FORMAT.md）。
+    var pointDetail: StrokePointDetail?
     /// この形に無い項目（今のアプリの ink など）。読んだ値をそのまま書き戻す。
     var extra: [String: FlutterJSON] = [:]
+}
+
+/// 線の点ごとの細かい値（PencilKit の PKStrokePoint の size・opacity・azimuth・altitude・timeOffset・secondaryScale）。
+///
+/// どれも省ける（nil）。並びの数が線の点の数と合わない値は使わない（点を足した・減らした線、図形の線）。
+/// 太さは画像ピクセルではなく、線の基本の太さ（Stroke.width）に対する割合で持つ。
+/// こうすると、太さを掛け直す操作（貼り付けの拡大縮小など）が width だけを直しても見た目が崩れない。
+struct StrokePointDetail: Equatable, Sendable {
+    /// 点ごとの横の太さ ÷ Stroke.width。nil は全部 1（一定の太さ）。
+    var widthRatios: [Double]?
+    /// 点ごとの縦の太さ ÷ Stroke.width（蛍光ペンなど、横と縦が違う時だけ）。nil は横と同じ。
+    var heightRatios: [Double]?
+    /// 点ごとの濃さ（0...1。鉛筆の傾きなど）。nil は全部 1。
+    var opacities: [Double]?
+    /// 点ごとのペンの向き（ラジアン。画像の座標で x 軸から時計回り）。nil は全部 0。
+    var azimuths: [Double]?
+    /// 点ごとのペンの傾き（ラジアン。π/2 が垂直）。nil は全部 π/2。
+    var altitudes: [Double]?
+    /// 点ごとの、描き始めからの時刻（秒）。nil は 0.01 秒ずつ。
+    var timeOffsets: [Double]?
+    /// 点ごとの副軸の倍率（iOS 17 の万年筆）。nil は全部 1。
+    var secondaryScales: [Double]?
+
+    var isEmpty: Bool {
+        widthRatios == nil && heightRatios == nil && opacities == nil && azimuths == nil
+            && altitudes == nil && timeOffsets == nil && secondaryScales == nil
+    }
+
+    /// 点の数が `count` の線で使える値だけを残したもの（全部合わなければ nil）。
+    func usable(pointCount count: Int) -> StrokePointDetail? {
+        func keep(_ values: [Double]?) -> [Double]? {
+            guard let values, values.count == count else { return nil }
+            return values
+        }
+        let out = StrokePointDetail(
+            widthRatios: keep(widthRatios), heightRatios: keep(heightRatios), opacities: keep(opacities),
+            azimuths: keep(azimuths), altitudes: keep(altitudes), timeOffsets: keep(timeOffsets),
+            secondaryScales: keep(secondaryScales)
+        )
+        return out.isEmpty ? nil : out
+    }
+
+    /// ペンの向きを `angle`（ラジアン。時計回り）だけ回したもの（ページを回す時）。向きを持たない線はそのまま。
+    func rotated(by angle: Double) -> StrokePointDetail {
+        var out = self
+        out.azimuths = azimuths?.map { Self.normalizedAngle($0 + angle) }
+        return out
+    }
+
+    /// 0..<2π にそろえる。
+    static func normalizedAngle(_ value: Double) -> Double {
+        let full = 2 * Double.pi
+        let r = value.truncatingRemainder(dividingBy: full)
+        return r < 0 ? r + full : r
+    }
+}
+
+extension Stroke {
+    /// 描くのに使える点ごとの値（図形の線・点の数と合わない値は使わない）。
+    var usablePointDetail: StrokePointDetail? {
+        guard shape == nil else { return nil }
+        return pointDetail?.usable(pointCount: points.count)
+    }
 }
 
 /// 1ページ。段1では白紙のA4縦ページだけを作る（画像は持たない＝img は空文字）。
@@ -131,7 +202,11 @@ enum ARGB {
 // MARK: - JSON（Dart の toJson と同じ形）
 
 extension Stroke: Codable {
-    private static let knownKeys: Set<String> = ["id", "color", "width", "marker", "pts", "prs", "shape", "k"]
+    private static let knownKeys: Set<String> = [
+        "id", "color", "width", "marker", "pts", "prs", "shape", "k",
+        // 点ごとの細かい値（Swift 版だけが書く。今のアプリは読まずに捨てる。docs/INK-FORMAT.md）
+        "ws", "hs", "op", "az", "al", "ts", "ss",
+    ]
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: DynamicJSONKey.self)
@@ -146,6 +221,16 @@ extension Stroke: Codable {
         pressures = try c.decodeIfPresent([Double].self, forKey: DynamicJSONKey("prs"))
         shape = try c.decodeIfPresent(String.self, forKey: DynamicJSONKey("shape"))
         kind = try c.decodeIfPresent(String.self, forKey: DynamicJSONKey("k"))
+        // 点ごとの値は、壊れていても線そのものは読めるように、読めない値は無いものとして扱う。
+        func values(_ key: String) -> [Double]? {
+            // try? は Optional を重ねない（読めなければ nil）。
+            try? c.decodeIfPresent([Double].self, forKey: DynamicJSONKey(key))
+        }
+        let detail = StrokePointDetail(
+            widthRatios: values("ws"), heightRatios: values("hs"), opacities: values("op"),
+            azimuths: values("az"), altitudes: values("al"), timeOffsets: values("ts"), secondaryScales: values("ss")
+        )
+        pointDetail = detail.isEmpty ? nil : detail
         extra = try ExtraJSON.decode(c, known: Self.knownKeys)
     }
 
@@ -160,6 +245,16 @@ extension Stroke: Codable {
         try c.encodeIfPresent(pressures.map { $0.map(roundedTwoDecimals) }, forKey: DynamicJSONKey("prs"))
         try c.encodeIfPresent(shape, forKey: DynamicJSONKey("shape"))
         try c.encodeIfPresent(kind, forKey: DynamicJSONKey("k"))
+        // 点ごとの値は、描くのに使える時だけ書く（図形の線・点の数と合わない値は書かない）。
+        if let detail = usablePointDetail {
+            try c.encodeIfPresent(detail.widthRatios?.map(roundedThreeDecimals), forKey: DynamicJSONKey("ws"))
+            try c.encodeIfPresent(detail.heightRatios?.map(roundedThreeDecimals), forKey: DynamicJSONKey("hs"))
+            try c.encodeIfPresent(detail.opacities?.map(roundedTwoDecimals), forKey: DynamicJSONKey("op"))
+            try c.encodeIfPresent(detail.azimuths?.map(roundedTwoDecimals), forKey: DynamicJSONKey("az"))
+            try c.encodeIfPresent(detail.altitudes?.map(roundedTwoDecimals), forKey: DynamicJSONKey("al"))
+            try c.encodeIfPresent(detail.timeOffsets?.map(roundedThreeDecimals), forKey: DynamicJSONKey("ts"))
+            try c.encodeIfPresent(detail.secondaryScales?.map(roundedTwoDecimals), forKey: DynamicJSONKey("ss"))
+        }
         try ExtraJSON.encode(extra, into: &c, known: Self.knownKeys)
     }
 }

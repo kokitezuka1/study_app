@@ -55,8 +55,8 @@ extension PageCanvasView {
                 inkCanvases[id] = canvas
             }
         }
-        // レイヤーの順（下から上）に、テキストのすぐ下へ入れ直す。
-        for id in newIDs {
+        // レイヤーの順（下から上）に、テキストのすぐ下へ入れ直す（画面から下ろしている間は、載せ直す時に入れる）。
+        for id in newIDs where !isParked {
             if let view = inkCanvases[id] { insertSubview(view, belowSubview: textLayer) }
         }
         // 書くレイヤーが替わったら、道具と定規を新しいキャンバスへ移す。
@@ -131,7 +131,8 @@ extension PageCanvasView {
     // MARK: 線の番号（ページの線の並び ↔ レイヤーごとのキャンバス）
 
     /// ページの線の番号（`strokes` の並び）を、レイヤーごとのキャンバスの中の番号に分ける（囲んで選んだ線の色の変更・削除）。
-    /// キャンバスの線の数が、そのレイヤーの線の数と合わないレイヤー（読み直す前など）は入れない。
+    /// 部分消しで分かれた線は、キャンバスでは1本（その線を選ぶと、分かれた線はまとめて変わる）。
+    /// キャンバスの線とそのレイヤーの線の対応が分からないレイヤー（読み直す前など）は入れない。
     func canvasStrokeIndices(_ indices: [Int]) -> [String: [Int]] {
         var positions: [(layerID: String, index: Int)] = []
         var counts: [String: Int] = [:]
@@ -141,22 +142,50 @@ extension PageCanvasView {
             positions.append((layerID: id, index: n))
             counts[id] = n + 1
         }
+        var maps: [String: [Int]] = [:]
+        for (id, count) in counts {
+            guard let canvas = inkCanvases[id] else { continue }
+            maps[id] = Self.canvasIndexMap(pageCount: count, canvasCount: canvas.drawing.strokes.count,
+                                           pieces: inkPieceCounts(layerID: id))
+        }
         var out: [String: [Int]] = [:]
+        var seen: Set<String> = []
         for i in indices where positions.indices.contains(i) {
             let position = positions[i]
-            guard let canvas = inkCanvases[position.layerID],
-                  canvas.drawing.strokes.count == counts[position.layerID, default: 0] else { continue }
-            out[position.layerID, default: []].append(position.index)
+            guard let map = maps[position.layerID], map.indices.contains(position.index) else { continue }
+            let canvasIndex = map[position.index]
+            guard seen.insert("\(position.layerID)#\(canvasIndex)").inserted else { continue }
+            out[position.layerID, default: []].append(canvasIndex)
         }
         return out
     }
 
+    /// レイヤーの線の番号（そのレイヤーの中の並び）→ キャンバスの線の番号。分からなければ nil。
+    /// `pieces` はキャンバスの線ごとの線の本数（InkBridge の覚え）。無ければ、数が同じ時だけ1本ずつ対応させる。
+    nonisolated static func canvasIndexMap(pageCount: Int, canvasCount: Int, pieces: [Int]?) -> [Int]? {
+        if let pieces, pieces.count == canvasCount, pieces.reduce(0, +) == pageCount {
+            return pieces.enumerated().flatMap { Array(repeating: $0.offset, count: $0.element) }
+        }
+        guard canvasCount == pageCount else { return nil }
+        return Array(0..<pageCount)
+    }
+
     /// そのレイヤーのキャンバスの `canvasIndices` 番目の線の、ページの線の番号（`strokes` の並び）。
     func pageStrokeIndices(layerID: String, canvasIndices: Range<Int>) -> [Int] {
+        var local = Set<Int>()
+        if let pieces = inkPieceCounts(layerID: layerID) {
+            var start = 0
+            for (index, count) in pieces.enumerated() {
+                if canvasIndices.contains(index) { local.formUnion(start..<(start + count)) }
+                start += count
+            }
+        } else {
+            local = Set(canvasIndices)
+        }
         var n = 0
         var out: [Int] = []
         for (i, stroke) in strokes.enumerated() where layerSettings.layerID(of: stroke) == layerID {
-            if canvasIndices.contains(n) { out.append(i) }
+            if local.contains(n) { out.append(i) }
             n += 1
         }
         return out

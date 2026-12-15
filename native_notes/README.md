@@ -29,13 +29,13 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 - `NotesApp/Model/InkModel.swift` … `Stroke` / `StudyPage` / `StudyDocument`。Dart 版（`models.dart`）と同じキー名・同じ形の JSON。
 - `NotesApp/Model/NoteJSON.swift` … JSON の読み書き（日付は Dart の `toIso8601String` と合う形）。
 - `NotesApp/Model/DocumentStore.swift` … `Documents/notes/<id>.json` の保存。変更から0.5秒後にまとめて書き、JSON を作って書くのは裏のキュー。
-- `NotesApp/Canvas/InkBridge.swift` … `Stroke` と PencilKit の `PKStroke` / `PKDrawing` の相互変換。線の id は、色・太さ・点が同じ線に前の id を引き継がせる。
-- `NotesApp/Canvas/PageCanvasView.swift` … 1ページの枠。見えている間だけ `PKCanvasView`（`InkCanvasView`）を載せ、外れたら外す。元に戻す対象になったページは外さない。手書きがぼやけないよう、キャンバスはページの画像座標を `inkScale` 倍した座標で描く（ページが画面に合うとき拡大率がほぼ1になる）。読み込むときに線へ拡大を掛け、保存するときに外して画像座標に戻す（線の id と「変わっていない」の判定はそのまま）。
+- `NotesApp/Canvas/InkBridge.swift` … `Stroke` と PencilKit の `PKStroke` / `PKDrawing` の相互変換。点ごとの太さ・濃さ・ペンの向きと傾き・時刻も移す（`docs/INK-FORMAT.md`）。キャンバスの書き出しは、前に読んだ線を覚えておき、変わった線だけを直す（`InkStrokeFingerprint`・`InkStrokeDiff`）。線の id は、同じ線（動かした・色を変えた線も）に前の id を引き継がせる。部分消しの線は残った範囲ごとに分ける。
+- `NotesApp/Canvas/PageCanvasView.swift` … 1ページの枠。見えている間だけ `PKCanvasView`（`InkCanvasView`）を載せ、外れたら外す。元に戻す対象になったページは、元に戻す履歴が空になるまでキャンバスを捨てず、画面から下ろすだけにする（`isParked`）。部分消しの間の線の読み直しは、消し終わりにまとめる。手書きがぼやけないよう、キャンバスはページの画像座標を `inkScale` 倍した座標で描く（ページが画面に合うとき拡大率がほぼ1になる）。読み込むときに線へ拡大を掛け、保存するときに外して画像座標に戻す（線の id と「変わっていない」の判定はそのまま）。
 - `NotesApp/Editor/NoteEditorViewController.swift` … 編集画面（ツールバー、ページの縦並び、拡大縮小、見えているページの管理、全ページで1つの元に戻す履歴、Pencil のダブルタップ・スクイーズ）。
 - `NotesApp/EditorTools/` … エディタの道具（レーザーペン・図形の道具・あとで質問・囲んで選んでコピー＆貼り付け・2本指/3本指のタップ・1文字のショートカット・ページの回転・ナイト表示・線の種類・こすって消す・丸で囲んで選ぶ・Live Text・ペン先の位置・ツールバーのカスタマイズ・定規と三角定規と分度器・描いて止めて直した図形のつまみ）。下の「エディタの道具」。
 - `NotesApp/Editor/ExtraUndoPatch.swift` … ページの操作を元に戻す・やり直す時、ノートの `extra` のうちその操作が変えたキーだけを戻す差分（後でほかの所が書いた会話・しおり・目次などは消さない。キーごと、中までは見ない）。テストは `Tests/ExtraUndoPatchTests.swift`。
 - `NotesApp/List/NotesListViewController.swift` … ノートの一覧（新規・開く・名前の変更・削除）。
-- `Tests/` … 単体テスト（JSON の形、保存の0.5秒、PencilKit との往復）。
+- `Tests/` … 単体テスト（JSON の形、保存の0.5秒、PencilKit との往復。点ごとの値と変わった線だけ直す書き出しは `Tests/InkFidelityTests.swift`）。
 - `UITests/NoteDrawingUITests.swift` … 新規作成→線を3本→元に戻す、ページをまたいだ元に戻す、右向きの横ドラッグ、曲線（スクリーンショット用）。
 - `screenshots/` … UI テストの結果のスクリーンショット。
 
@@ -51,10 +51,10 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 - PencilKit に移したことで、次のものは今の保存の形とは完全には一致しない（書き出すと失われる）:
   - `shape`（図形の種類）と `k`（ペンの種類）: PencilKit の線に持たせられないため、書き出すと消える。段1では作らないので、今の使い方では問題にならない。段2で読み込む時は別に持つ必要がある。
   - 筆圧（`prs`）: PencilKit が持つ `force` の値をそのまま書く（0〜1 に正規化していない）。Pencil の生の値が入るので、Dart 版の使い方とは合わないかもしれない。
-  - 消しゴムの跡（`mask`）: 消しゴムで分かれた線は、分かれた先ごとに新しい id になる。
-  - 線の id: 色・太さ・点が同じ線だけ前の id を引き継ぐ。同じ形の線を消して描き直すと id が変わる。
+  - 消しゴムの跡（`mask`）: 部分消しの線は、残った範囲ごとに別の線にする。最初の1本は前の id、残りは新しい id（`docs/INK-FORMAT.md`）。
+  - 線の id: 同じ線・投げ縄で動かした線・色を変えた線は前の id を引き継ぐ。同じ形の線を消して描き直すと id が変わる。
 - 元に戻す／やり直しは PencilKit の履歴を全ページで1つ共有している。読み込みだけの操作は履歴に入らない。
-- 画面の外にあるページのキャンバスは外している（描いた後に元に戻す対象になったページは外さない）。
+- 画面の外にあるページのキャンバスは外している（描いた後に元に戻す対象になったページは、元に戻す履歴が空になるまで捨てずに画面から下ろす）。
 - 拡大は外側のスクロールビューの transform ではなく、ページの枠を実際の大きさで並べ直し、各 `PKCanvasView` の `zoomScale` で描かせる（拡大中の一時的な見た目だけ transform）。拡大が止まったら確定する。シミュレーターでは3倍の拡大で線の太さと縁を確認したが、実機でも要確認。
 - 今のアプリのノートを読み込むのは段2以降。今の形にないキー（`ink` など）は読んでも捨てる。
 
@@ -62,7 +62,7 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 
 - 投げ縄（`PKLassoTool`）はツールバーの投げ縄ボタン。囲んだ線の移動・コピー・削除は PencilKit の標準の操作。
 - 定規はツールバーの定規ボタンで入れ・切り（道具は変えない）。長押しで種類を選ぶ。「Apple の定規」の時だけ `PKCanvasView.isRulerActive`、ほかは `EditorTools/RulerOverlay.swift`（下の「ノートのタブ・定規」）。
-- 注意: 投げ縄で動かした線は位置（形）が変わるので、書き出すと新しい id になる。消して描き直した線も同じ。囲んで動かす操作は XCUITest では作れないので、実機・シミュレーターで手作業で確かめる。
+- 投げ縄で動かした・色を変えた線は、PencilKit の点の並び（作った時刻・点）が同じなので前の id を引き継ぐ（同期で消して足したことにならない）。消して描き直した線は新しい id。囲んで動かす操作は XCUITest では作れないので、実機・シミュレーターで手作業で確かめる。
 
 ## 段2b: 画像
 

@@ -11,6 +11,10 @@ Flutter 版（`ref-old-work` の study_app/lib 163 コミット・docs/*.md）�
   → 済み: 部品ごとの版と墓石（Sync/DocCRDT.swift・Sync/HomeSyncEngine.swift）。
 - 裏へ回す・閉じると書きかけが残らない（overhaul 段1-2）。
   → 済み: ウインドウが裏へ回る時に確定して書き切る（PrintNoteNotesApp.swift・Library/LibrarySplitViewController.swift）。
+- 描いた線が、開き直す・スクロールで戻る・同期すると一定の太さの線に変わる（筆圧の太さ・鉛筆の濃さ・傾きが消える）。
+  部分消しで消した所が、開き直すと戻る（PencilKit の mask を保存していなかった）。
+  → 今回直した: 点ごとの太さ（width に対する割合）・濃さ・向き・傾き・時刻を保存し、部分消しの線は残った範囲ごとに分けて保存する
+    （Canvas/InkBridge.swift・Model/InkModel.swift・docs/INK-FORMAT.md）。投げ縄で動かした・色を変えた線は id を保つ。
 - 2つのウインドウで同じノートを書くと片方が消える。
   → 済み: Windows/OpenNoteRegistry.swift。
 - ページの操作の取り消しが、後で書いた会話・目次まで戻す（6baa7cd）。
@@ -31,6 +35,11 @@ Flutter 版（`ref-old-work` の study_app/lib 163 コミット・docs/*.md）�
 ## 重い・ぼやける
 - ノートを開くと固まる・消しゴムがカクつく（a6d81ae・41ad265・c962a43）。
   → 済み: 見えているページだけキャンバスを載せる・背景は裏のキュー（Canvas/PageCanvasView.swift）。
+- ペンを離すたびに、ページの全部の線を変換・比べていた（線の多いページで書くほど重くなる）。部分消しは動かすたびに全部を読み直していた。
+  元に戻す対象になったページのキャンバスは外さず、スクロールするほど溜まっていた。
+  → 今回直した: 前に読んだ線を覚えて変わった線だけを直す（Canvas/InkBridge.swift `InkStrokeDiff`）。部分消しの読み直しは消し終わりにまとめる。
+    元に戻す履歴が指すキャンバスは捨てずに画面から下ろし（描く面のメモリを返す）、履歴が空になれば捨てる（Canvas/PageCanvasView.swift）。
+  → まだ: 下ろしたキャンバスそのもの（PKDrawing）は、元に戻す履歴がある間は残る。PencilKit の履歴をページごとに消す口が無いため。
 - 拡大すると線がぼやける（6692ca6）。
   → 済み: PencilKit の zoomScale で描き、PDF は拡大が止まったら描き直す。
 - 「画質が少し低い」（本人）。一覧の絵が幅 480 画素で、2〜3倍の画面では引き伸ばしていた。
