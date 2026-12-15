@@ -89,6 +89,10 @@ final class HomeSyncController {
     /// ネットの様子の知らせ（家の Wi-Fi に入ったら、待ち時間を待たずに送受信する）。
     private var networkObserver: NSObjectProtocol?
     private var lastNetworkSync: Date?
+    /// 今の送り口（realtime を後から入れる時にも使う）。
+    private var transport: URLSessionHomeTransport?
+    /// 変わったらすぐ受け取る（設定でオンの時だけ。Sync/HomeRealtime.swift）。
+    private var realtime: HomeRealtimeClient?
 
     init(notesDirectory: URL, imagesDirectory: URL, pdfDirectory: URL?, stateFolder: URL,
          cards: CardLibrary?, defaults: UserDefaults = .standard, builtIn: HomeServerDefaults = .bundled) {
@@ -139,6 +143,7 @@ final class HomeSyncController {
         let transport = URLSessionHomeTransport(addresses: effective.cleanAddresses,
                                                 rootCertificatePEM: effective.rootCertificatePEM)
         let api = HomeSyncClient(transport: transport, key: syncKey)
+        self.transport = transport
         let state = FileHomeSyncState(folder: stateFolder)
         Self.redeliverKvIfNeeded(state: state)
         let local = FileHomeSyncLocal(notesDirectory: notesDirectory, imagesDirectory: imagesDirectory,
@@ -203,6 +208,47 @@ final class HomeSyncController {
         }
         startCardsLoop()
         watchNetwork()
+        if effective.realtime { startRealtime() }
+    }
+
+    // MARK: 変わったらすぐ受け取る（realtime）
+
+    /// realtime をつなぐ（同期を始めている間だけ）。届いたら同期エンジンが少し後に受信する。
+    private func startRealtime() {
+        guard let engine, let transport else { return }
+        stopRealtime()
+        let client = HomeRealtimeClient(
+            stream: transport,
+            send: { request in try await transport.send(request) },
+            syncKey: syncKey,
+            onChange: { message in
+                guard case .change(_, _, _, _, let device) = message else { return }
+                await engine.realtimeChanged(device: device)
+            },
+            onConnected: { connected in await engine.setRealtimeConnected(connected) }
+        )
+        realtime = client
+        Task { await client.start() }
+    }
+
+    private func stopRealtime() {
+        guard let client = realtime else { return }
+        realtime = nil
+        Task { await client.stop() }
+        if let engine {
+            Task { await engine.setRealtimeConnected(false) }
+        }
+    }
+
+    /// 「すぐに受け取る」だけを変える（つなぎ直さない）。
+    func setRealtimeEnabled(_ on: Bool) {
+        config.realtime = on
+        config.save(defaults)
+        if on {
+            startRealtime()
+        } else {
+            stopRealtime()
+        }
     }
 
     /// ネットが変わった（家の Wi-Fi に入った・VPN をオンにした など）ら、送れていない変更をすぐ送る。
@@ -256,6 +302,8 @@ final class HomeSyncController {
         recordings = nil
         pdfBackgrounds?.detach()
         pdfBackgrounds = nil
+        stopRealtime()
+        transport = nil
         if let engine {
             Task { await engine.stop() }
         }
@@ -405,6 +453,8 @@ final class HomeSyncController {
                 self?.endBackgroundTask()
             }
         }
+        // 裏では realtime のつなぎを保てないので切る（前面に戻ったらつなぎ直す）。
+        stopRealtime()
         Task { [weak self] in
             await self?.flushSmallKv(to: engine)
             await engine.setActive(false)
@@ -416,6 +466,7 @@ final class HomeSyncController {
         guard let engine else { return }
         let recordings = self.recordings
         let pdfs = self.pdfBackgrounds
+        if config.realtime && realtime == nil { startRealtime() }
         Task {
             await engine.setActive(true)
             if let recordings { await recordings.uploadPending() }

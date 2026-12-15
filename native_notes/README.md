@@ -775,3 +775,10 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 - 始め方は `Cards/TodayReviewStart.swift`（`TodayReviewStart.firstStep`・`TodayReviewLauncher`・枠の字は `TodayDashboard` の拡張）。`TodayReviewViewController.prepareFirstStep` が裏で読んで最初の段の画面を作り、今日の復習の画面とまとめて積む。
 - 同じ始め方を、機能を探す・今からやることの「復習」・毎日の復習の通知（目印 `review`）・クイックアクション「今日の復習」・ショートカット `StartTodayReviewIntent`（Siri「（アプリ名）で今日の復習を始める」）・メニューの ⌘R から使う。
 - 1分ごとの見直しで今日の復習の数も見直す（日付が変わった・ほかの端末でめくった）。試験は `Tests/TodayReviewStartTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。
+
+## 同期を GoodNotes のように落ち着かせる（duet/sync-live）
+- 届いた変更をその場で当てる: `Sync/RemoteDocumentDiff.swift`（画面の版と届いた版の違い `RemoteDocumentDiff`、元に戻す履歴から外すものを決める `RemoteUndoPolicy`、目印 `RemoteUndoTracker`）。編集画面の `applyOutsideChange` が、画像・付箋・テキストだけ変わったページは今の絵に差し替え、線・大きさが変わったページだけ作り直す。元に戻す履歴は、ぶつかる操作だけ外す（部品の操作は「ページ × 種類」の目印を target にして入れる）。
+- ノートのファイルの共通の鍵と読んだ中身の覚え: `Sync/NoteFileCoordinator.swift`（`DocumentStore` と `FileHomeSyncLocal` が使う）。
+- 変わったらすぐ受け取る: `Sync/HomeRealtime.swift`（SSE の読み方 `SSEParser`、PocketBase の知らせ `HomeRealtimeMessage`、購読 `HomeRealtimeTopics`、つなぎ続ける `HomeRealtimeClient`）。`URLSessionHomeTransport.eventStream` で SSE をつなぐ。設定 `homeSync.realtime`（既定オフ。同期の設定の「すぐに受け取る」）。つながっている間、同期エンジンの見回りは 30秒（変化の直後）・2分。
+- 墓石を捨てるのは、最後に受信が最後までうまくいったのが60日以内で、そのノートに送っていない変更が無い時だけ（`DocCRDT.gcBefore(now:lastSuccessfulPull:hasUnsentChanges:)`、覚え書き `lastPullOkMs`）。送る時の混ぜ合わせでは捨てない。
+- 試験は `Tests/SyncLiveTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。サーバーは変えていない。

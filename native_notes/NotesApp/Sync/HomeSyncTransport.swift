@@ -179,3 +179,33 @@ final class URLSessionHomeTransport: NSObject, HomeHTTPTransport, URLSessionDele
         return (.cancelAuthenticationChallenge, nil)
     }
 }
+
+// MARK: 変わったらすぐ知らせる（SSE。Sync/HomeRealtime.swift）
+
+extension URLSessionHomeTransport: HomeEventStreamTransport {
+    /// GET の応答を SSE として少しずつ読み、知らせを順に流す。
+    /// アドレスの試し方・証明書の確かめ方は、ふつうの送受信と同じ。request.timeout は「何も届かない間」の上限。
+    func eventStream(_ request: HomeHTTPRequest) -> AsyncThrowingStream<SSEEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let session = self.session!
+                    let (bytes, status) = try await self.perform(request) { urlRequest in
+                        try await session.bytes(for: urlRequest)
+                    }
+                    guard (200..<300).contains(status) else {
+                        throw HomeSyncError.server(status: status, message: "realtime につなげませんでした(\(status))")
+                    }
+                    var parser = SSEParser()
+                    for try await byte in bytes {
+                        if let event = parser.feed(byte) { continuation.yield(event) }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+}

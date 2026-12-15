@@ -185,17 +185,20 @@ enum HomeSyncKeys {
 
 /// ファイルの上のノート（`Documents/notes/<id>.json`）と画像（`Documents/notes/images/<キー>`）。
 /// DocumentStore と同じ場所・同じ形で読み書きし、知らない項目もそのまま残す。
+/// ノートのファイルの鍵と読んだ中身の覚えは、DocumentStore と共通（NoteFileCoordinator）。
 final class FileHomeSyncLocal: HomeSyncLocal, @unchecked Sendable {
     let notesDirectory: URL
     let imagesDirectory: URL
     /// PDF の背景（ノートを消したら一緒に消す）。
     let pdfDirectory: URL?
-    private let lock = NSRecursiveLock()
+    private let files: NoteFileCoordinator
 
-    init(notesDirectory: URL, imagesDirectory: URL, pdfDirectory: URL? = nil) {
+    init(notesDirectory: URL, imagesDirectory: URL, pdfDirectory: URL? = nil,
+         files: NoteFileCoordinator = .shared) {
         self.notesDirectory = notesDirectory
         self.imagesDirectory = imagesDirectory
         self.pdfDirectory = pdfDirectory
+        self.files = files
         try? FileManager.default.createDirectory(at: imagesDirectory, withIntermediateDirectories: true)
     }
 
@@ -211,17 +214,19 @@ final class FileHomeSyncLocal: HomeSyncLocal, @unchecked Sendable {
 
     func document(_ id: String) -> JSONObject? {
         guard let url = url(id) else { return nil }
-        return lock.withLock { (try? Data(contentsOf: url)).flatMap(SyncJSON.decodeObject) }
+        return files.readJSON(url)
     }
 
     @discardableResult
     func updateDocument(_ id: String, _ body: (JSONObject?) -> JSONObject?) -> JSONObject? {
         guard let url = url(id) else { return nil }
-        return lock.withLock {
-            let current = (try? Data(contentsOf: url)).flatMap(SyncJSON.decodeObject)
+        let files = self.files
+        return files.withLock(url) { () -> JSONObject? in
+            let current = files.readJSON(url)
             guard let next = body(current) else { return nil }
             do {
                 try SyncJSON.encode(next).write(to: url, options: .atomic)
+                files.didWrite(url, json: next)
                 return next
             } catch {
                 return nil
@@ -231,8 +236,9 @@ final class FileHomeSyncLocal: HomeSyncLocal, @unchecked Sendable {
 
     func removeDocument(_ id: String) {
         guard let url = url(id) else { return }
-        lock.withLock {
+        files.withLock(url) {
             try? FileManager.default.removeItem(at: url)
+            files.forget(url)
             if let pdfDirectory {
                 try? FileManager.default.removeItem(at: pdfDirectory.appendingPathComponent("\(id).pdf"))
                 try? FileManager.default.removeItem(at: pdfDirectory.appendingPathComponent("\(id).pages.json"))

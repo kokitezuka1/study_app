@@ -88,11 +88,11 @@ final class DocumentStore {
     func load(id: String) throws -> StudyDocument {
         if let document = pending[id] { return document }
         waitForWrites(of: id)
-        let url = fileURL(id)
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        // ファイルが前に読んだ時のままなら、読み直さない（Sync/NoteFileCoordinator.swift）。
+        guard let document = try NoteFileCoordinator.shared.readDocument(fileURL(id)) else {
             throw DocumentStoreError.notFound(id)
         }
-        return try NoteJSON.decoder().decode(StudyDocument.self, from: Data(contentsOf: url))
+        return document
     }
 
     /// 白紙の新しいノートを作り、すぐ書く。
@@ -118,7 +118,12 @@ final class DocumentStore {
         if let document = try? load(id: id) {
             images.delete(keys: document.pages.flatMap { $0.imageNotes.map(\.imageKey) })
         }
-        try FileManager.default.removeItem(at: fileURL(id))
+        let url = fileURL(id)
+        let files = NoteFileCoordinator.shared
+        try files.withLock(url) {
+            try FileManager.default.removeItem(at: url)
+            files.forget(url)
+        }
         // ノートの PDF と対応表も消す（無くてもよい）。
         try? FileManager.default.removeItem(at: pdfURL(noteID: id))
         try? FileManager.default.removeItem(at: pageMapURL(noteID: id))
@@ -128,7 +133,12 @@ final class DocumentStore {
     /// 読み込んだノートを書く。`rawJSON` があれば、その内容をそのまま書く（今のアプリの項目を残すため）。
     func saveImported(_ document: StudyDocument, rawJSON: Data?) throws {
         if let rawJSON {
-            try rawJSON.write(to: fileURL(document.id), options: .atomic)
+            let url = fileURL(document.id)
+            let files = NoteFileCoordinator.shared
+            try files.withLock(url) {
+                try rawJSON.write(to: url, options: .atomic)
+                files.forget(url)
+            }
         } else {
             try writeNow(document)
         }
@@ -189,10 +199,16 @@ final class DocumentStore {
 
     /// 書く前に、ディスクにある前の版から「モデルに無い項目」を付け直す（今のアプリの項目を消さないため）。
     /// 前の版が無い・読めない時は、そのまま書く（新しいノートの形は変わらない）。
+    /// 読む・書くは、同期と同じファイルの鍵の中で行う（同期の混ぜ合わせと入れ違いにならないように）。
+    /// 前の版は、ファイルが変わっていなければ前に書いた値を使う（保存のたびに読み直さない）。
     nonisolated static func encodeAndWrite(_ document: StudyDocument, to url: URL) throws {
-        let previous = (try? Data(contentsOf: url)).flatMap { try? NoteJSON.decoder().decode(StudyDocument.self, from: $0) }
-        let data = try NoteJSON.encoder().encode(ExtraCarry.carry(document, from: previous))
-        try data.write(to: url, options: .atomic)
+        let files = NoteFileCoordinator.shared
+        try files.withLock(url) {
+            let carried = ExtraCarry.carry(document, from: files.readForCarry(url))
+            let data = try NoteJSON.encoder().encode(carried)
+            try data.write(to: url, options: .atomic)
+            files.didWrite(url, written: carried)
+        }
     }
 }
 

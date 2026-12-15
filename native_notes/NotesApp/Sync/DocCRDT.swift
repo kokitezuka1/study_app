@@ -707,6 +707,21 @@ enum DocCRDT {
         Int64((now.timeIntervalSince1970 * 1000).rounded(.down)) - goneKeepMillis
     }
 
+    /// この端末が今、墓石を捨ててよいか。捨ててよければ基準の時刻（ミリ秒）、だめなら nil（捨てない）。
+    ///
+    /// 墓石を捨てるのは「60日より古い」かつ「伝わり終えた」と言える時だけ:
+    /// - 最後に受信が最後までうまくいったのが 60 日より前（長くつながっていなかった端末）・一度も無いなら捨てない。
+    ///   その端末の墓石は、まだほかの端末に伝わっていないかもしれない。先に捨てると、サーバーや
+    ///   ほかの端末に残っている同じ線が、混ぜた時に生き返る。一度受信が追いつけば、次から捨てる。
+    /// - そのノートにまだ送っていない変更があるなら捨てない（その墓石をまだサーバーに書いていない）。
+    /// 送る時の混ぜ合わせ（push）では捨てない（送る中身の墓石は、まだ伝わっていない）。
+    static func gcBefore(now: Date, lastSuccessfulPull: Date?, hasUnsentChanges: Bool) -> Int64? {
+        guard !hasUnsentChanges, let lastSuccessfulPull else { return nil }
+        let staleMillis = now.timeIntervalSince(lastSuccessfulPull) * 1000
+        guard staleMillis < Double(goneKeepMillis) else { return nil }
+        return gcBefore(now: now)
+    }
+
     /// 確認用: 指紋が同じか（内容が同じか）。
     static func sameContent(_ a: JSONObject, _ b: JSONObject) -> Bool {
         jsonFingerprint(a) == jsonFingerprint(b)

@@ -41,6 +41,12 @@ actor HomeSyncEngine {
     // 受信の間隔。何かが変わった直後の1分間は短く、それ以外は長く（電池のため）。
     static let pullIntervalBusy: TimeInterval = 4
     static let pullIntervalIdle: TimeInterval = 30
+    // 変わったらすぐ知らせる（realtime）がつながっている間の、念のための見回りの間隔。
+    // 知らせを落としても、これで追いつく。
+    static let pullIntervalRealtimeBusy: TimeInterval = 30
+    static let pullIntervalRealtimeIdle: TimeInterval = 120
+    /// realtime の知らせから受信するまでに待つ秒数（続けて届く知らせを1回の受信にまとめる）。
+    static let realtimePullDelay: TimeInterval = 0.35
     static let busyWindow: TimeInterval = 60
     static let pushDelay: TimeInterval = 1.2
     /// サーバー側の処理が書いた kv の device。受信の頻度を上げ続けないよう、活動に数えない。
@@ -83,6 +89,12 @@ actor HomeSyncEngine {
     private var unhandledKv: [String: (JSONValue?, JSONObject)] = [:]
     private var prefetchMisses: [String: Date] = [:]
     private var prefetching = false
+    /// realtime（SSE）がつながっているか。つながっている間は、見回りの受信の間隔を長くする。
+    private(set) var realtimeConnected = false
+    /// realtime の知らせで予定した受信。
+    private var nudgeTask: Task<Void, Never>?
+    /// 受信している間に、もう一度受信を頼まれた（終わったらすぐ、もう一度受信する）。
+    private var pullRequested = false
 
     private var loopTask: Task<Void, Never>?
     private var pushTask: Task<Void, Never>?
@@ -161,6 +173,9 @@ actor HomeSyncEngine {
         loopTask = nil
         pushTask?.cancel()
         pushTask = nil
+        nudgeTask?.cancel()
+        nudgeTask = nil
+        realtimeConnected = false
         started = false
         state.flush()
     }
@@ -182,8 +197,46 @@ actor HomeSyncEngine {
 
     /// 次に受信するまでの秒数（失敗が続いたら長く待つ）。
     func nextPullDelay() -> TimeInterval {
-        let normal = isBusy ? Self.pullIntervalBusy : Self.pullIntervalIdle
+        let normal: TimeInterval
+        if realtimeConnected {
+            normal = isBusy ? Self.pullIntervalRealtimeBusy : Self.pullIntervalRealtimeIdle
+        } else {
+            normal = isBusy ? Self.pullIntervalBusy : Self.pullIntervalIdle
+        }
         return max(normal, pullBackoff.delay(attempt: pullFailures))
+    }
+
+    // MARK: 変わったらすぐ知らせる（realtime）
+
+    /// realtime（Sync/HomeRealtime.swift）がつながった・切れた。
+    /// つながった時は、切れていた間の分を取るために一度受信する。
+    func setRealtimeConnected(_ connected: Bool) {
+        let was = realtimeConnected
+        realtimeConnected = connected
+        if connected && !was { requestPull() }
+    }
+
+    /// realtime の知らせ（ほかの端末がノート・ページ・kv を書いた）。少しだけ待って受信する。
+    /// この端末が書いたもの（送った行が戻ってきただけ）は受信しない。
+    func realtimeChanged(device from: String?) {
+        if let from, from == device { return }
+        if let from, !Self.serverDevices.contains(from) { markSyncActivity() }
+        requestPull()
+    }
+
+    /// 少し後に受信する（もう予定していれば、それにまとめる）。
+    private func requestPull(after seconds: TimeInterval = HomeSyncEngine.realtimePullDelay) {
+        guard nudgeTask == nil, started else { return }
+        nudgeTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            await self?.runRequestedPull()
+        }
+    }
+
+    private func runRequestedPull() async {
+        nudgeTask = nil
+        guard active, !Task.isCancelled else { return }
+        await pullNow()
     }
 
     private func runPullLoop() async {
@@ -459,26 +512,32 @@ actor HomeSyncEngine {
         frag["pagesGone"] = pagesGone.isEmpty ? nil : SyncJSON.value(pagesGone)
         clock.observe(DocCRDT.maxVersion(frag))
 
-        let gc = DocCRDT.gcBefore(now: now())
-        let merged = DocCRDT.mergeDoc(json, frag, gcBeforeMs: gc)
+        // 送る時の混ぜ合わせでは墓石を捨てない（送る墓石は、まだ伝わり終えていない。DocCRDT.gcBefore）。
+        let merged = DocCRDT.mergeDoc(json, frag, gcBeforeMs: nil)
         if merged != json {
             // 混ぜた結果を手元にも書く（書く直前の最新の内容とも混ぜる）。
             var wrote = false
+            var latest: JSONObject?
             let state = self.state, clock = self.clock
             local.updateDocument(noteID) { fresh in
                 guard let fresh else { return nil }
                 let stamped = Self.stamped(noteID, fresh, state: state, clock: clock)
-                let m = DocCRDT.mergeDoc(stamped, frag, gcBeforeMs: gc)
-                if m == fresh { return nil }
+                let m = DocCRDT.mergeDoc(stamped, frag, gcBeforeMs: nil)
+                if m == fresh {
+                    latest = fresh
+                    return nil
+                }
                 let out = m == stamped ? stamped : Self.touched(m, fresh: fresh, remoteEdited: edited)
                 if m != stamped {
                     wrote = true
                     Self.rememberWritten(noteID, out, state: state)
                 }
+                latest = out
                 return out
             }
             if wrote { onRemoteChange?(noteID) }
-            json = local.document(noteID) ?? json
+            // 書いた中身をそのまま使う（ファイルを読み直さない）。
+            json = latest ?? local.document(noteID) ?? json
         }
 
         let pages = Self.pagesByID(json)
@@ -619,7 +678,12 @@ actor HomeSyncEngine {
     // MARK: 受信
 
     func pullNow() async {
-        guard !pulling else { return }
+        guard !pulling else {
+            // 受信の途中で届いた知らせの分は、終わってからもう一度受信して取る。
+            pullRequested = true
+            return
+        }
+        pullRequested = false
         pulling = true
         publish()
         var activity = false
@@ -659,6 +723,7 @@ actor HomeSyncEngine {
             lastPullAt = now()
             lastSyncAt = now()
             pullFailures = 0
+            state.set(Self.lastPullOkKey, .number(Double(Int64((now().timeIntervalSince1970 * 1000).rounded()))))
             if !state.keys(withPrefix: "pendingKv:").isEmpty { await flushPendingKv() }
         } catch {
             pullError = "受信できませんでした: \(error.localizedDescription)"
@@ -666,6 +731,24 @@ actor HomeSyncEngine {
         }
         pulling = false
         publish()
+        if pullRequested {
+            pullRequested = false
+            requestPull()
+        }
+    }
+
+    /// 最後に受信が最後までうまくいった時刻（ミリ秒）の覚え書きのキー。墓石を捨てるかの判断に使う。
+    static let lastPullOkKey = "lastPullOkMs"
+
+    /// 最後に受信が最後までうまくいった時刻（無ければ nil）。
+    var lastSuccessfulPull: Date? {
+        SyncJSON.int64(state.value(Self.lastPullOkKey)).map { Date(timeIntervalSince1970: Double($0) / 1000) }
+    }
+
+    /// このノートを混ぜる時に墓石を捨てる基準（捨てないなら nil。DocCRDT.gcBefore）。
+    private func gcThreshold(for noteID: String) -> Int64? {
+        DocCRDT.gcBefore(now: now(), lastSuccessfulPull: lastSuccessfulPull,
+                         hasUnsentChanges: pushQueue.contains(noteID) || unsentSince[noteID] != nil)
     }
 
     /// 位置は「更新時刻と id の組」。1回の取得ごとに保存するので、途中で失敗してもそこから続けられる。
@@ -800,7 +883,8 @@ actor HomeSyncEngine {
         clock.observe(DocCRDT.maxVersion(frag))
 
         // 読み込み・混ぜ合わせ・書き込みを一続きにする。
-        let gc = DocCRDT.gcBefore(now: now())
+        // 墓石を捨てるのは、この端末の受信が追いついていて、このノートに送っていない変更が無い時だけ。
+        let gc = gcThreshold(for: noteID)
         var wrote = false
         var result: JSONObject?
         let state = self.state, clock = self.clock
