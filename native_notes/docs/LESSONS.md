@@ -33,6 +33,12 @@ Flutter 版（`ref-old-work` の study_app/lib 163 コミット・docs/*.md）�
   → 済み: 見えているページだけキャンバスを載せる・背景は裏のキュー（Canvas/PageCanvasView.swift）。
 - 拡大すると線がぼやける（6692ca6）。
   → 済み: PencilKit の zoomScale で描き、PDF は拡大が止まったら描き直す。
+- 大きな PDF を拡大すると背景がぼやける・拡大のたびにページ全体を描き直して重い（ページ全体の画像が 1200 万ピクセルで頭打ち）。
+  → 今回直した: ページ全体の画像は粗め（A4 で 1点 3 ピクセル）にして、それより細かさが要る所は見えている所だけタイルで描く。
+    新しいタイルがそろうまで前の絵を残す（ちらつかない）。PDFDocument は作業キューごとに別に開く
+    （PDF/PDFTiles.swift・PDF/PDFTileView.swift）。描き方も、縮小画像を作ってから写す（画像2枚分のメモリ）のをやめた。
+- 本棚・ページ一覧の絵が、開くたびに PDF を開き直して描く・セルごとにメインスレッドでページを JSON にしていた。
+  → 今回直した: 開いた PDF の使い回し、Caches/ に絵を置く、指紋は裏のキューで（List/ThumbnailCaches.swift）。
 - 「画質が少し低い」（本人）。一覧の絵が幅 480 画素で、2〜3倍の画面では引き伸ばしていた。
   → 今回直した: 一覧 720・ページ一覧 540 画素に。覚えておく量は大きさ（96MB）で決める
     （List/NoteThumbnailRenderer.swift・Editor/PageListViewController.swift）。

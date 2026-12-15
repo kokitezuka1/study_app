@@ -492,67 +492,93 @@ final class PageThumbnailCell: UICollectionViewCell {
 // MARK: - ページのサムネイル
 
 /// ページ一覧の小さな絵を、裏の直列キューで描いて覚えておく。ノートを開いている間だけ使う。
-/// 鍵は「ページの id と中身」なので、中身が変われば描き直す。
+/// 鍵は「ページの id と中身の指紋」なので、中身が変われば描き直す。
+///
+/// - 指紋（ページの JSON から作る）は裏のキューで計算する（前はセルごとにメインスレッドで JSON にしていた）。
+///   その間は、そのページで前に出した絵をすぐ出し、中身が変わっていたら描き直した絵に差し替える。
+/// - 描いた絵は Caches/Thumbnails/pages にも置き、開き直した時は描かずに読む。
+/// - PDF と対応表は、ファイルが変わる（同期で届き直す）まで使い回す。
 final class PageThumbnailRenderer: @unchecked Sendable {
     /// 絵の幅（ピクセル）。ページ一覧の1枚は 160〜200 点なので、2〜3倍の画面で引き伸ばさない大きさ。
     static let pixelWidth: Double = 540
 
     private let queue = DispatchQueue(label: "notes.page.thumbnail", qos: .userInitiated)
+    /// 指紋 → 絵。
     private let cache = NSCache<NSString, RenderedThumbnail>()
+    /// ページの id → そのページで最後に出した絵（中身が変わったかを調べる間に、すぐ出す用）。
+    private let latest = NSCache<NSString, RenderedThumbnail>()
     private let imageDirectory: URL
     private let pdfURL: URL
     private let pageMapURL: URL
     /// 裏のキューの中だけで使う（PDFDocument は同時に複数のスレッドで使えない）。
-    private var importer: PDFPageImporter?
-    private var pageMap: [String: Int]?
+    private let pdfs = PDFImporterCache(documents: 1, maps: 2)
+    private let disk: ThumbnailDiskCache
 
-    init(imageDirectory: URL, pdfURL: URL, pageMapURL: URL) {
+    init(imageDirectory: URL, pdfURL: URL, pageMapURL: URL,
+         disk: ThumbnailDiskCache = ThumbnailDiskCache(name: "pages", maxFiles: 1500, keepsOnePerNote: false)) {
         self.imageDirectory = imageDirectory
         self.pdfURL = pdfURL
         self.pageMapURL = pageMapURL
+        self.disk = disk
         cache.countLimit = 300
         cache.totalCostLimit = NoteThumbnailRenderer.cacheLimitBytes
+        latest.countLimit = 300
     }
 
-    /// 絵を返す（覚えていればすぐ、無ければ描いてから。どちらもメインスレッド）。
+    /// 絵を返す（どちらもメインスレッド）。前に出した絵があればすぐ返し、中身が変わっていれば描き直してもう一度返す。
     @MainActor
     func image(for page: StudyPage, noteID: String, completion: @escaping @MainActor @Sendable (UIImage) -> Void) {
-        let key = Self.key(page) as NSString
-        if let cached = cache.object(forKey: key) {
-            completion(cached.image)
-            return
+        let shown = latest.object(forKey: page.id as NSString)
+        if let shown {
+            completion(shown.image)
         }
-        let keyText = Self.key(page)
         queue.async { [self] in
-            let background = pdfBackground(page: page)
-                ?? PageBackgroundImage.load(page, directory: imageDirectory, maxPixel: Int(Self.pixelWidth * 1.5))
-            guard let image = NoteThumbnailRenderer.draw(page: page, background: background, imageDirectory: imageDirectory,
-                                                         pixelWidth: Self.pixelWidth, usedArea: true) else { return }
-            let rendered = RenderedThumbnail(image: image)
-            cache.setObject(rendered, forKey: keyText as NSString, cost: rendered.byteCost)
+            let background = pdfBackgroundSource(page: page)
+            let fingerprint = ThumbnailFingerprint.of(page, extra: "page|\(Self.pixelWidth)|\(background?.stamp ?? "")")
+            let key = Self.key(pageID: page.id, fingerprint: fingerprint) as NSString
+            let rendered: RenderedThumbnail
+            if let cached = cache.object(forKey: key) {
+                rendered = cached
+            } else if let stored = disk.image(noteID: noteID, fingerprint: Self.diskName(pageID: page.id, fingerprint: fingerprint)) {
+                rendered = RenderedThumbnail(image: stored)
+                cache.setObject(rendered, forKey: key, cost: rendered.byteCost)
+            } else {
+                let backgroundImage = background.flatMap { source in
+                    try? source.importer.renderImage(pageAt: source.index, pixelsPerPoint: Self.pixelWidth / source.width)
+                } ?? PageBackgroundImage.load(page, directory: imageDirectory, maxPixel: Int(Self.pixelWidth * 1.5))
+                guard let image = NoteThumbnailRenderer.draw(page: page, background: backgroundImage, imageDirectory: imageDirectory,
+                                                             pixelWidth: Self.pixelWidth, usedArea: true) else { return }
+                disk.store(image, noteID: noteID, fingerprint: Self.diskName(pageID: page.id, fingerprint: fingerprint))
+                rendered = RenderedThumbnail(image: image)
+                cache.setObject(rendered, forKey: key, cost: rendered.byteCost)
+            }
+            latest.setObject(rendered, forKey: page.id as NSString)
+            // すぐ出した絵と同じなら、もう一度は返さない。
+            guard rendered !== shown else { return }
             Task { @MainActor in completion(rendered.image) }
         }
     }
 
-    private func pdfBackground(page: StudyPage) -> CGImage? {
-        // 対応表は毎回読み直す（ページの複製で増えるため。小さなファイル）。
-        guard !page.usesTemplate else { return nil }
-        pageMap = PDFPageMapFile.read(pageMapURL)
-        guard let index = pageMap?[page.id] else { return nil }
-        if importer == nil {
-            importer = try? PDFPageImporter(url: pdfURL)
-        }
-        guard let importer, let size = try? importer.pageSize(at: index), size.width > 0 else { return nil }
-        return try? importer.renderImage(pageAt: index, pixelsPerPoint: Self.pixelWidth / size.width)
+    /// PDF から作ったページなら、その PDF のページ。対応表はファイルが変わった時だけ読み直す（ページの複製で増える）。
+    private func pdfBackgroundSource(page: StudyPage) -> PDFThumbnailSource? {
+        guard !page.usesTemplate,
+              let index = pdfs.pageMap(at: pageMapURL)[page.id],
+              let importer = pdfs.importer(at: pdfURL),
+              let size = try? importer.pageSize(at: index),
+              size.width > 0,
+              let stamp = PDFImporterCache.stamp(of: pdfURL)
+        else { return nil }
+        return PDFThumbnailSource(importer: importer, index: index, width: size.width, stamp: "\(stamp)#\(index)")
     }
 
-    /// 中身が同じなら同じ鍵になる（線・画像・付箋・テキストの JSON から作る）。
-    private static func key(_ page: StudyPage) -> String {
-        let encoder = NoteJSON.encoder()
-        encoder.outputFormatting = .sortedKeys
-        let data = (try? encoder.encode(page)) ?? Data()
-        var hasher = Hasher()
-        hasher.combine(data)
-        return "\(page.id)#\(data.count)#\(hasher.finalize())"
+    /// 覚えておく鍵（ページの id と中身の指紋）。
+    static func key(pageID: String, fingerprint: String) -> String {
+        "\(pageID)#\(fingerprint)"
+    }
+
+    /// ディスクに置く名前（ページの id の指紋と中身の指紋。ファイル名に使えない文字を入れない）。
+    static func diskName(pageID: String, fingerprint: String) -> String {
+        let folder = ThumbnailDiskCache.folderName(noteID: pageID)
+        return "\(folder)-\(fingerprint)"
     }
 }

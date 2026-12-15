@@ -68,28 +68,53 @@ final class PDFPageImporter: @unchecked Sendable {
 
     /// ページを画像にする。`pixelsPerPoint` は PDF の1点あたりのピクセル数（例: 2 なら2倍）。
     /// 白地の上に描いた画像（不透明）を返す。拡大しても、このピクセル数までくっきり出る。
+    /// 前は PDFKit の縮小画像（thumbnail）を作ってから、もう1枚の画像に写していた（同じ大きさの画像が2枚要った）。
+    /// 今は1枚のビットマップに、ページを直接描く。
     func renderImage(pageAt index: Int, pixelsPerPoint: Double) throws -> CGImage {
         guard let page = document.page(at: index) else { throw PDFPageImportError.pageOutOfRange(index) }
         let size = Self.displaySize(of: page)
-        let target = CGSize(
-            width: max(1, (size.width * pixelsPerPoint).rounded()),
-            height: max(1, (size.height * pixelsPerPoint).rounded())
-        )
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let image = UIGraphicsImageRenderer(size: target, format: format).image { _ in
-            UIColor.white.setFill()
-            UIRectFill(CGRect(origin: .zero, size: target))
-            page.thumbnail(of: target, for: .cropBox)
-                .draw(in: CGRect(origin: .zero, size: target))
+        let width = Int(max(1, (size.width * pixelsPerPoint).rounded()))
+        let height = Int(max(1, (size.height * pixelsPerPoint).rounded()))
+        let region = CGRect(x: 0, y: 0, width: size.width, height: size.height)
+        guard let image = Self.draw(page, pageSize: size, region: region, pixelWidth: width, pixelHeight: height) else {
+            throw PDFPageImportError.cannotOpen
         }
-        guard let cgImage = image.cgImage else { throw PDFPageImportError.cannotOpen }
-        return cgImage
+        return image
+    }
+
+    /// ページの `region`（PDF の点・回した後の見た目・左上が原点で y が下向き）を、
+    /// `pixelWidth`×`pixelHeight` の白地の画像に描く（ページ全体の画像にも、拡大した時のタイルにも使う）。
+    ///
+    /// `pageSize` はノートのページから戻した大きさ。PDF の実際の大きさと少し違っても、ページの見た目をその枠に合わせて描く
+    /// （下の画像の引き伸ばしと同じ合わせ方なので、タイルと下の画像がずれない）。
+    /// 回転と cropBox は PDFKit が合わせる（`PDFPage.draw(with:to:)`。書き出しの `drawVectorPage` と同じ）。
+    /// 元の PDF に残っている注釈も、ページの中身として描く（前の thumbnail と同じ）。
+    /// 1つの PDFDocument を同時に複数のスレッドで使わないこと（呼ぶ側が、キューごとに別の PDFDocument を使う）。
+    static func draw(_ page: PDFPage, pageSize: PDFPageSize, region: CGRect, pixelWidth: Int, pixelHeight: Int) -> CGImage? {
+        guard pixelWidth > 0, pixelHeight > 0, region.width > 0, region.height > 0,
+              pageSize.width > 0, pageSize.height > 0
+        else { return nil }
+        let actual = displaySize(of: page)
+        guard actual.width > 0, actual.height > 0 else { return nil }
+        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bytesPerRow: 0,
+            space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else { return nil }
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
+        context.interpolationQuality = .high
+        // ビットマップは左下が原点・y が上向き（PDF と同じ向き）。ページ全体の見た目を、region が画像に収まる枠に描く。
+        let rect = PDFTileGeometry.pageDrawRect(region: region, pageSize: pageSize,
+                                                pixelWidth: pixelWidth, pixelHeight: pixelHeight)
+        context.translateBy(x: rect.minX, y: rect.minY)
+        context.scaleBy(x: rect.width / CGFloat(actual.width), y: rect.height / CGFloat(actual.height))
+        page.draw(with: .cropBox, to: context)
+        return context.makeImage()
     }
 
     /// 回転（90・270度）を反映したページの大きさ。
-    private static func displaySize(of page: PDFPage) -> PDFPageSize {
+    static func displaySize(of page: PDFPage) -> PDFPageSize {
         let box = page.bounds(for: .cropBox)
         let quarter = ((page.rotation % 360) + 360) % 360
         let turned = quarter == 90 || quarter == 270
