@@ -68,7 +68,8 @@ private struct LoadedImage: @unchecked Sendable {
 /// 1ページ分の枠。線は PencilKit のキャンバス（InkCanvasView）に描かせる。
 ///
 /// - キャンバスは、そのページが画面に見えている間だけ載せる（見えないページは作らない）。
-/// - 元に戻す／やり直しの対象になったページは、キャンバスを外さない（PencilKit の履歴の指す先を消さないため）。
+/// - 元に戻す／やり直しの対象になったページは、キャンバスを捨てない（PencilKit の履歴の指す先を消さないため）。
+///   見えなくなったら画面から下ろすだけにして（parked）、描く面の分のメモリを返す。履歴が空になれば捨てる。
 /// - 線の正は、キャンバスの線（PKDrawing）を Stroke に直したもの。変わったら delegate に知らせる。
 /// - 画像は線の下に置く（線は画像の上に描ける）。画像の操作（選ぶ・動かす・大きさ・長押しメニュー）は指だけ。
 ///   画像を選んだ時だけ、角とドラッグで動かせる。ペンシルで描く線は、いつも通りキャンバスへ行く。
@@ -149,8 +150,15 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     }
     weak var delegate: PageCanvasDelegate?
 
-    /// 元に戻す／やり直しの対象になったページ（キャンバスを外さない）。
+    /// 元に戻す／やり直しの対象になったページ（元に戻す履歴が空になるまで、キャンバスを捨てない）。
     private(set) var isPinned = false
+    /// 捨てられないキャンバスを、画面から下ろしている（見えないページ）。線の読み書き・元に戻すはそのまま効く。
+    /// 次に見えた時（attachCanvas）に、もう一度載せる。
+    private(set) var isParked = false
+    /// 部分消しの途中で、線の読み直しを待っている（消し終わりにまとめて読む）。
+    private var needsStrokeSync = false
+    /// 待っている読み直しの、念のための読み直しを予定してあるか。
+    private var strokeSyncScheduled = false
     /// いま書くレイヤーのキャンバス（ほかのレイヤーのキャンバスは触れない。PageCanvasView+Board.swift）。
     var canvas: InkCanvasView? { inkCanvases[layerSettings.activeInkLayerID] }
     /// 手書きのレイヤーごとのキャンバス（レイヤーの id → キャンバス）。載せている間だけある。
@@ -462,15 +470,23 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     /// キャンバスを載せ、保存されている線を読み込む。読み込みは元に戻す履歴に入れない。
     /// 手書きのレイヤーごとに1枚ずつ載せ、書くレイヤーのキャンバスだけを触れるようにする。
     func attachCanvas(undoManager: UndoManager) {
-        guard inkCanvases.isEmpty else { return }
+        guard inkCanvases.isEmpty else {
+            // 画面から下ろしていたキャンバスは、そのまま載せ直す（線も元に戻す履歴もそのまま）。
+            if isParked { unparkCanvases() }
+            return
+        }
+        isParked = false
 
         inkScale = Self.inkScale(viewWidth: bounds.width, imageWidth: imageSize.width)
         inkRegion = PageBoardLayout.inkRegion(board: boardRect, infinite: isInfiniteBoard, imageWidth: Double(imageSize.width))
         for layer in layerSettings.inkLayers {
             let canvas = makeInkCanvas(undoManager: undoManager)
+            let loaded = layerSettings.strokes(strokes, inLayer: layer.id)
             undoManager.disableUndoRegistration()
-            canvas.drawing = canvasDrawing(from: layerSettings.strokes(strokes, inLayer: layer.id))
+            canvas.drawing = canvasDrawing(from: loaded)
             undoManager.enableUndoRegistration()
+            // 読み込んだ線を覚える（書き出しで、変わった線だけを直すため）。
+            bridge.remember(layerID: layer.id, canvasStrokes: canvas.drawing.strokes, loaded: loaded)
             // 読み込みは知らせない（前と同じく、線を読んでから delegate を付ける）。
             canvas.delegate = self
             // 線は画像の上、テキストと付箋の下（付箋は線の上に載る）。下のレイヤーから順に、テキストのすぐ下へ入れる。
@@ -486,25 +502,74 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         layoutCanvas()
     }
 
-    /// キャンバスを外す。元に戻す対象のページ、描いている最中のページは外さない。
+    /// キャンバスを外す。描いている最中のページは外さない。
+    ///
+    /// 元に戻す・やり直しの対象になったページ（isPinned）は、元に戻す履歴が PencilKit のキャンバスを指しているので、
+    /// キャンバスを捨てると元に戻せなくなる（指す先が無くなる）。履歴が空でなければ、画面から下ろすだけにする（parkCanvases）。
+    /// 履歴が空なら（ノートを読み直した・何もしていない）、もう指されていないので捨てる。
     func detachCanvas() {
-        guard !isPinned, !isUsingTool, !inkCanvases.isEmpty else { return }
+        guard !isUsingTool, !inkCanvases.isEmpty else { return }
+        // 待っている読み直しを先に済ませる（消した線を落とさない。読み直しでページが isPinned になることもある）。
+        flushPendingStrokeSync()
+        if isPinned {
+            let undo = inkCanvases.values.first?.sharedUndoManager
+            let historyIsEmpty = undo.map { !$0.canUndo && !$0.canRedo } ?? false
+            guard historyIsEmpty else {
+                parkCanvases()
+                return
+            }
+        }
         for canvas in inkCanvases.values {
             canvas.delegate = nil
             canvas.removeFromSuperview()
         }
         inkCanvases = [:]
+        isPinned = false
+        isParked = false
+        bridge.forgetAll()
+    }
+
+    /// 捨てられないキャンバスを画面から下ろす（線・元に戻す履歴・delegate はそのまま。描く面の分のメモリを返す）。
+    private func parkCanvases() {
+        guard !isParked else { return }
+        flushPendingStrokeSync()
+        for canvas in inkCanvases.values {
+            canvas.removeFromSuperview()
+        }
+        isParked = true
+    }
+
+    /// 下ろしていたキャンバスを、レイヤーの順（下から上）にテキストのすぐ下へ載せ直す。
+    private func unparkCanvases() {
+        isParked = false
+        for layer in layerSettings.inkLayers {
+            if let view = inkCanvases[layer.id] { insertSubview(view, belowSubview: textLayer) }
+        }
+        canvas?.tool = makePKTool()
+        canvas?.isRulerActive = isRulerOn
+        updateCanvasInteraction()
+        applyLayerVisibility()
+        bringSubviewToFront(selectionFrame)
+        layoutCanvas()
     }
 
     /// キャンバスの今の線を読み、変わっていれば知らせる（描き終わり・元に戻す・やり直しの後に呼ぶ）。
     /// 線はレイヤーごとのキャンバスから読み、レイヤーの順（下から上）につないで持つ。
+    /// 前に読んだ線を覚えておき、変わった線だけを直す（InkBridge。ペンを離すたびに全部の線を直さない）。
     func syncStrokesFromCanvas() {
+        needsStrokeSync = false
         guard !inkCanvases.isEmpty else { return }
         var exported: [String: [Stroke]] = [:]
-        for layer in layerSettings.inkLayers {
+        let settings = layerSettings
+        for layer in settings.inkLayers {
             guard let canvas = inkCanvases[layer.id] else { continue }
-            let previous = layerSettings.strokes(strokes, inLayer: layer.id)
-            exported[layer.id] = bridge.strokes(from: imageDrawing(canvas.drawing), previous: previous)
+            let previous = settings.strokes(strokes, inLayer: layer.id)
+            let layerID = layer.id
+            exported[layer.id] = bridge.strokes(
+                layerID: layerID, canvasStrokes: canvas.drawing.strokes, previous: previous,
+                toImage: { self.imageStroke($0) },
+                finish: { settings.tagged($0, layerID: layerID) }
+            )
         }
         let merged = layerSettings.merged(exported, previous: strokes)
         guard merged != strokes else { return }
@@ -512,6 +577,31 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         strokes = merged
         pageAccessibility.accessibilityValue = "\(strokes.count)"
         delegate?.pageCanvas(self, didChangeStrokes: strokes)
+    }
+
+    /// そのレイヤーのキャンバスの線ごとの、ページの線の本数（部分消しで分かれた線は2以上）。分からなければ nil。
+    func inkPieceCounts(layerID: String) -> [Int]? {
+        bridge.pieceCounts(layerID: layerID)
+    }
+
+    /// 待っている読み直し（部分消しの途中）があれば、今読む。
+    func flushPendingStrokeSync() {
+        guard needsStrokeSync else { return }
+        syncStrokesFromCanvas()
+    }
+
+    /// 部分消しの途中の知らせ。消し終わり（canvasViewDidEndUsingTool）でまとめて読む。
+    /// 消し終わりの知らせが来ない時のため、少し後にも読む（長く消している間も、0.4 秒に1回までにまとめる）。
+    private func deferStrokeSync() {
+        needsStrokeSync = true
+        guard !strokeSyncScheduled else { return }
+        strokeSyncScheduled = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard let self else { return }
+            self.strokeSyncScheduled = false
+            self.flushPendingStrokeSync()
+        }
     }
 
     // MARK: キャンバスの座標と画像の座標
@@ -1270,6 +1360,11 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         // 描いて止めた線は、少し後で図形に置き換える（置き換えの中で、もう一度線を読み直す）。書くレイヤーだけ。
         if canvasView === canvas { shapeSnapper.drawingDidChange() }
+        // 消しゴムで消している間は、動かすたびに知らせが来る。消し終わりにまとめて読む。
+        if isUsingTool, case .eraser = tool {
+            deferStrokeSync()
+            return
+        }
         syncStrokesFromCanvas()
     }
 
@@ -1280,6 +1375,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
 
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
         isUsingTool = false
+        flushPendingStrokeSync()
         if case .eraser = tool, eraserSettings.autoDeselect {
             onEraserFinished?()
         }

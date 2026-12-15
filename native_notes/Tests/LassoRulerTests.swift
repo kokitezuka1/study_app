@@ -96,8 +96,8 @@ final class LassoRulerTests: XCTestCase {
             XCTAssertEqual(q.x, p.x + 100, accuracy: 0.001)
             XCTAssertEqual(q.y, p.y + 50, accuracy: 0.001)
         }
-        // 位置が変わった線は、形が変わるので新しい id になる（README に書いてある既知の扱い）。
-        XCTAssertNotEqual(back.id, "a")
+        // 投げ縄で動かした線は、点の並び（作った時刻・点）が前と同じなので、前の id を引き継ぐ（同期で別の線にならない）。
+        XCTAssertEqual(back.id, "a")
         XCTAssertTrue(page.isPinned)
     }
 
