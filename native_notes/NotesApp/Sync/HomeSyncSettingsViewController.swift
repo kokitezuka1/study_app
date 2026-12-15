@@ -10,6 +10,7 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
         case test, syncNow
         case lastSync, pending, error
         case prefetch
+        case realtime
     }
 
     private let controller: HomeSyncController
@@ -18,6 +19,8 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
     private let keyField = UITextField()
     private let certificateField = UITextField()
     private let enabledSwitch = UISwitch()
+    /// 変わったらすぐ受け取る（押したらすぐ当てる。つなぎ直さない）。
+    private let realtimeSwitch = UISwitch()
     private var testing = false
     private var testResult: (ok: Bool, message: String)?
     private var syncing = false
@@ -41,6 +44,7 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
         if controller.engine != nil { status.append(.syncNow) }
         list.append(status)
         list.append([.prefetch])
+        list.append([.realtime])
         return list
     }
 
@@ -76,6 +80,12 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
         addressField.accessibilityIdentifier = "homeSyncAddress"
         keyField.accessibilityIdentifier = "homeSyncKey"
         enabledSwitch.isOn = config.enabled
+        realtimeSwitch.isOn = config.realtime
+        realtimeSwitch.accessibilityIdentifier = "homeSyncRealtime"
+        realtimeSwitch.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.controller.setRealtimeEnabled(self.realtimeSwitch.isOn)
+        }, for: .valueChanged)
 
         NotificationCenter.default.addObserver(self, selector: #selector(statusChanged),
                                                name: .homeSyncStatusDidChange, object: controller)
@@ -174,6 +184,7 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
         case .address: "接続"
         case .lastSync: "同期の様子"
         case .prefetch: "画像を前もって保存"
+        case .realtime: "ほかの端末の変更"
         default: nil
         }
     }
@@ -188,6 +199,9 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
             testing ? "確かめています…" : testResult?.message
         case .prefetch:
             "ページの画像と文字の配置を、開く前に手元へ入れておきます。"
+        case .realtime:
+            "オンにすると、ほかの端末が書いたらすぐに受け取ります（家のサーバーの realtime）。"
+                + "サーバーの設定によってはつながりません。その時も、今までどおり数十秒おきに受け取ります。"
         default:
             nil
         }
@@ -277,6 +291,10 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
             button.sizeToFit()
             content.secondaryText = nil
             cell.accessoryView = button
+        case .realtime:
+            content = .cell()
+            content.text = "すぐに受け取る"
+            cell.accessoryView = realtimeSwitch
         }
         cell.contentConfiguration = content
         return cell

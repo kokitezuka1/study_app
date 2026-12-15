@@ -30,6 +30,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private var noteWasDeleted = false
     /// 全ページで1つの元に戻す履歴（ページをまたいで、描いた順に戻る）。
     let inkUndoManager = UndoManager()
+    /// 元に戻す履歴の目印（同期で届いた変更とぶつかる操作だけを外す。Sync/RemoteDocumentDiff.swift）。
+    let remoteUndo = RemoteUndoTracker()
     /// ペンケース・消しゴムの設定（Pens/PenToolbox.swift。保存もそこ）。
     private let penBox = PenToolbox()
     private var pens: [PenSettings] { penBox.pens }
@@ -807,8 +809,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         guard let index = document.pages.firstIndex(where: { $0.id == pageID }) else { return }
         document.pages[index].imageNotes = after
         pageViews.first { $0.pageID == pageID }?.setImageNotes(after)
-        inkUndoManager.registerUndo(withTarget: self) { target in
-            target.changeImages(pageID: pageID, from: after, to: before)
+        inkUndoManager.registerUndo(withTarget: remoteUndo.token(pageID: pageID, kind: .imageNotes)) { [weak self] _ in
+            self?.changeImages(pageID: pageID, from: after, to: before)
         }
         inkUndoManager.setActionName("画像の変更")
         documentDidChange()
@@ -1134,8 +1136,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         guard let index = document.pages.firstIndex(where: { $0.id == pageID }) else { return }
         document.pages[index].stickers = after
         pageViews.first { $0.pageID == pageID }?.setStickers(after)
-        inkUndoManager.registerUndo(withTarget: self) { target in
-            target.changeStickers(pageID: pageID, from: after, to: before)
+        inkUndoManager.registerUndo(withTarget: remoteUndo.token(pageID: pageID, kind: .stickers)) { [weak self] _ in
+            self?.changeStickers(pageID: pageID, from: after, to: before)
         }
         inkUndoManager.setActionName("暗記マーカーの変更")
         documentDidChange()
@@ -1149,8 +1151,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         if let view = pageViews.first(where: { $0.pageID == pageID }), view.textNotes != after {
             view.setTextNotes(after)
         }
-        inkUndoManager.registerUndo(withTarget: self) { target in
-            target.changeTextNotes(pageID: pageID, from: after, to: before)
+        inkUndoManager.registerUndo(withTarget: remoteUndo.token(pageID: pageID, kind: .textNotes)) { [weak self] _ in
+            self?.changeTextNotes(pageID: pageID, from: after, to: before)
         }
         inkUndoManager.setActionName("テキストの変更")
         documentDidChange()
@@ -1535,6 +1537,8 @@ extension NoteEditorViewController: PageListDelegate {
     }
 
     private func registerPagesUndo(pages: [StudyPage], extraPatch: ExtraUndoPatch, redoPages: [StudyPage], redoExtraPatch: ExtraUndoPatch, actionName: String) {
+        // ページの操作は編集画面を target にする（同期で届いた変更とぶつかれば、まとめて外す）。
+        remoteUndo.notePageOperation()
         inkUndoManager.registerUndo(withTarget: self) { target in
             target.endTextEditing()
             target.syncAfterUndoOrRedo()
@@ -1869,6 +1873,7 @@ extension NoteEditorViewController {
     func replaceDocument(with restored: StudyDocument) {
         endTextEditing()
         inkUndoManager.removeAllActions()
+        remoteUndo.reset()
         document.title = restored.title
         document.subject = restored.subject
         title = restored.title
@@ -1916,7 +1921,47 @@ extension NoteEditorViewController {
         }
         store.flush()
         guard let fresh = try? store.load(id: document.id) else { return }
-        replaceDocument(with: fresh)
+        applyOutsideChange(fresh)
+    }
+
+    /// ほかの所（同期・秘書）が書いた版を、変わったページ・部品だけに当てる（丸ごと読み直さない。
+    /// 違いの求め方と、元に戻す履歴から外すものの決め方は Sync/RemoteDocumentDiff.swift）。
+    /// - 画像・付箋・テキストだけが変わったページは、今の絵に差し替える（キャンバスと線の履歴・選択はそのまま）。
+    /// - 線・大きさが変わったページだけ、絵を作り直す。ページの増減・並べ替えも applyPages が今の絵を使い回す。
+    /// - 元に戻す履歴は、届いた変更とぶつかる操作だけを外す（ほかのページ・ほかの種類の操作は残る）。
+    /// - 見ていたページの位置（applyPages が保つ）と拡大率はそのまま。
+    private func applyOutsideChange(_ fresh: StudyDocument) {
+        let diff = RemoteDocumentDiff.compute(old: document, new: fresh)
+        guard !diff.isEmpty else { return }
+        let decision = RemoteUndoPolicy.decide(diff, touched: remoteUndo.touched,
+                                               hasPageOperations: remoteUndo.hasPageOperations)
+        remoteUndo.prune(decision, in: inkUndoManager, pageOperationTarget: self)
+        // 絵を作り直さないページは、変わった部品だけを今の絵に当てる（下の applyPages は同じ絵を使い続ける）。
+        var freshPages: [String: StudyPage] = [:]
+        for page in fresh.pages where freshPages[page.id] == nil { freshPages[page.id] = page }
+        for change in diff.pages where !change.needsRebuild {
+            guard let page = freshPages[change.pageID],
+                  let view = pageViews.first(where: { $0.pageID == change.pageID }) else { continue }
+            if !change.imageNotes.isEmpty { view.setImageNotes(page.imageNotes) }
+            if !change.stickers.isEmpty { view.setStickers(page.stickers) }
+            if !change.textNotes.isEmpty { view.setTextNotes(page.textNotes) }
+        }
+        let before = pageViews
+        document.title = fresh.title
+        document.subject = fresh.subject
+        title = fresh.title
+        applyPages(fresh.pages, extra: fresh.extra, focus: nil)
+        // 作り直した・外した絵の線の履歴は、もう画面の線と合わないので外し、絵も取っておかない
+        // （古い中身の絵を、元に戻すで使い直さないように）。
+        for old in before where !pageViews.contains(where: { $0 === old }) {
+            inkUndoManager.removeAllActions(withTarget: old)
+            for canvas in old.inkCanvases.values {
+                inkUndoManager.removeAllActions(withTarget: canvas)
+            }
+            if retiredPageViews[old.pageID] === old { retiredPageViews[old.pageID] = nil }
+        }
+        updateUndoButtons()
+        toc.documentDidChange(currentIndex: currentPageIndex)
     }
 
     // MARK: AI

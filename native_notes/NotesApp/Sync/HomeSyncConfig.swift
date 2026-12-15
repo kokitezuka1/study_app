@@ -38,6 +38,10 @@ struct HomeSyncConfig: Equatable, Sendable {
     var rootCertificatePEM = ""
     var enabled = true
     var prefetch: HomeSyncPrefetchMode = .wifi
+    /// 変わったらすぐ受け取る（PocketBase の realtime。Sync/HomeRealtime.swift）。最初はオフ:
+    /// 合言葉のヘッダーで realtime まで通るかはサーバーの設定しだいなので、入れた端末だけで使う。
+    /// つながらなくても、今までの見回りの受信で同期する。
+    var realtime = false
 
     var cleanAddresses: [String] { URLSessionHomeTransport.cleanAddresses(addresses) }
     var hasAddress: Bool { !cleanAddresses.isEmpty }
@@ -46,6 +50,7 @@ struct HomeSyncConfig: Equatable, Sendable {
     private static let pemKey = "homeSync.rootCertificate"
     private static let enabledKey = "homeSync.enabled"
     private static let prefetchKey = "homeSync.prefetch"
+    private static let realtimeKey = "homeSync.realtime"
 
     static func load(_ defaults: UserDefaults = .standard) -> HomeSyncConfig {
         var config = HomeSyncConfig()
@@ -53,6 +58,7 @@ struct HomeSyncConfig: Equatable, Sendable {
         config.rootCertificatePEM = defaults.string(forKey: pemKey) ?? ""
         config.enabled = defaults.object(forKey: enabledKey) as? Bool ?? true
         config.prefetch = defaults.string(forKey: prefetchKey).flatMap(HomeSyncPrefetchMode.init(rawValue:)) ?? .wifi
+        config.realtime = defaults.object(forKey: realtimeKey) as? Bool ?? false
         return config
     }
 
@@ -61,6 +67,7 @@ struct HomeSyncConfig: Equatable, Sendable {
         defaults.set(rootCertificatePEM.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Self.pemKey)
         defaults.set(enabled, forKey: Self.enabledKey)
         defaults.set(prefetch.rawValue, forKey: Self.prefetchKey)
+        defaults.set(realtime, forKey: Self.realtimeKey)
     }
 
     /// アドレスが http(s) の形か（空はよい）。
