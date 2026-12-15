@@ -691,6 +691,16 @@ def pace_history(pb: PocketBase, today: dt.date, days: int = 21) -> str:
     return "\n".join(lines) or "(まだない)"
 
 
+def with_duet_items(pb: PocketBase, today: dt.date, agenda: dict) -> dict:
+    """Duet(コネクタ)が足した項目を、作り直した予定にも入れ直す。失敗しても予定はそのまま出す。"""
+    try:
+        import notes_connector  # noqa: PLC0415
+        return notes_connector.merge_duet_items(pb, today.isoformat(), agenda)
+    except Exception as error:  # noqa: BLE001
+        print(f"duet items merge failed: {error}", file=sys.stderr)
+        return agenda
+
+
 def build_prompt(today: dt.date, now: dt.datetime, request: str, source: str,
                  pb_ctx: dict, mats: list[dict], review: dict | None = None,
                  decks: str = "", calendar: str | None = None, pace: str = "") -> str:
@@ -954,7 +964,7 @@ def main() -> int:
                        "generatedAt": now.isoformat(timespec="seconds"),
                        "request": args.request.strip()[:300]})
         # 予定そのものは先に出す(問題ノートは後から足す)。
-        pb.put_kv(f"agenda:{today.isoformat()}", agenda)
+        pb.put_kv(f"agenda:{today.isoformat()}", with_duet_items(pb, today, agenda))
         if jobs:
             status(args.status, state="running", planReady=True,
                    stage=f"予定ができました。問題ノートを作っています({len(jobs)}つ)")
@@ -989,7 +999,7 @@ def main() -> int:
         for item, _ in jobs:
             item.pop("problemsPending", None)
 
-        pb.put_kv(f"agenda:{today.isoformat()}", agenda)
+        pb.put_kv(f"agenda:{today.isoformat()}", with_duet_items(pb, today, agenda))
         status(args.status, state="done", stage="できあがりました", date=today.isoformat())
         return 0
     except Exception as error:  # noqa: BLE001
