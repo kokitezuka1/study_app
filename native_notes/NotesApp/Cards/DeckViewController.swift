@@ -41,7 +41,33 @@ final class DeckViewController: UITableViewController {
             weakExport,
         ]))
         share.accessibilityLabel = "書き出す"
-        navigationItem.rightBarButtonItem = share
+        let pace = UIBarButtonItem(image: UIImage(systemName: "calendar.badge.clock"), menu: paceMenu())
+        pace.accessibilityLabel = "復習の間隔"
+        navigationItem.rightBarButtonItems = [share, pace]
+    }
+
+    /// 復習の間隔（自動・単語・文法・ふつう）。自動ならカードの中身と束の名前から決める。
+    private func paceMenu() -> UIMenu {
+        let chosen = ReviewPaceSettings.override(for: deckID)
+        let guess = info.map(ReviewPace.detect) ?? .standard
+        let auto = UIAction(title: "自動（カードの中身で決める）", state: chosen == nil ? .on : .off) { [weak self] _ in
+            self?.setPace(nil)
+        }
+        auto.subtitle = "短い語句は短め、空欄の問題や長い文は広め。ほかは「\(guess.label)」"
+        let fixed = ReviewPace.allCases.map { pace in
+            UIAction(title: pace.label, state: chosen == pace ? .on : .off) { [weak self] _ in
+                self?.setPace(pace)
+            }
+        }
+        return UIMenu(title: "復習の間隔", options: .singleSelection, children: [
+            auto,
+            UIMenu(title: "この束は全部", options: .displayInline, children: fixed),
+        ])
+    }
+
+    private func setPace(_ pace: ReviewPace?) {
+        ReviewPaceSettings.setOverride(pace, for: deckID)
+        navigationItem.rightBarButtonItems?.last?.menu = paceMenu()
     }
 
     override func viewWillAppear(_ animated: Bool) {

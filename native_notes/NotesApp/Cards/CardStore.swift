@@ -64,6 +64,12 @@ final class CardStore {
         onChange?()
     }
 
+    /// そのカードの復習の間隔の種類（束ごとに決めた種類、無ければカードの中身・束の名前から推す）。
+    func reviewPace(_ deck: String, cardId: String? = nil) -> ReviewPace {
+        let card = cardId.flatMap { id in cards[deck]?.first(where: { $0.id == id }) }
+        return ReviewPaceSettings.pace(for: deck, info: decks[deck], card: card)
+    }
+
     func removeDeck(_ id: String) {
         decks[id] = nil
         cards[id] = nil
@@ -283,7 +289,8 @@ final class CardStore {
     /// 答えを記録する。
     @discardableResult
     func answer(_ deck: String, _ cardId: String, grade: ReviewGrade, now: Date = Date()) -> CardProgress {
-        let next = CardScheduling.schedule(stateOf(deck, cardId), grade: grade, now: now)
+        let next = CardScheduling.schedule(stateOf(deck, cardId), grade: grade, now: now,
+                                           pace: reviewPace(deck, cardId: cardId), cardId: cardId)
         progress[deck, default: [:]][device, default: DeviceCardProgress()].cards[cardId] = next
         dirtyProgress.insert(deck)
         onChange?()
