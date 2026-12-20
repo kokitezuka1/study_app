@@ -4,6 +4,8 @@ import UIKit
 /// 本棚の一覧（1冊・選んだノート）と編集画面から使う。
 ///
 /// - 書き出しは1冊ずつ裏で行い、進み具合（何冊目・何%）を出してキャンセルできる。全部できたら1つの共有シート（または印刷）。
+///   進み具合は画面の上の細い帯（Platform/ActivityStrip.swift）にも出す。「裏で続ける」で確かめの表示を閉じると、
+///   帯だけ残して書き続け、できたら共有シートを出す（その間に画面を閉じても、できたファイルは今のウインドウで渡す）。
 /// - 開けないノート・ページの無いノートは飛ばす。
 /// - 元データの zip は RawNoteArchive の形（今のアプリと同じ）。ロックしたノートは、1冊なら解除してから、
 ///   何冊もの時は飛ばす（ロックの中身をそのまま外へ出さないため）。
@@ -31,6 +33,12 @@ final class NoteExportCoordinator {
     private var rawProgress: Progress?
     /// ロックの解除を待つ間の、出す場所（解除の後で使う）。
     private var pendingAnchor: Anchor = .view(nil)
+    /// 画面の上の細い帯（長い処理の知らせ）。
+    private var activity: ActivityItem?
+    /// 書き出しを始めたウインドウ（「裏で続ける」の間に画面を閉じた時、ここで共有シートを出す）。
+    private weak var window: UIWindow?
+    /// 書き出しの間は自分を持っておく（「裏で続ける」の間に画面を閉じても、最後まで書いて渡すため）。終われば外す。
+    private var keepAlive: NoteExportCoordinator?
 
     init(presenter: UIViewController, store: DocumentStore) {
         self.presenter = presenter
@@ -45,7 +53,7 @@ final class NoteExportCoordinator {
     /// 書き出しの設定のシートを出し、選んだ形で書き出す（ノートの長押し・編集画面の「書き出す…」）。
     /// currentPage は編集画面で見ているページ（0始まり。「このページ」を選べる）。
     func presentOptions(noteID: String, currentPage: Int? = nil, anchor: Anchor) {
-        guard !isBusy, let presenter else { return }
+        guard !showBusyMessageIfNeeded(), let presenter else { return }
         pendingAnchor = anchor
         NoteLockFlow.openIfAllowed(noteID: noteID, presenter: presenter) { [weak self] in
             guard let self, let presenter = self.presenter else { return }
@@ -73,7 +81,7 @@ final class NoteExportCoordinator {
 
     /// いくつかのノートを、1冊ずつ順に書き出す。全部できたら1つの共有シート（または印刷）で渡す。
     func export(ids: [String], options: NoteExportOptions = .standardPDF, action: Action = .share, anchor: Anchor) {
-        guard !isBusy, !ids.isEmpty, let presenter else { return }
+        guard !showBusyMessageIfNeeded(), !ids.isEmpty, let presenter else { return }
         // 同じ題名のノートがあっても、ファイル名が重ならないように、書き出しごとのフォルダに置く。
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("note-export-\(UUID().uuidString)", isDirectory: true)
@@ -88,7 +96,13 @@ final class NoteExportCoordinator {
         self.anchor = anchor
 
         let what = options.format == .png ? "画像" : "PDF"
-        let alert = UIAlertController(title: "\(what)を書き出しています", message: "0%", preferredStyle: .alert)
+        let title = "\(what)を書き出しています"
+        beginActivity(title, progress: 0, presenter: presenter)
+        let alert = UIAlertController(title: title, message: "0%", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "裏で続ける", style: .default) { [weak self] _ in
+            // 確かめの表示だけ閉じる（画面の上の帯に進み具合が残る）。
+            self?.alert = nil
+        })
         alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel) { [weak self] _ in
             self?.run?.cancelled = true
             self?.job?.cancel()
@@ -109,10 +123,16 @@ final class NoteExportCoordinator {
                 let total = run.ids.count
                 let number = run.index + 1
                 // 進み具合の表示（0.2秒ごと）。このノートの書き出しが終われば止まる。
+                let what = run.options.format == .png ? "画像" : "PDF"
                 Task { @MainActor [weak self] in
                     while let self, self.job === job {
-                        let percent = "\(Int(job.progress.fractionCompleted * 100))%"
+                        let fraction = job.progress.fractionCompleted
+                        let percent = "\(Int(fraction * 100))%"
                         self.alert?.message = total > 1 ? "\(number) / \(total)冊 ・ \(percent)" : percent
+                        self.activity?.update(
+                            ExportActivityText.label(what: what, number: number, total: total, fraction: fraction),
+                            progress: ExportActivityText.overall(number: number, total: total, fraction: fraction)
+                        )
                         try? await Task.sleep(nanoseconds: 200_000_000)
                     }
                 }
@@ -201,8 +221,10 @@ final class NoteExportCoordinator {
     private func finishExports() {
         let finished = run
         run = nil
-        dismissAlert { [weak self] in
-            guard let self, let finished else { return }
+        endActivity()
+        // self を強く持つ（「裏で続ける」の間に画面を閉じても、共有シートを出し終えるまで残す）。
+        dismissAlert { [self] in
+            guard let finished else { return }
             if finished.cancelled {
                 try? FileManager.default.removeItem(at: finished.folder)
                 return
@@ -229,7 +251,7 @@ final class NoteExportCoordinator {
 
     /// ノートを元データの zip にして共有する。何冊もの時、ロックしたノートは飛ばす。
     func exportRaw(ids: [String], anchor: Anchor) {
-        guard !isBusy, !ids.isEmpty, let presenter else { return }
+        guard !showBusyMessageIfNeeded(), !ids.isEmpty, let presenter else { return }
         if ids.count == 1, NoteLock.shared.needsUnlock(ids[0]) {
             pendingAnchor = anchor
             NoteLockFlow.openIfAllowed(noteID: ids[0], presenter: presenter) { [weak self] in
@@ -264,8 +286,13 @@ final class NoteExportCoordinator {
         rawProgress = progress
         self.anchor = anchor
 
-        let alert = UIAlertController(title: "元データの zip を作っています", message: ids.count > 1 ? "0 / \(ids.count)冊" : nil,
+        let title = "元データの zip を作っています"
+        beginActivity(title, progress: ids.count > 1 ? 0 : nil, presenter: presenter)
+        let alert = UIAlertController(title: title, message: ids.count > 1 ? "0 / \(ids.count)冊" : nil,
                                       preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "裏で続ける", style: .default) { [weak self] _ in
+            self?.alert = nil
+        })
         alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel) { _ in progress.cancel() })
         self.alert = alert
         let total = ids.count
@@ -274,7 +301,10 @@ final class NoteExportCoordinator {
             if total > 1 {
                 Task { @MainActor [weak self] in
                     while let self, self.rawProgress === progress {
-                        self.alert?.message = "\(progress.completedUnitCount) / \(total)冊"
+                        let done = Int(progress.completedUnitCount)
+                        self.alert?.message = "\(done) / \(total)冊"
+                        self.activity?.update("\(title) \(done) / \(total)冊",
+                                              progress: Double(done) / Double(max(total, 1)))
                         try? await Task.sleep(nanoseconds: 200_000_000)
                     }
                 }
@@ -290,8 +320,8 @@ final class NoteExportCoordinator {
 
     private func rawExportFinished(_ result: Result<Int, Error>, url: URL, folder: URL) {
         rawProgress = nil
-        dismissAlert { [weak self] in
-            guard let self else { return }
+        endActivity()
+        dismissAlert { [self] in
             switch result {
             case .success:
                 self.share([url])
@@ -334,23 +364,23 @@ final class NoteExportCoordinator {
     // MARK: 渡す
 
     private func share(_ urls: [URL]) {
-        guard let presenter else { return }
+        guard let host = topPresenter else { return }
         let activity = UIActivityViewController(activityItems: urls, applicationActivities: nil)
         if let popover = activity.popoverPresentationController {
-            switch anchor {
+            switch liveAnchor {
             case .barItem(let item):
                 popover.sourceItem = item
             case .view(let view):
-                let source = view ?? presenter.view
+                let source = view ?? host.view
                 popover.sourceView = source
                 popover.sourceRect = source?.bounds ?? .zero
             }
         }
-        presenter.present(activity, animated: true)
+        host.present(activity, animated: true)
     }
 
     private func printFiles(_ urls: [URL], jobName: String) {
-        guard let presenter else { return }
+        guard let host = topPresenter else { return }
         let controller = UIPrintInteractionController.shared
         let info = UIPrintInfo(dictionary: nil)
         info.jobName = jobName
@@ -363,11 +393,11 @@ final class NoteExportCoordinator {
             controller.printingItem = nil
             controller.printingItems = urls
         }
-        switch anchor {
+        switch liveAnchor {
         case .barItem(let item):
             _ = controller.present(from: item, animated: true, completionHandler: nil)
         case .view(let view):
-            guard let source = view ?? presenter.view else { return }
+            guard let source = view ?? host.view else { return }
             _ = controller.present(from: source.bounds, in: source, animated: true, completionHandler: nil)
         }
     }
@@ -383,10 +413,53 @@ final class NoteExportCoordinator {
     }
 
     private func showMessage(_ text: String) {
-        guard let presenter else { return }
+        guard let host = topPresenter else { return }
         let alert = UIAlertController(title: nil, message: text, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
-        presenter.present(alert, animated: true)
+        host.present(alert, animated: true)
+    }
+
+    // MARK: 裏で続ける（画面の上の帯）
+
+    /// 書き出しの途中なら知らせる（一度に1つだけ）。途中なら true。
+    private func showBusyMessageIfNeeded() -> Bool {
+        guard isBusy else { return false }
+        showMessage("前の書き出しの途中です。終わってから、もう一度選んでください。")
+        return true
+    }
+
+    private func beginActivity(_ label: String, progress: Double?, presenter: UIViewController) {
+        activity?.finish()
+        window = presenter.view.window
+        activity = ActivityCenter.shared.begin(label, progress: progress, in: window)
+        keepAlive = self
+    }
+
+    private func endActivity() {
+        activity?.finish()
+        activity = nil
+        keepAlive = nil
+    }
+
+    /// 共有シート・知らせを出す画面。始めた画面が画面に出ていればその上（いちばん上のシート）、
+    /// 閉じていれば（「裏で続ける」の間に戻った時）、始めたウインドウのいちばん上の画面。
+    private var topPresenter: UIViewController? {
+        var top: UIViewController?
+        if let presenter, presenter.viewIfLoaded?.window != nil {
+            top = presenter
+        } else {
+            top = window?.rootViewController ?? presenter
+        }
+        while let next = top?.presentedViewController, !next.isBeingDismissed {
+            top = next
+        }
+        return top
+    }
+
+    /// 出す場所。始めた画面がもう画面に無ければ、出す画面の真ん中から（消えたボタンを指さない）。
+    private var liveAnchor: Anchor {
+        if let presenter, presenter.viewIfLoaded?.window != nil { return anchor }
+        return .view(nil)
     }
 
     private static func pageMap(at url: URL) -> [String: Int]? {
@@ -421,5 +494,22 @@ private struct ExportRun {
         self.folder = folder
         self.options = options
         self.action = action
+    }
+}
+
+/// 書き出しの帯の文字と進み具合（UI に触らないので単体テストする）。
+enum ExportActivityText {
+    /// 「PDFを書き出しています 40%」「PDFを書き出しています 2 / 3冊 ・ 40%」。
+    nonisolated static func label(what: String, number: Int, total: Int, fraction: Double) -> String {
+        let percent = "\(Int(ActivityCenter.clamp(fraction) * 100))%"
+        let head = "\(what)を書き出しています"
+        return total > 1 ? "\(head) \(number) / \(total)冊 ・ \(percent)" : "\(head) \(percent)"
+    }
+
+    /// 全体の進み具合（0〜1）。number は今の冊（1始まり）、fraction はその冊の進み。
+    nonisolated static func overall(number: Int, total: Int, fraction: Double) -> Double {
+        guard total > 0 else { return 0 }
+        let done = Double(min(max(number - 1, 0), total))
+        return ActivityCenter.clamp((done + ActivityCenter.clamp(fraction)) / Double(total))
     }
 }
