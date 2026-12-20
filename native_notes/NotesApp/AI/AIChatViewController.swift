@@ -609,7 +609,7 @@ final class AIChatViewController: UIViewController, UITableViewDataSource, UITab
                 button.title = ConnectionsEntry.buttonTitle
                 button.cornerStyle = .capsule
                 button.buttonSize = .small
-                let open = UIButton(configuration: button, primaryAction: UIAction { [weak self] _ in
+                let open = LiquidGlass.button(configuration: button, primaryAction: UIAction { [weak self] _ in
                     self?.present(ConnectionsEntry.makeSheet(), animated: true)
                 })
                 open.sizeToFit()
@@ -768,7 +768,7 @@ final class AIProposalCell: UITableViewCell {
             }
             config.titleLineBreakMode = .byWordWrapping
             config.baseForegroundColor = state.applied && !on ? .tertiaryLabel : .label
-            let button = UIButton(configuration: config, primaryAction: UIAction { _ in onToggle(index) })
+            let button = LiquidGlass.button(configuration: config, primaryAction: UIAction { _ in onToggle(index) })
             button.contentHorizontalAlignment = .leading
             button.tintColor = .systemBlue
             button.isEnabled = !state.applied
@@ -789,7 +789,7 @@ final class AIProposalCell: UITableViewCell {
                 undo.image = UIImage(systemName: "arrow.uturn.backward")
                 undo.imagePadding = 6
                 undo.cornerStyle = .capsule
-                let button = UIButton(configuration: undo, primaryAction: UIAction { _ in onUndo() })
+                let button = LiquidGlass.button(configuration: undo, primaryAction: UIAction { _ in onUndo() })
                 button.contentHorizontalAlignment = .leading
                 stack.addArrangedSubview(wrapLeading(button))
             }
@@ -800,7 +800,7 @@ final class AIProposalCell: UITableViewCell {
             apply.image = UIImage(systemName: "eye")
             apply.imagePadding = 6
             apply.cornerStyle = .capsule
-            let button = UIButton(configuration: apply, primaryAction: UIAction { _ in onPreview() })
+            let button = LiquidGlass.button(configuration: apply, primaryAction: UIAction { _ in onPreview() })
             button.isEnabled = count > 0
             stack.addArrangedSubview(wrapLeading(button))
         }

@@ -89,8 +89,8 @@ final class CircleAskSiriViewController: UIViewController {
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let statusLabel = UILabel()
     private let stepsLabel = UILabel()
-    private let copyButton = UIButton(configuration: LiquidGlass.gray())
-    private let noteAIButton = UIButton(configuration: LiquidGlass.borderedProminent())
+    private let copyButton = LiquidGlass.button(configuration: LiquidGlass.gray())
+    private let noteAIButton = LiquidGlass.button(configuration: LiquidGlass.borderedProminent())
 
     init(host: CircleAskHost, region: CircleAskRegion) {
         self.host = host

@@ -601,7 +601,7 @@ final class PageModeFloatingBar: UIView {
         if let symbol = button.symbol { config.image = UIImage(systemName: symbol) }
         config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10)
         let action = button.action
-        let view = UIButton(configuration: config, primaryAction: UIAction { _ in action() })
+        let view = LiquidGlass.button(configuration: config, primaryAction: UIAction { _ in action() })
         view.accessibilityLabel = button.label
         view.setContentHuggingPriority(.required, for: .horizontal)
         return view

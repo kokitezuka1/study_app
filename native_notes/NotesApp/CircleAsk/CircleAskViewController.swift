@@ -201,7 +201,7 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
             config.imagePadding = 5
             config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
             config.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12)
-            let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+            let button = LiquidGlass.button(configuration: config, primaryAction: UIAction { [weak self] _ in
                 self?.askQuick(quick)
             })
             button.accessibilityIdentifier = "circle-ask-\(quick.rawValue)"
@@ -625,7 +625,7 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
             config.imagePadding = 6
             config.cornerStyle = .capsule
             config.buttonSize = .small
-            buttons.append(UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.retry() }))
+            buttons.append(LiquidGlass.button(configuration: config, primaryAction: UIAction { [weak self] _ in self?.retry() }))
         }
         // 家のサーバーにつながらない・合言葉が違うときは、その場から「つなぐ先」を開ける。
         if let errorText, HomeServerProblem.isConnectionMessage(errorText) {
@@ -633,7 +633,7 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
             config.title = ConnectionsEntry.buttonTitle
             config.cornerStyle = .capsule
             config.buttonSize = .small
-            buttons.append(UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.openSettings() }))
+            buttons.append(LiquidGlass.button(configuration: config, primaryAction: UIAction { [weak self] _ in self?.openSettings() }))
         }
         if !buttons.isEmpty { arranged.append(leadingRow(buttons)) }
         install(arranged, in: cell)
@@ -659,7 +659,7 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
         config.imagePadding = 6
         config.cornerStyle = .capsule
         config.buttonSize = .small
-        let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.openSettings() })
+        let button = LiquidGlass.button(configuration: config, primaryAction: UIAction { [weak self] _ in self?.openSettings() })
         let buttonRow = leadingRow([button])
         buttonRow.isLayoutMarginsRelativeArrangement = true
         buttonRow.layoutMargins = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 0)
@@ -687,7 +687,7 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
             config.imagePadding = 5
             config.cornerStyle = .capsule
             config.buttonSize = .small
-            return UIButton(configuration: config, primaryAction: UIAction { _ in action() })
+            return LiquidGlass.button(configuration: config, primaryAction: UIAction { _ in action() })
         }
         let paste = button("ノートに貼る", done: "貼りました", symbol: "text.badge.plus", isDone: pasted.contains(index)) { [weak self] in
             self?.paste(index)

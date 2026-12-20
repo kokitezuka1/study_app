@@ -177,7 +177,7 @@ final class CircleReadViewController: UIViewController, UIPopoverPresentationCon
             config.image = UIImage(systemName: symbol)
             config.imagePadding = 6
             config.cornerStyle = .capsule
-            return UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+            return LiquidGlass.button(configuration: config, primaryAction: UIAction { [weak self] _ in
                 guard let self else { return }
                 action(self.textView.text.trimmingCharacters(in: .whitespacesAndNewlines))
             })

@@ -374,7 +374,7 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
                 a.font = UIFont.preferredFont(forTextStyle: .footnote)
                 return a
             }
-            let header = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+            let header = LiquidGlass.button(configuration: config, primaryAction: UIAction { [weak self] _ in
                 guard let self else { return }
                 self.notesOpen.toggle()
                 self.rebuildTop()
@@ -405,7 +405,7 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
         config.baseForegroundColor = .label
         config.cornerStyle = .large
         config.contentInsets = .init(top: 12, leading: 14, bottom: 12, trailing: 14)
-        let b = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.openApprovals() })
+        let b = LiquidGlass.button(configuration: config, primaryAction: UIAction { [weak self] _ in self?.openApprovals() })
         b.contentHorizontalAlignment = .leading
         b.tintColor = .systemOrange
         let chevron = UIImageView(image: UIImage(systemName: "chevron.right"))

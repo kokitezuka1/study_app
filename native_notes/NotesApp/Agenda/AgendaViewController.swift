@@ -534,7 +534,7 @@ final class AgendaViewController: UITableViewController {
         config.title = title
         config.buttonSize = .small
         config.cornerStyle = .capsule
-        let button = UIButton(configuration: config)
+        let button = LiquidGlass.button(configuration: config)
         button.addAction(UIAction { _ in action() }, for: .primaryActionTriggered)
         button.sizeToFit()
         return button

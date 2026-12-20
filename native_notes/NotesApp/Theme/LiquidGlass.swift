@@ -60,6 +60,19 @@ enum LiquidGlass {
     static func borderless() -> UIButton.Configuration { glassOr(.borderless(), prominent: false) }
     static func plain() -> UIButton.Configuration { glassOr(.plain(), prominent: false) }
 
+    /// ボタンを作る（UIButton(configuration:) の代わり）。Apple Pencil を近づけた時や、ポインタを載せた時に、
+    /// システムのガラスのボタンと同じく、ふわっと浮く（12/21「ペンをかざしたらふわってなるやつがない」）。
+    static func button(configuration: UIButton.Configuration, primaryAction: UIAction? = nil) -> UIButton {
+        let button = UIButton(configuration: configuration, primaryAction: primaryAction)
+        addHover(to: button, capsule: true)
+        return button
+    }
+
+    /// Apple Pencil・ポインタを近づけた時に浮く動きを付ける（押せる板・タイルにも使う）。
+    static func addHover(to view: UIView, capsule: Bool = false) {
+        view.hoverStyle = UIHoverStyle(effect: UIHoverLiftEffect(), shape: capsule ? .capsule : nil)
+    }
+
     /// 昔の作り方のボタン（setImage・setTitle で作った UIButton(type: .system)）を、ガラスのボタンにする。
     /// 絵と文字を移す。image を渡せばその絵にする（丸の中の矢印など、ガラスの上では丸の要らない絵）。
     static func adopt(_ button: UIButton, prominent: Bool = false, image: UIImage? = nil) {
@@ -72,6 +85,7 @@ enum LiquidGlass {
             button.configuration = config
         }
         #endif
+        addHover(to: button, capsule: true)
     }
 
     private static func glassOr(_ old: UIButton.Configuration, prominent: Bool) -> UIButton.Configuration {

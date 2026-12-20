@@ -21,7 +21,7 @@ final class AIWrittenViewController: UIViewController, UITextViewDelegate {
     private let answerView = UITextView()
     private let placeholder = UILabel()
     private let errorLabel = AIStudyStyle.label("", style: .footnote, color: .systemRed)
-    private let submitButton = UIButton(configuration: LiquidGlass.filled())
+    private let submitButton = LiquidGlass.button(configuration: LiquidGlass.filled())
     private var gradingTask: Task<Void, Never>?
     private var resultView: AIStudyResultView?
 
@@ -190,7 +190,7 @@ final class AIWrittenViewController: UIViewController, UITextViewDelegate {
         next.imagePadding = 6
         next.cornerStyle = .large
         next.buttonSize = .large
-        stack.addArrangedSubview(UIButton(configuration: next, primaryAction: UIAction { [weak self] _ in self?.next() }))
+        stack.addArrangedSubview(LiquidGlass.button(configuration: next, primaryAction: UIAction { [weak self] _ in self?.next() }))
         UINotificationFeedbackGenerator().notificationOccurred(result.isCorrect ? .success : .warning)
         UIAccessibility.post(notification: .announcement, argument: "\(result.score)点")
     }
@@ -228,7 +228,7 @@ final class AIWrittenViewController: UIViewController, UITextViewDelegate {
         config.imagePlacement = .trailing
         config.imagePadding = 6
         config.contentInsets = .zero
-        let toggle = UIButton(configuration: config)
+        let toggle = LiquidGlass.button(configuration: config)
         toggle.contentHorizontalAlignment = .leading
         toggle.addAction(UIAction { [weak body, weak toggle] _ in
             guard let body, let toggle else { return }

@@ -196,6 +196,8 @@ final class TodayDashboardView: UIView {
         ])
         control.addAction(UIAction { _ in action() }, for: .touchUpInside)
         addPressFeedback(to: control)
+        // 押せる板も、ペンを近づけるとふわっと浮く。
+        LiquidGlass.addHover(to: control)
         control.accessibilityTraits = .button
         return control
     }
@@ -318,7 +320,7 @@ final class TodayDashboardView: UIView {
         var closeConfig = LiquidGlass.plain()
         closeConfig.title = "閉じる"
         closeConfig.baseForegroundColor = accent
-        let closeButton = UIButton(configuration: LiquidGlass.glassButton(closeConfig, prominent: false), primaryAction: UIAction { [weak self] _ in self?.onDismissChange?() })
+        let closeButton = LiquidGlass.button(configuration: LiquidGlass.glassButton(closeConfig, prominent: false), primaryAction: UIAction { [weak self] _ in self?.onDismissChange?() })
         closeButton.accessibilityIdentifier = "briefChangeDismiss"
         var rebuildConfig = LiquidGlass.filled()
         rebuildConfig.title = "予定を作り直す"
@@ -326,7 +328,7 @@ final class TodayDashboardView: UIView {
         rebuildConfig.baseBackgroundColor = accent
         rebuildConfig.baseForegroundColor = .white
         rebuildConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)
-        let rebuildButton = UIButton(configuration: LiquidGlass.glassButton(rebuildConfig, prominent: true), primaryAction: UIAction { [weak self] _ in self?.onRebuildAgenda?() })
+        let rebuildButton = LiquidGlass.button(configuration: LiquidGlass.glassButton(rebuildConfig, prominent: true), primaryAction: UIAction { [weak self] _ in self?.onRebuildAgenda?() })
         rebuildButton.accessibilityIdentifier = "briefChangeRebuild"
         let buttons = UIStackView(arrangedSubviews: [UIView(), closeButton, rebuildButton])
         buttons.axis = .horizontal
@@ -448,7 +450,7 @@ final class TodayDashboardView: UIView {
             a.font = UIFont.preferredFont(forTextStyle: .footnote).withWeight(.semibold)
             return a
         }
-        let openButton = UIButton(configuration: LiquidGlass.glassButton(open, prominent: false), primaryAction: UIAction { [weak self] _ in self?.onOpen?(.agenda) })
+        let openButton = LiquidGlass.button(configuration: LiquidGlass.glassButton(open, prominent: false), primaryAction: UIAction { [weak self] _ in self?.onOpen?(.agenda) })
         openButton.accessibilityIdentifier = "todayDashboardOpenAgenda"
         openButton.setContentHuggingPriority(.required, for: .horizontal)
 
@@ -668,7 +670,7 @@ final class TodayDashboardView: UIView {
         check.baseForegroundColor = secondaryText
         check.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 6)
         let id = item.id
-        let checkButton = UIButton(configuration: check, primaryAction: UIAction { [weak self] _ in self?.onToggleItem?(id) })
+        let checkButton = LiquidGlass.button(configuration: check, primaryAction: UIAction { [weak self] _ in self?.onToggleItem?(id) })
         checkButton.accessibilityLabel = "「\(item.task)」を済みにする"
         checkButton.accessibilityIdentifier = "dash-item-check-\(item.id)"
         checkButton.setContentHuggingPriority(.required, for: .horizontal)
@@ -733,7 +735,7 @@ final class TodayDashboardView: UIView {
             a.font = UIFont.preferredFont(forTextStyle: .footnote).withWeight(.medium)
             return a
         }
-        let button = UIButton(configuration: LiquidGlass.glassButton(config, prominent: false), primaryAction: UIAction { [weak self] _ in self?.onOpen?(.agenda) })
+        let button = LiquidGlass.button(configuration: LiquidGlass.glassButton(config, prominent: false), primaryAction: UIAction { [weak self] _ in self?.onOpen?(.agenda) })
         button.accessibilityIdentifier = "dash-questions"
         button.contentHorizontalAlignment = .leading
         return padded(button, top: 6, bottom: 6, leading: 10, trailing: 16)
@@ -831,7 +833,7 @@ final class TodayDashboardView: UIView {
             a.font = UIFont.preferredFont(forTextStyle: .subheadline).withWeight(.semibold)
             return a
         }
-        let button = UIButton(configuration: LiquidGlass.glassButton(config, prominent: true))
+        let button = LiquidGlass.button(configuration: LiquidGlass.glassButton(config, prominent: true))
         button.isUserInteractionEnabled = false
         button.isAccessibilityElement = false
         button.setContentHuggingPriority(.required, for: .horizontal)
@@ -891,7 +893,7 @@ final class TodayDashboardView: UIView {
             check.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
             check.baseForegroundColor = secondaryText
             check.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 6)
-            let checkButton = UIButton(configuration: check, primaryAction: UIAction { [weak self] _ in self?.onToggleItem?(itemID) })
+            let checkButton = LiquidGlass.button(configuration: check, primaryAction: UIAction { [weak self] _ in self?.onToggleItem?(itemID) })
             checkButton.accessibilityLabel = "「\(item.title)」を済みにする"
             checkButton.accessibilityIdentifier = "home-now-check-\(itemID)"
             checkButton.setContentHuggingPriority(.required, for: .horizontal)
@@ -967,7 +969,7 @@ final class TodayDashboardView: UIView {
             a.font = UIFont.preferredFont(forTextStyle: .footnote).withWeight(.semibold)
             return a
         }
-        let actionButton = UIButton(configuration: LiquidGlass.glassButton(action, prominent: true), primaryAction: UIAction { [weak self] _ in self?.onNowItem?(item) })
+        let actionButton = LiquidGlass.button(configuration: LiquidGlass.glassButton(action, prominent: true), primaryAction: UIAction { [weak self] _ in self?.onNowItem?(item) })
         actionButton.accessibilityLabel = "\(item.actionTitle)：\(item.title)"
         actionButton.accessibilityIdentifier = "home-now-action"
         actionButton.setContentHuggingPriority(.required, for: .horizontal)

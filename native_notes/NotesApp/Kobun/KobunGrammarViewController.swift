@@ -189,7 +189,7 @@ final class KobunEntryViewController: UIViewController {
     private let books: RefBookStore
 
     private let tagLabel = UILabel()
-    private let linkButton = UIButton(configuration: LiquidGlass.tinted())
+    private let linkButton = LiquidGlass.button(configuration: LiquidGlass.tinted())
 
     init(entry: KobunEntry, handlers: KobunPasteHandlers = KobunPasteHandlers(), kind: KobunDictionaryKind? = nil,
          links: RefBookLinkStore = .shared, books: RefBookStore = .shared) {
@@ -445,7 +445,7 @@ final class KobunEntryViewController: UIViewController {
             config.title = "文法書のページ"
             config.image = UIImage(systemName: "book.pages")
             config.imagePadding = 6
-            let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+            let button = LiquidGlass.button(configuration: config, primaryAction: UIAction { [weak self] _ in
                 self?.openRefBook()
             })
             button.accessibilityHint = "文法書のページを貼ります。貼ったページはこの項目に結びつきます"

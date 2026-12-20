@@ -315,7 +315,7 @@ final class PenSettingsViewController: UITableViewController {
             config.imagePadding = 2
             config.cornerStyle = .capsule
             config.buttonSize = .mini
-            let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+            let button = LiquidGlass.button(configuration: config, primaryAction: UIAction { [weak self] _ in
                 self?.change { $0.size = size }
             })
             button.isSelected = abs(pen.size - size) < 0.001

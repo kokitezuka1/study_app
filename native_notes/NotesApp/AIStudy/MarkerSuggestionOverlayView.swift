@@ -79,7 +79,7 @@ private final class SuggestionBox: UIView {
             config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 20)
             config.baseForegroundColor = color
             config.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 2, bottom: 2, trailing: 2)
-            let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+            let button = LiquidGlass.button(configuration: config, primaryAction: UIAction { [weak self] _ in
                 if accept { self?.onAccept?() } else { self?.onReject?() }
             })
             button.backgroundColor = .systemBackground
@@ -134,8 +134,8 @@ final class MarkerSuggestionBar: UIView {
 
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let label = UILabel()
-    private let acceptAll = UIButton(configuration: LiquidGlass.borderedProminent())
-    private let cancel = UIButton(configuration: LiquidGlass.plain())
+    private let acceptAll = LiquidGlass.button(configuration: LiquidGlass.borderedProminent())
+    private let cancel = LiquidGlass.button(configuration: LiquidGlass.plain())
 
     override init(frame: CGRect) {
         super.init(frame: frame)

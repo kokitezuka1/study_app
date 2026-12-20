@@ -197,7 +197,7 @@ final class NoteAutoTitleController {
         config.title = "名前を「\(newTitle)」にしました"
         config.subtitle = "押すと元の名前に戻す"
         config.titleLineBreakMode = .byTruncatingTail
-        let button = UIButton(configuration: config, primaryAction: UIAction { [weak self, weak editor] _ in
+        let button = LiquidGlass.button(configuration: config, primaryAction: UIAction { [weak self, weak editor] _ in
             guard let editor else { return }
             if editor.document.title == newTitle { editor.aiRename(to: originalTitle) }
             self?.hideBanner()

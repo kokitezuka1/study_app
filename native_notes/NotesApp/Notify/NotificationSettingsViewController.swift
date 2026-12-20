@@ -179,7 +179,7 @@ final class NotificationSettingsViewController: UITableViewController {
             configuration.imagePlacement = .trailing
             configuration.imagePadding = 4
             configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
-            let button = UIButton(configuration: configuration)
+            let button = LiquidGlass.button(configuration: configuration)
             button.menu = leadMenu()
             button.showsMenuAsPrimaryAction = true
             button.isEnabled = service.settings.agenda

@@ -1332,21 +1332,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             let utf16Index = (prefix as NSString).length
             return CircleRead.wordRange(in: line.text, at: utf16Index)
         }
-        // まず iOS 標準の選択（青いつまみ・標準のメニュー）で、その語を選ぶ。できない時だけ、前の読み取り画面を出す。
-        #if !targetEnvironment(macCatalyst)
-        if let selection, selection.length > 0 {
-            let word = (line.text as NSString).substring(with: selection)
-            let lineIndex = layout.lines.firstIndex(where: { $0.text == line.text && $0.bounds == line.bounds }) ?? 0
-            let before = layout.lines.prefix(lineIndex).map(\.text).joined(separator: "\n")
-                + "\n" + (line.text as NSString).substring(to: selection.location)
-            let occurrence = Self.count(of: word, in: before)
-            page.beginLiveTextSelection(word: word, occurrence: occurrence) { [weak self, weak page] ok in
-                guard !ok, let self, let page else { return }
-                self.showReadSheet(line: line, selection: selection, page: page)
-            }
-            return
-        }
-        #endif
+        // 標準の文字の選択が使えない端末（Live Text の無い iPad・Mac）だけ、前の読み取り画面を出す。
         showReadSheet(line: line, selection: selection, page: page)
     }
 

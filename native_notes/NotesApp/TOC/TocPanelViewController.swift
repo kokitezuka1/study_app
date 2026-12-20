@@ -219,7 +219,7 @@ final class TocPanelViewController: UIViewController, UICollectionViewDelegate, 
         var config = LiquidGlass.plain()
         config.image = UIImage(systemName: "bookmark")
         config.imagePadding = 6
-        let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+        let button = LiquidGlass.button(configuration: config, primaryAction: UIAction { [weak self] _ in
             self?.promptAddBookmark()
         })
         button.accessibilityIdentifier = "tocAddBookmark"

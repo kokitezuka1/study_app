@@ -267,7 +267,7 @@ final class ProblemBoxSolveViewController: UIViewController, UITextViewDelegate 
             config.titleLineBreakMode = .byTruncatingTail
             config.cornerStyle = .large
             config.contentInsets = .init(top: 10, leading: 14, bottom: 10, trailing: 14)
-            let button = UIButton(configuration: config, primaryAction: editable ? UIAction { [weak self] _ in
+            let button = LiquidGlass.button(configuration: config, primaryAction: editable ? UIAction { [weak self] _ in
                 self?.pick(index: index, mark: choice.mark)
             } : nil)
             button.contentHorizontalAlignment = .leading
@@ -329,7 +329,7 @@ final class ProblemBoxSolveViewController: UIViewController, UITextViewDelegate 
         canvas.clipsToBounds = true
         canvas.translatesAutoresizingMaskIntoConstraints = false
         canvas.heightAnchor.constraint(equalToConstant: 320).isActive = true
-        let clear = UIButton(configuration: LiquidGlass.plain(), primaryAction: UIAction(title: "消す") { [weak self] _ in
+        let clear = LiquidGlass.button(configuration: LiquidGlass.plain(), primaryAction: UIAction(title: "消す") { [weak self] _ in
             self?.canvas.drawing = PKDrawing()
         })
         clear.contentHorizontalAlignment = .trailing
@@ -351,7 +351,7 @@ final class ProblemBoxSolveViewController: UIViewController, UITextViewDelegate 
         config.imagePadding = 8
         config.cornerStyle = .large
         config.buttonSize = .large
-        let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.submitTapped() })
+        let button = LiquidGlass.button(configuration: config, primaryAction: UIAction { [weak self] _ in self?.submitTapped() })
         stack.addArrangedSubview(button)
     }
 
@@ -401,7 +401,7 @@ final class ProblemBoxSolveViewController: UIViewController, UITextViewDelegate 
         if let items = EnglishCorrection.cached(recordId: item.recordId, edited: item.edited) {
             body = correctionList(items)
         } else if let correctionError {
-            let retry = UIButton(configuration: LiquidGlass.tinted(), primaryAction: UIAction(title: "もう一度") { [weak self] _ in
+            let retry = LiquidGlass.button(configuration: LiquidGlass.tinted(), primaryAction: UIAction(title: "もう一度") { [weak self] _ in
                 self?.correctionError = nil
                 self?.startCorrection()
             })

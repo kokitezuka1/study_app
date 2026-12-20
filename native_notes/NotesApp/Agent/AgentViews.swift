@@ -513,7 +513,7 @@ final class AgentInputBar: UIView, UITextViewDelegate {
             config.cornerStyle = .capsule
             config.buttonSize = .small
             config.titleLineBreakMode = .byTruncatingTail
-            let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+            let button = LiquidGlass.button(configuration: config, primaryAction: UIAction { [weak self] _ in
                 self?.onSuggestion?(suggestion)
             })
             chips.addArrangedSubview(button)

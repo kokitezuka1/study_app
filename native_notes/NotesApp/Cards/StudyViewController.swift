@@ -41,7 +41,7 @@ final class StudyViewController: UIViewController {
     private let divider = UIView()
     private let answerLabel = UILabel()
     private let detailLabel = UILabel()
-    private let revealButton = UIButton(configuration: LiquidGlass.borderedProminent())
+    private let revealButton = LiquidGlass.button(configuration: LiquidGlass.borderedProminent())
     private let gradeStack = UIStackView()
     private let contentStack = UIStackView()
     private var gradeButtons: [ReviewGrade: UIButton] = [:]
@@ -158,7 +158,7 @@ final class StudyViewController: UIViewController {
         gradeStack.distribution = .fillEqually
         gradeStack.spacing = 10
         for grade in [ReviewGrade.again, .hard, .good, .easy] {
-            let button = UIButton(configuration: LiquidGlass.gray())
+            let button = LiquidGlass.button(configuration: LiquidGlass.gray())
             button.accessibilityIdentifier = "grade\(grade.rawValue)"
             button.addAction(UIAction { [weak self] _ in self?.grade(grade) }, for: .primaryActionTriggered)
             gradeButtons[grade] = button

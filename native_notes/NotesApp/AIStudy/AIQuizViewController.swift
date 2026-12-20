@@ -25,7 +25,7 @@ final class AIQuizViewController: UIViewController, UIPageViewControllerDataSour
     private let pager = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal,
                                              options: [.interPageSpacing: 16])
     private let pageControl = UIPageControl()
-    private let resultButton = UIButton(configuration: LiquidGlass.filled())
+    private let resultButton = LiquidGlass.button(configuration: LiquidGlass.filled())
     private var resultView: AIStudyResultView?
 
     init(items: [AIQuizItem], mode: Mode, onAnswer: @escaping (AIQuizItem, Bool) -> Void) {
@@ -237,7 +237,7 @@ final class AIQuizCardViewController: UIViewController {
             config.titleAlignment = .leading
             config.cornerStyle = .large
             config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14)
-            let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.choose(i) })
+            let button = LiquidGlass.button(configuration: config, primaryAction: UIAction { [weak self] _ in self?.choose(i) })
             button.contentHorizontalAlignment = .leading
             button.titleLabel?.numberOfLines = 0
             buttons.append(button)
@@ -362,8 +362,8 @@ final class AIFlashcardCardViewController: UIViewController {
         rightConfig.baseBackgroundColor = .systemGreen
         rightConfig.cornerStyle = .large
         rightConfig.buttonSize = .large
-        buttons.addArrangedSubview(UIButton(configuration: wrongConfig, primaryAction: UIAction { [weak self] _ in self?.report(false) }))
-        buttons.addArrangedSubview(UIButton(configuration: rightConfig, primaryAction: UIAction { [weak self] _ in self?.report(true) }))
+        buttons.addArrangedSubview(LiquidGlass.button(configuration: wrongConfig, primaryAction: UIAction { [weak self] _ in self?.report(false) }))
+        buttons.addArrangedSubview(LiquidGlass.button(configuration: rightConfig, primaryAction: UIAction { [weak self] _ in self?.report(true) }))
         buttons.axis = .horizontal
         buttons.distribution = .fillEqually
         buttons.spacing = 12

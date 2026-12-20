@@ -195,7 +195,7 @@ final class GoalsViewController: UITableViewController {
         var star = LiquidGlass.plain()
         star.image = UIImage(systemName: g.pinned ? "star.fill" : "star")
         star.baseForegroundColor = g.pinned || shown ? .tintColor : .tertiaryLabel
-        let pin = UIButton(configuration: star)
+        let pin = LiquidGlass.button(configuration: star)
         pin.accessibilityLabel = g.pinned ? "ウィジェットに出すのをやめる" : "ウィジェットに出す"
         let id = g.id
         pin.addAction(UIAction { [weak self] _ in self?.goals.pin(id) }, for: .primaryActionTriggered)

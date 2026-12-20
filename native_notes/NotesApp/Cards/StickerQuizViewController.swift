@@ -299,7 +299,7 @@ final class StickerQuizViewController: UIViewController {
         gradeStack.distribution = .fillEqually
         gradeStack.spacing = 10
         for grade in [ReviewGrade.again, .hard, .good, .easy] {
-            let button = UIButton(configuration: LiquidGlass.gray())
+            let button = LiquidGlass.button(configuration: LiquidGlass.gray())
             button.accessibilityIdentifier = "stickerGrade\(grade.rawValue)"
             button.addAction(UIAction { [weak self] _ in self?.grade(grade) }, for: .primaryActionTriggered)
             gradeButtons[grade] = button

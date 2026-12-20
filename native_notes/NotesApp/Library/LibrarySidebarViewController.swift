@@ -247,7 +247,7 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
             var addConfig = LiquidGlass.plain()
             addConfig.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
             addConfig.contentInsets = .zero
-            let add = UIButton(configuration: LiquidGlass.glassButton(addConfig, prominent: false))
+            let add = LiquidGlass.button(configuration: LiquidGlass.glassButton(addConfig, prominent: false))
             add.tintColor = DotTheme.isOn ? DotTheme.textSecondary : nil
             add.accessibilityIdentifier = "sidebarNewFolderButton"
             add.accessibilityLabel = "新しいフォルダ"

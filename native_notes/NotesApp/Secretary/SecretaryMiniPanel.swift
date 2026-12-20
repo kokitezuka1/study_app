@@ -111,7 +111,7 @@ final class SecretaryMiniPanelViewController: UIViewController, UIPopoverPresent
         openConfig.image = UIImage(systemName: "arrow.up.left.and.arrow.down.right")
         openConfig.imagePadding = 4
         openConfig.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 0)
-        let openButton = UIButton(configuration: openConfig, primaryAction: UIAction { [weak self] _ in self?.expand() })
+        let openButton = LiquidGlass.button(configuration: openConfig, primaryAction: UIAction { [weak self] _ in self?.expand() })
         openButton.accessibilityIdentifier = "secretaryMiniOpenAll"
         let header = UIStackView(arrangedSubviews: [title, UIView(), openButton])
         header.alignment = .center
@@ -219,7 +219,7 @@ final class SecretaryMiniPanelViewController: UIViewController, UIPopoverPresent
             var undoConfig = LiquidGlass.bordered()
             undoConfig.title = "戻す"
             undoConfig.buttonSize = .mini
-            let undo = UIButton(configuration: undoConfig, primaryAction: UIAction { [weak self] _ in self?.confirmUndo(did) })
+            let undo = LiquidGlass.button(configuration: undoConfig, primaryAction: UIAction { [weak self] _ in self?.confirmUndo(did) })
             undo.setContentHuggingPriority(.required, for: .horizontal)
             line.addArrangedSubview(undo)
             line.alignment = .center
@@ -294,7 +294,7 @@ final class SecretaryMiniPanelViewController: UIViewController, UIPopoverPresent
         config.baseBackgroundColor = tint
         config.titleLineBreakMode = .byTruncatingTail
         config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10)
-        let button = UIButton(configuration: config, primaryAction: UIAction { _ in action() })
+        let button = LiquidGlass.button(configuration: config, primaryAction: UIAction { _ in action() })
         button.contentHorizontalAlignment = .leading
         return button
     }

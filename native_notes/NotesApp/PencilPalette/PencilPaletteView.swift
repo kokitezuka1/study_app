@@ -187,7 +187,7 @@ final class PencilPaletteView: UIView {
         config.contentInsets = .zero
         config.baseForegroundColor = .label
         config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 19, weight: .medium)
-        let button = UIButton(configuration: config)
+        let button = LiquidGlass.button(configuration: config)
         button.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(equalToConstant: Self.buttonSide),
@@ -307,7 +307,7 @@ final class PencilPaletteView: UIView {
             Self.solid(color).setFill()
             UIBezierPath(ovalIn: CGRect(x: 12 - diameter / 2, y: 12 - diameter / 2, width: diameter, height: diameter)).fill()
         }.withRenderingMode(.alwaysOriginal)
-        let button = UIButton(configuration: config)
+        let button = LiquidGlass.button(configuration: config)
         button.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(equalToConstant: Self.buttonSide),

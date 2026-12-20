@@ -108,7 +108,7 @@ final class RefBookPasteViewController: UIViewController, UITextFieldDelegate {
     /// 最初に入れておく本のページ番号（文法の項目で覚えたページ）。
     private let initialPage: Int?
 
-    private let bookButton = UIButton(configuration: LiquidGlass.plain())
+    private let bookButton = LiquidGlass.button(configuration: LiquidGlass.plain())
     private let noticeLabel = UILabel()
     private let pageField = UITextField()
     private let prevButton = UIButton(type: .system)
@@ -118,8 +118,8 @@ final class RefBookPasteViewController: UIViewController, UITextFieldDelegate {
     private let previewView = UIImageView()
     private let messageLabel = UILabel()
     private let spinner = UIActivityIndicatorView(style: .medium)
-    private let fixButton = UIButton(configuration: LiquidGlass.plain())
-    private let pasteButton = UIButton(configuration: LiquidGlass.borderedProminent())
+    private let fixButton = LiquidGlass.button(configuration: LiquidGlass.plain())
+    private let pasteButton = LiquidGlass.button(configuration: LiquidGlass.borderedProminent())
 
     init(context: RefBookContext, initialBookID: String? = nil, initialPage: Int? = nil) {
         self.context = context

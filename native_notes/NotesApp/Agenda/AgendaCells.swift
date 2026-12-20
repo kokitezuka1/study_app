@@ -6,7 +6,7 @@ final class AgendaCheckCell: UITableViewCell {
 
     private let checkButton = UIButton(type: .system)
     private let listView = UIListContentView(configuration: .subtitleCell())
-    private let actionButton = UIButton(configuration: LiquidGlass.tinted())
+    private let actionButton = LiquidGlass.button(configuration: LiquidGlass.tinted())
     private var onToggle: (@MainActor () -> Void)?
     private var onAction: (@MainActor () -> Void)?
 
@@ -241,7 +241,7 @@ enum UndoToast {
         config.imagePadding = 8
         config.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 18, bottom: 12, trailing: 18)
         config.titleLineBreakMode = .byTruncatingMiddle
-        let button = UIButton(configuration: config)
+        let button = LiquidGlass.button(configuration: config)
         button.tag = Self.tag
         button.accessibilityLabel = "\(message)。元に戻す"
         button.layer.shadowColor = UIColor.black.cgColor

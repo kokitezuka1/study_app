@@ -215,7 +215,7 @@ final class ClassNotesSettingsViewController: UITableViewController {
                 config.imagePlacement = .trailing
                 config.imagePadding = 4
                 config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .caption1)
-                let button = UIButton(configuration: config)
+                let button = LiquidGlass.button(configuration: config)
                 button.menu = leadMenu()
                 button.showsMenuAsPrimaryAction = true
                 button.sizeToFit()

@@ -87,7 +87,7 @@ enum SecretaryStyle {
         config.buttonSize = .medium
         if destructive { config.baseForegroundColor = prominent ? .white : .systemRed }
         if destructive && prominent { config.baseBackgroundColor = .systemRed }
-        let b = UIButton(configuration: config, primaryAction: UIAction { _ in action() })
+        let b = LiquidGlass.button(configuration: config, primaryAction: UIAction { _ in action() })
         return b
     }
 }
@@ -399,7 +399,7 @@ final class SecretaryReportView: UIView {
             a.font = UIFont.preferredFont(forTextStyle: .headline)
             return a
         }
-        let header = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+        let header = LiquidGlass.button(configuration: config, primaryAction: UIAction { [weak self] _ in
             guard let self else { return }
             self.isOpen.toggle()
             self.rebuild()
@@ -461,7 +461,7 @@ enum SecretaryUndoControl {
             config.imagePadding = 4
             config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 12)
             config.contentInsets = .init(top: 4, leading: 0, bottom: 4, trailing: 0)
-            let b = UIButton(configuration: config, primaryAction: UIAction { _ in onUndo() })
+            let b = LiquidGlass.button(configuration: config, primaryAction: UIAction { _ in onUndo() })
             b.contentHorizontalAlignment = .leading
             return b
         case .undoing:

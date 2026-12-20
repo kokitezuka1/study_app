@@ -60,18 +60,18 @@ final class AIStudyResultView: UIView {
             retry.imagePadding = 6
             retry.cornerStyle = .large
             retry.buttonSize = .large
-            stack.addArrangedSubview(UIButton(configuration: retry, primaryAction: UIAction { [weak self] _ in self?.onRetryWrong?() }))
+            stack.addArrangedSubview(LiquidGlass.button(configuration: retry, primaryAction: UIAction { [weak self] _ in self?.onRetryWrong?() }))
         }
 
         var restart = LiquidGlass.gray()
         restart.title = "最初からもう一度"
         restart.cornerStyle = .large
         restart.buttonSize = .large
-        stack.addArrangedSubview(UIButton(configuration: restart, primaryAction: UIAction { [weak self] _ in self?.onRestart?() }))
+        stack.addArrangedSubview(LiquidGlass.button(configuration: restart, primaryAction: UIAction { [weak self] _ in self?.onRestart?() }))
 
         var finish = LiquidGlass.plain()
         finish.title = "終了する"
-        stack.addArrangedSubview(UIButton(configuration: finish, primaryAction: UIAction { [weak self] _ in self?.onFinish?() }))
+        stack.addArrangedSubview(LiquidGlass.button(configuration: finish, primaryAction: UIAction { [weak self] _ in self?.onFinish?() }))
 
         let scroll = UIScrollView()
         scroll.alwaysBounceVertical = true

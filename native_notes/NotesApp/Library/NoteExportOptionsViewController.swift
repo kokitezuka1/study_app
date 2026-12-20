@@ -200,7 +200,7 @@ final class NoteExportOptionsViewController: UIViewController, UITextFieldDelega
             shareConfig.baseBackgroundColor = DotTheme.accent
             shareConfig.baseForegroundColor = .white
         }
-        let share = UIButton(configuration: shareConfig, primaryAction: UIAction { [weak self] _ in self?.finish(.share) })
+        let share = LiquidGlass.button(configuration: shareConfig, primaryAction: UIAction { [weak self] _ in self?.finish(.share) })
         share.accessibilityIdentifier = "exportShare"
         var printConfig = LiquidGlass.gray()
         printConfig.title = "印刷"
@@ -211,7 +211,7 @@ final class NoteExportOptionsViewController: UIViewController, UITextFieldDelega
             printConfig.baseBackgroundColor = DotTheme.tile
             printConfig.baseForegroundColor = DotTheme.text
         }
-        let printing = UIButton(configuration: printConfig, primaryAction: UIAction { [weak self] _ in self?.finish(.print) })
+        let printing = LiquidGlass.button(configuration: printConfig, primaryAction: UIAction { [weak self] _ in self?.finish(.print) })
         printing.accessibilityIdentifier = "exportPrint"
         printing.isEnabled = UIPrintInteractionController.isPrintingAvailable
         shareButton = share
@@ -230,7 +230,7 @@ final class NoteExportOptionsViewController: UIViewController, UITextFieldDelega
         rawConfig.titleAlignment = .leading
         rawConfig.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0)
         rawConfig.baseForegroundColor = dot ? DotTheme.text : .label
-        let raw = UIButton(configuration: rawConfig, primaryAction: UIAction { [weak self] _ in self?.finishRaw() })
+        let raw = LiquidGlass.button(configuration: rawConfig, primaryAction: UIAction { [weak self] _ in self?.finishRaw() })
         raw.contentHorizontalAlignment = .leading
         raw.accessibilityIdentifier = "exportRaw"
 
