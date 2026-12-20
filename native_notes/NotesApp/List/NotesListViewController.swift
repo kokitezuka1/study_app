@@ -227,8 +227,16 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     /// 「今日」の欄を最後に並べた時の一覧の幅。
     private var lastDashboardWidth: CGFloat = 0
 
+    /// 最後に格子を並べた時の、見えている幅（変わったら並べ直す）。
+    private var lastLayoutWidth: CGFloat = 0
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        let visible = visibleContentWidth(sideInsets: 0)
+        if abs(visible - lastLayoutWidth) > 0.5 {
+            lastLayoutWidth = visible
+            collectionView.collectionViewLayout.invalidateLayout()
+        }
         // 幅が変わって「今日」の欄の並び（iPhone の並び・横並び・縦積み・数字の帯の 2×2）が変わったら、描き直す。
         // 並びの種類が同じでも幅が変わったら（サイドバーを出した・隠した時）、欄を今の幅で並べ直す（はみ出して切れないように）。
         let insets = collectionView.safeAreaInsets
@@ -970,6 +978,19 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
 
     // MARK: 格子
 
+    /// 一覧のうち、いま画面に見えている幅（左右の安全な範囲と、sideInsets を除く）。
+    private func visibleContentWidth(sideInsets: CGFloat) -> CGFloat {
+        guard let collectionView else { return .greatestFiniteMagnitude }
+        var width = collectionView.bounds.width - collectionView.safeAreaInsets.left - collectionView.safeAreaInsets.right
+        if let window = collectionView.window {
+            let frame = collectionView.convert(collectionView.bounds, to: window).intersection(window.bounds)
+            if !frame.isNull, frame.width > 0 {
+                width = min(width, frame.width - collectionView.safeAreaInsets.left - collectionView.safeAreaInsets.right)
+            }
+        }
+        return max(width - sideInsets, 100)
+    }
+
     /// 上はフォルダ（横長のタイル）、下はノート（幅に合わせて列の数を変える格子、1枚 180〜240 点ほど）。
     private func makeLayout() -> UICollectionViewLayout {
         // 「すべて」の上に「今日」の欄（格子全体の見出し）。
@@ -985,17 +1006,19 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         return UICollectionViewCompositionalLayout(sectionProvider: { [weak self] index, environment in
             guard let self else { return nil }
             let kind = self.dataSource?.sectionIdentifier(for: index)
-            let width = environment.container.effectiveContentSize.width
+            // 実際に見えている幅（画面からはみ出した分・浮いたサイドバーの下を除く）。
+            // 前は、見えない所まで列を並べて、右の列が画面の端で切れていた。
+            let width = min(environment.container.effectiveContentSize.width, self.visibleContentWidth(sideInsets: 36))
             let section: NSCollectionLayoutSection
             if kind == .folders {
                 let columns = max(1, Int((width + 12) / 280))
                 let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
-                    widthDimension: .fractionalWidth(1 / CGFloat(columns)),
+                    widthDimension: .absolute(floor(width / CGFloat(columns))),
                     heightDimension: .absolute(64)
                 ))
                 item.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6)
                 let group = NSCollectionLayoutGroup.horizontal(
-                    layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(64)),
+                    layoutSize: NSCollectionLayoutSize(widthDimension: .absolute(width), heightDimension: .absolute(64)),
                     repeatingSubitem: item,
                     count: columns
                 )
@@ -1141,6 +1164,12 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             content.secondaryTextProperties.color = DotTheme.textSecondary
         }
         content.imageProperties.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .title2)
+        // 枠の中に余白をとる（前は記号が枠の左の端からはみ出していた）。
+        content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 8)
+        content.imageToTextPadding = 12
+        cell.insetsLayoutMarginsFromSafeArea = false
+        cell.contentView.insetsLayoutMarginsFromSafeArea = false
+        cell.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 12)
         cell.contentConfiguration = content
         var accessories: [UICellAccessory] = []
         if library.tree.isFavorite(path) {
