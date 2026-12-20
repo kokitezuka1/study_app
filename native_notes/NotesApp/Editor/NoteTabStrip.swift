@@ -44,7 +44,8 @@ final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionVi
     private(set) var activeID: String?
     private let collectionView: UICollectionView
     private let flowLayout: UICollectionViewFlowLayout
-    private let background = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
+    // iPadOS 26 は Liquid Glass（横の帯は、まわりのボタンと同じカプセル形）。それより前は今までのすりガラス。
+    private let background = UIVisualEffectView(effect: LiquidGlass.effect(fallback: .systemChromeMaterial))
     private let hairline = UIView()
 
     /// 左に縦に並べるか（false なら上に横に並べる）。
@@ -93,6 +94,15 @@ final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionVi
         background.frame = bounds
         let sizeChanged = collectionView.frame.size != bounds.size
         collectionView.frame = bounds
+        // 横の帯のガラスは、まわりのボタンと同じカプセル形にし、タブもその中で切る。縁の線は要らない。
+        let capsule = LiquidGlass.isAvailable && !isVertical
+        let radius: CGFloat = capsule ? bounds.height / 2 : 0
+        for view in [background, collectionView] as [UIView] {
+            view.layer.cornerRadius = radius
+            view.layer.cornerCurve = .continuous
+            view.clipsToBounds = capsule
+        }
+        hairline.isHidden = capsule
         let line = 1 / max(traitCollection.displayScale, 1)
         if isVertical {
             // 左の帯: 縁の線は右に。
@@ -348,8 +358,14 @@ final class NoteTabCell: UICollectionViewCell {
             ? .systemFont(ofSize: 14, weight: .semibold)
             : .systemFont(ofSize: 14, weight: .regular)
         titleLabel.textColor = active ? .label : .secondaryLabel
-        contentView.backgroundColor = active ? .systemBackground.withAlphaComponent(0.85) : .clear
-        contentView.layer.borderColor = (active ? UIColor.separator : UIColor.clear).cgColor
+        // 開いているタブ: ガラスの上では薄い面（カプセル）、それより前は今までの白い面。
+        if LiquidGlass.isAvailable {
+            contentView.backgroundColor = active ? UIColor.label.withAlphaComponent(0.12) : .clear
+            contentView.layer.cornerRadius = 17
+        } else {
+            contentView.backgroundColor = active ? .systemBackground.withAlphaComponent(0.85) : .clear
+        }
+        contentView.layer.borderColor = (active && !LiquidGlass.isAvailable ? UIColor.separator : UIColor.clear).cgColor
         titleLabel.isAccessibilityElement = true
         titleLabel.accessibilityLabel = title
         titleLabel.accessibilityTraits = active ? [.button, .selected] : [.button]
@@ -532,24 +548,40 @@ final class NoteTabsCoordinator: NSObject {
         }
     }
 
-    /// 帯を、ナビゲーションバーの中か、編集画面の上（ナビゲーションバーの下）へ移す。
+    /// 「タブが上」の時に、ナビゲーションバーの上へ帯を置くための制約。
+    private var aboveConstraints: [NSLayoutConstraint] = []
+    /// 帯をナビゲーションバーの上に置いているナビゲーション（外す時に余白を戻す）。
+    private weak var aboveNavigation: UINavigationController?
+
+    /// 帯を、ナビゲーションバーの上（「タブが上」。前のアプリと同じく、いちばん上の段はタブだけ、
+    /// その下のバーに戻る・元に戻す・題名・ページ数などのボタン）か、編集画面の上（ナビゲーションバーの下）へ移す。
+    /// バーの上に置く時は、ナビゲーションの安全な範囲を帯1段ぶん下げて、バーをその下へずらす。
     private func moveStrip(toBar: Bool) {
         guard let editor else { return }
-        if toBar {
-            guard strip.superview !== barHolder else { return }
-            NoteTabStripView.placementChanged(to: "bar")
-            NSLayoutConstraint.deactivate(topConstraints + leftConstraints)
-            strip.removeFromSuperview()
-            barHolder.addSubview(strip)
-            NSLayoutConstraint.activate([
-                strip.leadingAnchor.constraint(equalTo: barHolder.leadingAnchor),
-                strip.trailingAnchor.constraint(equalTo: barHolder.trailingAnchor),
-                strip.topAnchor.constraint(equalTo: barHolder.topAnchor),
-                strip.bottomAnchor.constraint(equalTo: barHolder.bottomAnchor),
-            ])
-            editor.navigationItem.titleView = barHolder
+        if toBar, let navigation = editor.navigationController {
+            if strip.superview !== navigation.view {
+                NoteTabStripView.placementChanged(to: "above")
+                NSLayoutConstraint.deactivate(topConstraints + leftConstraints + aboveConstraints)
+                strip.removeFromSuperview()
+                navigation.view.addSubview(strip)
+                let inset: CGFloat = LiquidGlass.isAvailable ? 12 : 0
+                aboveConstraints = [
+                    strip.leadingAnchor.constraint(equalTo: navigation.view.safeAreaLayoutGuide.leadingAnchor, constant: inset),
+                    strip.trailingAnchor.constraint(equalTo: navigation.view.safeAreaLayoutGuide.trailingAnchor, constant: -inset),
+                    strip.bottomAnchor.constraint(equalTo: navigation.navigationBar.topAnchor),
+                    strip.heightAnchor.constraint(equalToConstant: NoteTabStripView.height),
+                ]
+                NSLayoutConstraint.activate(aboveConstraints)
+                aboveNavigation = navigation
+            }
+            if navigation.additionalSafeAreaInsets.top != NoteTabStripView.height {
+                navigation.additionalSafeAreaInsets.top = NoteTabStripView.height
+            }
+            navigation.view.bringSubviewToFront(strip)
+            if editor.navigationItem.titleView === barHolder { editor.navigationItem.titleView = nil }
             editor.applyTitleVisibility()
         } else {
+            releaseAbove()
             guard strip.superview !== editor.view else { return }
             NoteTabStripView.placementChanged(to: strip.isVertical ? "side" : "top")
             strip.removeFromSuperview()
@@ -558,6 +590,32 @@ final class NoteTabsCoordinator: NSObject {
             if editor.navigationItem.titleView === barHolder { editor.navigationItem.titleView = nil }
             editor.applyTitleVisibility()
         }
+    }
+
+    /// ナビゲーションバーの上の帯を外し、ずらした分を戻す（本棚へ戻る時・置き場所を変えた時）。
+    private func releaseAbove() {
+        NSLayoutConstraint.deactivate(aboveConstraints)
+        aboveConstraints = []
+        if let navigation = aboveNavigation {
+            if strip.superview === navigation.view { strip.removeFromSuperview() }
+            if navigation.additionalSafeAreaInsets.top == NoteTabStripView.height {
+                navigation.additionalSafeAreaInsets.top = 0
+            }
+        }
+        aboveNavigation = nil
+    }
+
+    /// 編集画面が消える: ナビゲーションバーの上の帯を外す（本棚の上にタブが残らないように）。
+    func editorWillDisappear() {
+        guard aboveNavigation != nil else { return }
+        releaseAbove()
+        strip.isHidden = true
+        if let editor {
+            editor.view.addSubview(strip)
+            NSLayoutConstraint.activate(strip.isVertical ? leftConstraints : topConstraints)
+        }
+        shown = false
+        tabsInBar = false
     }
 
     // MARK: 操作

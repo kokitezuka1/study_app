@@ -302,6 +302,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         applyPencilMode()
         noteTabs.editorDidAppear()
         autoTitle.editorDidAppear()
+        updatePageSubtitle()
     }
 
     /// Apple標準の道具パレット（握ると出る）には、エディタが first responder である必要がある。
@@ -340,6 +341,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         navigationController?.setToolbarHidden(true, animated: animated)
         WeakHeatmap.editorWillDisappear(self)
         pageModes.editorWillDisappear()
+        noteTabs.editorWillDisappear()
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
@@ -1102,6 +1104,16 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         didSet { applyTitleVisibility() }
     }
 
+    /// バーの題名の下に、いまのページ（例「5 / 6」）を出す（前のアプリのバーと同じ。iPadOS 26 から）。
+    func updatePageSubtitle(_ text: String? = nil) {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            let shown = pageViews.count > 1 ? (text ?? PageNumberText.of(currentPageIndex, total: pageViews.count)) : nil
+            if navigationItem.subtitle != shown { navigationItem.subtitle = shown }
+        }
+        #endif
+    }
+
     func applyTitleVisibility() {
         let hide = noteTabs.tabsInBar && navigationItem.titleView != nil
         let shown = hide ? "" : (title ?? "")
@@ -1833,7 +1845,9 @@ extension NoteEditorViewController: PageListDelegate {
 
     private func showPageNumber(index: Int? = nil) {
         guard pageViews.count > 1 else { return }
-        pageNumberBadge.text = PageNumberText.of(index ?? currentPageIndex, total: pageViews.count)
+        let text = PageNumberText.of(index ?? currentPageIndex, total: pageViews.count)
+        pageNumberBadge.text = text
+        updatePageSubtitle(text)
         if pageNumberBadge.alpha < 1 {
             UIView.animate(withDuration: 0.15) { self.pageNumberBadge.alpha = 1 }
         }
@@ -2912,6 +2926,7 @@ extension NoteEditorViewController {
             remembered: LastPageMemory.pageID(for: document.id)
         ) else { return }
         scrollToPage(at: index, animated: false)
+        updatePageSubtitle(PageNumberText.of(index, total: max(pageViews.count, 1)))
     }
 
     /// 今見ているページを覚える（閉じる時・裏へ回る時）。
