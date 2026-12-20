@@ -332,6 +332,11 @@ final class NoteTabsCoordinator: NSObject {
     private var leftConstraints: [NSLayoutConstraint] = []
     /// 最後に見たナビゲーションバーの隠れ具合（プレゼンテーションで隠れたら帯も隠す）。
     private var barWasHidden = false
+    /// タブの帯を、ナビゲーションバーのいちばん上の段（道具の代わり）に置いているか。
+    /// このとき道具は、その下の段（編集画面の toolRow）に並ぶ。
+    private(set) var tabsInBar = false
+    /// ナビゲーションバーに置く時の入れ物。
+    private let barHolder = NoteTabBarHolder()
 
     init(editor: NoteEditorViewController, store: NoteTabStore = .shared) {
         self.editor = editor
@@ -380,6 +385,8 @@ final class NoteTabsCoordinator: NSObject {
     @objc private func somethingChanged() {
         applyPlacement()
         refresh()
+        // 隠すモード・並びの設定が変わったら、道具の置き場所も直す。
+        editor?.applyBarLayout()
     }
 
     /// 設定に合わせて、帯を上か左に置く。
@@ -387,8 +394,10 @@ final class NoteTabsCoordinator: NSObject {
         let left = NoteTabsSettings.isLeft()
         strip.isVertical = left
         strip.tabSizeSettingDidChange()
-        NSLayoutConstraint.deactivate(left ? topConstraints : leftConstraints)
-        NSLayoutConstraint.activate(left ? leftConstraints : topConstraints)
+        if strip.superview === editor?.view {
+            NSLayoutConstraint.deactivate(left ? topConstraints : leftConstraints)
+            NSLayoutConstraint.activate(left ? leftConstraints : topConstraints)
+        }
         if shown { setShown(true) }
     }
 
@@ -457,11 +466,16 @@ final class NoteTabsCoordinator: NSObject {
         setShown(show)
     }
 
-    private func setShown(_ show: Bool) {
+    private func setShown(_ requested: Bool) {
         guard let editor else { return }
-        strip.isHidden = !show
-        if show { editor.view.bringSubviewToFront(strip) }
+        // 「タブと道具を隠す」の間は、タブも出さない。
+        let show = requested && !NoteTabsSettings.chromeHidden()
         let left = strip.isVertical
+        let inBar = show && !left && NoteTabsSettings.tabsOnTop()
+        moveStrip(toBar: inBar)
+        strip.isHidden = !show
+        if show && !inBar { editor.view.bringSubviewToFront(strip) }
+        // 上に置く時は帯1段ぶん下げる（タブがバーの中なら、その下の道具の段の分）。
         let top: CGFloat = show && !left ? NoteTabStripView.height : 0
         let side: CGFloat = show && left ? NoteTabStripView.sideWidth : 0
         if editor.additionalSafeAreaInsets.top != top {
@@ -471,6 +485,34 @@ final class NoteTabsCoordinator: NSObject {
             editor.additionalSafeAreaInsets.left = side
         }
         shown = show
+        if inBar != tabsInBar {
+            tabsInBar = inBar
+            editor.applyBarLayout()
+        }
+    }
+
+    /// 帯を、ナビゲーションバーの中か、編集画面の上（ナビゲーションバーの下）へ移す。
+    private func moveStrip(toBar: Bool) {
+        guard let editor else { return }
+        if toBar {
+            guard strip.superview !== barHolder else { return }
+            NSLayoutConstraint.deactivate(topConstraints + leftConstraints)
+            strip.removeFromSuperview()
+            barHolder.addSubview(strip)
+            NSLayoutConstraint.activate([
+                strip.leadingAnchor.constraint(equalTo: barHolder.leadingAnchor),
+                strip.trailingAnchor.constraint(equalTo: barHolder.trailingAnchor),
+                strip.topAnchor.constraint(equalTo: barHolder.topAnchor),
+                strip.bottomAnchor.constraint(equalTo: barHolder.bottomAnchor),
+            ])
+            editor.navigationItem.titleView = barHolder
+        } else {
+            guard strip.superview !== editor.view else { return }
+            strip.removeFromSuperview()
+            editor.view.addSubview(strip)
+            NSLayoutConstraint.activate(strip.isVertical ? leftConstraints : topConstraints)
+            if editor.navigationItem.titleView === barHolder { editor.navigationItem.titleView = nil }
+        }
     }
 
     // MARK: 操作
@@ -524,4 +566,18 @@ final class NoteTabsCoordinator: NSObject {
     private func openInNewWindow(_ id: String) {
         NotesWindowRouter.shared.openInNewWindow(noteID: id)
     }
+}
+
+/// ナビゲーションバーの真ん中にタブの帯を置く入れ物。空いている幅いっぱいに広がる。
+final class NoteTabBarHolder: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        setContentHuggingPriority(.defaultLow, for: .horizontal)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var intrinsicContentSize: CGSize { CGSize(width: 10_000, height: 40) }
 }

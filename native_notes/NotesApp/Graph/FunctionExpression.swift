@@ -7,7 +7,8 @@ import Foundation
 //   項     := 単項 (('*' | '/') 単項 | 省略した掛け算 累乗)*      2x・3(x+1)・(x+1)(x-1)・x sin x
 //   単項   := ('+' | '-') 単項 | 累乗                                -x^2 は -(x^2)
 //   累乗   := 基本 ('^' 単項)?                                       右から（2^3^2 = 2^9）・x^-1 も読む
-//   基本   := 数 | x | pi | e | '(' 式 ')' | 関数 ('(' 式 ')' | 累乗)  sin x = sin(x)
+//   基本   := 数 | x | pi | e | 文字 | '(' 式 ')' | 関数 ('(' 式 ')' | 累乗)  sin x = sin(x)
+//   文字   := a b c d h k m n p q r s t（GeoGebra のように、スライダーで動かす数。値は parameterValues）
 //   関数   := sin cos tan sqrt abs log（常用対数） ln exp
 //
 // 今のアプリ（function_graph_service.dart の _ExpressionParser）と同じ関数を読む。
@@ -17,6 +18,13 @@ struct FunctionExpression: Equatable, Sendable {
     /// 読みやすく整えた式（「y = 」は付けない）。
     let source: String
     fileprivate let root: Node
+    /// 式に出てくる文字（a・b など。出てきた順）。
+    let parameters: [String]
+    /// 文字の今の値（無い文字は 1）。スライダーで変える。
+    var parameterValues: [String: Double] = [:]
+
+    /// 文字として使える名前（x・e は使わない。i・l・o なども数字や関数と紛らわしいので使わない）。
+    static let parameterNames: [String] = ["a", "b", "c", "d", "h", "k", "m", "n", "p", "q", "r", "s", "t"]
 
     /// 長すぎる式は読まない（安全のため）。
     static let maxLength = 200
@@ -40,7 +48,7 @@ struct FunctionExpression: Equatable, Sendable {
             case .tooLong: "式が長すぎます（\(FunctionExpression.maxLength)文字まで）"
             case .tooDeep: "括弧が深すぎます"
             case .unexpectedCharacter(let c): "「\(c)」は使えません"
-            case .unknownName(let name): "「\(name)」は知らない名前です（使えるのは x・pi・e と sin cos tan sqrt abs log ln exp）"
+            case .unknownName(let name): "「\(name)」は知らない名前です（使えるのは x・pi・e、文字 a b c d h k m n p q r s t と sin cos tan sqrt abs log ln exp）"
             case .missingClosingParenthesis: "閉じ括弧「)」が足りません"
             case .unexpectedEnd: "式が途中で終わっています"
             case .trailing(let rest): "「\(rest)」から先を読めません"
@@ -68,6 +76,7 @@ struct FunctionExpression: Equatable, Sendable {
     fileprivate indirect enum Node: Equatable, Sendable {
         case number(Double)
         case variable
+        case parameter(String)
         case negate(Node)
         case add(Node, Node)
         case subtract(Node, Node)
@@ -76,23 +85,36 @@ struct FunctionExpression: Equatable, Sendable {
         case power(Node, Node)
         case call(Function, Node)
 
-        func value(_ x: Double) -> Double {
+        func value(_ x: Double, _ p: [String: Double]) -> Double {
             switch self {
             case .number(let n): n
             case .variable: x
-            case .negate(let a): -a.value(x)
-            case .add(let a, let b): a.value(x) + b.value(x)
-            case .subtract(let a, let b): a.value(x) - b.value(x)
-            case .multiply(let a, let b): a.value(x) * b.value(x)
-            case .divide(let a, let b): a.value(x) / b.value(x)
-            case .power(let a, let b): FunctionExpression.power(a.value(x), b.value(x))
-            case .call(let f, let a): f.apply(a.value(x))
+            case .parameter(let name): p[name] ?? 1
+            case .negate(let a): -a.value(x, p)
+            case .add(let a, let b): a.value(x, p) + b.value(x, p)
+            case .subtract(let a, let b): a.value(x, p) - b.value(x, p)
+            case .multiply(let a, let b): a.value(x, p) * b.value(x, p)
+            case .divide(let a, let b): a.value(x, p) / b.value(x, p)
+            case .power(let a, let b): FunctionExpression.power(a.value(x, p), b.value(x, p))
+            case .call(let f, let a): f.apply(a.value(x, p))
+            }
+        }
+
+        func collectParameters(into list: inout [String]) {
+            switch self {
+            case .parameter(let name): if !list.contains(name) { list.append(name) }
+            case .number, .variable: break
+            case .negate(let a), .call(_, let a): a.collectParameters(into: &list)
+            case .add(let a, let b), .subtract(let a, let b), .multiply(let a, let b),
+                 .divide(let a, let b), .power(let a, let b):
+                a.collectParameters(into: &list)
+                b.collectParameters(into: &list)
             }
         }
 
         var usesX: Bool {
             switch self {
-            case .number: false
+            case .number, .parameter: false
             case .variable: true
             case .negate(let a), .call(_, let a): a.usesX
             case .add(let a, let b), .subtract(let a, let b), .multiply(let a, let b),
@@ -111,10 +133,19 @@ struct FunctionExpression: Equatable, Sendable {
         let node = try parser.parseAll()
         source = normalized
         root = node
+        var names: [String] = []
+        node.collectParameters(into: &names)
+        parameters = names
     }
 
-    /// x のときの y。定義されない所（√ の中が負・0 で割る など）は NaN か ±∞。
-    func evaluate(_ x: Double) -> Double { root.value(x) }
+    /// x のときの y。定義されない所（√ の中が負・0 で割る など）は NaN か ±∞。文字は parameterValues の値。
+    func evaluate(_ x: Double) -> Double { root.value(x, parameterValues) }
+
+    /// 文字の今の値の説明（「a = 2, b = −1」）。文字が無ければ空。
+    var parameterSummary: String {
+        parameters.map { "\($0) = \(FunctionGraph.plain(parameterValues[$0] ?? 1).replacingOccurrences(of: "-", with: "−"))" }
+            .joined(separator: ", ")
+    }
 
     /// x を含むか（含まない式は横一直線）。
     var usesX: Bool { root.usesX }
@@ -169,7 +200,8 @@ private enum Token: Equatable {
 
 private enum Tokenizer {
     /// 名前として読めるもの（長いものから試す: exp を e・x・p にしない）。
-    static let names: [String] = (["pi", "x", "e"] + FunctionExpression.Function.allCases.map(\.rawValue))
+    static let names: [String] = (["pi", "x", "e"] + FunctionExpression.Function.allCases.map(\.rawValue)
+        + FunctionExpression.parameterNames)
         .sorted { $0.count > $1.count }
 
     static func tokens(_ s: String) throws -> [Token] {
@@ -350,6 +382,7 @@ private struct Parser {
             index += 1
             switch name {
             case "x": return .variable
+            case _ where FunctionExpression.parameterNames.contains(name): return .parameter(name)
             case "pi": return .number(Double.pi)
             case "e": return .number(M_E)
             default:

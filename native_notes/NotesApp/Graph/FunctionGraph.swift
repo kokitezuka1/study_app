@@ -219,7 +219,8 @@ enum FunctionGraph {
         context.restoreGState()
 
         // 題（式）と範囲。
-        let title = expression.displayText as NSString
+        let summary = expression.parameterSummary
+        let title = (summary.isEmpty ? expression.displayText : "\(expression.displayText)　（\(summary)）") as NSString
         let titleAttributes: [NSAttributedString.Key: Any] = [
             .font: UIFont.systemFont(ofSize: 32, weight: .bold), .foregroundColor: UIColor.black,
         ]

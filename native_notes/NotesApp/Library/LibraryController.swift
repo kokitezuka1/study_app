@@ -24,14 +24,24 @@ final class LibraryController {
     let folders: FolderStore
     let undoManager = UndoManager()
 
-    private(set) lazy var thumbnails: NoteThumbnailRenderer = {
+    /// 表紙の絵。ウインドウ（本棚）ごとに作ると、窓を増やすたびに同じ絵を描き直してメモリも増えるので、
+    /// 同じ保存先なら全部のウインドウで1つを使う。
+    private(set) lazy var thumbnails: NoteThumbnailRenderer = Self.sharedThumbnails(for: store)
+
+    private static var thumbnailRenderers: [String: NoteThumbnailRenderer] = [:]
+
+    private static func sharedThumbnails(for store: DocumentStore) -> NoteThumbnailRenderer {
+        let key = store.images.directory.path
+        if let existing = thumbnailRenderers[key] { return existing }
         let pdfDirectory = store.pdfDirectory
-        return NoteThumbnailRenderer(
+        let renderer = NoteThumbnailRenderer(
             imageDirectory: store.images.directory,
             pdfURL: { DocumentStore.pdfFile(in: pdfDirectory, noteID: $0) },
             pageMapURL: { DocumentStore.pageMapFile(in: pdfDirectory, noteID: $0) }
         )
-    }()
+        thumbnailRenderers[key] = renderer
+        return renderer
+    }
 
     /// ゴミ箱に入っていないノート。
     private(set) var documents: [StudyDocument] = []

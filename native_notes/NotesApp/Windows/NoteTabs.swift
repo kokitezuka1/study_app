@@ -98,6 +98,30 @@ enum NoteTabsSettings {
         NotificationCenter.default.post(name: didChange, object: nil)
     }
 
+    /// 広い画面で、タブの帯をいちばん上（道具の代わり）に、道具をその下に置くか（既定はそう。本人の希望）。
+    static let tabsOnTopKey = "notes.tabs.onTop"
+
+    static func tabsOnTop(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: tabsOnTopKey) as? Bool ?? true
+    }
+
+    static func setTabsOnTop(_ on: Bool, _ defaults: UserDefaults = .standard) {
+        defaults.set(on, forKey: tabsOnTopKey)
+        NotificationCenter.default.post(name: didChange, object: nil)
+    }
+
+    /// タブの帯と道具の帯を、両方とも隠すか（書くことだけに集中するモード）。
+    static let chromeHiddenKey = "notes.editor.chromeHidden"
+
+    static func chromeHidden(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: chromeHiddenKey)
+    }
+
+    static func setChromeHidden(_ hidden: Bool, _ defaults: UserDefaults = .standard) {
+        defaults.set(hidden, forKey: chromeHiddenKey)
+        NotificationCenter.default.post(name: didChange, object: nil)
+    }
+
     /// 設定の一覧に出す今の値。
     static func summary(_ defaults: UserDefaults = .standard) -> String {
         guard isVisible(defaults) else { return "表示しない" }

@@ -58,6 +58,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private var appleRulerOn: Bool { isRulerOn && RulerSettings.kind() == .apple }
     /// ノートのタブの帯（Editor/NoteTabStrip.swift）。
     private lazy var noteTabs = NoteTabsCoordinator(editor: self)
+    /// タブをいちばん上の段に置く時の、道具の段。
+    fileprivate let toolRow = UIToolbar()
     /// 暗記マーカーの色（次に作る帯の色）。今のアプリと同じく、ノートを開いている間だけ覚える。
     private var markerColor = MarkerPalette.defaultColor
     /// Apple Pencil を握ったときのパレット（PencilPalette/）。
@@ -361,13 +363,13 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         penItems = makePenItems()
         eraserItem = UIBarButtonItem(
             image: UIImage(systemName: "eraser"),
-            primaryAction: UIAction(title: "消しゴム") { [weak self] _ in self?.selectEraser() },
+            primaryAction: UIAction(title: "消しゴム") { [weak self] _ in self?.toolTapped(.eraser) },
             menu: penBox.eraserMenu()
         )
         eraserItem.accessibilityIdentifier = "eraser"
         lassoItem = UIBarButtonItem(
             image: UIImage(systemName: "lasso"),
-            primaryAction: UIAction(title: "投げ縄") { [weak self] _ in self?.selectLasso() }
+            primaryAction: UIAction(title: "投げ縄") { [weak self] _ in self?.toolTapped(.lasso) }
         )
         lassoItem.accessibilityIdentifier = "lasso"
         lassoItem.menu = UIMenu(children: [
@@ -378,7 +380,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         ])
         textItem = UIBarButtonItem(
             image: UIImage(systemName: "textformat"),
-            primaryAction: UIAction(title: "テキスト") { [weak self] _ in self?.selectText() },
+            primaryAction: UIAction(title: "テキスト") { [weak self] _ in self?.toolTapped(.text) },
             menu: textMenu()
         )
         textItem.accessibilityIdentifier = "text"
@@ -413,7 +415,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         insertItem.accessibilityLabel = "追加"
         markerItem = UIBarButtonItem(
             image: UIImage(systemName: "rectangle.fill"),
-            primaryAction: UIAction(title: "暗記マーカー") { [weak self] _ in self?.selectMarker() },
+            primaryAction: UIAction(title: "暗記マーカー") { [weak self] _ in self?.toolTapped(.marker) },
             menu: markerMenu()
         )
         markerItem.accessibilityIdentifier = "marker"
@@ -845,6 +847,29 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         refreshTool()
     }
 
+    /// 道具を押した。選んでいる道具をもう一度押したら、細かい設定を出す（中身は長押しのメニューと同じ）。
+    private func toolTapped(_ kind: ToolKind) {
+        guard toolKind == kind else {
+            switch kind {
+            case .eraser: selectEraser()
+            case .lasso: selectLasso()
+            case .text: selectText()
+            case .marker: selectMarker()
+            case .pen: break
+            }
+            return
+        }
+        let detail: (String, UIMenu?, UIBarButtonItem) = switch kind {
+        case .eraser: ("消しゴム", penBox.eraserMenu(), eraserItem)
+        case .lasso: ("投げ縄", lassoItem.menu, lassoItem)
+        case .text: ("テキスト", textMenu(), textItem)
+        case .marker: ("暗記マーカー", markerMenu(), markerItem)
+        case .pen: ("ペン", nil, eraserItem)
+        }
+        guard let menu = detail.1 else { return }
+        ToolDetailViewController.present(title: detail.0, menu: menu, from: self, item: detail.2)
+    }
+
     private func selectEraser() {
         toolKind = .eraser
         refreshTool()
@@ -1064,7 +1089,13 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             let item = UIBarButtonItem(
                 image: UIImage(systemName: pens[index].type.symbolName),
                 primaryAction: UIAction(title: "ペン\(index + 1)") { [weak self] _ in
-                    self?.selectPen(index)
+                    guard let self else { return }
+                    // 選んでいるペンをもう一度押したら、細かい設定（色・太さ・種類など）を出す。
+                    if self.toolKind == .pen, self.activePen == index, self.transientPen == nil {
+                        self.penBox.presentSettings(forPenAt: index)
+                    } else {
+                        self.selectPen(index)
+                    }
                 },
                 menu: penBox.menu(forPenAt: index)
             )
@@ -2213,6 +2244,13 @@ extension NoteEditorViewController {
             refBook.accessibilityIdentifier = "refBook"
             groups.append(UIBarButtonItemGroup.fixedGroup(items: [refBook]))
         }
+        // タブと道具を隠す・出す（書くことだけに集中する）。
+        let hidden = NoteTabsSettings.chromeHidden()
+        let chrome = UIBarButtonItem(image: UIImage(systemName: hidden ? "eye" : "eye.slash"), primaryAction: UIAction { _ in
+            NoteTabsSettings.setChromeHidden(!NoteTabsSettings.chromeHidden())
+        })
+        chrome.accessibilityLabel = hidden ? "タブと道具を出す" : "タブと道具を隠す"
+        groups.append(UIBarButtonItemGroup.fixedGroup(items: [chrome]))
         if isCompactWidth {
             // 狭い画面: 検索・ページ・AI は「⋯」の上に入れる（compactMenuElements）。
             groups.append(UIBarButtonItemGroup.fixedGroup(items: [moreItem]))
@@ -2686,23 +2724,62 @@ extension NoteEditorViewController {
                 totalPens: penItems.count, fixedTools: fixedTools, width: view.bounds.width
             ))
             let items = row(compactIDs, pens: compactPenCount) + [insertItem]
-            setToolbarItems(EditorCompactToolbar.spaced(items) { UIBarButtonItem.flexibleSpace() }, animated: false)
+            setToolbarItems(NoteTabsSettings.chromeHidden() ? nil
+                            : EditorCompactToolbar.spaced(items) { UIBarButtonItem.flexibleSpace() }, animated: false)
         } else {
             compactPenCount = shownPens
             compactToolbarWidth = 0
             setToolbarItems(nil, animated: false)
             // 書く道具 ／ 覚える道具 を別のまとまりに（docs/DESIGN-RULES.md）。＋ はいつも右端に1つで置く。
             let shownIDs = layout.items.filter { $0 != .pens || shownPens > 0 }
-            let toolGroups = EditorToolbarLayout.groups(of: shownIDs)
+            let rows = EditorToolbarLayout.groups(of: shownIDs)
                 .map { row($0, pens: shownPens) }
-                .filter { !$0.isEmpty }
-                .map { UIBarButtonItemGroup.fixedGroup(items: $0) }
-            navigationItem.centerItemGroups = toolGroups + [UIBarButtonItemGroup.fixedGroup(items: [insertItem])]
+                .filter { !$0.isEmpty } + [[insertItem]]
+            if NoteTabsSettings.chromeHidden() {
+                // タブと道具を隠すモード: 道具は出さない（右上の目のボタンで戻す）。
+                navigationItem.centerItemGroups = []
+                toolRow.isHidden = true
+            } else if noteTabs.tabsInBar {
+                // タブをいちばん上の段に置く時は、道具をその下の段に並べる。
+                navigationItem.centerItemGroups = []
+                installToolRowIfNeeded()
+                var items: [UIBarButtonItem] = [.flexibleSpace()]
+                for (i, group) in rows.enumerated() {
+                    if i > 0 { items.append(.fixedSpace(18)) }
+                    items += group
+                }
+                items.append(.flexibleSpace())
+                toolRow.setItems(items, animated: false)
+                toolRow.isHidden = false
+                view.bringSubviewToFront(toolRow)
+            } else {
+                toolRow.isHidden = true
+                navigationItem.centerItemGroups = rows.map { UIBarButtonItemGroup.fixedGroup(items: $0) }
+            }
         }
+        if isCompactWidth { toolRow.isHidden = true }
         updateTrailingItems()
         if view.window != nil, navigationController?.topViewController === self {
-            navigationController?.setToolbarHidden(!isCompactWidth, animated: false)
+            navigationController?.setToolbarHidden(!isCompactWidth || NoteTabsSettings.chromeHidden(), animated: false)
         }
+    }
+
+    /// タブをいちばん上に置く時の、道具の段（ナビゲーションバーのすぐ下）。
+    fileprivate func installToolRowIfNeeded() {
+        guard toolRow.superview == nil else { return }
+        toolRow.translatesAutoresizingMaskIntoConstraints = false
+        toolRow.isHidden = true
+        let appearance = UIToolbarAppearance()
+        appearance.configureWithDefaultBackground()
+        toolRow.standardAppearance = appearance
+        toolRow.scrollEdgeAppearance = appearance
+        view.addSubview(toolRow)
+        NSLayoutConstraint.activate([
+            toolRow.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            toolRow.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            toolRow.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            toolRow.heightAnchor.constraint(equalToConstant: NoteTabStripView.height),
+        ])
     }
 
     /// 狭い画面で「⋯」の上に足すもの: バーに出しきれない検索・ページ・AI・見せる隠す・下に入らなかったペン。

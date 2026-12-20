@@ -31,6 +31,51 @@ enum InkGestureSettings {
     static func setCircleToLasso(_ on: Bool, _ defaults: UserDefaults = .standard) { defaults.set(on, forKey: circleKey) }
     static func setScrubToErase(_ on: Bool, _ defaults: UserDefaults = .standard) { defaults.set(on, forKey: scrubKey) }
     static func setHoverIndicator(_ on: Bool, _ defaults: UserDefaults = .standard) { defaults.set(on, forKey: hoverKey) }
+
+    /// 手ぶれ補正の強さ（0: なし・1: 弱・2: 中・3: 強。既定はなし）。PencilKit には補正の設定が無いので、
+    /// ペンを離したあとに、線の点をならして描き直す（書いている間は変わらない）。
+    static let smoothingKey = "notes.ink.smoothing"
+    static let smoothingNames = ["なし", "弱", "中", "強"]
+
+    static func smoothing(_ defaults: UserDefaults = .standard) -> Int {
+        min(max(defaults.integer(forKey: smoothingKey), 0), 3)
+    }
+
+    static func setSmoothing(_ level: Int, _ defaults: UserDefaults = .standard) {
+        defaults.set(min(max(level, 0), 3), forKey: smoothingKey)
+    }
+}
+
+/// 描き終えた線の点をならす（手ぶれ補正）。始めと終わりの点は動かさず、太さ・筆圧などはそのまま。
+enum StrokeSmoothing {
+    /// 強さごとの、前後に見る点の数。
+    static func window(for level: Int) -> Int { [0, 2, 4, 7][min(max(level, 0), 3)] }
+
+    static func smoothed(_ stroke: PKStroke, level: Int) -> PKStroke? {
+        let w = window(for: level)
+        let points = Array(stroke.path)
+        guard w > 0, points.count > 4 else { return nil }
+        var out: [PKStrokePoint] = []
+        out.reserveCapacity(points.count)
+        for (i, p) in points.enumerated() {
+            // 端に近いほど、見る幅を狭くする（始めと終わりがずれないように）。
+            let k = min(w, i, points.count - 1 - i)
+            guard k > 0 else {
+                out.append(p)
+                continue
+            }
+            var x: CGFloat = 0, y: CGFloat = 0
+            for j in (i - k)...(i + k) {
+                x += points[j].location.x
+                y += points[j].location.y
+            }
+            let n = CGFloat(2 * k + 1)
+            out.append(PKStrokePoint(location: CGPoint(x: x / n, y: y / n), timeOffset: p.timeOffset, size: p.size,
+                                     opacity: p.opacity, force: p.force, azimuth: p.azimuth, altitude: p.altitude))
+        }
+        let path = PKStrokePath(controlPoints: out, creationDate: stroke.path.creationDate)
+        return PKStroke(ink: stroke.ink, path: path, transform: stroke.transform, mask: stroke.mask)
+    }
 }
 
 /// こすって消すの判定（今のアプリの _strokesUnderScribble と同じ。決まりだけ。テストで確かめる）。
@@ -230,10 +275,15 @@ final class InkGestureController: NSObject, InkStrokeEffectsHandling {
             )
         }
 
+        // 手ぶれ補正（設定したときだけ。蛍光ペンには使わない）。
+        let smooth = pen.type.isMarker ? nil : StrokeSmoothing.smoothed(stroke, level: InkGestureSettings.smoothing())
+        let base = smooth ?? stroke
+
         // 線の種類（破線・点線）。
-        let pieces = InkPatternSplitter.split(stroke, pattern: InkPatternStore.pattern(forPen: pen.id))
-        guard pieces.count > 1 else { return false }
-        replaceLast(on: page, index: index, created: created, actionName: "線の種類", removing: [], appending: pieces)
+        let pieces = InkPatternSplitter.split(base, pattern: InkPatternStore.pattern(forPen: pen.id))
+        guard pieces.count > 1 || smooth != nil else { return false }
+        replaceLast(on: page, index: index, created: created,
+                    actionName: pieces.count > 1 ? "線の種類" : "手ぶれ補正", removing: [], appending: pieces)
         return true
     }
 

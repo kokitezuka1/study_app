@@ -253,6 +253,8 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
 
     /// 指で画像を動かす（ページの外側のスクロールより先に扱う。editor 側で require(toFail:) を張る）。
     private(set) var moveGesture: ImagePanGestureRecognizer!
+    /// 暗記マーカー・画像・テキストの長押し（その物のメニューを出す）。
+    private var itemPressGesture: UILongPressGestureRecognizer?
     private var editMenu: UIEditMenuInteraction?
 
     private var isUsingTool = false
@@ -378,6 +380,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         press.minimumPressDuration = 0.5
         press.allowableMovement = 12
         press.delegate = self
+        itemPressGesture = press
         addGestureRecognizer(makeGesture(press))
         let menu = UIEditMenuInteraction(delegate: self)
         addInteraction(menu)
@@ -1293,7 +1296,16 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         }
     }
 
+    /// 長押しした所に、メニューを出す物（暗記マーカー・テキスト・画像）があるか。
+    private func hasMenuItem(at point: CGPoint) -> Bool {
+        stickerID(at: point) != nil
+            || (layerSettings.isUsable(.text) && textLayer.noteID(at: point) != nil)
+            || imageID(at: point) != nil
+    }
+
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        // 物の上でなければ、物の長押しは始めない（PencilKit の長押しに任せる）。
+        if gestureRecognizer === itemPressGesture { return hasMenuItem(at: gestureRecognizer.location(in: self)) }
         if gestureRecognizer === markerGesture { return isMarkerTool && layerSettings.isUsable(.studyMarks) }
         if gestureRecognizer === textTapGesture { return isTextTool && layerSettings.isUsable(.text) }
         if gestureRecognizer === plainTapGesture { return !isTextTool }
@@ -1439,6 +1451,21 @@ extension PageCanvasView: UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard let editor = textLayer.editor, !editor.isHidden, let view = touch.view else { return true }
         return !view.isDescendant(of: editor)
+    }
+
+    /// 物（暗記マーカー・画像など）の長押しが先。PencilKit のキャンバスの長押し（「すべてを選択・空白を挿入」の
+    /// メニュー）は、物の長押しが失敗した時だけ動く。前は、物の「削除」が一瞬出たあと、キャンバスのメニューに替わっていた。
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === itemPressGesture,
+              otherGestureRecognizer is UILongPressGestureRecognizer,
+              let view = otherGestureRecognizer.view, view !== self else { return false }
+        var v: UIView? = view
+        while let current = v, current !== self {
+            if current is PKCanvasView { return true }
+            v = current.superview
+        }
+        return false
     }
 }
 

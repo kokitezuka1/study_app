@@ -16,6 +16,8 @@ final class SettingsViewController: UITableViewController, UISearchResultsUpdati
         var isHeader = false
         /// 押すとシートが出る（右の欄には出さない）行。
         var presents = false
+        /// オン・オフのスイッチを出す行。
+        var toggle: (get: @MainActor () -> Bool, set: @MainActor (Bool) -> Void)?
     }
 
     private struct Group {
@@ -153,26 +155,58 @@ final class SettingsViewController: UITableViewController, UISearchResultsUpdati
                     action: { $0.showSetting(ConnectionsSettingsViewController(), title: "プリントノート") },
                     keywords: "つなぐ先 サーバー 同期", isHeader: true),
             ]),
-            Group(title: "外観", footer: "色や明るさと、本棚のサイドバーを出す側です。", rows: [
-                Row(title: "テーマ", symbol: "paintpalette.fill", color: .systemBlue,
-                    value: { ThemeService.shared.preferences.summary },
-                    action: { $0.showSetting(ThemeSettingsViewController()) }),
-                Row(title: "サイドバーの位置", symbol: "sidebar.left", color: .systemBlue,
+            Group(title: "全般", footer: "本棚のサイドバーを出す側、知らせる時刻、朝の学校連絡、電池の節約です。", rows: [
+                Row(title: "サイドバーの位置", symbol: "sidebar.left", color: .systemGray,
                     value: { LibrarySidebarSettings.edge().label },
-                    action: { $0.chooseSidebarEdge() }),
-            ]),
-            Group(title: "通知", footer: "今日の予定や復習を知らせる時刻です。", rows: [
+                    action: { $0.chooseSidebarEdge() }, keywords: "左 右"),
                 Row(title: "通知", symbol: "bell.badge.fill", color: .systemRed,
                     value: {
                         let s = NotificationService.shared.settings
                         return s.enabled ? String(format: "%d:%02d", s.hour, s.minute) : "オフ"
                     },
-                    action: { $0.showSetting(NotificationSettingsViewController()) }),
-            ]),
-            Group(title: "音声", footer: nil, rows: [
+                    action: { $0.showSetting(NotificationSettingsViewController()) }, keywords: "時刻 知らせ"),
                 Row(title: "朝の学校連絡", symbol: "headphones", color: .systemOrange,
                     value: { nil },
-                    action: { MorningAudioViewController.present(from: $0) }, presents: true),
+                    action: { MorningAudioViewController.present(from: $0) }, keywords: "音声", presents: true),
+                Row(title: "省電力", symbol: "battery.25percent", color: .systemGreen,
+                    value: { PowerSaver.shared.saving ? "節約中" : "通常" },
+                    action: { _ in }, keywords: "電池 バッテリー"),
+            ]),
+            Group(title: "表示", footer: "色や明るさ、ドットのテーマなどです。", rows: [
+                Row(title: "テーマ", symbol: "paintpalette.fill", color: .systemBlue,
+                    value: { ThemeService.shared.preferences.summary },
+                    action: { $0.showSetting(ThemeSettingsViewController()) }, keywords: "色 ダーク ドット 外観"),
+            ]),
+            Group(title: "ペンとツール", footer: "ノートに書く時の動きです。", rows: [
+                Row(title: "Apple Pencil", symbol: "applepencil", color: .systemGray,
+                    value: { PencilPaletteSettings.load().squeeze.label },
+                    action: { $0.showSetting(PencilSettingsViewController()) }, keywords: "ペンシル スクイーズ"),
+                Row(title: FingerDrawingSettings.title(on: DevicePlatform.kind), symbol: "hand.draw.fill", color: .systemIndigo,
+                    value: { FingerDrawingSettings.label(for: FingerDrawingSettings.load()) },
+                    action: { $0.chooseFingerDrawing() }, keywords: "指"),
+                Row(title: "文字の読み取りの言語", symbol: "text.viewfinder", color: .systemTeal,
+                    value: { RecognitionLanguage.load().title },
+                    action: { $0.chooseRecognitionLanguage() }, keywords: "OCR 言語"),
+                Row(title: "定規の単位", symbol: "ruler.fill", color: .systemOrange,
+                    value: { RulerSettings.unit().shortLabel },
+                    action: { $0.chooseRulerUnit() }, keywords: "cm mm"),
+                Row(title: "手ぶれ補正", symbol: "scribble", color: .systemIndigo,
+                    value: { InkGestureSettings.smoothingNames[InkGestureSettings.smoothing()] },
+                    action: { $0.chooseSmoothing() }, keywords: "なめらか 安定 スムーズ 補正 線"),
+            ]),
+            Group(title: "タブ", footer: "開いたノートのタブと、ペンなどの道具の帯の出し方です。タブは、ノートを2つ以上開いた時に、iPad などの広い画面で出ます。", rows: [
+                Row(title: "タブの場所", symbol: "rectangle.topthird.inset.filled", color: .systemBlue,
+                    value: { NoteTabsSettings.summary() },
+                    action: { $0.chooseTabPlace() }, keywords: "タブバー 上 左"),
+                Row(title: "タブの幅", symbol: "arrow.left.and.right", color: .systemBlue,
+                    value: { NoteTabsSettings.shrinks() ? "数に合わせる" : "一定の大きさ" },
+                    action: { $0.chooseTabWidth() }, keywords: "タブバー 縮める シュリンク"),
+                Row(title: "タブと道具の並び", symbol: "square.3.layers.3d.top.filled", color: .systemBlue,
+                    value: { NoteTabsSettings.tabsOnTop() ? "タブが上" : "道具が上" },
+                    action: { $0.chooseToolsOrder() }, keywords: "タブバー ツールバー 入れ替え ペン"),
+                Row(title: "タブと道具を隠す", symbol: "eye.slash", color: .systemGray,
+                    value: { nil }, action: { _ in }, keywords: "タブバー ツールバー 集中 隠す",
+                    toggle: (get: { NoteTabsSettings.chromeHidden() }, set: { NoteTabsSettings.setChromeHidden($0) })),
             ]),
             Group(title: "接続", footer: "同期・AI・秘書・朝の音声とPodcastがつなぐ家のサーバーを、ここ1か所で設定します。機能ごとの細かい設定も、この中にあります。", rows: [
                 Row(title: "つなぐ先", symbol: "server.rack", color: .systemGray,
@@ -180,40 +214,18 @@ final class SettingsViewController: UITableViewController, UISearchResultsUpdati
                         guard ConnectionSettingsStore().load().shared.address.isEmpty else { return "設定済み" }
                         return HomeServerDefaults.bundled.hasAddress ? "組み込み" : "未設定"
                     },
-                    action: { $0.showSetting(ConnectionsSettingsViewController()) }),
+                    action: { $0.showSetting(ConnectionsSettingsViewController()) }, keywords: "サーバー 同期 合言葉"),
                 Row(title: "外からの操作", symbol: "square.stack.3d.up.fill", color: .systemPink,
                     value: { ExternalAccessSettings.shared.writePolicy.label },
-                    action: { $0.showSetting(ExternalAccessSettingsViewController()) }),
+                    action: { $0.showSetting(ExternalAccessSettingsViewController()) }, keywords: "ショートカット"),
             ]),
-            Group(title: "AI", footer: "エージェントにどこまで任せるか、AIの答え方（囲んで質問の送り先・返事の速さ）、Apple Pencil を握ったときの動きを決めます。", rows: [
+            Group(title: "AI", footer: "エージェントにどこまで任せるかと、AIの答え方（囲んで質問の送り先・返事の速さ）です。", rows: [
                 Row(title: "エージェント", symbol: "sparkles", color: .systemPurple,
                     value: { AgentSettings.mode().label },
                     action: { $0.present(NoteAgent.makeSettings(), animated: true) }, keywords: "任せる 確認", presents: true),
                 Row(title: "AIの答え方", symbol: "slider.horizontal.3", color: .systemPurple,
                     value: { nil },
-                    action: { $0.showSetting(AISettingsViewController(preferencesOnly: true)) }),
-                Row(title: "Apple Pencil", symbol: "applepencil", color: .systemGray,
-                    value: { PencilPaletteSettings.load().squeeze.label },
-                    action: { $0.showSetting(PencilSettingsViewController()) }),
-            ]),
-            Group(title: "書く", footer: "ノートに書く時の動きと、開いたノートのタブの出し方です。", rows: [
-                Row(title: FingerDrawingSettings.title(on: DevicePlatform.kind), symbol: "hand.draw.fill", color: .systemIndigo,
-                    value: { FingerDrawingSettings.label(for: FingerDrawingSettings.load()) },
-                    action: { $0.chooseFingerDrawing() }),
-                Row(title: "文字の読み取りの言語", symbol: "text.viewfinder", color: .systemTeal,
-                    value: { RecognitionLanguage.load().title },
-                    action: { $0.chooseRecognitionLanguage() }),
-                Row(title: "定規の単位", symbol: "ruler.fill", color: .systemOrange,
-                    value: { RulerSettings.unit().shortLabel },
-                    action: { $0.chooseRulerUnit() }),
-                Row(title: "ノートのタブ", symbol: "rectangle.topthird.inset.filled", color: .systemGray,
-                    value: { NoteTabsSettings.summary() },
-                    action: { $0.chooseNoteTabs() }),
-            ]),
-            Group(title: "電池", footer: "低電力モードで電源につながっていない間は、文字の読み取りなどの裏の重い処理を控えます。", rows: [
-                Row(title: "省電力", symbol: "battery.25percent", color: .systemGreen,
-                    value: { PowerSaver.shared.saving ? "節約中" : "通常" },
-                    action: { _ in }),
+                    action: { $0.showSetting(AISettingsViewController(preferencesOnly: true)) }, keywords: "質問 速さ"),
             ]),
         ]
     }
@@ -247,6 +259,19 @@ final class SettingsViewController: UITableViewController, UISearchResultsUpdati
             content.image = Self.icon(row.symbol, color: row.color)
             cell.contentConfiguration = content
         }
+        if let toggle = row.toggle {
+            let sw = UISwitch()
+            sw.isOn = toggle.get()
+            sw.addAction(UIAction { action in
+                guard let sw = action.sender as? UISwitch else { return }
+                toggle.set(sw.isOn)
+            }, for: .valueChanged)
+            cell.accessoryView = sw
+            cell.accessoryType = .none
+            cell.selectionStyle = .none
+            return cell
+        }
+        cell.accessoryView = nil
         let tappable = row.title != "省電力"
         // 2列のときは、右の欄に出している行を選んだ色にして、「>」は出さない（iPad の「設定」と同じ）。
         cell.accessoryType = tappable && !isTwoColumn ? .disclosureIndicator : .none
@@ -263,6 +288,7 @@ final class SettingsViewController: UITableViewController, UISearchResultsUpdati
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         let row = groups[indexPath.section].rows[indexPath.row]
+        if row.toggle != nil { tableView.deselectRow(at: indexPath, animated: false); return }
         if !isTwoColumn || row.presents || row.title == "省電力" {
             tableView.deselectRow(at: indexPath, animated: true)
         }
@@ -338,10 +364,26 @@ extension SettingsViewController {
         ])
     }
 
-    /// ノートのタブ: 出す場所（上・左・出さない）と、タブの幅（一定・数に合わせて縮める）。
-    fileprivate func chooseNoteTabs() {
-        pushChoice("ノートのタブ", [
-            .init(header: "表示する場所",
+    /// 手ぶれ補正の強さ。
+    fileprivate func chooseSmoothing() {
+        pushChoice("手ぶれ補正", [
+            .init(header: nil,
+                  footer: "PencilKit には線を安定させる設定が無いので、ペンを離したあとに線の細かなぶれをならします。書いている間の線は変わりません。強くするほど、角も丸くなります。蛍光ペンには使いません。",
+                  options: InkGestureSettings.smoothingNames.indices.map { level in
+                      .init(title: InkGestureSettings.smoothingNames[level], subtitle: nil,
+                            isSelected: { InkGestureSettings.smoothing() == level },
+                            select: { [weak self] in
+                                InkGestureSettings.setSmoothing(level)
+                                self?.tableView.reloadData()
+                            })
+                  }),
+        ])
+    }
+
+    /// タブを出す場所（上・左・出さない）。
+    fileprivate func chooseTabPlace() {
+        pushChoice("タブの場所", [
+            .init(header: nil,
                   footer: "開いたノートを、編集画面の上か左にタブで並べます。2つ以上開いた時に、iPad などの広い画面で出ます。",
                   options: [
                       .init(title: "上に並べる", subtitle: nil,
@@ -360,7 +402,13 @@ extension SettingsViewController {
                             isSelected: { !NoteTabsSettings.isVisible() },
                             select: { NoteTabsSettings.setVisible(false) }),
                   ]),
-            .init(header: "タブの幅",
+        ])
+    }
+
+    /// タブの幅（一定・数に合わせて縮める）。
+    fileprivate func chooseTabWidth() {
+        pushChoice("タブの幅", [
+            .init(header: nil,
                   footer: "上に並べる時のタブの幅です。「数に合わせる」にすると、タブが増えるほど細くなり、たくさん並べても横にスクロールしにくくなります。",
                   options: [
                       .init(title: "一定の大きさ", subtitle: nil,
@@ -369,6 +417,22 @@ extension SettingsViewController {
                       .init(title: "数に合わせる", subtitle: nil,
                             isSelected: { NoteTabsSettings.shrinks() },
                             select: { NoteTabsSettings.setShrinks(true) }),
+                  ]),
+        ])
+    }
+
+    /// タブの帯と道具の帯の、どちらを上に置くか。
+    fileprivate func chooseToolsOrder() {
+        pushChoice("タブと道具の並び", [
+            .init(header: nil,
+                  footer: "タブを上に並べる時の、いちばん上の段に何を置くかです。「タブが上」にすると、ペンなどの道具はその下の段に並びます。",
+                  options: [
+                      .init(title: "タブが上", subtitle: "いちばん上の段にタブ、その下に道具",
+                            isSelected: { NoteTabsSettings.tabsOnTop() },
+                            select: { NoteTabsSettings.setTabsOnTop(true) }),
+                      .init(title: "道具が上", subtitle: "いちばん上の段に道具、その下にタブ",
+                            isSelected: { !NoteTabsSettings.tabsOnTop() },
+                            select: { NoteTabsSettings.setTabsOnTop(false) }),
                   ]),
         ])
     }

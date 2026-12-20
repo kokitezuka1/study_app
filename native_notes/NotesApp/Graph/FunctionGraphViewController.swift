@@ -3,6 +3,8 @@ import UIKit
 /// 関数の式からグラフを作って貼るシート（「＋ › 関数のグラフ」）。
 /// 式（y = x^2 - 2x + 1 など）と x・y の範囲を入れると下に見本が出て、「貼る」で PNG を返す。
 /// 打った式はこのアプリの FunctionExpression だけで読む（NSExpression などで実行しない）。
+/// 式に a・b などの文字を入れると、GeoGebra のように文字ごとのスライダーが出て、動かすとグラフがその場で変わる
+/// （スライダーの最小・最大・刻みも変えられる）。貼る絵には、そのときの値を書き添える。
 @MainActor
 final class FunctionGraphViewController: UIViewController, UITextFieldDelegate {
     /// 前に貼った式と範囲（次に開いたとき最初に出す）。
@@ -19,6 +21,27 @@ final class FunctionGraphViewController: UIViewController, UITextFieldDelegate {
     private let messageLabel = UILabel()
     private var insertItem: UIBarButtonItem?
     private var current: (FunctionExpression, GraphRange)?
+    /// 文字のスライダーの並び（式に文字があるときだけ中身が入る）。
+    private let parameterStack = UIStackView()
+    /// 今スライダーを出している文字。
+    private var shownParameters: [String] = []
+    /// 文字ごとの値と、スライダーの最小・最大・刻み（次に開いたときも同じにする）。
+    private var parameterStates: [String: ParameterState] = [:]
+    private static let parametersKey = "notes.functionGraph.parameters.v1"
+
+    struct ParameterState: Equatable {
+        var value = 1.0
+        var min = -5.0
+        var max = 5.0
+        var step = 0.1
+
+        /// 刻みに合わせ、最小・最大の中に収めた値。
+        func snapped(_ v: Double) -> Double {
+            guard step > 0, max > min else { return v }
+            let n = ((v - min) / step).rounded()
+            return Swift.min(Swift.max(min + n * step, min), max)
+        }
+    }
 
     init(completion: @escaping @MainActor (Data) -> Void) {
         self.completion = completion
@@ -84,7 +107,7 @@ final class FunctionGraphViewController: UIViewController, UITextFieldDelegate {
         hint.numberOfLines = 0
         hint.font = .preferredFont(forTextStyle: .footnote)
         hint.textColor = dot ? DotTheme.textSecondary : .secondaryLabel
-        hint.text = "使えるもの: + − × ÷ ^ ( )・x・pi・e・sin cos tan sqrt abs log（底10）ln exp。2x や (x+1)(x−1) のように × は省けます。"
+        hint.text = "使えるもの: + − × ÷ ^ ( )・x・pi・e・sin cos tan sqrt abs log（底10）ln exp。2x や (x+1)(x−1) のように × は省けます。a・b・k などの文字を入れると、スライダーで動かせます（例: a(x−p)^2 + q）。"
         stack.addArrangedSubview(hint)
 
         stack.addArrangedSubview(rangeRow(label: "x", from: xMinField, to: xMaxField, dot: dot, extra: nil))
@@ -93,6 +116,10 @@ final class FunctionGraphViewController: UIViewController, UITextFieldDelegate {
         auto.addAction(UIAction { [weak self] _ in self?.fitY() }, for: .touchUpInside)
         auto.accessibilityIdentifier = "functionGraphFitY"
         stack.addArrangedSubview(rangeRow(label: "y", from: yMinField, to: yMaxField, dot: dot, extra: auto))
+
+        parameterStack.axis = .vertical
+        parameterStack.spacing = 10
+        stack.addArrangedSubview(parameterStack)
 
         messageLabel.numberOfLines = 0
         messageLabel.font = .preferredFont(forTextStyle: .footnote)
@@ -124,6 +151,7 @@ final class FunctionGraphViewController: UIViewController, UITextFieldDelegate {
         ])
 
         let defaults = UserDefaults.standard
+        parameterStates = Self.savedParameters(defaults)
         expressionField.text = defaults.string(forKey: Self.lastExpressionKey) ?? "x^2 - 2x + 1"
         let range = Self.savedRange(defaults) ?? .standard
         xMinField.text = FunctionGraph.plain(range.xMin)
@@ -210,7 +238,7 @@ final class FunctionGraphViewController: UIViewController, UITextFieldDelegate {
 
     private func refresh() {
         current = nil
-        let expression: FunctionExpression
+        var expression: FunctionExpression
         do {
             expression = try FunctionExpression(parsing: expressionField.text ?? "")
         } catch let error as FunctionExpression.ParseError {
@@ -220,6 +248,8 @@ final class FunctionGraphViewController: UIViewController, UITextFieldDelegate {
             show(message: "式を読めません")
             return
         }
+        updateParameterRows(for: expression.parameters)
+        expression.parameterValues = parameterValues()
         guard let range = readRange() else {
             show(message: "範囲は「小さい方 〜 大きい方」の数で入れてください")
             return
@@ -240,9 +270,12 @@ final class FunctionGraphViewController: UIViewController, UITextFieldDelegate {
 
     /// 今の x の範囲で、線が見えるように y の範囲を合わせる。
     private func fitY() {
-        guard let expression = try? FunctionExpression(parsing: expressionField.text ?? ""),
+        guard var expression = try? FunctionExpression(parsing: expressionField.text ?? ""),
               let xMin = Self.number(xMinField), let xMax = Self.number(xMaxField),
-              let fitted = FunctionGraph.autoYRange(expression.evaluate, xMin: xMin, xMax: xMax) else {
+              let fitted = { () -> (Double, Double)? in
+                  expression.parameterValues = parameterValues()
+                  return FunctionGraph.autoYRange(expression.evaluate, xMin: xMin, xMax: xMax)
+              }() else {
             refresh()
             return
         }
@@ -262,9 +295,125 @@ final class FunctionGraphViewController: UIViewController, UITextFieldDelegate {
         let defaults = UserDefaults.standard
         defaults.set(expressionField.text, forKey: Self.lastExpressionKey)
         defaults.set([range.xMin, range.xMax, range.yMin, range.yMax], forKey: Self.lastRangeKey)
+        saveParameters()
         dismiss(animated: true) { [completion] in
             completion(data)
         }
+    }
+
+    // MARK: 文字（スライダー）
+
+    private func parameterValues() -> [String: Double] {
+        Dictionary(uniqueKeysWithValues: shownParameters.map { ($0, parameterStates[$0]?.value ?? 1) })
+    }
+
+    /// 式の文字が変わったら、スライダーを並べ直す。
+    private func updateParameterRows(for names: [String]) {
+        guard names != shownParameters else { return }
+        shownParameters = names
+        parameterStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        guard !names.isEmpty else { return }
+        let title = UILabel()
+        title.text = "文字（スライダーで動かす）"
+        title.font = .preferredFont(forTextStyle: .subheadline)
+        title.textColor = DotTheme.isOn ? DotTheme.textSecondary : .secondaryLabel
+        parameterStack.addArrangedSubview(title)
+        for name in names {
+            if parameterStates[name] == nil { parameterStates[name] = ParameterState() }
+            parameterStack.addArrangedSubview(parameterRow(name))
+        }
+    }
+
+    private func parameterRow(_ name: String) -> UIView {
+        let dot = DotTheme.isOn
+        let state = parameterStates[name] ?? ParameterState()
+        let valueLabel = UILabel()
+        valueLabel.font = .monospacedSystemFont(ofSize: 17, weight: .semibold)
+        valueLabel.textColor = dot ? DotTheme.text : .label
+        valueLabel.text = "\(name) = \(FunctionGraph.plain(state.value))"
+        valueLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 96).isActive = true
+        valueLabel.setContentHuggingPriority(.required, for: .horizontal)
+
+        let slider = UISlider()
+        slider.minimumValue = Float(state.min)
+        slider.maximumValue = Float(state.max)
+        slider.value = Float(state.value)
+        slider.accessibilityLabel = "\(name) の値"
+        slider.addAction(UIAction { [weak self, weak valueLabel] action in
+            guard let self, let slider = action.sender as? UISlider else { return }
+            var st = self.parameterStates[name] ?? ParameterState()
+            let v = st.snapped(Double(slider.value))
+            guard v != st.value else { return }
+            st.value = v
+            self.parameterStates[name] = st
+            valueLabel?.text = "\(name) = \(FunctionGraph.plain(v))"
+            self.refresh()
+        }, for: .valueChanged)
+
+        // 最小・最大・刻み。
+        func smallField(_ text: String, label: String, apply: @escaping (inout ParameterState, Double) -> Void) -> UITextField {
+            let field = UITextField()
+            configure(field, placeholder: "", dot: dot)
+            field.clearButtonMode = .never
+            field.keyboardType = .numbersAndPunctuation
+            field.textAlignment = .center
+            field.font = .monospacedDigitSystemFont(ofSize: 15, weight: .regular)
+            field.text = text
+            field.accessibilityLabel = "\(name) の\(label)"
+            field.widthAnchor.constraint(equalToConstant: 64).isActive = true
+            field.addAction(UIAction { [weak self, weak slider, weak valueLabel, weak field] _ in
+                guard let self, let field, let value = Self.number(field) else { return }
+                var st = self.parameterStates[name] ?? ParameterState()
+                var next = st
+                apply(&next, value)
+                guard next.max > next.min, next.step > 0, next.step <= next.max - next.min else { return }
+                next.value = next.snapped(next.value)
+                st = next
+                self.parameterStates[name] = st
+                slider?.minimumValue = Float(st.min)
+                slider?.maximumValue = Float(st.max)
+                slider?.value = Float(st.value)
+                valueLabel?.text = "\(name) = \(FunctionGraph.plain(st.value))"
+                self.refresh()
+            }, for: .editingChanged)
+            return field
+        }
+        let minField = smallField(FunctionGraph.plain(state.min), label: "最小") { $0.min = $1 }
+        let maxField = smallField(FunctionGraph.plain(state.max), label: "最大") { $0.max = $1 }
+        let stepField = smallField(FunctionGraph.plain(state.step), label: "刻み") { $0.step = $1 }
+        func caption(_ text: String) -> UILabel {
+            let l = UILabel()
+            l.text = text
+            l.font = .preferredFont(forTextStyle: .caption1)
+            l.textColor = dot ? DotTheme.textSecondary : .secondaryLabel
+            return l
+        }
+        let top = UIStackView(arrangedSubviews: [valueLabel, slider])
+        top.spacing = 10
+        top.alignment = .center
+        let bottom = UIStackView(arrangedSubviews: [caption("最小"), minField, caption("最大"), maxField,
+                                                   caption("刻み"), stepField, UIView()])
+        bottom.spacing = 6
+        bottom.alignment = .center
+        let row = UIStackView(arrangedSubviews: [top, bottom])
+        row.axis = .vertical
+        row.spacing = 6
+        return row
+    }
+
+    private func saveParameters() {
+        var out: [String: [Double]] = [:]
+        for (name, st) in parameterStates { out[name] = [st.value, st.min, st.max, st.step] }
+        UserDefaults.standard.set(out, forKey: Self.parametersKey)
+    }
+
+    private static func savedParameters(_ defaults: UserDefaults) -> [String: ParameterState] {
+        guard let raw = defaults.dictionary(forKey: parametersKey) as? [String: [Double]] else { return [:] }
+        var out: [String: ParameterState] = [:]
+        for (name, v) in raw where v.count == 4 && v[2] > v[1] && v[3] > 0 {
+            out[name] = ParameterState(value: v[0], min: v[1], max: v[2], step: v[3])
+        }
+        return out
     }
 
     private static func savedRange(_ defaults: UserDefaults) -> GraphRange? {

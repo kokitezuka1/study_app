@@ -182,9 +182,7 @@ final class EditorToolsController: NSObject {
         let live = LiveTextController(editor: editor)
         live.onChange = { [weak self] in self?.editor?.refreshTool() }
         liveText = live
-        let hover = PencilHoverIndicator(editor: editor)
-        hover.install()
-        hoverIndicator = hover
+        // ペン先の位置は、PencilKit が自分で正確に出すので、アプリの点（PencilHoverIndicator）は使わない（本人の判断）。
         NotificationCenter.default.addObserver(self, selector: #selector(toolbarLayoutChanged),
                                                name: EditorToolbarLayout.didChange, object: nil)
         let ruler = RulerController(editor: editor)
@@ -1283,11 +1281,6 @@ final class EditorToolsController: NSObject {
             UIAction(title: "こすって消す", subtitle: "塗りつぶすように往復して書くと、その下の線を消す",
                      state: InkGestureSettings.scrubToErase() ? .on : .off) { _ in
                 InkGestureSettings.setScrubToErase(!InkGestureSettings.scrubToErase())
-            },
-            UIAction(title: "ペン先の位置を示す", subtitle: "Apple Pencil を浮かせた所に、ペンの色と太さの丸",
-                     state: InkGestureSettings.hoverIndicator() ? .on : .off) { [weak self] _ in
-                InkGestureSettings.setHoverIndicator(!InkGestureSettings.hoverIndicator())
-                self?.hoverIndicator?.hide()
             },
         ]
         if LiveTextController.isSupported {

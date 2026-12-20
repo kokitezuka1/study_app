@@ -186,6 +186,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         // ほかの端末・秘書がノートを変えたら読み直す。
         NotificationCenter.default.addObserver(self, selector: #selector(notesChangedElsewhere), name: .homeSyncNoteDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(notesChangedElsewhere), name: .secretaryDidEditNote, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(sceneDidActivate(_:)), name: UIScene.didActivateNotification, object: nil)
         // 「今日」の欄: 予定・問題・目標・授業でわからなかったことが変わった時、日付が変わった時に数え直す。
         for name in [Notification.Name.agendaDataChanged, ClassQuestionStore.didChange, UIApplication.significantTimeChangeNotification,
                      HomeClassPreference.didChange] {
@@ -284,6 +285,11 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
 
     private func homeClockTick() {
         guard isViewLoaded, view.window != nil, layoutShowsTodayDashboard else { return }
+        // 後ろのウインドウでは数え直さない（前に出た時の読み直しで描く）。
+        guard isShownInActiveWindow else {
+            needsReloadOnAppear = true
+            return
+        }
         // 今日の復習の数（日付が変わった・ほかの端末でカードをめくった）も見直す。
         let fresh = collectTodayDashboard()
         if fresh != todayDashboard || collectHomeTop(dashboard: fresh) != shownHomeTop {
@@ -414,8 +420,24 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     /// 同期でノートが続けて届く間は、読み直しを少し待ってまとめる（1冊ごとに一覧を作り直すと重いため）。
     private var pendingElsewhereReload: Task<Void, Never>?
 
+    /// このウインドウが前に出ていて、この一覧が見えているか。窓をいくつも開いた時、
+    /// 後ろのウインドウは読み直しを後回しにする（前のアプリは全部の窓が毎回読み直して重かった）。
+    private var isShownInActiveWindow: Bool {
+        guard let window = view.window else { return false }
+        guard let scene = window.windowScene else { return true }
+        return scene.activationState == .foregroundActive
+    }
+
+    /// 後回しにした読み直しを、ウインドウが前に出た時にする。
+    @objc private func sceneDidActivate(_ note: Notification) {
+        guard let scene = note.object as? UIWindowScene, scene === view.window?.windowScene,
+              needsReloadOnAppear else { return }
+        needsReloadOnAppear = false
+        library.reload()
+    }
+
     @objc private func notesChangedElsewhere() {
-        guard view.window != nil else {
+        guard isShownInActiveWindow else {
             needsReloadOnAppear = true
             return
         }
@@ -424,7 +446,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             guard let self else { return }
             self.pendingElsewhereReload = nil
-            if self.view.window != nil {
+            if self.isShownInActiveWindow {
                 self.library.reload()
             } else {
                 self.needsReloadOnAppear = true
