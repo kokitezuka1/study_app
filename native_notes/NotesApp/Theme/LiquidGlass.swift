@@ -12,6 +12,26 @@ enum LiquidGlass {
         return false
     }
 
+    /// ガラスの効果（iPadOS 26）。使えない端末では、今までのすりガラス（fallback）。
+    static func effect(interactive: Bool = false, fallback: UIBlurEffect.Style = .systemThickMaterial) -> UIVisualEffect {
+        #if compiler(>=6.2) && !targetEnvironment(macCatalyst)
+        if #available(iOS 26.0, *) {
+            let effect = UIGlassEffect()
+            effect.isInteractive = interactive
+            return effect
+        }
+        #endif
+        return UIBlurEffect(style: fallback)
+    }
+
+    /// ボタンの形（iPadOS 26 は目立つガラスのボタン、それより前は今までの塗りのボタン）。
+    static func prominentButton() -> UIButton.Configuration {
+        #if compiler(>=6.2) && !targetEnvironment(macCatalyst)
+        if #available(iOS 26.0, *) { return .prominentGlass() }
+        #endif
+        return .filled()
+    }
+
     /// ガラスの面（角丸）。使えない時は nil。
     static func makeView(cornerRadius: CGFloat, interactive: Bool = false) -> UIVisualEffectView? {
         #if compiler(>=6.2) && !targetEnvironment(macCatalyst)

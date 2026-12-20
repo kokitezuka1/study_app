@@ -25,10 +25,10 @@ final class SecretaryDockButton: UIControl {
     }
 
     private let environment: SecretaryEnvironment
-    private let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
+    private let blur = UIVisualEffectView(effect: LiquidGlass.effect(interactive: true))
     private let icon = UIImageView()
     private let badge = UILabel()
-    private let banner = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
+    private let banner = UIVisualEffectView(effect: LiquidGlass.effect())
     private let bannerLabel = UILabel()
     private var bottomConstraint: NSLayoutConstraint?
     private var knownNotes: Set<String> = []

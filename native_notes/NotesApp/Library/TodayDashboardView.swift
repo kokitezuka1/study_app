@@ -270,7 +270,19 @@ final class TodayDashboardView: UIView {
         row.alignment = .center
         row.spacing = 4
         let box = padded(row, top: 3, bottom: 3, leading: 8, trailing: 8)
-        box.backgroundColor = pillFill
+        if let glass = LiquidGlass.makeView(cornerRadius: 8) {
+            // iPadOS 26: 小さな札もガラスにする。
+            glass.translatesAutoresizingMaskIntoConstraints = false
+            box.insertSubview(glass, at: 0)
+            NSLayoutConstraint.activate([
+                glass.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+                glass.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+                glass.topAnchor.constraint(equalTo: box.topAnchor),
+                glass.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+            ])
+        } else {
+            box.backgroundColor = pillFill
+        }
         box.layer.cornerRadius = 8
         box.layer.cornerCurve = .continuous
         box.setContentHuggingPriority(.required, for: .horizontal)

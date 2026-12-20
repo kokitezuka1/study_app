@@ -221,7 +221,8 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         UICollectionViewCompositionalLayout { [weak self] sectionIndex, environment in
             guard let self else { return nil }
             var config = UICollectionLayoutListConfiguration(appearance: self.isCompact ? .insetGrouped : .sidebar)
-            if DotTheme.isOn { config.backgroundColor = DotTheme.background }
+            // iPadOS 26 は、横の欄をシステムのガラスのままにする（塗ると Liquid Glass が消える）。
+            if DotTheme.isOn && !LiquidGlass.isAvailable { config.backgroundColor = DotTheme.background }
             let section = self.dataSource?.sectionIdentifier(for: sectionIndex)
             // 「学習」「ライブラリ」は見出しだけ、「フォルダ」は見出しの行でたたむ（今のアプリと同じ）。
             config.headerMode = section == .folders ? .firstItemInSection : .supplementary

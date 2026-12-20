@@ -1317,7 +1317,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             empty.image = UIImage(systemName: "doc.on.doc")
             empty.text = "最初のノートを作成"
             empty.secondaryText = "プリントやPDFを取り込むか、白紙・罫線入りのページから始められます。"
-            var button = UIButton.Configuration.filled()
+            var button = LiquidGlass.prominentButton()
             button.title = "新しいノート"
             button.image = UIImage(systemName: "plus")
             button.imagePadding = 6

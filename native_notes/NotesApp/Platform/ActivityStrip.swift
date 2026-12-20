@@ -166,7 +166,7 @@ final class ActivityOverlayRootViewController: UIViewController {
 /// 画面の上の知らせ（文字と細い帯）。標準のテーマでは薄いすりガラス、ドットのテーマでは黒いタイルに点の列。
 @MainActor
 final class ActivityStripView: UIView {
-    private let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
+    private let blur = UIVisualEffectView(effect: LiquidGlass.effect(fallback: .systemThinMaterial))
     private let label = UILabel()
     private let bar = ActivityBarView()
 
