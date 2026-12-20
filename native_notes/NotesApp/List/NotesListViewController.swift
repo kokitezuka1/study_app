@@ -201,17 +201,24 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         }
     }
 
+    /// 初めて出る時か（viewDidLoad で並べたばかりなので、もう一度並べない）。
+    private var firstAppearance = true
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         if needsReloadOnAppear {
             needsReloadOnAppear = false
             // 読み直すと libraryDidChange で一覧と「今日」の欄も描き直すので、ここでは二度しない。
             library.reload()
+        } else if firstAppearance {
+            // 一覧は viewDidLoad で並べてある。「今日」の欄は、画面を出してから数える（押してすぐ出るように）。
+            DispatchQueue.main.async { [weak self] in self?.refreshTodayDashboard() }
         } else {
             applySnapshot(animated: false)
-            // 復習やカードをめくって戻った時も、数え直す。
-            refreshTodayDashboard()
+            // 復習やカードをめくって戻った時も、数え直す（画面を出してから）。
+            DispatchQueue.main.async { [weak self] in self?.refreshTodayDashboard() }
         }
+        firstAppearance = false
         updateBarItems()
         updateRefreshControl()
     }

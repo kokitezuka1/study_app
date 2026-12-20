@@ -14,6 +14,8 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
     private var sidebarHiddenForEditor = false
     /// 右に出している、一覧の場所ではない行（今日の復習・単語帳・苦手）。シートを閉じた後の選び直しに使う。
     private var shownDestination: LibrarySidebarViewController.Item?
+    /// サイドバーの行ごとに作った画面（広い画面のとき）。もう一度押したときは作り直さずに出すので、すぐ切り替わる。
+    private var pageCache: [LibrarySidebarViewController.Item: [UIViewController]] = [:]
     /// ウインドウが出てから開くノート（ウインドウの復元・「新しいウインドウで開く」）。
     private var noteToOpenWhenShown: (id: String, pageIndex: Int?, allowsUnlock: Bool, skipsTrashed: Bool)?
     private var hasAppeared = false
@@ -153,6 +155,20 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
 
     /// サイドバーの行を開く。フォルダなら、上のフォルダから順に積む（戻るボタンが道筋になる）。
     private func open(_ item: LibrarySidebarViewController.Item, compact: Bool) {
+        // 広い画面では、前に作った画面を使い回す（一覧を作り直す・全部数え直すと、押してから出るまでが遅かった）。
+        if !compact, item != .agent, item != .foldersHeader, let cached = pageCache[item],
+           cached.allSatisfy({ $0.navigationController == nil || $0.navigationController === secondaryNavigation }) {
+            if secondaryNavigation.viewControllers.map(ObjectIdentifier.init) != cached.map(ObjectIdentifier.init) {
+                secondaryNavigation.setViewControllers(cached, animated: false)
+            }
+            switch item {
+            case .todayReview, .decks, .weakPoints, .agenda, .secretary, .assignments, .problemBox, .sapuri, .morningAudio:
+                shownDestination = item
+            default: shownDestination = nil
+            }
+            if shownDestination == item { sidebar.select(item) }
+            return
+        }
         let controllers: [UIViewController]
         switch item {
         case .scope(let scope):
@@ -204,6 +220,8 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
         } else {
             secondaryNavigation.setViewControllers(controllers, animated: false)
             if shownDestination == item { sidebar.select(item) }
+            // 今日の復習は開くたびに数え直したいので、使い回さない。
+            if item != .todayReview { pageCache[item] = controllers }
         }
     }
 

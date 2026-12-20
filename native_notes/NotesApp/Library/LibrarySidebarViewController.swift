@@ -580,7 +580,11 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
 
     override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard let item = dataSource.itemIdentifier(for: indexPath) else { return }
-        onSelect(item)
+        // 選んだ色を先に画面に出してから、右の画面を作る（押した瞬間に反応が見えるように）。
+        CATransaction.flush()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak self] in
+            self?.onSelect(item)
+        }
     }
 
     override func collectionView(
