@@ -1096,6 +1096,34 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         documentDidChange()
     }
 
+    /// 題名。タブをナビゲーションバーに入れている間は、バーに題名を出さない
+    /// （.editor の並びでは題名とタブの帯が同じ所に重なっていた。開いているタブに名前が出ている）。
+    override var title: String? {
+        didSet { applyTitleVisibility() }
+    }
+
+    func applyTitleVisibility() {
+        let hide = noteTabs.tabsInBar && navigationItem.titleView != nil
+        let shown = hide ? "" : (title ?? "")
+        if navigationItem.title != shown { navigationItem.title = shown }
+    }
+
+    /// 名前を変える（タブの長押し。バーに題名を出していない時の入口）。
+    func promptRename() {
+        let alert = UIAlertController(title: "名前を変更", message: nil, preferredStyle: .alert)
+        alert.addTextField { [weak self] field in
+            field.text = self?.document.title
+            field.clearButtonMode = .whileEditing
+            field.returnKeyType = .done
+        }
+        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        alert.addAction(UIAlertAction(title: "変更", style: .default) { [weak self, weak alert] _ in
+            guard let self, let text = alert?.textFields?.first?.text else { return }
+            self.navigationItem(self.navigationItem, didEndRenamingWith: text)
+        })
+        present(alert, animated: true)
+    }
+
     func navigationItemShouldBeginRenaming(_ navigationItem: UINavigationItem) -> Bool {
         true
     }
@@ -1258,6 +1286,64 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     }
 
     // MARK: PageCanvasDelegate
+
+    /// 指で長押しした所の文字を選ぶ（前のアプリと同じ）。ページの文字（印刷・手書き）はノート内検索と同じ読み取りを使い、
+    /// まだ読んでいないページは、その場で読んでから出す。
+    func pageCanvas(_ page: PageCanvasView, didLongPressTextAt point: CGPoint, viewPoint: CGPoint) {
+        guard let model = document.pages.first(where: { $0.id == page.pageID }) else { return }
+        if let layout = textIndex.cached(model) {
+            showTextSelection(layout: layout, page: page, point: point, viewPoint: viewPoint)
+            return
+        }
+        UISelectionFeedbackGenerator().selectionChanged()
+        _ = textIndex.index([model], progress: { _, _ in }, completion: { [weak self, weak page] in
+            guard let self, let page, let fresh = self.document.pages.first(where: { $0.id == page.pageID }),
+                  let layout = self.textIndex.cached(fresh) else { return }
+            self.showTextSelection(layout: layout, page: page, point: point, viewPoint: viewPoint)
+        })
+    }
+
+    private func showTextSelection(layout: PageTextLayout, page: PageCanvasView, point: CGPoint, viewPoint: CGPoint) {
+        // 指した所の行（行の枠の中、無ければ近い行）。
+        let slop = max(12, CGFloat(page.imageSize.width) * 0.01)
+        let line = layout.lines.first(where: { $0.bounds.insetBy(dx: -slop, dy: -slop / 2).contains(point) })
+            ?? layout.lines.min(by: { Self.distance($0.bounds, point) < Self.distance($1.bounds, point) })
+                .flatMap { Self.distance($0.bounds, point) < slop * 4 ? $0 : nil }
+        guard let line, !line.text.isEmpty else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        // 指した文字 → その語を選んでおく。
+        let chars = line.chars
+        let charIndex = chars.firstIndex(where: { $0.insetBy(dx: -2, dy: -slop / 2).contains(point) })
+            ?? chars.indices.min(by: { abs(chars[$0].midX - point.x) < abs(chars[$1].midX - point.x) })
+        let selection: NSRange? = charIndex.flatMap { i -> NSRange? in
+            let prefix = String(line.glyphs.prefix(i).joined())
+            let utf16Index = (prefix as NSString).length
+            return CircleRead.wordRange(in: line.text, at: utf16Index)
+        }
+        let k = page.bounds.width / max(page.imageSize.width, 1)
+        let lineRect = CGRect(x: line.bounds.minX * k, y: line.bounds.minY * k,
+                              width: line.bounds.width * k, height: line.bounds.height * k)
+        page.setSearchHighlights([line.bounds], current: line.bounds)
+        CircleRead.presentResult(text: line.text, selecting: selection, from: self, sourceView: page, sourceRect: lineRect,
+                                 onSearchNote: { [weak self] text in
+                                     guard let self, !text.isEmpty else { return }
+                                     self.searchQuery = text
+                                     self.showSearch()
+                                 },
+                                 onSearchAll: { [weak self] text in
+                                     guard let self, let services = AppServices.shared else { return }
+                                     AppNavigation.presentGlobalSearch(from: self, store: self.store, cards: services.cards,
+                                                                       navigation: self.navigationController, query: text)
+                                 },
+                                 onFinish: { [weak self, weak page] in
+                                     guard let self, let page else { return }
+                                     if self.isShowingSearch { self.applySearchHighlights() } else { page.setSearchHighlights([], current: nil) }
+                                 })
+    }
+
+    nonisolated private static func distance(_ rect: CGRect, _ point: CGPoint) -> CGFloat {
+        hypot(max(rect.minX - point.x, 0, point.x - rect.maxX), max(rect.minY - point.y, 0, point.y - rect.maxY))
+    }
 
     func pageCanvas(_ page: PageCanvasView, didChangeStrokes strokes: [Stroke]) {
         guard let index = document.pages.firstIndex(where: { $0.id == page.pageID }) else { return }

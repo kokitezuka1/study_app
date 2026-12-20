@@ -19,6 +19,8 @@ enum InkTool: Equatable, Sendable {
 
 @MainActor
 protocol PageCanvasDelegate: AnyObject {
+    /// 何も無い所を指で長押しした（前のアプリと同じく、そこの文字を選ぶ）。point はページの画像座標、viewPoint はこの view の座標。
+    func pageCanvas(_ page: PageCanvasView, didLongPressTextAt point: CGPoint, viewPoint: CGPoint)
     /// 線が変わった時（書き終わった時、消しゴムの操作が終わった時、元に戻す・やり直した時）に呼ぶ。
     func pageCanvas(_ page: PageCanvasView, didChangeStrokes strokes: [Stroke])
     /// 画像が変わった時（動かした・大きさを変えた・消した・前後を変えた・貼った）に呼ぶ。
@@ -36,6 +38,10 @@ protocol PageCanvasDelegate: AnyObject {
     func pageCanvas(_ page: PageCanvasView, didChangeTextNotesFrom before: [TextNote])
     /// テキストボックスを選んだ・打ち始めた時（ほかのページの選択は外してほしい）。
     func pageCanvasDidSelectTextNote(_ page: PageCanvasView)
+}
+
+extension PageCanvasDelegate {
+    func pageCanvas(_ page: PageCanvasView, didLongPressTextAt point: CGPoint, viewPoint: CGPoint) {}
 }
 
 /// PencilKit の描く面。元に戻す履歴は、ノート全体で1つの UndoManager を共有する
@@ -255,6 +261,7 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     private(set) var moveGesture: ImagePanGestureRecognizer!
     /// 暗記マーカー・画像・テキストの長押し（その物のメニューを出す）。
     private var itemPressGesture: UILongPressGestureRecognizer?
+    private var textPressGesture: UILongPressGestureRecognizer?
     private var editMenu: UIEditMenuInteraction?
 
     private var isUsingTool = false
@@ -382,6 +389,13 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         press.delegate = self
         itemPressGesture = press
         addGestureRecognizer(makeGesture(press))
+        // 何も無い所を指で長押し → そこの文字を選ぶ（物の長押しと重ならない時だけ始まる）。
+        let textPress = UILongPressGestureRecognizer(target: self, action: #selector(handleTextPress(_:)))
+        textPress.minimumPressDuration = 0.5
+        textPress.allowableMovement = 12
+        textPress.delegate = self
+        textPressGesture = textPress
+        addGestureRecognizer(makeGesture(textPress))
         let menu = UIEditMenuInteraction(delegate: self)
         addInteraction(menu)
         editMenu = menu
@@ -1241,6 +1255,14 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         }
     }
 
+    @objc private func handleTextPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        let point = gesture.location(in: self)
+        let k = pointsPerImageUnit
+        guard k > 0 else { return }
+        delegate?.pageCanvas(self, didLongPressTextAt: CGPoint(x: point.x / k, y: point.y / k), viewPoint: point)
+    }
+
     @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began else { return }
         let point = gesture.location(in: self)
@@ -1322,6 +1344,10 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         // 物の上でなければ、物の長押しは始めない（PencilKit の長押しに任せる）。
         if gestureRecognizer === itemPressGesture { return hasMenuItem(at: gestureRecognizer.location(in: self)) }
+        if gestureRecognizer === textPressGesture {
+            // 物の上・文字を打つ道具・暗記マーカーの道具の時は、文字の選択はしない。
+            return !hasMenuItem(at: gestureRecognizer.location(in: self)) && !isTextTool && !isMarkerTool
+        }
         if gestureRecognizer === markerGesture { return isMarkerTool && layerSettings.isUsable(.studyMarks) }
         if gestureRecognizer === textTapGesture { return isTextTool && layerSettings.isUsable(.text) }
         if gestureRecognizer === plainTapGesture { return !isTextTool }

@@ -29,3 +29,70 @@ enum LiquidGlass {
         return nil
     }
 }
+
+/// ホームの後ろに敷く、ゆっくり動く色のにじみ（ガラスの面が「透けて曲がる」のが見えるように）。
+/// 真っ黒・真っ白の上ではガラスの面がほとんど見えないため（12/20「最初のページを liquid に」）。
+/// 色はアプリの落ち着いた色（セージ・スレート・琥珀）を薄く。動きは「視差効果を減らす」設定では止める。
+@MainActor
+final class LiquidBackdropView: UIView {
+    private let base = UIView()
+    private var blobs: [CAGradientLayer] = []
+    private let colors: [UIColor] = [
+        UIColor(red: 0.55, green: 0.70, blue: 0.60, alpha: 1),   // セージ
+        UIColor(red: 0.45, green: 0.55, blue: 0.75, alpha: 1),   // スレート
+        UIColor(red: 0.90, green: 0.68, blue: 0.40, alpha: 1),   // 琥珀
+    ]
+
+    init(dark: Bool) {
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        base.backgroundColor = dark ? DotTheme.background : .systemBackground
+        addSubview(base)
+        for color in colors {
+            let blob = CAGradientLayer()
+            blob.type = .radial
+            blob.colors = [color.withAlphaComponent(dark ? 0.38 : 0.30).cgColor, color.withAlphaComponent(0).cgColor]
+            blob.startPoint = CGPoint(x: 0.5, y: 0.5)
+            blob.endPoint = CGPoint(x: 1, y: 1)
+            layer.addSublayer(blob)
+            blobs.append(blob)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        base.frame = bounds
+        let size = max(bounds.width, bounds.height) * 0.75
+        let spots = [CGPoint(x: 0.15, y: 0.10), CGPoint(x: 0.85, y: 0.35), CGPoint(x: 0.35, y: 0.80)]
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (blob, spot) in zip(blobs, spots) {
+            blob.bounds = CGRect(x: 0, y: 0, width: size, height: size)
+            blob.position = CGPoint(x: bounds.width * spot.x, y: bounds.height * spot.y)
+        }
+        CATransaction.commit()
+        startDrifting()
+    }
+
+    private var drifting = false
+
+    /// ゆっくり漂わせる（20〜30秒で行って戻る）。
+    private func startDrifting() {
+        guard !drifting, bounds.width > 0, !UIAccessibility.isReduceMotionEnabled else { return }
+        drifting = true
+        for (index, blob) in blobs.enumerated() {
+            let move = CABasicAnimation(keyPath: "position")
+            let dx = bounds.width * (index.isMultiple(of: 2) ? 0.12 : -0.10)
+            let dy = bounds.height * (index == 1 ? 0.10 : -0.08)
+            move.toValue = NSValue(cgPoint: CGPoint(x: blob.position.x + dx, y: blob.position.y + dy))
+            move.duration = 22 + Double(index) * 4
+            move.autoreverses = true
+            move.repeatCount = .infinity
+            move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            blob.add(move, forKey: "drift")
+        }
+    }
+}

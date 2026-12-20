@@ -85,7 +85,7 @@ enum NoteAI {
     /// 選んだ文章の翻訳（シート）。
     static func makeTranslation(text: String) -> UINavigationController {
         // 訳した英単語は「調べた英単語」にも入れる（今のアプリの _translateTextSelection と同じ）。
-        StudyLogStore.shared.recordLookup(text, context: text)
+        LookupWordCards.add(text, context: text)
         return wrapSheet(AITranslationViewController(title: "翻訳", source: .text(text), initialTarget: AITranslationService.target(for: text)))
     }
 

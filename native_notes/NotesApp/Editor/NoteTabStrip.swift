@@ -33,6 +33,8 @@ final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionVi
     var onSelect: ((String) -> Void)?
     var onClose: ((String) -> Void)?
     var onCloseOthers: ((String) -> Void)?
+    /// 開いているタブの「名前を変更」（タブをバーに入れると題名がバーに出ないため）。
+    var onRename: ((String) -> Void)?
     /// 並べ替えた（動かしたノート, 外した後の並びでの位置）。
     var onMove: ((String, Int) -> Void)?
     /// 新しいウインドウで開く（開けない時は nil）。
@@ -232,6 +234,11 @@ final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionVi
                     self?.onOpenInNewWindow?(id)
                 })
             }
+            if id == self?.activeID, self?.onRename != nil {
+                actions.append(UIAction(title: "名前を変更", image: UIImage(systemName: "pencil")) { _ in
+                    self?.onRename?(id)
+                })
+            }
             if count > 1 {
                 actions.append(UIAction(title: "他のタブを閉じる", image: UIImage(systemName: "xmark.square")) { _ in
                     self?.onCloseOthers?(id)
@@ -401,6 +408,7 @@ final class NoteTabsCoordinator: NSObject {
         strip.onSelect = { [weak self] id in self?.switchTo(id) }
         strip.onClose = { [weak self] id in self?.close(id) }
         strip.onCloseOthers = { [weak self] id in self?.closeOthers(keeping: id) }
+        strip.onRename = { [weak self] _ in self?.editor?.promptRename() }
         strip.onMove = { [weak self] id, index in
             guard let self, let window = self.windowID else { return }
             self.store.update(window: window) { $0.move(id, to: index) }
@@ -540,6 +548,7 @@ final class NoteTabsCoordinator: NSObject {
                 strip.bottomAnchor.constraint(equalTo: barHolder.bottomAnchor),
             ])
             editor.navigationItem.titleView = barHolder
+            editor.applyTitleVisibility()
         } else {
             guard strip.superview !== editor.view else { return }
             NoteTabStripView.placementChanged(to: strip.isVertical ? "side" : "top")
@@ -547,6 +556,7 @@ final class NoteTabsCoordinator: NSObject {
             editor.view.addSubview(strip)
             NSLayoutConstraint.activate(strip.isVertical ? leftConstraints : topConstraints)
             if editor.navigationItem.titleView === barHolder { editor.navigationItem.titleView = nil }
+            editor.applyTitleVisibility()
         }
     }
 

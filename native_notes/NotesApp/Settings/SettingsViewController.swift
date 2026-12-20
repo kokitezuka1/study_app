@@ -37,12 +37,16 @@ final class SettingsViewController: UITableViewController, UISearchResultsUpdati
     /// iPad では、iPad の「設定」アプリと同じ2列（左に一覧、右に中身）にして、画面いっぱいに出す。
     static func make() -> UIViewController {
         guard UIDevice.current.userInterfaceIdiom == .pad else {
-            let navigation = UINavigationController(rootViewController: SettingsViewController())
+            let list = SettingsViewController()
+            list.showsCloseButton = true
+            let navigation = UINavigationController(rootViewController: list)
             navigation.navigationBar.prefersLargeTitles = true
             return navigation
         }
         let split = UISplitViewController(style: .doubleColumn)
         let list = SettingsViewController()
+        // 画面いっぱいで出すので、左の一覧に必ず「完了」を置く（無いと設定から戻れなかった。12/20）。
+        list.showsCloseButton = true
         list.shownTitle = "テーマ"
         split.setViewController(list, for: .primary)
         split.setViewController(ThemeSettingsViewController(), for: .secondary)
@@ -56,6 +60,9 @@ final class SettingsViewController: UITableViewController, UISearchResultsUpdati
         split.modalPresentationStyle = .fullScreen
         return split
     }
+
+    /// 左上・右上に「完了」を置くか（make() で作った時）。
+    var showsCloseButton = false
 
     init() {
         super.init(style: .insetGrouped)
@@ -77,9 +84,13 @@ final class SettingsViewController: UITableViewController, UISearchResultsUpdati
         search.searchBar.placeholder = "設定を検索"
         navigationItem.searchController = search
         navigationItem.hidesSearchBarWhenScrolling = false
-        if navigationController?.viewControllers.first === self, presentingViewController != nil {
+        // 作った時はまだ出していないので presentingViewController は nil。make() で印を付けたら、必ず「完了」を置く。
+        if showsCloseButton || (navigationController?.viewControllers.first === self && presentingViewController != nil) {
             navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
-                self?.dismiss(animated: true)
+                guard let self else { return }
+                // 2列（UISplitViewController）ごと閉じる。
+                let presented: UIViewController = self.splitViewController ?? self.navigationController ?? self
+                presented.dismiss(animated: true)
             })
         }
         allGroups = makeGroups()

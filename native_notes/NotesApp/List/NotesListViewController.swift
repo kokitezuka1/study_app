@@ -155,7 +155,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         navigationController?.navigationBar.prefersLargeTitles = true
         layoutShowsTodayDashboard = shouldShowTodayDashboard
         collectionView.setCollectionViewLayout(makeLayout(), animated: false)
-        collectionView.backgroundColor = DotTheme.isOn ? DotTheme.background : .systemBackground
+        applyHomeBackground()
         collectionView.alwaysBounceVertical = true
         collectionView.allowsMultipleSelectionDuringEditing = true
         collectionView.dragDelegate = self
@@ -418,9 +418,20 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         collectionView.collectionViewLayout.invalidateLayout()
     }
 
+    /// 本棚の後ろ。iPadOS 26 では、ガラスの面が透けて見えるよう、色のにじみを敷く（Theme/LiquidGlass.swift）。
+    private func applyHomeBackground() {
+        collectionView.backgroundColor = DotTheme.isOn ? DotTheme.background : .systemBackground
+        if LiquidGlass.isAvailable {
+            collectionView.backgroundView = LiquidBackdropView(dark: DotTheme.isOn)
+            collectionView.backgroundColor = .clear
+        } else {
+            collectionView.backgroundView = nil
+        }
+    }
+
     @objc private func themeDidChange() {
         guard isViewLoaded else { return }
-        collectionView.backgroundColor = DotTheme.isOn ? DotTheme.background : .systemBackground
+        applyHomeBackground()
         applySnapshot(animated: false, reconfigureAll: true)
         collectionView.collectionViewLayout.invalidateLayout()
         refreshVisibleHeaders()

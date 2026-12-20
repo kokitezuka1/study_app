@@ -60,6 +60,48 @@ enum CircleRead {
         overlay.present()
     }
 
+    /// 読み終えた文字を、指した所の吹き出しで出す（長押しで文字を選んだ時）。
+    static func presentResult(text: String, selecting: NSRange?, from presenter: UIViewController,
+                              sourceView: UIView, sourceRect: CGRect,
+                              onSearchNote: @escaping @MainActor (String) -> Void,
+                              onSearchAll: @escaping @MainActor (String) -> Void,
+                              onFinish: (@MainActor () -> Void)? = nil) {
+        let result = CircleReadViewController(text: text, selecting: selecting, onSearchNote: onSearchNote, onSearchAll: onSearchAll)
+        result.onFinish = onFinish
+        let navigation = UINavigationController(rootViewController: result)
+        navigation.modalPresentationStyle = .popover
+        if let popover = navigation.popoverPresentationController {
+            popover.sourceView = sourceView
+            popover.sourceRect = sourceRect
+            popover.permittedArrowDirections = [.up, .down, .left, .right]
+            popover.delegate = result
+            let sheet = popover.adaptiveSheetPresentationController
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+        }
+        var top = presenter
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        top.present(navigation, animated: true)
+    }
+
+    /// 文字の並びの中で、index を含む語の範囲（英数字の続き、または日本語の文字の続き）。
+    nonisolated static func wordRange(in text: String, at index: Int) -> NSRange? {
+        let ns = text as NSString
+        guard index >= 0, index < ns.length else { return nil }
+        func kind(_ i: Int) -> Int {
+            guard let scalar = UnicodeScalar(ns.character(at: i)) else { return 0 }
+            if CharacterSet.alphanumerics.contains(scalar) && scalar.isASCII { return 1 }
+            if CharacterSet.whitespacesAndNewlines.contains(scalar) || CharacterSet.punctuationCharacters.contains(scalar) { return 0 }
+            return 2
+        }
+        let k = kind(index)
+        guard k != 0 else { return nil }
+        var start = index, end = index
+        while start > 0, kind(start - 1) == k { start -= 1 }
+        while end + 1 < ns.length, kind(end + 1) == k { end += 1 }
+        return NSRange(location: start, length: end - start + 1)
+    }
+
     /// 絵の文字を読む（日本語・英語。手書きも読む）。行ごとに改行。
     nonisolated static func recognize(_ image: CGImage) -> String? {
         let request = VNRecognizeTextRequest()
@@ -91,9 +133,14 @@ final class CircleReadViewController: UIViewController, UIPopoverPresentationCon
     private let onSearchNote: @MainActor (String) -> Void
     private let onSearchAll: @MainActor (String) -> Void
 
-    init(text: String, onSearchNote: @escaping @MainActor (String) -> Void, onSearchAll: @escaping @MainActor (String) -> Void) {
+    /// 開いた時に選んでおく所（長押しした語）。
+    private let initialSelection: NSRange?
+
+    init(text: String, selecting initialSelection: NSRange? = nil,
+         onSearchNote: @escaping @MainActor (String) -> Void, onSearchAll: @escaping @MainActor (String) -> Void) {
         self.onSearchNote = onSearchNote
         self.onSearchAll = onSearchAll
+        self.initialSelection = initialSelection
         super.init(nibName: nil, bundle: nil)
         textView.text = text
         preferredContentSize = CGSize(width: 380, height: 360)
@@ -141,20 +188,25 @@ final class CircleReadViewController: UIViewController, UIPopoverPresentationCon
             self?.close()
         }
         let searchNote = button("このノートで探す", "magnifyingglass") { [weak self] text in
-            self?.close { self?.onSearchNote(Self.searchWords(text)) }
+            guard let self else { return }
+            let words = self.selectedOr(text)
+            self.close { self.onSearchNote(words) }
         }
         let searchAll = button("全部のノートで探す", "doc.text.magnifyingglass") { [weak self] text in
-            self?.close { self?.onSearchAll(Self.searchWords(text)) }
+            guard let self else { return }
+            let words = self.selectedOr(text)
+            self.close { self.onSearchAll(words) }
         }
-        // 調べる（辞書）: 選んだ所（選んでいなければ全部）を辞書で引き、英単語なら「調べた英単語」に記録する
-        // （前のアプリのページの文字を選んで「調べる」と同じ。家のサーバーが束「調べた英単語」にする）。
+        // 調べる（辞書）: 選んだ所（選んでいなければ全部）を辞書で引き、英単語なら「調べた英単語のカード」にその場で足す
+        // （前のアプリのページの文字を選んで「調べる」と同じ）。
         let lookUp = button("調べる", "character.book.closed") { [weak self] text in
             guard let self else { return }
             let selected = (self.textView.text as NSString).substring(with: self.textView.selectedRange)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let term = selected.isEmpty ? Self.searchWords(text) : String(selected.prefix(80))
             guard !term.isEmpty else { return }
-            StudyLogStore.shared.recordLookup(term, context: text)
+            // 英単語なら、単語帳の「調べた英単語のカード」にも足す（意味は AI に聞く）。
+            LookupWordCards.add(term, context: text)
             let dictionary = UIReferenceLibraryViewController(term: term)
             self.present(dictionary, animated: true)
         }
@@ -179,6 +231,22 @@ final class CircleReadViewController: UIViewController, UIPopoverPresentationCon
             stack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
             textView.heightAnchor.constraint(greaterThanOrEqualToConstant: 120),
         ])
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // 長押しした語を選んだ形で出す（前のアプリの、長押しで文字を選ぶのと同じ）。
+        if let initialSelection, NSMaxRange(initialSelection) <= (textView.text as NSString).length {
+            textView.becomeFirstResponder()
+            textView.selectedRange = initialSelection
+        }
+    }
+
+    /// 選んでいる所（無ければ全体の頭）を、検索に使う形で。
+    private func selectedOr(_ text: String) -> String {
+        let selected = (textView.text as NSString).substring(with: textView.selectedRange)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return selected.isEmpty ? Self.searchWords(text) : String(selected.prefix(40))
     }
 
     /// 検索に使う文字（長い時は最初の1行・40文字まで。改行は空白に）。

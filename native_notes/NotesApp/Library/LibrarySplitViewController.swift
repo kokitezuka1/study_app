@@ -95,6 +95,12 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
         }
     }
 
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        // 起動の時だけ、本棚が出る直前にアニメーションをかぶせる（読み込みは裏で進む）。
+        LaunchAnimationView.runOnce(in: view.window)
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         hasAppeared = true
