@@ -1126,7 +1126,7 @@ final class EditorToolsController: NSObject {
             if let pdfIndex {
                 let rendered: String? = await Task.detached(priority: .userInitiated) {
                     guard let importer = try? PDFPageImporter(url: pdfURL),
-                          let image = try? importer.renderImage(pageAt: pdfIndex, pixelsPerPoint: PDFPageImporter.pixelsPerPoint * 1.5),
+                          let image = try? importer.renderImage(pageAt: pdfIndex, pixelsPerPoint: NotePageGeometry.pixelsPerPoint * 1.5),
                           let data = UIImage(cgImage: image).jpegData(compressionQuality: 0.9) else { return nil }
                     let newKey = NoteID.make() + ".jpg"
                     do {
