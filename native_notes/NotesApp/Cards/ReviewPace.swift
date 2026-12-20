@@ -82,6 +82,30 @@ enum ReviewPace: String, CaseIterable, Sendable {
         return nil
     }
 
+    // MARK: 苦手の度合い
+
+    /// 苦手の度合いで間隔を縮める。カードの種類（単語・文法）とは別に、そのカードの忘れた回数と難しさで決める。
+    /// - 忘れた回数が4回以上: 半分、いちばん長くて30日
+    /// - 2〜3回: 7割、いちばん長くて60日
+    /// - 難しさ（1〜10）が8以上: さらに85%
+    /// - 「難しい」と答えたときに苦手なら、いちばん長くて14日
+    /// 忘れていない・難しくないカードは、そのまま（今までと同じ）。
+    static func weaknessAdjustedDays(_ days: Int, lapses: Int, difficulty: Double, grade: ReviewGrade) -> Int {
+        guard days > 1 else { return days }
+        var d = Double(days)
+        var cap = Double.infinity
+        if lapses >= 4 {
+            d *= 0.5
+            cap = 30
+        } else if lapses >= 2 {
+            d *= 0.7
+            cap = 60
+        }
+        if difficulty >= 8 { d *= 0.85 }
+        if grade == .hard, lapses >= 2 || difficulty >= 8 { cap = min(cap, 14) }
+        return max(1, Int(min(d, cap).rounded()))
+    }
+
     // MARK: 間隔のずらし
 
     /// 同じ日に同じように答えたカードが、同じ日に固まって戻ってこないように少しずらす。

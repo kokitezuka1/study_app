@@ -706,6 +706,15 @@ actor HomeSyncEngine {
                     await self.applyNote(noteID, meta: record, pages: [])
                 }
             }
+            // 小さなデータ（単語帳・予定・受講予定表など）は、ページより先に取る。
+            // ページは数千行あり、途中で切れると、後ろの kv にいつまでもたどり着かなかった。
+            try await pullCollection("kv", perPage: 100) { batch in
+                for record in batch {
+                    let from = SyncJSON.string(record["device"]) ?? ""
+                    if from != self.device && !Self.serverDevices.contains(from) { activity = true }
+                    await self.receiveKv(record)
+                }
+            }
             // ページは大きいので、少しずつ取る。
             try await pullCollection("pages", perPage: 20) { batch in
                 var byNote: [String: [JSONObject]] = [:]
@@ -718,13 +727,6 @@ actor HomeSyncEngine {
                 }
                 for noteID in order {
                     await self.applyNote(noteID, meta: nil, pages: byNote[noteID] ?? [])
-                }
-            }
-            try await pullCollection("kv", perPage: 100) { batch in
-                for record in batch {
-                    let from = SyncJSON.string(record["device"]) ?? ""
-                    if from != self.device && !Self.serverDevices.contains(from) { activity = true }
-                    await self.receiveKv(record)
                 }
             }
             if activity { markSyncActivity() }

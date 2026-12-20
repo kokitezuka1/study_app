@@ -110,6 +110,8 @@ enum CardScheduling {
         guard grade != .again else { return result }
         var days = Int((result.interval / FsrsScheduler.day).rounded())
         if p.isNew, let cap = pace.firstIntervalCapDays(grade) { days = min(days, cap) }
+        // 苦手なカード（何度も忘れた・難しい）は、次に出すまでを短くする。
+        days = ReviewPace.weaknessAdjustedDays(days, lapses: p.lapses, difficulty: result.memory.difficulty, grade: grade)
         if let cardId {
             days = ReviewPace.fuzzedDays(days, cardId: cardId, reps: p.reps + 1, maximum: s.maximumIntervalDays)
         }

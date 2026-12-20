@@ -186,6 +186,7 @@ final class HomeSyncController {
             if let cards {
                 await cards.attach(to: engine)
                 await cards.flush(to: engine)
+                await cards.backfillIfEmpty(api: api)
             }
             await refBooks.attach(to: engine)
             await refBooks.flush(to: engine)
@@ -279,7 +280,7 @@ final class HomeSyncController {
 
     /// kv の受け口を増やした版。前の版で受け口が無いまま読み飛ばした行（授業でわからなかったこと・予定・録音など）を
     /// 受け取り直すため、kv の受信の位置を1回だけ最初に戻す（届く値は各機能が新しいほうだけ使うので、二度届いても同じ）。
-    static let kvHandlersVersion = "3"
+    static let kvHandlersVersion = "4" // 4: kv をページより先に取るようにした版。単語帳・受講予定表を取り直す
 
     static func redeliverKvIfNeeded(state: HomeSyncStateStore) {
         guard state.string("kvHandlersVersion") != kvHandlersVersion else { return }

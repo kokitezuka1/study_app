@@ -50,6 +50,47 @@ final class CardSyncBridge {
         }
     }
 
+    /// 手元に束が1つも無いとき、サーバーの目次・カード・覚え具合をまとめて取り直す。
+    /// （前の版では、ページの受信が途中で切れると kv まで届かず、単語帳が0のままだった。
+    ///  受信の位置はもう先へ進んでいることがあるので、位置に頼らず直接読む。）
+    /// 読むだけで、サーバーには何も書かない。
+    func backfillIfEmpty(api: any HomeSyncAPI) async {
+        guard library.store.deckList.isEmpty else { return }
+        do {
+            let index = try await api.list("kv", filter: "key = \"decks\" && deleted != true", sort: "key", limit: 1)
+            guard let first = index.first, let value = Self.value(of: first) else { return }
+            receive(prefix: "", key: "decks", value: value)
+            for prefix in ["deck:", "cardProgress:"] {
+                var after = ""
+                while true {
+                    var filter = "key ~ \"\(prefix)\" && deleted != true"
+                    if !after.isEmpty { filter += " && key > \"\(after)\"" }
+                    let rows = try await api.list("kv", filter: filter, sort: "key", limit: Self.backfillPage)
+                    for row in rows {
+                        guard let key = SyncJSON.string(row["key"]), key.hasPrefix(prefix),
+                              let value = Self.value(of: row) else { continue }
+                        receive(prefix: "", key: key, value: value)
+                    }
+                    guard rows.count >= Self.backfillPage, let last = rows.last.flatMap({ SyncJSON.string($0["key"]) }) else { break }
+                    after = last
+                }
+            }
+        } catch {
+            // つながらない: 次に同期を始めたときにもう一度試す。
+        }
+    }
+
+    static let backfillPage = 200
+
+    /// kv の行の中身（同期エンジンの受け取りと同じ形にする）。
+    private static func value(of record: JSONObject) -> JSONValue? {
+        switch record["data"] {
+        case .object?: return record["data"]
+        case .array(let items)?: return .object(["items": .array(items)])
+        default: return nil
+        }
+    }
+
     /// 送る分を同期エンジンへ渡す（エンジンが覚えて、つながったときに送る）。
     func flush(to engine: HomeSyncEngine) async {
         let pending = takePending()
