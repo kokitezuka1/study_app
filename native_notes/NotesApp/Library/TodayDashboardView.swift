@@ -264,6 +264,8 @@ final class TodayDashboardView: UIView {
         }
         let textLabel = label(text, style: .caption1, weight: .medium, color: primaryText)
         textLabel.lineBreakMode = .byTruncatingTail
+        // 札は字の幅だけ（横の説明の字と伸び縮みの強さが同じだと、札の方が横いっぱいに伸びていた）。
+        textLabel.setContentHuggingPriority(.required, for: .horizontal)
         parts.append(textLabel)
         let row = UIStackView(arrangedSubviews: parts)
         row.axis = .horizontal

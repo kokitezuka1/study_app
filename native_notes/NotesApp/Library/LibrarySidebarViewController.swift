@@ -476,7 +476,14 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
             if state.cellDropState == .targeted {
                 background.backgroundColor = DotTheme.accent.withAlphaComponent(0.25)
             } else if state.isSelected || state.isHighlighted {
-                background.backgroundColor = DotTheme.tileRaised
+                // 選んでいる行は、iPadOS 26 ではガラスの面（それより前は持ち上げた面の色）。
+                if let glass = LiquidGlass.makeView(cornerRadius: 12) {
+                    background.customView = glass
+                    background.backgroundColor = .clear
+                    background.cornerRadius = 0
+                } else {
+                    background.backgroundColor = DotTheme.tileRaised
+                }
             } else {
                 background.backgroundColor = compact ? DotTheme.tile : .clear
             }

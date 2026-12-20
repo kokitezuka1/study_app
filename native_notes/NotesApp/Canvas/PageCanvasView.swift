@@ -1675,10 +1675,60 @@ extension PageCanvasView: @preconcurrency ImageAnalysisInteractionDelegate {
         CGRect(x: 0, y: 0, width: 1, height: 1)
     }
 
+    /// 標準のメニューの「調べる」「翻訳」などのシートを出す画面。
+    /// 「調べる」のシートが出たら、選んでいた語を「わからなかった単語」として単語帳に入れる（12/21）。
+    /// 標準のメニュー自体には項目を足せない（VisionKit の選択には iPad でメニューを変える口が無い）ので、
+    /// 出てくるシートの種類を見て記録する。シートの見た目と動きは標準のまま。
+    func presentingViewController(for interaction: ImageAnalysisInteraction) -> UIViewController? {
+        guard let host = delegate as? UIViewController else { return nil }
+        let presenter = LiveTextPresenter.attached(to: host)
+        presenter.onPresent = { [weak interaction] controller in
+            guard LiveTextPresenter.isLookUp(controller), let interaction else { return }
+            let word = interaction.selectedText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !word.isEmpty else { return }
+            LookupWordCards.add(word, context: word)
+        }
+        return presenter
+    }
+
     /// 選択が消えたら（ほかの所を触った・コピーした後など）、すぐ外す。
     func textSelectionDidChange(_ interaction: ImageAnalysisInteraction) {
         guard interaction === liveText, !interaction.hasActiveTextSelection else { return }
         DispatchQueue.main.async { [weak self] in self?.endLiveText() }
+    }
+}
+/// 標準の選択のシートを出すための、見えない子の画面（出すシートの種類を見るため）。
+@MainActor
+final class LiveTextPresenter: UIViewController {
+    var onPresent: (@MainActor (UIViewController) -> Void)?
+
+    static func attached(to host: UIViewController) -> LiveTextPresenter {
+        if let existing = host.children.first(where: { $0 is LiveTextPresenter }) as? LiveTextPresenter {
+            return existing
+        }
+        let presenter = LiveTextPresenter()
+        host.addChild(presenter)
+        presenter.view.frame = .zero
+        presenter.view.isUserInteractionEnabled = false
+        host.view.addSubview(presenter.view)
+        presenter.didMove(toParent: host)
+        return presenter
+    }
+
+    override func present(_ viewControllerToPresent: UIViewController, animated flag: Bool, completion: (() -> Void)? = nil) {
+        onPresent?(viewControllerToPresent)
+        super.present(viewControllerToPresent, animated: flag, completion: completion)
+    }
+
+    /// 「調べる」（辞書）のシートか。クラスの名前で見る（翻訳・共有は入れない）。
+    static func isLookUp(_ controller: UIViewController) -> Bool {
+        var all = [controller]
+        if let navigation = controller as? UINavigationController { all += navigation.viewControllers }
+        return all.contains { vc in
+            let name = String(describing: type(of: vc)).lowercased()
+            return vc is UIReferenceLibraryViewController
+                || ["lookup", "reference", "parsec", "dictionary"].contains { name.contains($0) }
+        }
     }
 }
 #endif
