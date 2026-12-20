@@ -110,6 +110,10 @@ enum LiquidGlass {
         #if compiler(>=6.2) && !targetEnvironment(macCatalyst)
         if #available(iOS 26.0, *) {
             let effect = UIGlassEffect()
+            // 板・タイルは、バーのボタンと同じくらい明るく見えるよう、ダークの時だけ白を少し混ぜる（12/21「両方」）。
+            effect.tintColor = UIColor { trait in
+                trait.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.12) : .clear
+            }
             effect.isInteractive = interactive
             let view = UIVisualEffectView(effect: effect)
             view.isUserInteractionEnabled = false
@@ -137,12 +141,14 @@ final class LiquidBackdropView: UIView {
     init(dark: Bool) {
         super.init(frame: .zero)
         isUserInteractionEnabled = false
-        base.backgroundColor = dark ? DotTheme.background : .systemBackground
+        // ダークの地も、真っ黒より少し明るく（ガラスが暗い板に見えないように）。
+        base.backgroundColor = dark ? UIColor(red: 0.09, green: 0.09, blue: 0.11, alpha: 1) : .systemBackground
         addSubview(base)
         for color in colors {
             let blob = CAGradientLayer()
             blob.type = .radial
-            blob.colors = [color.withAlphaComponent(dark ? 0.38 : 0.30).cgColor, color.withAlphaComponent(0).cgColor]
+            // 12/21: ガラスの透け方が見えるよう、にじみを強めに（前は 0.38 / 0.30）。
+            blob.colors = [color.withAlphaComponent(dark ? 0.62 : 0.45).cgColor, color.withAlphaComponent(0).cgColor]
             blob.startPoint = CGPoint(x: 0.5, y: 0.5)
             blob.endPoint = CGPoint(x: 1, y: 1)
             layer.addSublayer(blob)
@@ -156,7 +162,7 @@ final class LiquidBackdropView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         base.frame = bounds
-        let size = max(bounds.width, bounds.height) * 0.75
+        let size = max(bounds.width, bounds.height) * 0.95
         let spots = [CGPoint(x: 0.15, y: 0.10), CGPoint(x: 0.85, y: 0.35), CGPoint(x: 0.35, y: 0.80)]
         CATransaction.begin()
         CATransaction.setDisableActions(true)
