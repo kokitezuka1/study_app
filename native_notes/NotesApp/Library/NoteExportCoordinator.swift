@@ -184,7 +184,12 @@ final class NoteExportCoordinator {
                     Task { @MainActor in self?.exportFinished(result.map { [$0] }) }
                 }
             }
-            return NotePDFExporter.start(document: prepared, to: url, layers: layers, background: background) { [weak self] result in
+            var vectorPages: NotePDFVectorPages?
+            if options.includeBackground, let pageMap = Self.pageMap(at: store.pageMapURL(noteID: id)) {
+                vectorPages = NotePDFVectorPages(url: store.pdfURL(noteID: id), pageMap: pageMap)
+            }
+            return NotePDFExporter.start(document: prepared, to: url, layers: layers, background: background,
+                                         vectorPages: vectorPages) { [weak self] result in
                 Task { @MainActor in self?.exportFinished(result.map { [$0] }) }
             }
         case .png:

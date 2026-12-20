@@ -1848,6 +1848,8 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 } else {
                     library.placeImported(id: document.id, in: folder)
                 }
+                // 取り込んだノートをすぐ開く（PDF の背景は見える所から細かく描いていくので、待たずに書ける）。
+                openNote(document.id)
             } catch NoteFileImporter.ImportError.noNoteFile {
                 showMessage("読み込めるのは、今のアプリのノート（JSON）か PDF です。")
             } catch NoteFileImporter.ImportError.multipleNoteFiles {

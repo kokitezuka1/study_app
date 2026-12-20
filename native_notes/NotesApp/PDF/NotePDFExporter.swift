@@ -58,6 +58,7 @@ enum NotePDFExporter {
         to url: URL,
         layers: NotePDFLayers = NotePDFLayers(),
         background: NoteBackground? = nil,
+        vectorPages: NotePDFVectorPages? = nil,
         completion: @escaping @Sendable (Result<URL, Error>) -> Void
     ) -> NotePDFExportJob {
         let progress = Progress(totalUnitCount: Int64(document.pages.count))
@@ -65,7 +66,8 @@ enum NotePDFExporter {
         queue.async {
             let result: Result<URL, Error>
             do {
-                try write(document, to: url, layers: layers, background: background, progress: progress)
+                try write(document, to: url, layers: layers, background: background, vectorPages: vectorPages,
+                          progress: progress)
                 result = .success(url)
             } catch {
                 try? FileManager.default.removeItem(at: url)
@@ -84,6 +86,7 @@ enum NotePDFExporter {
         to url: URL,
         layers: NotePDFLayers,
         background: NoteBackground?,
+        vectorPages: NotePDFVectorPages? = nil,
         progress: Progress
     ) throws {
         guard !document.pages.isEmpty else { throw ExportError.noPages }
@@ -109,12 +112,19 @@ enum NotePDFExporter {
                 // 背景（白地の上に画像）。まだ上下を戻していない座標で描く（y が上向き）。
                 context.setFillColor(gray: 1, alpha: 1)
                 context.fill(box)
-                if original.showsBackground, let image = background?(page) {
+                if original.showsBackground {
                     let paper = PageExportArea.paperRect(in: area, page: page)
-                    context.draw(image, in: CGRect(
+                    let paperBox = CGRect(
                         x: paper.minX * scale, y: height - paper.maxY * scale,
                         width: paper.width * scale, height: paper.height * scale
-                    ))
+                    )
+                    // PDF から作ったページは、元の PDF のページをそのまま（ベクターで）描く。
+                    // 前は毎ページ2倍の画像に描いてから貼っていたので、遅く、できた PDF も大きかった（12/20）。
+                    if let pdfPage = vectorPages?.pdfPage(for: page) {
+                        NotePDFAnnotationExporter.drawVectorPage(pdfPage, in: paperBox, context: context)
+                    } else if let image = background?(page) {
+                        context.draw(image, in: paperBox)
+                    }
                 }
 
                 // ここから先は、ページの画像ピクセル座標（左上が原点）で描く。
@@ -148,11 +158,15 @@ enum NotePDFExporter {
     static func drawInk(_ strokes: [Stroke], in rect: CGRect, context: CGContext) {
         guard !strokes.isEmpty, rect.width > 0, rect.height > 0 else { return }
         let drawing = InkBridge.drawing(from: strokes)
+        // 線のある所だけを画像にする（ページ全体を2倍の画像にしていたのが、書き出しの遅さの1つだった）。
+        let used = drawing.bounds.insetBy(dx: -4, dy: -4).intersection(rect)
+        guard !used.isNull, used.width > 0, used.height > 0 else { return }
+        let target = used.integral.intersection(rect)
         // 大きく広げたボードでも、線の画像が 8192 画素に収まるよう倍率を下げる。
-        let scale = min(inkScale, 8192 / max(rect.width, rect.height, 1))
-        let image = drawing.image(from: rect, scale: scale)
+        let scale = min(inkScale, 8192 / max(target.width, target.height, 1))
+        let image = drawing.image(from: target, scale: scale)
         guard let cgImage = image.cgImage else { return }
-        drawUpright(cgImage, in: rect, in: context)
+        drawUpright(cgImage, in: target, in: context)
     }
 
     /// 画像を、ページの画像座標（左上が原点・y が下向き）の rect に、向きを正しくして描く。
