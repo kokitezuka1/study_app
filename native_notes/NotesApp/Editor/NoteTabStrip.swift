@@ -18,6 +18,10 @@ final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionVi
     UICollectionViewDragDelegate, UICollectionViewDropDelegate {
     /// 帯の高さ（pt）。
     static let height: CGFloat = 44
+    /// 「タブが上」の時に、ナビゲーションバーの上に空ける高さ（帯 44 と、上下の 6 ずつのすき間）。
+    /// すき間が無いと、帯のガラスとバーのボタンのガラスが付いて重なって見えた（12/21）。
+    static let aboveGap: CGFloat = 6
+    static var aboveRowHeight: CGFloat { height + aboveGap * 2 }
     /// タブ1つの幅（今のアプリと同じ 180）。
     static let tabWidth: CGFloat = 180
     /// 左に縦に並べる時の帯の幅（pt）。
@@ -464,6 +468,7 @@ final class NoteTabsCoordinator: NSObject {
             refresh()
             return
         }
+        editorIsShown = true
         store.update(window: window) { $0.open(editor.document.id) }
         refresh()
     }
@@ -495,9 +500,18 @@ final class NoteTabsCoordinator: NSObject {
         return document.title
     }
 
+    /// 編集画面が今出ているか（editorDidAppear〜editorWillDisappear）。
+    /// 出ていない時は帯を出さない。本棚へ戻った後に届いた「本棚が変わった」の知らせで帯をバーの上へ戻してしまい、
+    /// ホームにタブの帯が残っていた（12/21）。
+    private var editorIsShown = false
+
     /// 帯を今のタブの並びで描き直し、出すか隠すかを決める。
     func refresh() {
         guard let editor, editor.isViewLoaded else { return }
+        guard editorIsShown, editor.navigationController?.topViewController === editor else {
+            setShown(false)
+            return
+        }
         guard let window = windowID, library != nil else {
             setShown(false)
             return
@@ -568,14 +582,14 @@ final class NoteTabsCoordinator: NSObject {
                 aboveConstraints = [
                     strip.leadingAnchor.constraint(equalTo: navigation.view.safeAreaLayoutGuide.leadingAnchor, constant: inset),
                     strip.trailingAnchor.constraint(equalTo: navigation.view.safeAreaLayoutGuide.trailingAnchor, constant: -inset),
-                    strip.bottomAnchor.constraint(equalTo: navigation.navigationBar.topAnchor),
+                    strip.bottomAnchor.constraint(equalTo: navigation.navigationBar.topAnchor, constant: -NoteTabStripView.aboveGap),
                     strip.heightAnchor.constraint(equalToConstant: NoteTabStripView.height),
                 ]
                 NSLayoutConstraint.activate(aboveConstraints)
                 aboveNavigation = navigation
             }
-            if navigation.additionalSafeAreaInsets.top != NoteTabStripView.height {
-                navigation.additionalSafeAreaInsets.top = NoteTabStripView.height
+            if navigation.additionalSafeAreaInsets.top != NoteTabStripView.aboveRowHeight {
+                navigation.additionalSafeAreaInsets.top = NoteTabStripView.aboveRowHeight
             }
             navigation.view.bringSubviewToFront(strip)
             if editor.navigationItem.titleView === barHolder { editor.navigationItem.titleView = nil }
@@ -598,7 +612,7 @@ final class NoteTabsCoordinator: NSObject {
         aboveConstraints = []
         if let navigation = aboveNavigation {
             if strip.superview === navigation.view { strip.removeFromSuperview() }
-            if navigation.additionalSafeAreaInsets.top == NoteTabStripView.height {
+            if navigation.additionalSafeAreaInsets.top == NoteTabStripView.aboveRowHeight {
                 navigation.additionalSafeAreaInsets.top = 0
             }
         }
@@ -607,6 +621,7 @@ final class NoteTabsCoordinator: NSObject {
 
     /// 編集画面が消える: ナビゲーションバーの上の帯を外す（本棚の上にタブが残らないように）。
     func editorWillDisappear() {
+        editorIsShown = false
         guard aboveNavigation != nil else { return }
         releaseAbove()
         strip.isHidden = true

@@ -24,6 +24,28 @@ enum LiquidGlass {
         return UIBlurEffect(style: fallback)
     }
 
+    /// 今の見た目の設定（文字・絵・色・余白）を、バーのボタンと同じシステムのガラスのボタンに移す（iPadOS 26）。
+    /// prominent は色の付いたガラス（元の塗りの色をガラスの色にする）。使えない端末ではそのまま返す。
+    static func glassButton(_ config: UIButton.Configuration, prominent: Bool) -> UIButton.Configuration {
+        #if compiler(>=6.2) && !targetEnvironment(macCatalyst)
+        if #available(iOS 26.0, *) {
+            var glass: UIButton.Configuration = prominent ? .prominentGlass() : .glass()
+            glass.title = config.title
+            glass.subtitle = config.subtitle
+            glass.image = config.image
+            glass.imagePlacement = config.imagePlacement
+            glass.imagePadding = config.imagePadding
+            glass.preferredSymbolConfigurationForImage = config.preferredSymbolConfigurationForImage
+            glass.titleTextAttributesTransformer = config.titleTextAttributesTransformer
+            glass.contentInsets = config.contentInsets
+            glass.baseForegroundColor = config.baseForegroundColor
+            if prominent { glass.baseBackgroundColor = config.baseBackgroundColor }
+            return glass
+        }
+        #endif
+        return config
+    }
+
     /// ボタンの形（iPadOS 26 は目立つガラスのボタン、それより前は今までの塗りのボタン）。
     static func prominentButton() -> UIButton.Configuration {
         #if compiler(>=6.2) && !targetEnvironment(macCatalyst)

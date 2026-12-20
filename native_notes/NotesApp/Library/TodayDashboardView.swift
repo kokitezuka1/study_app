@@ -316,7 +316,7 @@ final class TodayDashboardView: UIView {
         var closeConfig = UIButton.Configuration.plain()
         closeConfig.title = "閉じる"
         closeConfig.baseForegroundColor = accent
-        let closeButton = UIButton(configuration: closeConfig, primaryAction: UIAction { [weak self] _ in self?.onDismissChange?() })
+        let closeButton = UIButton(configuration: LiquidGlass.glassButton(closeConfig, prominent: false), primaryAction: UIAction { [weak self] _ in self?.onDismissChange?() })
         closeButton.accessibilityIdentifier = "briefChangeDismiss"
         var rebuildConfig = UIButton.Configuration.filled()
         rebuildConfig.title = "予定を作り直す"
@@ -324,7 +324,7 @@ final class TodayDashboardView: UIView {
         rebuildConfig.baseBackgroundColor = accent
         rebuildConfig.baseForegroundColor = .white
         rebuildConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)
-        let rebuildButton = UIButton(configuration: rebuildConfig, primaryAction: UIAction { [weak self] _ in self?.onRebuildAgenda?() })
+        let rebuildButton = UIButton(configuration: LiquidGlass.glassButton(rebuildConfig, prominent: true), primaryAction: UIAction { [weak self] _ in self?.onRebuildAgenda?() })
         rebuildButton.accessibilityIdentifier = "briefChangeRebuild"
         let buttons = UIStackView(arrangedSubviews: [UIView(), closeButton, rebuildButton])
         buttons.axis = .horizontal
@@ -446,7 +446,7 @@ final class TodayDashboardView: UIView {
             a.font = UIFont.preferredFont(forTextStyle: .footnote).withWeight(.semibold)
             return a
         }
-        let openButton = UIButton(configuration: open, primaryAction: UIAction { [weak self] _ in self?.onOpen?(.agenda) })
+        let openButton = UIButton(configuration: LiquidGlass.glassButton(open, prominent: false), primaryAction: UIAction { [weak self] _ in self?.onOpen?(.agenda) })
         openButton.accessibilityIdentifier = "todayDashboardOpenAgenda"
         openButton.setContentHuggingPriority(.required, for: .horizontal)
 
@@ -731,7 +731,7 @@ final class TodayDashboardView: UIView {
             a.font = UIFont.preferredFont(forTextStyle: .footnote).withWeight(.medium)
             return a
         }
-        let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onOpen?(.agenda) })
+        let button = UIButton(configuration: LiquidGlass.glassButton(config, prominent: false), primaryAction: UIAction { [weak self] _ in self?.onOpen?(.agenda) })
         button.accessibilityIdentifier = "dash-questions"
         button.contentHorizontalAlignment = .leading
         return padded(button, top: 6, bottom: 6, leading: 10, trailing: 16)
@@ -829,7 +829,7 @@ final class TodayDashboardView: UIView {
             a.font = UIFont.preferredFont(forTextStyle: .subheadline).withWeight(.semibold)
             return a
         }
-        let button = UIButton(configuration: config)
+        let button = UIButton(configuration: LiquidGlass.glassButton(config, prominent: true))
         button.isUserInteractionEnabled = false
         button.isAccessibilityElement = false
         button.setContentHuggingPriority(.required, for: .horizontal)
@@ -965,7 +965,7 @@ final class TodayDashboardView: UIView {
             a.font = UIFont.preferredFont(forTextStyle: .footnote).withWeight(.semibold)
             return a
         }
-        let actionButton = UIButton(configuration: action, primaryAction: UIAction { [weak self] _ in self?.onNowItem?(item) })
+        let actionButton = UIButton(configuration: LiquidGlass.glassButton(action, prominent: true), primaryAction: UIAction { [weak self] _ in self?.onNowItem?(item) })
         actionButton.accessibilityLabel = "\(item.actionTitle)：\(item.title)"
         actionButton.accessibilityIdentifier = "home-now-action"
         actionButton.setContentHuggingPriority(.required, for: .horizontal)

@@ -243,8 +243,11 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
             guard let self else { return }
             cell.contentConfiguration = self.headerContent(title: "フォルダ")
             // 今のアプリと同じく、「フォルダ」の見出しの右に「＋」（新しいフォルダ）と、たたむ印。
-            let add = UIButton(type: .system)
-            add.setImage(UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)), for: .normal)
+            // iPadOS 26 はバーのボタンと同じガラスのボタン（それより前は今までの文字だけのボタン）。
+            var addConfig = UIButton.Configuration.plain()
+            addConfig.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
+            addConfig.contentInsets = .zero
+            let add = UIButton(configuration: LiquidGlass.glassButton(addConfig, prominent: false))
             add.tintColor = DotTheme.isOn ? DotTheme.textSecondary : nil
             add.accessibilityIdentifier = "sidebarNewFolderButton"
             add.accessibilityLabel = "新しいフォルダ"

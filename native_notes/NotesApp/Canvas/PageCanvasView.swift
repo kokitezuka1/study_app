@@ -1,5 +1,8 @@
 import PencilKit
 import UIKit
+#if !targetEnvironment(macCatalyst)
+@preconcurrency import VisionKit
+#endif
 
 // ペンの設定（PenSettings）は Pens/PenSettings.swift。
 
@@ -262,6 +265,12 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     /// 暗記マーカー・画像・テキストの長押し（その物のメニューを出す）。
     private var itemPressGesture: UILongPressGestureRecognizer?
     private var textPressGesture: UILongPressGestureRecognizer?
+    #if !targetEnvironment(macCatalyst)
+    /// iOS 標準の文字の選択（下の extension）。
+    fileprivate var liveText: ImageAnalysisInteraction?
+    /// 読むたびに増やす（古い読み取りの結果を当てない）。
+    fileprivate var liveTextToken = 0
+    #endif
     private var editMenu: UIEditMenuInteraction?
 
     private var isUsingTool = false
@@ -389,13 +398,11 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         press.delegate = self
         itemPressGesture = press
         addGestureRecognizer(makeGesture(press))
-        // 何も無い所を指で長押し → そこの文字を選ぶ（物の長押しと重ならない時だけ始まる）。
-        let textPress = UILongPressGestureRecognizer(target: self, action: #selector(handleTextPress(_:)))
-        textPress.minimumPressDuration = 0.5
-        textPress.allowableMovement = 12
-        textPress.delegate = self
-        textPressGesture = textPress
-        addGestureRecognizer(makeGesture(textPress))
+        // 何も無い所を指で長押し → iOS 標準の文字の選択（写真アプリ・Safari と同じ。青いつまみで範囲を変え、
+        // コピー・調べる・翻訳などの標準のメニュー）。12/21「普通の iOS のやつにして欲しい」。
+        #if !targetEnvironment(macCatalyst)
+        installLiveText()
+        #endif
         let menu = UIEditMenuInteraction(delegate: self)
         addInteraction(menu)
         editMenu = menu
@@ -474,9 +481,15 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
             backgroundView.image = nil
             backgroundView.isHidden = true
             backgroundPixelsPerPoint = nil
+            #if !targetEnvironment(macCatalyst)
+            analyzeLiveText(nil)
+            #endif
             return
         }
         backgroundView.image = UIImage(cgImage: rendered.image)
+        #if !targetEnvironment(macCatalyst)
+        analyzeLiveText(rendered.image)
+        #endif
         // 元ページの層を隠している時は、敷いても見せない。
         backgroundView.isHidden = !layerSettings.isVisible(.background)
         backgroundPixelsPerPoint = rendered.pixelsPerPoint
@@ -1561,3 +1574,70 @@ extension PageCanvasView {
         ])
     }
 }
+
+
+// MARK: iOS 標準の文字の選択（Live Text）
+
+#if !targetEnvironment(macCatalyst)
+/// ページの元の画像（PDF・スキャン）の文字を、iOS 標準のやり方で選べるようにする（VisionKit の ImageAnalysisInteraction）。
+/// 指の長押しで単語が選ばれ、両端のつまみで範囲を変えられ、標準のメニュー（コピー・調べる・翻訳・共有など）が出る。
+/// 前はアプリ独自の読み取り画面を開いていた（12/21 に標準へ変えた）。ペンの長押しでは選ばない（書くのと重なるため）。
+/// 書き方は EditorTools/LiveTextSelection.swift（「文字をなぞって選ぶ」）と同じ。
+@MainActor
+private enum LiveTextShared {
+    static let analyzer = ImageAnalyzer()
+}
+
+/// 読む絵を Task に渡すための箱。
+private struct PageLiveTextImage: @unchecked Sendable {
+    let image: UIImage
+}
+
+extension PageCanvasView: @preconcurrency ImageAnalysisInteractionDelegate {
+    fileprivate func installLiveText() {
+        guard ImageAnalyzer.isSupported, liveText == nil else { return }
+        let interaction = ImageAnalysisInteraction()
+        interaction.delegate = self
+        interaction.preferredInteractionTypes = []
+        let before = Set((gestureRecognizers ?? []).map(ObjectIdentifier.init))
+        addInteraction(interaction)
+        // 標準の選択の長押しは指だけにする（ペンを止めて書き始めた時に選択が始まらないように）。
+        for gesture in gestureRecognizers ?? [] where !before.contains(ObjectIdentifier(gesture)) {
+            gesture.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        }
+        liveText = interaction
+    }
+
+    /// 背景の絵が変わった: 文字を読み直す（読み終わるまでは選べない）。
+    fileprivate func analyzeLiveText(_ image: CGImage?) {
+        guard let interaction = liveText else { return }
+        liveTextToken += 1
+        let token = liveTextToken
+        interaction.analysis = nil
+        interaction.preferredInteractionTypes = []
+        guard let image else { return }
+        let box = PageLiveTextImage(image: UIImage(cgImage: image))
+        var configuration = ImageAnalyzer.Configuration([.text])
+        configuration.locales = ["ja-JP", "en-US"]
+        let request = configuration
+        Task { @MainActor [weak self] in
+            let analysis = try? await LiveTextShared.analyzer.analyze(box.image, configuration: request)
+            guard let self, self.liveTextToken == token, let analysis, let interaction = self.liveText else { return }
+            interaction.analysis = analysis
+            interaction.preferredInteractionTypes = .textSelection
+        }
+    }
+
+    /// 背景の絵は、ページの枠いっぱいに引き伸ばして描いている（scaleToFill）。
+    func contentsRect(for interaction: ImageAnalysisInteraction) -> CGRect {
+        CGRect(x: 0, y: 0, width: 1, height: 1)
+    }
+
+    func interaction(_ interaction: ImageAnalysisInteraction, shouldBeginAt point: CGPoint,
+                     for interactionType: ImageAnalysisInteraction.InteractionTypes) -> Bool {
+        // 背景を隠している時、物（付箋・文字・画像）の上、文字を打つ道具・暗記マーカーの道具の時は、文字の選択はしない。
+        guard !backgroundView.isHidden else { return false }
+        return !hasMenuItem(at: point) && !isTextTool && !isMarkerTool
+    }
+}
+#endif
