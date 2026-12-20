@@ -365,6 +365,10 @@ final class NoteTabsCoordinator: NSObject {
     private(set) var tabsInBar = false
     /// ナビゲーションバーに置く時の入れ物。
     private let barHolder = NoteTabBarHolder()
+    /// 最後に帯の幅を測った時のバーの幅。
+    private var lastMeasuredBarWidth: CGFloat = 0
+    /// バーの幅ごとの、測った帯の幅（編集画面はタブを移るたびに作り直されるので、ここで引き継ぐ）。
+    private static var knownWidths: [Int: CGFloat] = [:]
 
     init(editor: NoteEditorViewController, store: NoteTabStore = .shared) {
         self.editor = editor
@@ -441,7 +445,11 @@ final class NoteTabsCoordinator: NSObject {
 
     /// 画面の並びが変わった（プレゼンテーションでバーを隠した時など。viewDidLayoutSubviews から）。
     func layoutDidChange() {
-        if tabsInBar { fitBarHolder() }
+        if tabsInBar {
+            fitBarHolder()
+            // 回転・Split View の直後はバーのボタンの位置が少し遅れて決まるので、もう一度測る。
+            DispatchQueue.main.async { [weak self] in self?.fitBarHolder() }
+        }
         let hidden = editor?.navigationController?.isNavigationBarHidden ?? false
         guard hidden != barWasHidden else { return }
         barWasHidden = hidden
@@ -523,26 +531,62 @@ final class NoteTabsCoordinator: NSObject {
     /// ナビゲーションバーの中の帯の幅を、左右のボタンの間に収まる幅にする。
     /// （大きいまま渡すと、バーが真ん中に置いて左右を切り、左のタブの名前が見えなくなっていた。）
     private func fitBarHolder() {
-        guard let bar = editor?.navigationController?.navigationBar, bar.bounds.width > 0 else { return }
-        var leadingEdge: CGFloat = 0
-        var trailingEdge: CGFloat = bar.bounds.width
-        func walk(_ view: UIView) {
-            for sub in view.subviews where !sub.isHidden && sub.alpha > 0.01 {
-                if sub === barHolder || sub.isDescendant(of: barHolder) { continue }
-                if sub is UIControl, sub.bounds.width > 0, sub.bounds.width < bar.bounds.width * 0.5 {
-                    let frame = sub.convert(sub.bounds, to: bar)
-                    if frame.midX < bar.bounds.midX {
-                        leadingEdge = max(leadingEdge, frame.maxX)
-                    } else {
-                        trailingEdge = min(trailingEdge, frame.minX)
-                    }
-                    continue
-                }
-                walk(sub)
-            }
+        guard let bar = editor?.navigationController?.navigationBar, bar.bounds.width > 0,
+              barHolder.window != nil else { return }
+        // バーの幅が変わった（回転・Split View・初めて置いた）時は、いったん細くしてボタンを本来の位置に並べさせ、
+        // 並んだ後で測り直す（帯が広すぎると右のボタンが押し出され、正しく測れないため）。
+        if abs(bar.bounds.width - lastMeasuredBarWidth) > 1 {
+            lastMeasuredBarWidth = bar.bounds.width
+            // 同じバーの幅で前に測った幅があれば、それから始める（タブを移るたびに細くなって見えないよう）。
+            barHolder.fittedWidth = Self.knownWidths[Int(bar.bounds.width.rounded())] ?? 240
+            DispatchQueue.main.async { [weak self] in self?.fitBarHolder() }
+            return
         }
-        walk(bar)
-        let width = max(160, trailingEdge - leadingEdge - 24)
+        // 編集画面のバーは .editor の並び: 帯（titleView）は左のボタン（戻る・元に戻す）のすぐ右に置かれ、
+        // その右に題名のメニューの「▾」が付く。帯の右端から右へ「指が当たる所」を調べて、
+        // ▾ を飛ばした次のボタン（目・検索…）までを使える幅にする。
+        // （ボタンの中身の作りは iOS ごとに違うので、view の並びではなく hitTest で測る。）
+        let holderFrame = barHolder.convert(barHolder.bounds, to: bar)
+        let y = holderFrame.midY
+        let step: CGFloat = 2
+        func hitsButton(at x: CGFloat) -> Bool {
+            guard let hit = bar.hitTest(CGPoint(x: x, y: y), with: nil), hit !== bar else { return false }
+            if hit === barHolder || hit.isDescendant(of: barHolder) { return false }
+            var view: UIView? = hit
+            while let current = view, current !== bar {
+                if current is UIControl { return true }
+                if current.gestureRecognizers?.isEmpty == false, current.bounds.width < bar.bounds.width * 0.5 { return true }
+                view = current.superview
+            }
+            return false
+        }
+        let limit = bar.bounds.width - bar.safeAreaInsets.right
+        var x = holderFrame.maxX + 1
+        var reserved: CGFloat = 0
+        // 帯のすぐ右（44pt 以内）にある小さいボタンは題名の ▾。その分は空けておく。
+        var chevronEnd: CGFloat?
+        var probe = x
+        while probe < min(holderFrame.maxX + 44, limit) {
+            if hitsButton(at: probe) {
+                var end = probe
+                while end < limit, hitsButton(at: end) { end += step }
+                if end - probe < 56 { chevronEnd = end }
+                break
+            }
+            probe += step
+        }
+        if let chevronEnd {
+            reserved = chevronEnd - holderFrame.maxX
+            x = chevronEnd + 4
+        }
+        var trailingEdge = limit - bar.layoutMargins.right
+        while x < limit {
+            if hitsButton(at: x) { trailingEdge = x; break }
+            x += step
+        }
+        let gap: CGFloat = 12
+        let width = max(160, trailingEdge - gap - reserved - holderFrame.minX)
+        Self.knownWidths[Int(bar.bounds.width.rounded())] = width
         if abs(barHolder.fittedWidth - width) > 1 {
             barHolder.fittedWidth = width
         }
