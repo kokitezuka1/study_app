@@ -745,6 +745,9 @@ actor HomeSyncEngine {
         }
     }
 
+    /// ノートのページをまとめて取る時の、1回の上限（サーバーの1回の上限に合わせる）。
+    static let bulkPageLimit = 500
+
     /// 最後に受信が最後までうまくいった時刻（ミリ秒）の覚え書きのキー。墓石を捨てるかの判断に使う。
     static let lastPullOkKey = "lastPullOkMs"
 
@@ -836,7 +839,23 @@ actor HomeSyncEngine {
             let goneMap = SyncJSON.object(metaPlain["pagesGone"]) ?? [:]
             var have = Set(localJSON.map(Self.pageIDs) ?? [])
             for r in pageRecords { if let id = SyncJSON.string(r["page_id"]) { have.insert(id) } }
-            for id in pageIdsOrder where !have.contains(id) && goneMap[id] == nil {
+            var missing = pageIdsOrder.filter { !have.contains($0) && goneMap[$0] == nil }
+            // 手元に無いページが多い時（入れ直した直後など）は、そのノートのページをまとめて取る
+            // （1ページずつ取ると、何千ページもあるとノートが出るまでとても時間がかかるため）。
+            if missing.count >= 3 {
+                let wanted = Set(missing)
+                // まとめて取れなかった時（遅い回線で時間切れなど）は、今までどおり1ページずつ取る。
+                let bulk = (try? await api.list("pages", filter: "note_id = \"\(noteID)\"", sort: "updated",
+                                                limit: Self.bulkPageLimit)) ?? []
+                for record in bulk {
+                    guard let id = SyncJSON.string(record["page_id"]), wanted.contains(id) else { continue }
+                    have.insert(id)
+                    guard record["deleted"] != .bool(true), SyncJSON.object(record["data"]) != nil else { continue }
+                    records.append(record)
+                }
+                missing = missing.filter { !have.contains($0) }
+            }
+            for id in missing {
                 guard let record = try await api.get("pages", HomeSyncRecordID.page(id)),
                       record["deleted"] != .bool(true), SyncJSON.object(record["data"]) != nil else { continue }
                 records.append(record)
