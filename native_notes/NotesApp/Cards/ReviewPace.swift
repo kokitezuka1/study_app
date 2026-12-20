@@ -127,6 +127,6 @@ enum ReviewPaceSettings {
                      defaults: UserDefaults = .standard) -> ReviewPace {
         if let chosen = override(for: deckId, defaults: defaults) { return chosen }
         if let card, let byCard = ReviewPace.detect(card: card) { return byCard }
-        return info.map(ReviewPace.detect) ?? .standard
+        return info.map { ReviewPace.detect($0) } ?? .standard
     }
 }
