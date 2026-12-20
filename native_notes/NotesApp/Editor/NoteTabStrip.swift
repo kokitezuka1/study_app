@@ -144,7 +144,35 @@ final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionVi
         if !visible.contains(attributes.frame) {
             collectionView.scrollRectToVisible(attributes.frame.insetBy(dx: -8, dy: -4), animated: false)
         }
+        snapToTabStart()
         Self.lastOffset = collectionView.contentOffset
+    }
+
+    /// 一番左（上）のタブが途中で切れて、名前の見えない欠片だけ残らないよう、そのタブの始まりへ合わせる。
+    /// （帯の幅が変わった後に前の位置を引き継ぐと、左端のタブが切れて空のタブのように見えていた。）
+    private func snapToTabStart() {
+        let offset = collectionView.contentOffset
+        let position = isVertical ? offset.y : offset.x
+        guard position > 0.5 else { return }
+        let visible = CGRect(origin: offset, size: collectionView.bounds.size)
+        let firstCut = collectionView.indexPathsForVisibleItems
+            .compactMap { collectionView.layoutAttributesForItem(at: $0)?.frame }
+            .filter { isVertical ? ($0.minY < visible.minY && $0.maxY > visible.minY)
+                                 : ($0.minX < visible.minX && $0.maxX > visible.minX) }
+            .first
+        guard let cut = firstCut else { return }
+        let start = max(0, (isVertical ? cut.minY : cut.minX) - (isVertical ? 0 : flowLayout.sectionInset.left))
+        collectionView.contentOffset = isVertical ? CGPoint(x: 0, y: start) : CGPoint(x: start, y: 0)
+    }
+
+    /// 最後に帯を置いた場所（"bar" / "top" / "side"）。
+    private static var lastPlacement: String?
+
+    /// 帯の置き場所（バーの中・上・左）が前と変わった時だけ、前の位置は当てにならないので左端から数え直す。
+    /// （タブを移るたびに帯は作り直されるので、同じ置き場所なら位置は引き継ぐ。）
+    static func placementChanged(to placement: String) {
+        if let last = lastPlacement, last != placement { lastOffset = .zero }
+        lastPlacement = placement
     }
 
     /// 中身を入れ替える（同じなら何もしない）。開いているタブが見えるようにスクロールする。
@@ -413,6 +441,7 @@ final class NoteTabsCoordinator: NSObject {
 
     /// 画面の並びが変わった（プレゼンテーションでバーを隠した時など。viewDidLayoutSubviews から）。
     func layoutDidChange() {
+        if tabsInBar { fitBarHolder() }
         let hidden = editor?.navigationController?.isNavigationBarHidden ?? false
         guard hidden != barWasHidden else { return }
         barWasHidden = hidden
@@ -491,11 +520,40 @@ final class NoteTabsCoordinator: NSObject {
         }
     }
 
+    /// ナビゲーションバーの中の帯の幅を、左右のボタンの間に収まる幅にする。
+    /// （大きいまま渡すと、バーが真ん中に置いて左右を切り、左のタブの名前が見えなくなっていた。）
+    private func fitBarHolder() {
+        guard let bar = editor?.navigationController?.navigationBar, bar.bounds.width > 0 else { return }
+        var leadingEdge: CGFloat = 0
+        var trailingEdge: CGFloat = bar.bounds.width
+        func walk(_ view: UIView) {
+            for sub in view.subviews where !sub.isHidden && sub.alpha > 0.01 {
+                if sub === barHolder || sub.isDescendant(of: barHolder) { continue }
+                if sub is UIControl, sub.bounds.width > 0, sub.bounds.width < bar.bounds.width * 0.5 {
+                    let frame = sub.convert(sub.bounds, to: bar)
+                    if frame.midX < bar.bounds.midX {
+                        leadingEdge = max(leadingEdge, frame.maxX)
+                    } else {
+                        trailingEdge = min(trailingEdge, frame.minX)
+                    }
+                    continue
+                }
+                walk(sub)
+            }
+        }
+        walk(bar)
+        let width = max(160, trailingEdge - leadingEdge - 24)
+        if abs(barHolder.fittedWidth - width) > 1 {
+            barHolder.fittedWidth = width
+        }
+    }
+
     /// 帯を、ナビゲーションバーの中か、編集画面の上（ナビゲーションバーの下）へ移す。
     private func moveStrip(toBar: Bool) {
         guard let editor else { return }
         if toBar {
             guard strip.superview !== barHolder else { return }
+            NoteTabStripView.placementChanged(to: "bar")
             NSLayoutConstraint.deactivate(topConstraints + leftConstraints)
             strip.removeFromSuperview()
             barHolder.addSubview(strip)
@@ -506,8 +564,10 @@ final class NoteTabsCoordinator: NSObject {
                 strip.bottomAnchor.constraint(equalTo: barHolder.bottomAnchor),
             ])
             editor.navigationItem.titleView = barHolder
+            DispatchQueue.main.async { [weak self] in self?.fitBarHolder() }
         } else {
             guard strip.superview !== editor.view else { return }
+            NoteTabStripView.placementChanged(to: strip.isVertical ? "side" : "top")
             strip.removeFromSuperview()
             editor.view.addSubview(strip)
             NSLayoutConstraint.activate(strip.isVertical ? leftConstraints : topConstraints)
@@ -573,11 +633,19 @@ final class NoteTabBarHolder: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        setContentHuggingPriority(.defaultLow, for: .horizontal)
+        setContentHuggingPriority(.required, for: .horizontal)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override var intrinsicContentSize: CGSize { CGSize(width: 10_000, height: 40) }
+    /// 左右のボタンの間の幅（NoteTabsCoordinator が測って入れる）。
+    var fittedWidth: CGFloat = 400 {
+        didSet {
+            invalidateIntrinsicContentSize()
+            frame.size.width = fittedWidth
+        }
+    }
+
+    override var intrinsicContentSize: CGSize { CGSize(width: fittedWidth, height: 40) }
 }
