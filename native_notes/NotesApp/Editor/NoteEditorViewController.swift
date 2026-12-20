@@ -34,6 +34,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     let remoteUndo = RemoteUndoTracker()
     /// ペンケース・消しゴムの設定（Pens/PenToolbox.swift。保存もそこ）。
     private let penBox = PenToolbox()
+    /// 名前が自動のままなら、中身から名前を考えて付ける（AI/NoteAutoTitle.swift）。
+    private lazy var autoTitle = NoteAutoTitleController(editor: self)
     private var pens: [PenSettings] { penBox.pens }
     private var activePen = 0 {
         didSet { if oldValue != activePen { rememberPensForNote() } }
@@ -279,6 +281,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         AppServices.shared?.sync.noteOpened(document.id)
         applyPencilMode()
         noteTabs.editorDidAppear()
+        autoTitle.editorDidAppear()
     }
 
     /// Apple標準の道具パレット（握ると出る）には、エディタが first responder である必要がある。
@@ -306,6 +309,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        autoTitle.cancel()
         endTextEditing()
         rememberCurrentPage()
         pencilPalette.dismiss(animated: false)
@@ -1192,6 +1196,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             AppServices.shared?.sync.noteSaved(document.id)
             // 無限フリーボードは、書いたものが端に近づいたら広げる（少し待ってから。Editor/PageBoardController.swift）。
             pageBoards.documentDidChange()
+            autoTitle.documentDidChange()
         }
         updateUndoButtons()
         if isShowingSearch {
@@ -2415,6 +2420,20 @@ extension NoteEditorViewController: NoteAIHost {
     func aiApplyDocumentChange(actionName: String, _ change: (inout StudyDocument) -> Void) {
         changePages(actionName: actionName) { change(&$0) }
         if title != document.title { title = document.title }
+    }
+
+    /// 自動の名前づけが読む PDF（読み込んだプリントの元の PDF。無いノートもある）。
+    var autoTitlePDFURL: URL { store.pdfURL(noteID: document.id) }
+
+    /// 自動の名前づけに見せる1ページ目の絵（本棚のサムネイルと同じ描き方。最初にできた1枚だけ渡す）。
+    func autoTitleFirstPageImage(_ completion: @escaping @MainActor @Sendable (UIImage?) -> Void) {
+        guard !document.pages.isEmpty else { completion(nil); return }
+        let renderer = LibraryController.sharedThumbnails(for: store)
+        let once = AutoTitleOnce()
+        renderer.render(document, fetchIfMissing: false) { image in
+            guard once.take() else { return }
+            completion(image)
+        }
     }
 
     func aiRename(to title: String) {

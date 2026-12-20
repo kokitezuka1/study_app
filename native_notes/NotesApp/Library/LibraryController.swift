@@ -30,7 +30,7 @@ final class LibraryController {
 
     private static var thumbnailRenderers: [String: NoteThumbnailRenderer] = [:]
 
-    private static func sharedThumbnails(for store: DocumentStore) -> NoteThumbnailRenderer {
+    static func sharedThumbnails(for store: DocumentStore) -> NoteThumbnailRenderer {
         let key = store.images.directory.path
         if let existing = thumbnailRenderers[key] { return existing }
         let pdfDirectory = store.pdfDirectory

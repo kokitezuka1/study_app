@@ -219,13 +219,16 @@ final class SettingsViewController: UITableViewController, UISearchResultsUpdati
                     value: { ExternalAccessSettings.shared.writePolicy.label },
                     action: { $0.showSetting(ExternalAccessSettingsViewController()) }, keywords: "ショートカット"),
             ]),
-            Group(title: "AI", footer: "エージェントにどこまで任せるかと、AIの答え方（囲んで質問の送り先・返事の速さ）です。", rows: [
+            Group(title: "AI", footer: "エージェントにどこまで任せるかと、AIの答え方（囲んで質問の送り先・返事の速さ）です。名前の自動は「ノート 12/20」のような名前のままのノートだけに付けます。", rows: [
                 Row(title: "エージェント", symbol: "sparkles", color: .systemPurple,
                     value: { AgentSettings.mode().label },
                     action: { $0.present(NoteAgent.makeSettings(), animated: true) }, keywords: "任せる 確認", presents: true),
                 Row(title: "AIの答え方", symbol: "slider.horizontal.3", color: .systemPurple,
                     value: { nil },
                     action: { $0.showSetting(AISettingsViewController(preferencesOnly: true)) }, keywords: "質問 速さ"),
+                Row(title: "ノートの名前を自動で付ける", symbol: "character.cursor.ibeam", color: .systemPurple,
+                    value: { nil }, action: { _ in }, keywords: "題名 タイトル 名前 自動",
+                    toggle: (get: { NoteAutoTitleSettings.isEnabled() }, set: { NoteAutoTitleSettings.setEnabled($0) })),
             ]),
         ]
     }
