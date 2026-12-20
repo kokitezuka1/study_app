@@ -289,10 +289,10 @@ final class PageImageBackgrounds: @unchecked Sendable {
         cache.totalCostLimit = Self.cacheLimitBytes
     }
 
-    /// 背景を返す（覚えていればすぐ、無ければ読んでから。どちらもメインスレッド）。読めなければ呼ばない。
     /// 手元に無くてサーバーへ取りに行っている画像のキー（メインスレッドだけで触る）。
     private var fetching: Set<String> = []
 
+    /// 背景を返す（覚えていればすぐ、無ければ読んでから。どちらもメインスレッド）。読めなければ呼ばない。
     /// 手元に画像が無い時は、家のサーバーから取ってきてからもう一度読む（同期は画像を後から少しずつ取るため、
     /// 開いたページの背景がまだ届いていないことがある）。
     @MainActor
