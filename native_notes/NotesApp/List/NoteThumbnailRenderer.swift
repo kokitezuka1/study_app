@@ -41,8 +41,14 @@ final class NoteThumbnailRenderer: @unchecked Sendable {
         cache.object(forKey: Self.key(document) as NSString)?.image
     }
 
+    /// 画像を取りに行っているノート（メインスレッドだけで触る）。
+    private var fetchingNotes: Set<String> = []
+
     /// 1ページ目を描く。出来たら completion（メインスレッド）。ページが無ければ呼ばない。
-    func render(_ document: StudyDocument, completion: @escaping @MainActor @Sendable (UIImage) -> Void) {
+    /// 1ページ目の背景や貼った画像がまだ届いていなければ、まず今ある分で描いて返し、
+    /// 家のサーバーから取れたら描き直してもう一度 completion を呼ぶ。
+    func render(_ document: StudyDocument, fetchIfMissing: Bool = true,
+                completion: @escaping @MainActor @Sendable (UIImage) -> Void) {
         if let image = cached(for: document) {
             Task { @MainActor in completion(image) }
             return
@@ -73,7 +79,32 @@ final class NoteThumbnailRenderer: @unchecked Sendable {
             }
             let rendered = RenderedThumbnail(image: image)
             if !missingImage { cache.setObject(rendered, forKey: key as NSString, cost: rendered.byteCost) }
-            Task { @MainActor in completion(rendered.image) }
+            Task { @MainActor in
+                completion(rendered.image)
+                if missingImage && fetchIfMissing { self.fetchImagesThenRender(document, page: page, completion: completion) }
+            }
+        }
+    }
+
+    /// 1ページ目の画像を家のサーバーから取り、取れたら描き直す（1回だけ）。
+    @MainActor
+    private func fetchImagesThenRender(_ document: StudyDocument, page: StudyPage,
+                                       completion: @escaping @MainActor @Sendable (UIImage) -> Void) {
+        guard let sync = AppServices.shared?.sync, !fetchingNotes.contains(document.id) else { return }
+        let directory = imageDirectory
+        let keys = ([page.imageKey] + page.imageNotes.map(\.imageKey)).filter { key in
+            HomeSyncFiles.isSafeBlobKey(key)
+                && !FileManager.default.fileExists(atPath: directory.appendingPathComponent(key).path)
+        }
+        guard !keys.isEmpty else { return }
+        fetchingNotes.insert(document.id)
+        Task { @MainActor in
+            var fetched = false
+            for key in keys {
+                if await sync.ensureBlob(key) != nil { fetched = true }
+            }
+            self.fetchingNotes.remove(document.id)
+            if fetched { self.render(document, fetchIfMissing: false, completion: completion) }
         }
     }
 

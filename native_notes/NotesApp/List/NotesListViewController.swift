@@ -215,10 +215,17 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         refreshTodayDashboard()
     }
 
+    /// 「今日」の欄を最後に並べた時の一覧の幅。
+    private var lastDashboardWidth: CGFloat = 0
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         // 幅が変わって「今日」の欄の並び（iPhone の並び・横並び・縦積み・数字の帯の 2×2）が変わったら、描き直す。
-        if layoutShowsTodayDashboard, let shown = todayDashboardLayout, shown != currentHomeLayout() {
+        // 並びの種類が同じでも幅が変わったら（サイドバーを出した・隠した時）、欄を今の幅で並べ直す（はみ出して切れないように）。
+        let width = collectionView.bounds.width
+        if layoutShowsTodayDashboard, let shown = todayDashboardLayout,
+           shown != currentHomeLayout() || abs(width - lastDashboardWidth) > 0.5 {
+            lastDashboardWidth = width
             refreshTodayDashboard()
         }
     }

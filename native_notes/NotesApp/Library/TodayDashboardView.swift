@@ -108,13 +108,8 @@ final class TodayDashboardView: UIView {
         if let reason = brief.changeReason {
             stack.addArrangedSubview(changeBanner(reason))
         }
-        // 「今日の復習を始める」（ワンタップで今日の復習を始める。今日の分が無い日は「今日の復習は終わり」）。
-        // 「今日」の欄を隠した時は出さない（その時は今からやることに「今日の復習」の行が出る）。
-        if top.showsToday {
-            let start = reviewStartCard()
-            stack.addArrangedSubview(start)
-            stack.setCustomSpacing(16, after: start)
-        }
+        // 「今日の復習を始める」の帯は、今のアプリのホームに無いので出さない（本人の希望でホームを今のアプリと同じに）。
+        // 今日の復習は ⌘R・「⋯ › 今日の復習」・「今日」の欄の暗記マーカーとカードから始められる。
         // Swift だけの欄: 今からやること → 最近開いたノート（iPhone も同じ順）。
         if let now = top.now {
             addSection("今からやること", content: nowCard(now))
