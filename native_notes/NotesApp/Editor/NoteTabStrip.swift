@@ -44,8 +44,7 @@ final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionVi
     private(set) var activeID: String?
     private let collectionView: UICollectionView
     private let flowLayout: UICollectionViewFlowLayout
-    // iPadOS 26 は Liquid Glass（上の帯ではまわりのボタンと同じカプセル形）。それより前は今までのすりガラス。
-    private let background = UIVisualEffectView(effect: LiquidGlass.effect(fallback: .systemChromeMaterial))
+    private let background = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
     private let hairline = UIView()
 
     /// 左に縦に並べるか（false なら上に横に並べる）。
@@ -94,15 +93,6 @@ final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionVi
         background.frame = bounds
         let sizeChanged = collectionView.frame.size != bounds.size
         collectionView.frame = bounds
-        // 上の帯のガラスは、まわりのボタンと同じカプセル形にし、タブもその中で切る。縁の線は要らない。
-        let capsule = LiquidGlass.isAvailable && !isVertical
-        let radius: CGFloat = capsule ? bounds.height / 2 : 0
-        for view in [background, collectionView] as [UIView] {
-            view.layer.cornerRadius = radius
-            view.layer.cornerCurve = .continuous
-            view.clipsToBounds = capsule
-        }
-        hairline.isHidden = capsule
         let line = 1 / max(traitCollection.displayScale, 1)
         if isVertical {
             // 左の帯: 縁の線は右に。
@@ -358,14 +348,8 @@ final class NoteTabCell: UICollectionViewCell {
             ? .systemFont(ofSize: 14, weight: .semibold)
             : .systemFont(ofSize: 14, weight: .regular)
         titleLabel.textColor = active ? .label : .secondaryLabel
-        // 開いているタブ: ガラスの上では薄い面（カプセル）、それより前は今までの白い面。
-        if LiquidGlass.isAvailable {
-            contentView.backgroundColor = active ? UIColor.label.withAlphaComponent(0.12) : .clear
-            contentView.layer.cornerRadius = contentView.bounds.height > 0 ? contentView.bounds.height / 2 : 17
-        } else {
-            contentView.backgroundColor = active ? .systemBackground.withAlphaComponent(0.85) : .clear
-        }
-        contentView.layer.borderColor = (active && !LiquidGlass.isAvailable ? UIColor.separator : UIColor.clear).cgColor
+        contentView.backgroundColor = active ? .systemBackground.withAlphaComponent(0.85) : .clear
+        contentView.layer.borderColor = (active ? UIColor.separator : UIColor.clear).cgColor
         titleLabel.isAccessibilityElement = true
         titleLabel.accessibilityLabel = title
         titleLabel.accessibilityTraits = active ? [.button, .selected] : [.button]
