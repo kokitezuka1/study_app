@@ -74,7 +74,7 @@ private final class SuggestionBox: UIView {
 
         for (symbol, color, label, accept) in [("checkmark.circle.fill", UIColor.systemGreen, "採用", true),
                                                ("xmark.circle.fill", UIColor.systemGray, "不採用", false)] {
-            var config = UIButton.Configuration.plain()
+            var config = LiquidGlass.plain()
             config.image = UIImage(systemName: symbol)
             config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 20)
             config.baseForegroundColor = color
@@ -134,8 +134,8 @@ final class MarkerSuggestionBar: UIView {
 
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let label = UILabel()
-    private let acceptAll = UIButton(configuration: .borderedProminent())
-    private let cancel = UIButton(configuration: .plain())
+    private let acceptAll = UIButton(configuration: LiquidGlass.borderedProminent())
+    private let cancel = UIButton(configuration: LiquidGlass.plain())
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -152,13 +152,13 @@ final class MarkerSuggestionBar: UIView {
 
         label.font = .preferredFont(forTextStyle: .subheadline)
         label.adjustsFontForContentSizeCategory = true
-        var all = UIButton.Configuration.borderedProminent()
+        var all = LiquidGlass.borderedProminent()
         all.title = "すべて採用"
         all.buttonSize = .small
         all.cornerStyle = .capsule
         acceptAll.configuration = all
         acceptAll.addAction(UIAction { [weak self] _ in self?.onAcceptAll?() }, for: .primaryActionTriggered)
-        var stop = UIButton.Configuration.plain()
+        var stop = LiquidGlass.plain()
         stop.image = UIImage(systemName: "xmark")
         stop.buttonSize = .small
         cancel.configuration = stop

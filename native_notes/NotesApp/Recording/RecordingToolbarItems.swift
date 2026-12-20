@@ -48,7 +48,7 @@ final class RecordingToolbarItems: NSObject {
         recordingsItem = UIBarButtonItem(image: UIImage(systemName: "waveform"), primaryAction: nil, menu: nil)
         super.init()
 
-        var config = UIButton.Configuration.plain()
+        var config = LiquidGlass.plain()
         config.imagePadding = 4
         config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in

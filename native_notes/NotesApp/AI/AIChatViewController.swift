@@ -605,7 +605,7 @@ final class AIChatViewController: UIViewController, UITableViewDataSource, UITab
             cell.accessoryView = nil
             // 家のサーバーにつながらない・合言葉が違うときは、その場から「つなぐ先」を開ける。
             if let errorText, HomeServerProblem.isConnectionMessage(errorText) {
-                var button = UIButton.Configuration.bordered()
+                var button = LiquidGlass.bordered()
                 button.title = ConnectionsEntry.buttonTitle
                 button.cornerStyle = .capsule
                 button.buttonSize = .small
@@ -756,7 +756,7 @@ final class AIProposalCell: UITableViewCell {
         stack.addArrangedSubview(header)
 
         for (index, op) in state.proposal.ops.enumerated() {
-            var config = UIButton.Configuration.plain()
+            var config = LiquidGlass.plain()
             let on = state.selected.contains(index)
             config.image = UIImage(systemName: on ? "checkmark.circle.fill" : "circle")
             config.imagePadding = 8
@@ -784,7 +784,7 @@ final class AIProposalCell: UITableViewCell {
             report.text = state.noteUndone ? "適用しました（ノートを戻しました）" : (state.report.isEmpty ? "適用しました" : state.report)
             stack.addArrangedSubview(report)
             if state.noteUndoable && !state.noteUndone {
-                var undo = UIButton.Configuration.tinted()
+                var undo = LiquidGlass.tinted()
                 undo.title = "元に戻す"
                 undo.image = UIImage(systemName: "arrow.uturn.backward")
                 undo.imagePadding = 6
@@ -794,7 +794,7 @@ final class AIProposalCell: UITableViewCell {
                 stack.addArrangedSubview(wrapLeading(button))
             }
         } else {
-            var apply = UIButton.Configuration.filled()
+            var apply = LiquidGlass.filled()
             let count = state.selected.count
             apply.title = count == state.proposal.ops.count ? "下見して適用" : "\(count)件を下見して適用"
             apply.image = UIImage(systemName: "eye")
@@ -875,6 +875,7 @@ final class AIChatInputBar: UIView, UITextViewDelegate {
 
         sendButton.translatesAutoresizingMaskIntoConstraints = false
         sendButton.setImage(UIImage(systemName: "arrow.up.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 28)), for: .normal)
+        LiquidGlass.adopt(sendButton, prominent: true, image: UIImage(systemName: "arrow.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)))
         sendButton.accessibilityLabel = "送信"
         sendButton.accessibilityIdentifier = "ai-chat-send"
         sendButton.addAction(UIAction { [weak self] _ in self?.onSend?() }, for: .touchUpInside)

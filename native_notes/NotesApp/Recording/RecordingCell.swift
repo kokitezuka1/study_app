@@ -84,14 +84,14 @@ final class RecordingCell: UITableViewCell {
     }
 
     private func build() {
-        var playConfig = UIButton.Configuration.plain()
+        var playConfig = LiquidGlass.plain()
         playConfig.image = UIImage(systemName: "play.circle.fill")
         playConfig.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 30, weight: .regular)
         playConfig.contentInsets = .zero
         playButton.configuration = playConfig
         playButton.addAction(UIAction { [weak self] _ in self?.onPlay?() }, for: .primaryActionTriggered)
 
-        var infoConfig = UIButton.Configuration.plain()
+        var infoConfig = LiquidGlass.plain()
         infoConfig.image = UIImage(systemName: "info.circle")
         infoConfig.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
         infoButton.configuration = infoConfig
@@ -144,7 +144,7 @@ final class RecordingCell: UITableViewCell {
         configureIcon(deleteButton, symbol: "trash", label: "削除") { [weak self] in self?.onDelete?() }
         deleteButton.configuration?.baseForegroundColor = .systemRed
 
-        var pageConfig = UIButton.Configuration.plain()
+        var pageConfig = LiquidGlass.plain()
         pageConfig.image = UIImage(systemName: "doc.text")
         pageConfig.imagePadding = 4
         pageConfig.buttonSize = .small
@@ -178,7 +178,7 @@ final class RecordingCell: UITableViewCell {
     }
 
     private func configureIcon(_ button: UIButton, symbol: String, label: String, action: @escaping @MainActor @Sendable () -> Void) {
-        var config = UIButton.Configuration.plain()
+        var config = LiquidGlass.plain()
         config.image = UIImage(systemName: symbol)
         config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .title3)
         button.configuration = config

@@ -153,7 +153,7 @@ final class NoteLockViewController: UIViewController {
         config.image = UIImage(systemName: "lock.fill")
         config.text = noteTitle.isEmpty ? "ロックされたノート" : noteTitle
         config.secondaryText = message ?? "このノートはロックされています"
-        var button = UIButton.Configuration.borderedProminent()
+        var button = LiquidGlass.borderedProminent()
         let biometry: NoteLockBiometry? = {
             if case .available(let kind) = lock.availability() { return kind }
             return nil

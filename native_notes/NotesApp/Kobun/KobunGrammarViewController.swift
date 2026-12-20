@@ -189,7 +189,7 @@ final class KobunEntryViewController: UIViewController {
     private let books: RefBookStore
 
     private let tagLabel = UILabel()
-    private let linkButton = UIButton(configuration: .tinted())
+    private let linkButton = UIButton(configuration: LiquidGlass.tinted())
 
     init(entry: KobunEntry, handlers: KobunPasteHandlers = KobunPasteHandlers(), kind: KobunDictionaryKind? = nil,
          links: RefBookLinkStore = .shared, books: RefBookStore = .shared) {
@@ -441,7 +441,7 @@ final class KobunEntryViewController: UIViewController {
         var items: [UIBarButtonItem] = []
         if handlers.refBookSheet != nil {
             // 文字と印のボタン（どこを押せばよいか分かるように）。
-            var config = UIButton.Configuration.plain()
+            var config = LiquidGlass.plain()
             config.title = "文法書のページ"
             config.image = UIImage(systemName: "book.pages")
             config.imagePadding = 6

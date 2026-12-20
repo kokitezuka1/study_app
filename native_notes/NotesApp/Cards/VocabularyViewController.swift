@@ -116,7 +116,7 @@ final class VocabularyViewController: UITableViewController {
             config.image = UIImage(systemName: "character.book.closed")
             config.text = "単語帳はまだ空です"
             config.secondaryText = "右上の＋から手入力で追加できます。"
-            var button = UIButton.Configuration.borderedProminent()
+            var button = LiquidGlass.borderedProminent()
             button.title = "追加"
             config.button = button
             config.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.edit(nil) }

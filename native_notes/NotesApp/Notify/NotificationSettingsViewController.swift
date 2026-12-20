@@ -173,7 +173,7 @@ final class NotificationSettingsViewController: UITableViewController {
             content.text = "知らせる時"
             content.image = UIImage(systemName: "bell.badge")
             content.textProperties.color = service.settings.agenda ? .label : .secondaryLabel
-            var configuration = UIButton.Configuration.plain()
+            var configuration = LiquidGlass.plain()
             configuration.title = Self.leadText(service.settings.agendaLead)
             configuration.image = UIImage(systemName: "chevron.up.chevron.down")
             configuration.imagePlacement = .trailing

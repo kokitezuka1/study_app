@@ -21,7 +21,7 @@ final class MorningAudioViewController: UIViewController {
     private let slider = UISlider()
     private let elapsedLabel = UILabel()
     private let remainingLabel = UILabel()
-    private let playButton = UIButton(configuration: .filled())
+    private let playButton = UIButton(configuration: LiquidGlass.filled())
     private let speedControl = UISegmentedControl(items: MorningAudio.speeds.map { "×\(MorningAudioViewController.speedText($0))" })
 
     /// シートに入れて出す。`date` を渡せばその日、無ければ再生中か最新の日。
@@ -130,7 +130,7 @@ final class MorningAudioViewController: UIViewController {
         errorLabel.textColor = .systemRed
         errorLabel.numberOfLines = 0
         errorLabel.textAlignment = .center
-        let retry = UIButton(configuration: .borderless(), primaryAction: UIAction(title: "もう一度") { [weak self] _ in
+        let retry = UIButton(configuration: LiquidGlass.borderless(), primaryAction: UIAction(title: "もう一度") { [weak self] _ in
             guard let self, let date = self.date else { return }
             self.select(date)
         })
@@ -202,7 +202,7 @@ final class MorningAudioViewController: UIViewController {
     }
 
     private static func symbolButton(_ name: String, label: String, action: @escaping @MainActor () -> Void) -> UIButton {
-        var configuration = UIButton.Configuration.plain()
+        var configuration = LiquidGlass.plain()
         configuration.image = UIImage(systemName: name)
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 24, weight: .regular)
         let button = UIButton(configuration: configuration, primaryAction: UIAction { _ in action() })

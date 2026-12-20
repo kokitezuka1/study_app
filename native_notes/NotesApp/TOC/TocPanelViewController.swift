@@ -216,7 +216,7 @@ final class TocPanelViewController: UIViewController, UICollectionViewDelegate, 
         })
         undoItem.accessibilityLabel = "元に戻す"
         undoItem.accessibilityIdentifier = "tocUndo"
-        var config = UIButton.Configuration.plain()
+        var config = LiquidGlass.plain()
         config.image = UIImage(systemName: "bookmark")
         config.imagePadding = 6
         let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
@@ -371,7 +371,7 @@ final class TocPanelViewController: UIViewController, UICollectionViewDelegate, 
             config.image = UIImage(systemName: "list.bullet.indent")
             config.text = "目次はまだありません"
             config.secondaryText = "ページの文字を読み終えると、見出しから自動で作ります。大事なページはしおりとして登録できます。"
-            var button = UIButton.Configuration.borderless()
+            var button = LiquidGlass.borderless()
             button.title = "\(currentIndex + 1)ページをしおりに登録"
             config.button = button
             config.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.promptAddBookmark() }

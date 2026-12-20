@@ -89,8 +89,8 @@ final class CircleAskSiriViewController: UIViewController {
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let statusLabel = UILabel()
     private let stepsLabel = UILabel()
-    private let copyButton = UIButton(configuration: .gray())
-    private let noteAIButton = UIButton(configuration: .borderedProminent())
+    private let copyButton = UIButton(configuration: LiquidGlass.gray())
+    private let noteAIButton = UIButton(configuration: LiquidGlass.borderedProminent())
 
     init(host: CircleAskHost, region: CircleAskRegion) {
         self.host = host
@@ -141,7 +141,7 @@ final class CircleAskSiriViewController: UIViewController {
         stepsLabel.numberOfLines = 0
         stepsLabel.text = Self.steps
 
-        var copyConfig = UIButton.Configuration.gray()
+        var copyConfig = LiquidGlass.gray()
         copyConfig.title = "もう一度コピー"
         copyConfig.image = UIImage(systemName: "doc.on.doc")
         copyConfig.imagePadding = 6
@@ -150,7 +150,7 @@ final class CircleAskSiriViewController: UIViewController {
         copyButton.isEnabled = false
         copyButton.addAction(UIAction { [weak self] _ in self?.copyToPasteboard(announce: true) }, for: .primaryActionTriggered)
 
-        var aiConfig = UIButton.Configuration.borderedProminent()
+        var aiConfig = LiquidGlass.borderedProminent()
         aiConfig.title = "ノートのAIで聞く"
         aiConfig.image = UIImage(systemName: "sparkles")
         aiConfig.imagePadding = 6

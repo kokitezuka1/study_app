@@ -188,6 +188,7 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
 
         sendButton.translatesAutoresizingMaskIntoConstraints = false
         sendButton.setImage(UIImage(systemName: "arrow.up.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 30)), for: .normal)
+        LiquidGlass.adopt(sendButton, prominent: true, image: UIImage(systemName: "arrow.up", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)))
         sendButton.accessibilityLabel = "送信"
         sendButton.addAction(UIAction { [weak self] _ in self?.send() }, for: .primaryActionTriggered)
         sendButton.isEnabled = false
@@ -360,7 +361,7 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
         }
         let notes = service.notesToday()
         if !notes.isEmpty {
-            var config = UIButton.Configuration.plain()
+            var config = LiquidGlass.plain()
             config.title = "今日の声かけ \(notes.count)件"
             config.image = UIImage(systemName: notesOpen ? "chevron.up" : "chevron.down")
             config.imagePlacement = .trailing
@@ -397,7 +398,7 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
     }
 
     private func approvalsRow(count: Int) -> UIView {
-        var config = UIButton.Configuration.gray()
+        var config = LiquidGlass.gray()
         config.title = "承認待ち \(count)件"
         config.image = UIImage(systemName: "checkmark.seal.fill")
         config.imagePadding = 8
@@ -497,9 +498,13 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
 
     private func updateMic() {
         let on = dictation.isListening
-        micButton.setImage(UIImage(systemName: on ? "mic.fill" : "mic",
-                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .medium)), for: .normal)
+        let micImage = UIImage(systemName: on ? "mic.fill" : "mic",
+                               withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .medium))
+        micButton.setImage(micImage, for: .normal)
         micButton.tintColor = on ? .systemRed : .secondaryLabel
+        // ガラスのボタン（iPadOS 26）。絵と色はガラスの設定の方に入れる。
+        LiquidGlass.adopt(micButton, image: micImage)
+        micButton.configuration?.baseForegroundColor = on ? .systemRed : .secondaryLabel
         micButton.accessibilityLabel = on ? "声の入力を止める" : "声で入力"
         placeholder.text = on ? "聞いています…" : "秘書にメッセージ"
     }

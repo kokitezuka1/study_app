@@ -530,7 +530,7 @@ final class AgendaViewController: UITableViewController {
     }
 
     private func smallButton(_ title: String, action: @escaping @MainActor () -> Void) -> UIButton {
-        var config = UIButton.Configuration.tinted()
+        var config = LiquidGlass.tinted()
         config.title = title
         config.buttonSize = .small
         config.cornerStyle = .capsule

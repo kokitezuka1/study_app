@@ -113,6 +113,7 @@ final class FunctionGraphViewController: UIViewController, UITextFieldDelegate {
         stack.addArrangedSubview(rangeRow(label: "x", from: xMinField, to: xMaxField, dot: dot, extra: nil))
         let auto = UIButton(type: .system)
         auto.setTitle("y を合わせる", for: .normal)
+        LiquidGlass.adopt(auto)
         auto.addAction(UIAction { [weak self] _ in self?.fitY() }, for: .touchUpInside)
         auto.accessibilityIdentifier = "functionGraphFitY"
         stack.addArrangedSubview(rangeRow(label: "y", from: yMinField, to: yMaxField, dot: dot, extra: auto))

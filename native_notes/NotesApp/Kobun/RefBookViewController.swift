@@ -108,7 +108,7 @@ final class RefBookPasteViewController: UIViewController, UITextFieldDelegate {
     /// 最初に入れておく本のページ番号（文法の項目で覚えたページ）。
     private let initialPage: Int?
 
-    private let bookButton = UIButton(configuration: .plain())
+    private let bookButton = UIButton(configuration: LiquidGlass.plain())
     private let noticeLabel = UILabel()
     private let pageField = UITextField()
     private let prevButton = UIButton(type: .system)
@@ -118,8 +118,8 @@ final class RefBookPasteViewController: UIViewController, UITextFieldDelegate {
     private let previewView = UIImageView()
     private let messageLabel = UILabel()
     private let spinner = UIActivityIndicatorView(style: .medium)
-    private let fixButton = UIButton(configuration: .plain())
-    private let pasteButton = UIButton(configuration: .borderedProminent())
+    private let fixButton = UIButton(configuration: LiquidGlass.plain())
+    private let pasteButton = UIButton(configuration: LiquidGlass.borderedProminent())
 
     init(context: RefBookContext, initialBookID: String? = nil, initialPage: Int? = nil) {
         self.context = context
@@ -177,9 +177,11 @@ final class RefBookPasteViewController: UIViewController, UITextFieldDelegate {
         pageField.rightViewMode = .always
 
         prevButton.setImage(UIImage(systemName: "chevron.left"), for: .normal)
+        LiquidGlass.adopt(prevButton)
         prevButton.accessibilityLabel = "半ページ前にずらす"
         prevButton.addAction(UIAction { [weak self] _ in self?.shift(-1) }, for: .primaryActionTriggered)
         nextButton.setImage(UIImage(systemName: "chevron.right"), for: .normal)
+        LiquidGlass.adopt(nextButton)
         nextButton.accessibilityLabel = "半ページ後ろにずらす"
         nextButton.addAction(UIAction { [weak self] _ in self?.shift(1) }, for: .primaryActionTriggered)
         mappingLabel.font = .preferredFont(forTextStyle: .subheadline)

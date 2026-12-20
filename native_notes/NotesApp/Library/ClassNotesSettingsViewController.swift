@@ -209,7 +209,7 @@ final class ClassNotesSettingsViewController: UITableViewController {
                 cell.accessoryView = enabledSwitch
             case 1:
                 content.text = "次の授業を出す時"
-                var config = UIButton.Configuration.plain()
+                var config = LiquidGlass.plain()
                 config.title = Self.leadText(HomeClassPreference.leadMinutes())
                 config.image = UIImage(systemName: "chevron.up.chevron.down")
                 config.imagePlacement = .trailing

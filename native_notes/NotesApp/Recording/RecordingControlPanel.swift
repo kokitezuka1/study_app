@@ -40,7 +40,7 @@ final class RecordingControlPanel: UIView {
         levelView.translatesAutoresizingMaskIntoConstraints = false
         levelView.heightAnchor.constraint(equalToConstant: 32).isActive = true
 
-        var pauseConfig = UIButton.Configuration.gray()
+        var pauseConfig = LiquidGlass.gray()
         pauseConfig.cornerStyle = .capsule
         pauseConfig.image = UIImage(systemName: "pause.fill")
         pauseConfig.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)

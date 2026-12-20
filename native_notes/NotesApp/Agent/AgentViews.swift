@@ -168,14 +168,14 @@ final class AgentConfirmCell: UITableViewCell {
         stateLabel.adjustsFontForContentSizeCategory = true
         stateLabel.textColor = .secondaryLabel
 
-        var run = UIButton.Configuration.filled()
+        var run = LiquidGlass.filled()
         run.title = "実行"
         run.cornerStyle = .capsule
         runButton.configuration = run
         runButton.addAction(UIAction { [weak self] _ in self?.onAnswer?(true) }, for: .touchUpInside)
         runButton.accessibilityIdentifier = "agent-confirm-run"
 
-        var cancel = UIButton.Configuration.gray()
+        var cancel = LiquidGlass.gray()
         cancel.title = "やめる"
         cancel.cornerStyle = .capsule
         cancelButton.configuration = cancel
@@ -273,7 +273,7 @@ final class AgentNoticeCell: UITableViewCell {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         backgroundConfiguration = .clear()
         selectionStyle = .none
-        var buttonConfiguration = UIButton.Configuration.plain()
+        var buttonConfiguration = LiquidGlass.plain()
         buttonConfiguration.buttonSize = .small
         actionButton.configuration = buttonConfiguration
         actionButton.isHidden = true
@@ -508,7 +508,7 @@ final class AgentInputBar: UIView, UITextViewDelegate {
             view.removeFromSuperview()
         }
         for suggestion in suggestions {
-            var config = UIButton.Configuration.gray()
+            var config = LiquidGlass.gray()
             config.title = suggestion
             config.cornerStyle = .capsule
             config.buttonSize = .small

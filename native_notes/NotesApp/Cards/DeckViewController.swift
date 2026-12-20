@@ -176,6 +176,7 @@ final class DeckViewController: UITableViewController {
             cell.contentConfiguration = c
             let edit = UIButton(type: .system)
             edit.setTitle("変える", for: .normal)
+            LiquidGlass.adopt(edit)
             edit.sizeToFit()
             edit.addAction(UIAction { [weak self] _ in self?.editTestRange() }, for: .primaryActionTriggered)
             cell.accessoryView = edit

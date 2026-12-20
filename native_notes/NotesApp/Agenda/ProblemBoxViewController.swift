@@ -262,7 +262,7 @@ final class ProblemBoxSolveViewController: UIViewController, UITextViewDelegate 
     private func choicesView(index: Int, question: ProblemBoxQuestion, editable: Bool, picked: String?) -> UIView {
         var buttons: [UIButton] = []
         for choice in question.choices {
-            var config = picked == choice.mark ? UIButton.Configuration.borderedProminent() : UIButton.Configuration.bordered()
+            var config = picked == choice.mark ? LiquidGlass.borderedProminent() : LiquidGlass.bordered()
             config.title = choice.buttonTitle
             config.titleLineBreakMode = .byTruncatingTail
             config.cornerStyle = .large
@@ -294,7 +294,7 @@ final class ProblemBoxSolveViewController: UIViewController, UITextViewDelegate 
         guard let q = questions.indices.contains(index) ? questions[index] : nil else { return }
         for (button, choice) in zip(choiceButtons[index] ?? [], q.choices) {
             let on = answers[index] == choice.mark
-            var config = on ? UIButton.Configuration.borderedProminent() : UIButton.Configuration.bordered()
+            var config = on ? LiquidGlass.borderedProminent() : LiquidGlass.bordered()
             config.title = choice.buttonTitle
             config.titleLineBreakMode = .byTruncatingTail
             config.cornerStyle = .large
@@ -329,7 +329,7 @@ final class ProblemBoxSolveViewController: UIViewController, UITextViewDelegate 
         canvas.clipsToBounds = true
         canvas.translatesAutoresizingMaskIntoConstraints = false
         canvas.heightAnchor.constraint(equalToConstant: 320).isActive = true
-        let clear = UIButton(configuration: .plain(), primaryAction: UIAction(title: "消す") { [weak self] _ in
+        let clear = UIButton(configuration: LiquidGlass.plain(), primaryAction: UIAction(title: "消す") { [weak self] _ in
             self?.canvas.drawing = PKDrawing()
         })
         clear.contentHorizontalAlignment = .trailing
@@ -345,7 +345,7 @@ final class ProblemBoxSolveViewController: UIViewController, UITextViewDelegate 
     }
 
     private func buildSubmit() {
-        var config = UIButton.Configuration.borderedProminent()
+        var config = LiquidGlass.borderedProminent()
         config.title = "出して採点してもらう"
         config.image = UIImage(systemName: "paperplane.fill")
         config.imagePadding = 8
@@ -401,7 +401,7 @@ final class ProblemBoxSolveViewController: UIViewController, UITextViewDelegate 
         if let items = EnglishCorrection.cached(recordId: item.recordId, edited: item.edited) {
             body = correctionList(items)
         } else if let correctionError {
-            let retry = UIButton(configuration: .tinted(), primaryAction: UIAction(title: "もう一度") { [weak self] _ in
+            let retry = UIButton(configuration: LiquidGlass.tinted(), primaryAction: UIAction(title: "もう一度") { [weak self] _ in
                 self?.correctionError = nil
                 self?.startCorrection()
             })

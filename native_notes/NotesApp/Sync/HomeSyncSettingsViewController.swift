@@ -274,7 +274,7 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
             content.text = "前もって保存"
             content.secondaryText = controller.config.prefetch.label
             let button = UIButton(type: .system)
-            var configuration = UIButton.Configuration.plain()
+            var configuration = LiquidGlass.plain()
             configuration.title = controller.config.prefetch.label
             configuration.image = UIImage(systemName: "chevron.up.chevron.down")
             configuration.imagePlacement = .trailing

@@ -117,7 +117,7 @@ final class RecordingDetailViewController: UIViewController, UITableViewDataSour
         let times = UIStackView(arrangedSubviews: [elapsedLabel, UIView(), remainingLabel])
         times.axis = .horizontal
 
-        var playConfig = UIButton.Configuration.plain()
+        var playConfig = LiquidGlass.plain()
         playConfig.image = UIImage(systemName: "play.fill")
         playConfig.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 34, weight: .regular)
         playButton.configuration = playConfig
@@ -126,14 +126,14 @@ final class RecordingDetailViewController: UIViewController, UITableViewDataSour
         configureIcon(backButton, symbol: "gobackward.15", label: "15秒戻る") { [weak self] in self?.skip(-15) }
         configureIcon(forwardButton, symbol: "goforward.15", label: "15秒進む") { [weak self] in self?.skip(15) }
 
-        var rateConfig = UIButton.Configuration.plain()
+        var rateConfig = LiquidGlass.plain()
         rateConfig.title = PlaybackMath.rateLabel(1)
         rateButton.configuration = rateConfig
         rateButton.accessibilityLabel = "再生の速さ"
         rateButton.showsMenuAsPrimaryAction = true
         rateButton.menu = rateMenu()
 
-        var pageConfig = UIButton.Configuration.plain()
+        var pageConfig = LiquidGlass.plain()
         pageConfig.image = UIImage(systemName: "doc.text")
         pageButton.configuration = pageConfig
         pageButton.accessibilityLabel = "録音したページを開く"
@@ -203,7 +203,7 @@ final class RecordingDetailViewController: UIViewController, UITableViewDataSour
     }
 
     private func configureIcon(_ button: UIButton, symbol: String, label: String, action: @escaping @MainActor @Sendable () -> Void) {
-        var config = UIButton.Configuration.plain()
+        var config = LiquidGlass.plain()
         config.image = UIImage(systemName: symbol)
         config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
         button.configuration = config
@@ -268,7 +268,7 @@ final class RecordingDetailViewController: UIViewController, UITableViewDataSour
                     config.secondaryText = "要約には、設定で AI（家のサーバー）をつないでください。ほかの端末で作った要約は、同期で届くとここに出ます。"
                 } else {
                     config.secondaryText = error ?? "文字起こしを家のサーバーの Claude に送り、要点・くわしいまとめ・大事な用語・確認問題にまとめます。"
-                    var button = UIButton.Configuration.filled()
+                    var button = LiquidGlass.filled()
                     button.title = "要約する"
                     button.cornerStyle = .capsule
                     config.button = button
@@ -295,7 +295,7 @@ final class RecordingDetailViewController: UIViewController, UITableViewDataSour
                     config.text = "まだ文字起こししていません"
                     config.secondaryText = error ?? "録音を、この端末の中で文字にします（音声はどこにも送りません）。"
                 }
-                var button = UIButton.Configuration.filled()
+                var button = LiquidGlass.filled()
                 button.title = insight.hasTranscript ? "文字起こしし直す" : "文字起こしする"
                 button.cornerStyle = .capsule
                 config.button = button

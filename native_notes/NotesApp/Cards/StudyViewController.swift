@@ -41,7 +41,7 @@ final class StudyViewController: UIViewController {
     private let divider = UIView()
     private let answerLabel = UILabel()
     private let detailLabel = UILabel()
-    private let revealButton = UIButton(configuration: .borderedProminent())
+    private let revealButton = UIButton(configuration: LiquidGlass.borderedProminent())
     private let gradeStack = UIStackView()
     private let contentStack = UIStackView()
     private var gradeButtons: [ReviewGrade: UIButton] = [:]
@@ -146,7 +146,7 @@ final class StudyViewController: UIViewController {
         cardView.addSubview(scrollView)
         scrollView.addSubview(cardStack)
 
-        var reveal = UIButton.Configuration.borderedProminent()
+        var reveal = LiquidGlass.borderedProminent()
         reveal.title = "答えを見る"
         reveal.buttonSize = .large
         reveal.cornerStyle = .large
@@ -158,7 +158,7 @@ final class StudyViewController: UIViewController {
         gradeStack.distribution = .fillEqually
         gradeStack.spacing = 10
         for grade in [ReviewGrade.again, .hard, .good, .easy] {
-            let button = UIButton(configuration: .gray())
+            let button = UIButton(configuration: LiquidGlass.gray())
             button.accessibilityIdentifier = "grade\(grade.rawValue)"
             button.addAction(UIAction { [weak self] _ in self?.grade(grade) }, for: .primaryActionTriggered)
             gradeButtons[grade] = button
@@ -290,7 +290,7 @@ final class StudyViewController: UIViewController {
         let preview = CardScheduling.preview(store.stateOf(item.deck, item.card.id), now: Date(),
                                              pace: store.reviewPace(item.deck, cardId: item.card.id), cardId: item.card.id)
         for (grade, button) in gradeButtons {
-            var config = grade == .good ? UIButton.Configuration.borderedProminent() : UIButton.Configuration.gray()
+            var config = grade == .good ? LiquidGlass.borderedProminent() : LiquidGlass.gray()
             config.title = grade.label
             config.subtitle = preview[grade].map(formatReviewInterval)
             config.titleAlignment = .center
@@ -339,12 +339,12 @@ final class StudyViewController: UIViewController {
             .map { "\($0.label) \(session.count($0))" }
             .joined(separator: "・")
         config.secondaryText = "\(total)回めくりました。\n\(parts)"
-        var done = UIButton.Configuration.borderedProminent()
+        var done = LiquidGlass.borderedProminent()
         done.title = "閉じる"
         config.button = done
         config.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.close() }
         if !session.missed.isEmpty {
-            var again = UIButton.Configuration.plain()
+            var again = LiquidGlass.plain()
             again.title = "まちがえた\(session.missed.count)枚をもう一度"
             config.secondaryButton = again
             config.secondaryButtonProperties.primaryAction = UIAction { [weak self] _ in self?.restartMissed() }

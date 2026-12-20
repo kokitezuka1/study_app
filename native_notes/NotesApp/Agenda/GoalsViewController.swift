@@ -51,7 +51,7 @@ final class GoalsViewController: UITableViewController {
             config.image = UIImage(systemName: "flag")
             config.text = "目標の日がありません"
             config.secondaryText = "試験日などを入れると、ウィジェットに「あと何日」が出ます。"
-            var button = UIButton.Configuration.filled()
+            var button = LiquidGlass.filled()
             button.title = "目標を追加"
             button.image = UIImage(systemName: "plus")
             button.imagePadding = 6
@@ -192,7 +192,7 @@ final class GoalsViewController: UITableViewController {
             return
         }
         let shown = g.id == goals.main?.id
-        var star = UIButton.Configuration.plain()
+        var star = LiquidGlass.plain()
         star.image = UIImage(systemName: g.pinned ? "star.fill" : "star")
         star.baseForegroundColor = g.pinned || shown ? .tintColor : .tertiaryLabel
         let pin = UIButton(configuration: star)

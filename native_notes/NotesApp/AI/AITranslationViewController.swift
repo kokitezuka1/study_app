@@ -117,7 +117,7 @@ final class AITranslationViewController: UIViewController {
             config.image = UIImage(systemName: "exclamationmark.triangle")
             config.text = "翻訳できませんでした"
             config.secondaryText = errorText
-            var button = UIButton.Configuration.borderedTinted()
+            var button = LiquidGlass.borderedTinted()
             button.title = "もう一度"
             config.button = button
             config.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.run() }

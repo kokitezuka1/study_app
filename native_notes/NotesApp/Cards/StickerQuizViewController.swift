@@ -287,7 +287,7 @@ final class StickerQuizViewController: UIViewController {
         spinner.translatesAutoresizingMaskIntoConstraints = false
         imageView.addSubview(spinner)
 
-        var reveal = UIButton.Configuration.borderedProminent()
+        var reveal = LiquidGlass.borderedProminent()
         reveal.title = "答えを見る"
         reveal.buttonSize = .large
         reveal.cornerStyle = .large
@@ -299,7 +299,7 @@ final class StickerQuizViewController: UIViewController {
         gradeStack.distribution = .fillEqually
         gradeStack.spacing = 10
         for grade in [ReviewGrade.again, .hard, .good, .easy] {
-            let button = UIButton(configuration: .gray())
+            let button = UIButton(configuration: LiquidGlass.gray())
             button.accessibilityIdentifier = "stickerGrade\(grade.rawValue)"
             button.addAction(UIAction { [weak self] _ in self?.grade(grade) }, for: .primaryActionTriggered)
             gradeButtons[grade] = button
@@ -385,7 +385,7 @@ final class StickerQuizViewController: UIViewController {
     private func updateGradeButtons(_ target: StickerQuizTarget) {
         let preview = StickerSRS.preview(records[target.id] ?? target.record, now: Date())
         for (grade, button) in gradeButtons {
-            var config = grade == .good ? UIButton.Configuration.borderedProminent() : UIButton.Configuration.gray()
+            var config = grade == .good ? LiquidGlass.borderedProminent() : LiquidGlass.gray()
             config.title = grade.label
             config.subtitle = preview[grade].map(formatReviewInterval)
             config.titleAlignment = .center
@@ -409,7 +409,7 @@ final class StickerQuizViewController: UIViewController {
             detail += "\nまちがえたところ: " + labels.joined(separator: "、")
         }
         config.secondaryText = detail
-        var primary = UIButton.Configuration.borderedProminent()
+        var primary = LiquidGlass.borderedProminent()
         if session.wrong.isEmpty {
             primary.title = "閉じる"
             config.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.close() }
@@ -418,7 +418,7 @@ final class StickerQuizViewController: UIViewController {
             config.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.startRound(retry: true) }
         }
         config.button = primary
-        var secondary = UIButton.Configuration.plain()
+        var secondary = LiquidGlass.plain()
         secondary.title = "最初からもう一度"
         config.secondaryButton = secondary
         config.secondaryButtonProperties.primaryAction = UIAction { [weak self] _ in self?.startRound(retry: false) }

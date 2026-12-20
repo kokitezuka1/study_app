@@ -46,6 +46,41 @@ enum LiquidGlass {
         return config
     }
 
+    // MARK: アプリのボタンの形（12/21「アプリ内のボタンは基本的に全て liquid glass に」）
+    // iPadOS 26 では、どのボタンもバーのボタンと同じシステムのガラスのボタン（.glass / .prominentGlass）にする。
+    // それより前の端末では、今までの形のまま。塗りのボタン（filled・borderedProminent）は色の付いたガラスになる
+    // （baseBackgroundColor がガラスの色になる）。
+
+    static func filled() -> UIButton.Configuration { glassOr(.filled(), prominent: true) }
+    static func borderedProminent() -> UIButton.Configuration { glassOr(.borderedProminent(), prominent: true) }
+    static func tinted() -> UIButton.Configuration { glassOr(.tinted(), prominent: false) }
+    static func gray() -> UIButton.Configuration { glassOr(.gray(), prominent: false) }
+    static func bordered() -> UIButton.Configuration { glassOr(.bordered(), prominent: false) }
+    static func borderedTinted() -> UIButton.Configuration { glassOr(.borderedTinted(), prominent: false) }
+    static func borderless() -> UIButton.Configuration { glassOr(.borderless(), prominent: false) }
+    static func plain() -> UIButton.Configuration { glassOr(.plain(), prominent: false) }
+
+    /// 昔の作り方のボタン（setImage・setTitle で作った UIButton(type: .system)）を、ガラスのボタンにする。
+    /// 絵と文字を移す。image を渡せばその絵にする（丸の中の矢印など、ガラスの上では丸の要らない絵）。
+    static func adopt(_ button: UIButton, prominent: Bool = false, image: UIImage? = nil) {
+        #if compiler(>=6.2) && !targetEnvironment(macCatalyst)
+        if #available(iOS 26.0, *) {
+            var config: UIButton.Configuration = prominent ? .prominentGlass() : .glass()
+            config.image = image ?? button.image(for: .normal)
+            config.title = button.title(for: .normal)
+            config.cornerStyle = .capsule
+            button.configuration = config
+        }
+        #endif
+    }
+
+    private static func glassOr(_ old: UIButton.Configuration, prominent: Bool) -> UIButton.Configuration {
+        #if compiler(>=6.2) && !targetEnvironment(macCatalyst)
+        if #available(iOS 26.0, *) { return prominent ? .prominentGlass() : .glass() }
+        #endif
+        return old
+    }
+
     /// ボタンの形（iPadOS 26 は目立つガラスのボタン、それより前は今までの塗りのボタン）。
     static func prominentButton() -> UIButton.Configuration {
         #if compiler(>=6.2) && !targetEnvironment(macCatalyst)

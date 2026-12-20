@@ -172,7 +172,7 @@ final class CircleReadViewController: UIViewController, UIPopoverPresentationCon
         note.numberOfLines = 0
 
         func button(_ title: String, _ symbol: String, _ action: @escaping @MainActor (String) -> Void) -> UIButton {
-            var config = UIButton.Configuration.tinted()
+            var config = LiquidGlass.tinted()
             config.title = title
             config.image = UIImage(systemName: symbol)
             config.imagePadding = 6

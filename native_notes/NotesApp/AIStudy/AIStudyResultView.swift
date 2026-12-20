@@ -54,7 +54,7 @@ final class AIStudyResultView: UIView {
             stack.addArrangedSubview(list)
             stack.setCustomSpacing(24, after: list)
 
-            var retry = UIButton.Configuration.filled()
+            var retry = LiquidGlass.filled()
             retry.title = "間違えた問題だけもう一度（\(wrongLabels.count)問）"
             retry.image = UIImage(systemName: "arrow.counterclockwise")
             retry.imagePadding = 6
@@ -63,13 +63,13 @@ final class AIStudyResultView: UIView {
             stack.addArrangedSubview(UIButton(configuration: retry, primaryAction: UIAction { [weak self] _ in self?.onRetryWrong?() }))
         }
 
-        var restart = UIButton.Configuration.gray()
+        var restart = LiquidGlass.gray()
         restart.title = "最初からもう一度"
         restart.cornerStyle = .large
         restart.buttonSize = .large
         stack.addArrangedSubview(UIButton(configuration: restart, primaryAction: UIAction { [weak self] _ in self?.onRestart?() }))
 
-        var finish = UIButton.Configuration.plain()
+        var finish = LiquidGlass.plain()
         finish.title = "終了する"
         stack.addArrangedSubview(UIButton(configuration: finish, primaryAction: UIAction { [weak self] _ in self?.onFinish?() }))
 

@@ -313,12 +313,12 @@ final class TodayDashboardView: UIView {
         top.alignment = .firstBaseline
         top.spacing = 8
 
-        var closeConfig = UIButton.Configuration.plain()
+        var closeConfig = LiquidGlass.plain()
         closeConfig.title = "閉じる"
         closeConfig.baseForegroundColor = accent
         let closeButton = UIButton(configuration: LiquidGlass.glassButton(closeConfig, prominent: false), primaryAction: UIAction { [weak self] _ in self?.onDismissChange?() })
         closeButton.accessibilityIdentifier = "briefChangeDismiss"
-        var rebuildConfig = UIButton.Configuration.filled()
+        var rebuildConfig = LiquidGlass.filled()
         rebuildConfig.title = "予定を作り直す"
         rebuildConfig.cornerStyle = .capsule
         rebuildConfig.baseBackgroundColor = accent
@@ -433,7 +433,7 @@ final class TodayDashboardView: UIView {
         let date = label(dashboard.dateText, style: .footnote, color: secondaryText)
         date.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        var open = UIButton.Configuration.plain()
+        var open = LiquidGlass.plain()
         open.title = "予定を開く"
         open.image = UIImage(systemName: "chevron.right")
         open.imagePlacement = .trailing
@@ -660,7 +660,7 @@ final class TodayDashboardView: UIView {
 
     /// 1行: チェック・時刻（時間帯）・教科（広い時）・内容・分。チェックで済ませ、行を押すと予定を開く。
     private func agendaRow(_ item: TodayDashboard.NextItem, compact: Bool) -> UIView {
-        var check = UIButton.Configuration.plain()
+        var check = UIButton.Configuration.plain()  // チェックの丸（ボタンではなく印）はガラスにしない
         check.image = UIImage(systemName: "circle")
         check.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
         check.baseForegroundColor = secondaryText
@@ -719,7 +719,7 @@ final class TodayDashboardView: UIView {
     /// 授業でわからなかったこと（Swift だけ。今のアプリのホームには無い）。無ければ nil。
     private func classQuestionsRow() -> UIView? {
         guard dashboard.classQuestionsOpen > 0 else { return nil }
-        var config = UIButton.Configuration.plain()
+        var config = LiquidGlass.plain()
         config.image = UIImage(systemName: "questionmark.bubble")
         config.imagePadding = 6
         config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
@@ -815,7 +815,7 @@ final class TodayDashboardView: UIView {
 
     /// 「▶ 始める」の札（見た目だけ。押すのは枠全体）。
     private func reviewStartPill() -> UIView {
-        var config = UIButton.Configuration.filled()
+        var config = LiquidGlass.filled()
         config.title = "始める"
         config.image = UIImage(systemName: "play.fill")
         config.imagePadding = 4
@@ -884,7 +884,7 @@ final class TodayDashboardView: UIView {
     private func nowRow(_ item: HomeNowItem, compact: Bool) -> UIView {
         let leading: UIView
         if case .agenda(let itemID, _, _, _) = item.kind {
-            var check = UIButton.Configuration.plain()
+            var check = UIButton.Configuration.plain()  // チェックの丸（ボタンではなく印）はガラスにしない
             check.image = UIImage(systemName: "circle")
             check.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
             check.baseForegroundColor = secondaryText
@@ -954,7 +954,7 @@ final class TodayDashboardView: UIView {
         open.setContentHuggingPriority(.defaultLow, for: .horizontal)
         open.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        var action = UIButton.Configuration.filled()
+        var action = LiquidGlass.filled()
         action.title = item.actionTitle
         action.cornerStyle = .capsule
         action.baseBackgroundColor = accent.withAlphaComponent(dot ? 0.25 : 0.15)

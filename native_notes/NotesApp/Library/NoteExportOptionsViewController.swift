@@ -191,7 +191,7 @@ final class NoteExportOptionsViewController: UIViewController, UITextFieldDelega
         toggles.spacing = 8
 
         // 共有・印刷
-        var shareConfig = UIButton.Configuration.filled()
+        var shareConfig = LiquidGlass.filled()
         shareConfig.title = "共有"
         shareConfig.image = UIImage(systemName: "square.and.arrow.up")
         shareConfig.imagePadding = 6
@@ -202,7 +202,7 @@ final class NoteExportOptionsViewController: UIViewController, UITextFieldDelega
         }
         let share = UIButton(configuration: shareConfig, primaryAction: UIAction { [weak self] _ in self?.finish(.share) })
         share.accessibilityIdentifier = "exportShare"
-        var printConfig = UIButton.Configuration.gray()
+        var printConfig = LiquidGlass.gray()
         printConfig.title = "印刷"
         printConfig.image = UIImage(systemName: "printer")
         printConfig.imagePadding = 6
@@ -222,7 +222,7 @@ final class NoteExportOptionsViewController: UIViewController, UITextFieldDelega
         buttons.spacing = 10
 
         // 元データ
-        var rawConfig = UIButton.Configuration.plain()
+        var rawConfig = LiquidGlass.plain()
         rawConfig.title = "元データ（zip）で送る"
         rawConfig.subtitle = "書き込みも含む形。ほかの端末・前のアプリで読み込めます"
         rawConfig.image = UIImage(systemName: "archivebox")

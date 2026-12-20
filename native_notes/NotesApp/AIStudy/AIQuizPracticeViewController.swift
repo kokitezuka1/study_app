@@ -108,7 +108,7 @@ final class AIQuizPracticeViewController: UITableViewController {
         config.image = UIImage(systemName: "checklist")
         config.text = "AI問題はまだありません"
         config.secondaryText = "暗記マーカーで間違えた所をもとに、AIが似た問題を作ります。作った問題はこのノートに残り、ここで何度でも解けます。"
-        var button = UIButton.Configuration.borderedProminent()
+        var button = LiquidGlass.borderedProminent()
         button.title = "AIで問題を作る"
         button.image = UIImage(systemName: "sparkles")
         button.imagePadding = 6

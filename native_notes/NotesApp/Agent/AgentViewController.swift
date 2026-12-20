@@ -155,7 +155,7 @@ final class AgentViewController: UIViewController, UITableViewDataSource, UITabl
 
     private func updateTitle() {
         let mode = engine.context.mode()
-        var config = UIButton.Configuration.plain()
+        var config = LiquidGlass.plain()
         config.title = "エージェント"
         config.subtitle = mode.label
         config.image = UIImage(systemName: "chevron.down.circle.fill")
@@ -234,7 +234,7 @@ final class AgentViewController: UIViewController, UITableViewDataSource, UITabl
             config.image = UIImage(systemName: "server.rack")
             config.text = ConnectionService.ai.notReadyTitle
             config.secondaryText = ConnectionService.ai.notReadyMessage + "\n入れると、エージェントが使えます。"
-            var button = UIButton.Configuration.filled()
+            var button = LiquidGlass.filled()
             button.title = ConnectionsEntry.buttonTitle
             button.cornerStyle = .capsule
             config.button = button

@@ -309,7 +309,7 @@ final class PenSettingsViewController: UITableViewController {
             return button
         }
         buttons += toolbox.presets.sizes(for: type).enumerated().map { slot, size in
-            var config = UIButton.Configuration.gray()
+            var config = LiquidGlass.gray()
             config.image = PenToolbox.widthSymbol(size: size)
             config.title = PenToolbox.format(size)
             config.imagePadding = 2

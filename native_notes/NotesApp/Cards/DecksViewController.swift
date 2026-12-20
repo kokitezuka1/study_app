@@ -74,7 +74,7 @@ final class DecksViewController: UITableViewController, UIDocumentPickerDelegate
         config.image = UIImage(systemName: "rectangle.on.rectangle.angled")
         config.text = "単語帳がありません"
         config.secondaryText = "学びのたねの decks.js を読み込むと、同じカードで復習できます。覚え具合はカードごとに共有されます。"
-        var button = UIButton.Configuration.borderedProminent()
+        var button = LiquidGlass.borderedProminent()
         button.title = "読み込む"
         config.button = button
         config.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.presentImporter() }

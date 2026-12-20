@@ -25,7 +25,7 @@ final class AIQuizViewController: UIViewController, UIPageViewControllerDataSour
     private let pager = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal,
                                              options: [.interPageSpacing: 16])
     private let pageControl = UIPageControl()
-    private let resultButton = UIButton(configuration: .filled())
+    private let resultButton = UIButton(configuration: LiquidGlass.filled())
     private var resultView: AIStudyResultView?
 
     init(items: [AIQuizItem], mode: Mode, onAnswer: @escaping (AIQuizItem, Bool) -> Void) {
@@ -59,7 +59,7 @@ final class AIQuizViewController: UIViewController, UIPageViewControllerDataSour
         }, for: .valueChanged)
         view.addSubview(pageControl)
 
-        var config = UIButton.Configuration.filled()
+        var config = LiquidGlass.filled()
         config.title = "結果を見る"
         config.image = UIImage(systemName: "flag.checkered")
         config.imagePadding = 6
@@ -232,7 +232,7 @@ final class AIQuizCardViewController: UIViewController {
         stack.spacing = 10
         stack.setCustomSpacing(20, after: question)
         for (i, choice) in item.choices.enumerated() {
-            var config = UIButton.Configuration.gray()
+            var config = LiquidGlass.gray()
             config.title = choice
             config.titleAlignment = .leading
             config.cornerStyle = .large
@@ -347,7 +347,7 @@ final class AIFlashcardCardViewController: UIViewController {
         inner.translatesAutoresizingMaskIntoConstraints = false
         face.addSubview(inner)
 
-        var wrongConfig = UIButton.Configuration.tinted()
+        var wrongConfig = LiquidGlass.tinted()
         wrongConfig.title = "まちがえた"
         wrongConfig.image = UIImage(systemName: "xmark")
         wrongConfig.imagePadding = 6
@@ -355,7 +355,7 @@ final class AIFlashcardCardViewController: UIViewController {
         wrongConfig.baseBackgroundColor = .systemRed
         wrongConfig.cornerStyle = .large
         wrongConfig.buttonSize = .large
-        var rightConfig = UIButton.Configuration.filled()
+        var rightConfig = LiquidGlass.filled()
         rightConfig.title = "できた"
         rightConfig.image = UIImage(systemName: "circle")
         rightConfig.imagePadding = 6

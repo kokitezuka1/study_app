@@ -596,7 +596,7 @@ final class PageModeFloatingBar: UIView {
     }
 
     private func makeButton(_ button: Button) -> UIButton {
-        var config = UIButton.Configuration.plain()
+        var config = LiquidGlass.plain()
         config.title = button.title
         if let symbol = button.symbol { config.image = UIImage(systemName: symbol) }
         config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10)

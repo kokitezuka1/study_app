@@ -188,7 +188,7 @@ final class NoteAutoTitleController {
     private func showUndoBanner(newTitle: String, originalTitle: String) {
         guard let editor, let host = editor.view else { return }
         banner?.removeFromSuperview()
-        var config = UIButton.Configuration.filled()
+        var config = LiquidGlass.filled()
         config.baseBackgroundColor = .secondarySystemBackground
         config.baseForegroundColor = .label
         config.cornerStyle = .capsule

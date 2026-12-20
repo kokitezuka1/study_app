@@ -106,7 +106,7 @@ final class SecretaryMiniPanelViewController: UIViewController, UIPopoverPresent
         title.text = "秘書"
         title.font = .preferredFont(forTextStyle: .headline)
         title.adjustsFontForContentSizeCategory = true
-        var openConfig = UIButton.Configuration.plain()
+        var openConfig = LiquidGlass.plain()
         openConfig.title = "全部を開く"
         openConfig.image = UIImage(systemName: "arrow.up.left.and.arrow.down.right")
         openConfig.imagePadding = 4
@@ -128,7 +128,7 @@ final class SecretaryMiniPanelViewController: UIViewController, UIPopoverPresent
         field.returnKeyType = .send
         field.delegate = self
         field.accessibilityIdentifier = "secretaryMiniField"
-        var sendConfig = UIButton.Configuration.filled()
+        var sendConfig = LiquidGlass.filled()
         sendConfig.image = UIImage(systemName: "arrow.up")
         sendConfig.cornerStyle = .capsule
         sendButton.configuration = sendConfig
@@ -216,7 +216,7 @@ final class SecretaryMiniPanelViewController: UIViewController, UIPopoverPresent
         }
         if let did = s.lastDid {
             let line = UIStackView(arrangedSubviews: [body("やったこと: \(did.title)", symbol: "checkmark.circle")])
-            var undoConfig = UIButton.Configuration.bordered()
+            var undoConfig = LiquidGlass.bordered()
             undoConfig.title = "戻す"
             undoConfig.buttonSize = .mini
             let undo = UIButton(configuration: undoConfig, primaryAction: UIAction { [weak self] _ in self?.confirmUndo(did) })
@@ -286,7 +286,7 @@ final class SecretaryMiniPanelViewController: UIViewController, UIPopoverPresent
     }
 
     private func rowButton(_ title: String, symbol: String, tint: UIColor, action: @escaping @MainActor () -> Void) -> UIButton {
-        var config = UIButton.Configuration.tinted()
+        var config = LiquidGlass.tinted()
         config.title = title
         config.image = UIImage(systemName: symbol)
         config.imagePadding = 6

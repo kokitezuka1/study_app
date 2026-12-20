@@ -182,7 +182,7 @@ final class PencilPaletteView: UIView {
     }
 
     private func baseButton(_ item: Item) -> UIButton {
-        var config = UIButton.Configuration.plain()
+        var config = UIButton.Configuration.plain()  // パレットの中の道具（ガラスの板の上の印）はガラスにしない
         config.cornerStyle = .capsule
         config.contentInsets = .zero
         config.baseForegroundColor = .label
@@ -299,7 +299,7 @@ final class PencilPaletteView: UIView {
 
     /// よく使う太さのボタン（太さに合わせた丸）。押すとその太さにして、スライダーも動かす。パレットは閉じない。
     private func presetSizeButton(_ size: Double, color: Int) -> UIButton {
-        var config = UIButton.Configuration.plain()
+        var config = UIButton.Configuration.plain()  // パレットの中の太さの丸はガラスにしない
         config.cornerStyle = .capsule
         config.contentInsets = .zero
         let diameter = CGFloat(min(max(size.squareRoot() * 4, 4), 22))

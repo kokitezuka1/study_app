@@ -38,9 +38,11 @@ final class AnswerPadView: UIView, PKCanvasViewDelegate {
         placeholder.isUserInteractionEnabled = false
 
         undoButton.setImage(UIImage(systemName: "arrow.uturn.backward"), for: .normal)
+        LiquidGlass.adopt(undoButton)
         undoButton.accessibilityLabel = "1つ戻す"
         undoButton.addAction(UIAction { [weak self] _ in self?.undoStroke() }, for: .primaryActionTriggered)
         clearButton.setImage(UIImage(systemName: "trash"), for: .normal)
+        LiquidGlass.adopt(clearButton)
         clearButton.accessibilityLabel = "消す"
         clearButton.addAction(UIAction { [weak self] _ in self?.clear() }, for: .primaryActionTriggered)
 

@@ -6,7 +6,7 @@ final class AgendaCheckCell: UITableViewCell {
 
     private let checkButton = UIButton(type: .system)
     private let listView = UIListContentView(configuration: .subtitleCell())
-    private let actionButton = UIButton(configuration: .tinted())
+    private let actionButton = UIButton(configuration: LiquidGlass.tinted())
     private var onToggle: (@MainActor () -> Void)?
     private var onAction: (@MainActor () -> Void)?
 
@@ -230,7 +230,7 @@ enum UndoToast {
         let root: UIView = host.navigationController?.view ?? host.view
         root.viewWithTag(Self.tag)?.removeFromSuperview()
 
-        var config = UIButton.Configuration.filled()
+        var config = LiquidGlass.filled()
         config.baseBackgroundColor = .secondarySystemBackground
         config.baseForegroundColor = .label
         config.cornerStyle = .capsule

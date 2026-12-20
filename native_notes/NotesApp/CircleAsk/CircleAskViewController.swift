@@ -194,7 +194,7 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
         chipStack.spacing = 8
         chipStack.translatesAutoresizingMaskIntoConstraints = false
         for quick in CircleAskQuick.allCases {
-            var config = UIButton.Configuration.gray()
+            var config = LiquidGlass.gray()
             config.cornerStyle = .capsule
             config.title = quick.title
             config.image = UIImage(systemName: quick.symbol)
@@ -619,7 +619,7 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
         var arranged: [UIView] = [label]
         var buttons: [UIButton] = []
         if lastFailed != nil {
-            var config = UIButton.Configuration.tinted()
+            var config = LiquidGlass.tinted()
             config.title = "もう一度"
             config.image = UIImage(systemName: "arrow.clockwise")
             config.imagePadding = 6
@@ -629,7 +629,7 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
         }
         // 家のサーバーにつながらない・合言葉が違うときは、その場から「つなぐ先」を開ける。
         if let errorText, HomeServerProblem.isConnectionMessage(errorText) {
-            var config = UIButton.Configuration.bordered()
+            var config = LiquidGlass.bordered()
             config.title = ConnectionsEntry.buttonTitle
             config.cornerStyle = .capsule
             config.buttonSize = .small
@@ -653,7 +653,7 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
         content.secondaryText = ConnectionService.ai.notReadyMessage + "入れると、囲んだところについて質問できます。"
         content.secondaryTextProperties.color = .secondaryLabel
         let contentView = UIListContentView(configuration: content)
-        var config = UIButton.Configuration.filled()
+        var config = LiquidGlass.filled()
         config.title = ConnectionsEntry.buttonTitle
         config.image = UIImage(systemName: "gearshape")
         config.imagePadding = 6
@@ -681,7 +681,7 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
     private func actionsCell(_ indexPath: IndexPath, index: Int) -> UITableViewCell {
         let cell = plainCell(indexPath)
         func button(_ title: String, done: String, symbol: String, isDone: Bool, action: @escaping @MainActor () -> Void) -> UIButton {
-            var config = UIButton.Configuration.bordered()
+            var config = LiquidGlass.bordered()
             config.title = isDone ? done : title
             config.image = UIImage(systemName: isDone ? "checkmark" : symbol)
             config.imagePadding = 5

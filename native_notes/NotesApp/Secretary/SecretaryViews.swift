@@ -386,7 +386,7 @@ final class SecretaryReportView: UIView {
     private func rebuild() {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         let bad = report.badSections.count
-        var config = UIButton.Configuration.plain()
+        var config = LiquidGlass.plain()
         config.title = report.heading + (bad > 0 ? "・要対応 \(bad)" : "")
         config.image = UIImage(systemName: isOpen ? "chevron.up" : "chevron.down")
         config.imagePlacement = .trailing
@@ -455,7 +455,7 @@ enum SecretaryUndoControl {
     static func make(state: SecretaryUndoState, failedNote: String, onUndo: @escaping () -> Void) -> UIView? {
         switch state {
         case .available, .unknown:
-            var config = UIButton.Configuration.plain()
+            var config = LiquidGlass.plain()
             config.title = "元に戻す"
             config.image = UIImage(systemName: "arrow.uturn.backward")
             config.imagePadding = 4

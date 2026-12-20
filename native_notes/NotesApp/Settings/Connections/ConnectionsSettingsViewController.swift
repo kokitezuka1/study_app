@@ -54,7 +54,7 @@ enum ConnectionFields {
         field.clearButtonMode = .never
         field.accessibilityLabel = label
         let button = UIButton(type: .system)
-        var configuration = UIButton.Configuration.plain()
+        var configuration = LiquidGlass.plain()
         configuration.image = UIImage(systemName: "eye")
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 0)
         button.configuration = configuration
@@ -100,7 +100,7 @@ enum ConnectionFields {
         var arranged: [UIView] = [names]
         if let hint {
             let button = UIButton(type: .system)
-            var configuration = UIButton.Configuration.plain()
+            var configuration = LiquidGlass.plain()
             configuration.image = UIImage(systemName: "questionmark.circle")
             configuration.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)
             button.configuration = configuration

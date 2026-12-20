@@ -110,7 +110,7 @@ final class NoteHistoryViewController: UITableViewController {
         config.image = UIImage(systemName: "clock.arrow.circlepath")
         config.text = "まだ保存されたバージョンはありません"
         config.secondaryText = "1日1回の自動保存と、手動で保存したものが残ります（最大\(NoteHistoryStore.maxVersions)件）。"
-        var button = UIButton.Configuration.borderedProminent()
+        var button = LiquidGlass.borderedProminent()
         button.title = "今の状態を保存"
         config.button = button
         config.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.saveCurrent() }

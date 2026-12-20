@@ -21,7 +21,7 @@ final class AIWrittenViewController: UIViewController, UITextViewDelegate {
     private let answerView = UITextView()
     private let placeholder = UILabel()
     private let errorLabel = AIStudyStyle.label("", style: .footnote, color: .systemRed)
-    private let submitButton = UIButton(configuration: .filled())
+    private let submitButton = UIButton(configuration: LiquidGlass.filled())
     private var gradingTask: Task<Void, Never>?
     private var resultView: AIStudyResultView?
 
@@ -130,7 +130,7 @@ final class AIWrittenViewController: UIViewController, UITextViewDelegate {
     }
 
     private func setGrading(_ grading: Bool) {
-        var config = UIButton.Configuration.filled()
+        var config = LiquidGlass.filled()
         config.title = grading ? "添削中…" : "添削してもらう"
         config.image = grading ? nil : UIImage(systemName: "pencil.and.list.clipboard")
         config.imagePadding = 6
@@ -183,7 +183,7 @@ final class AIWrittenViewController: UIViewController, UITextViewDelegate {
         stack.addArrangedSubview(modelAnswerSection(item))
 
         let isLast = index + 1 >= round.count
-        var next = UIButton.Configuration.filled()
+        var next = LiquidGlass.filled()
         next.title = isLast ? "結果を見る" : "次へ"
         next.image = UIImage(systemName: isLast ? "flag.checkered" : "arrow.right")
         next.imagePlacement = isLast ? .leading : .trailing
@@ -222,7 +222,7 @@ final class AIWrittenViewController: UIViewController, UITextViewDelegate {
     private func modelAnswerSection(_ item: AIWrittenItem) -> UIView {
         let body = AIStudyStyle.label(item.modelAnswer, style: .body, color: .secondaryLabel)
         body.isHidden = true
-        var config = UIButton.Configuration.plain()
+        var config = LiquidGlass.plain()
         config.title = "模範解答を見る"
         config.image = UIImage(systemName: "chevron.right")
         config.imagePlacement = .trailing
