@@ -107,10 +107,35 @@ struct Assignment: Equatable, Sendable {
         switch status {
         case "new": "未着手"
         case "in_progress": "取り組み中"
-        case "submitted": "採点待ち"
+        case "submitted": "採点中"
         case "graded": selfGrade ? "解答確認済み" : "採点済み"
         default: status
         }
+    }
+
+    /// 一覧で分ける教科（「英語リーディング」「GE」などは英語に、古文・漢文は国語に、のように大きくまとめる）。
+    var subjectGroup: String { Self.subjectGroup(of: subject) }
+
+    static func subjectGroup(of raw: String) -> String {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.isEmpty { return "教科なし" }
+        let table: [(String, [String])] = [
+            ("英語", ["英", "GE", "English"]),
+            ("数学", ["数"]),
+            ("国語", ["国語", "古文", "漢文", "現代文", "古典", "論国", "言語文化"]),
+            ("化学", ["化学"]),
+            ("物理", ["物理"]),
+            ("生物", ["生物"]),
+            ("世界史", ["世界史"]),
+            ("日本史", ["日本史"]),
+            ("地理", ["地理"]),
+            ("政治・経済", ["政治", "経済", "公共"]),
+            ("情報", ["情報"]),
+        ]
+        for (group, keys) in table where keys.contains(where: { s.localizedCaseInsensitiveContains($0) }) {
+            return group
+        }
+        return s
     }
 
     var score: Int? { result?["score"]?.int }

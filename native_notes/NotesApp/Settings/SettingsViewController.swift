@@ -61,7 +61,7 @@ final class SettingsViewController: UITableViewController {
 
     private func makeGroups() -> [Group] {
         [
-            Group(title: "外観", footer: nil, rows: [
+            Group(title: "外観", footer: "色や明るさと、本棚のサイドバーを出す側です。", rows: [
                 Row(title: "テーマ", symbol: "paintpalette.fill", color: .systemBlue,
                     value: { ThemeService.shared.preferences.summary },
                     action: { $0.navigationController?.pushViewController(ThemeSettingsViewController(), animated: true) }),
@@ -69,7 +69,7 @@ final class SettingsViewController: UITableViewController {
                     value: { LibrarySidebarSettings.edge().label },
                     action: { $0.chooseSidebarEdge() }),
             ]),
-            Group(title: "通知", footer: nil, rows: [
+            Group(title: "通知", footer: "今日の予定や復習を知らせる時刻です。", rows: [
                 Row(title: "通知", symbol: "bell.badge.fill", color: .systemRed,
                     value: {
                         let s = NotificationService.shared.settings
@@ -104,7 +104,7 @@ final class SettingsViewController: UITableViewController {
                     value: { PencilPaletteSettings.load().squeeze.label },
                     action: { $0.navigationController?.pushViewController(PencilSettingsViewController(), animated: true) }),
             ]),
-            Group(title: "書く", footer: "Apple Pencil の無い iPhone・Mac では、指（マウス・トラックパッド）で描きます。描く時は2本指（トラックパッド）でスクロールします。", rows: [
+            Group(title: "書く", footer: "ノートに書く時の動きと、開いたノートのタブの出し方です。", rows: [
                 Row(title: FingerDrawingSettings.title(on: DevicePlatform.kind), symbol: "hand.draw.fill", color: .systemIndigo,
                     value: { FingerDrawingSettings.label(for: FingerDrawingSettings.load()) },
                     action: { $0.chooseFingerDrawing() }),
@@ -170,97 +170,101 @@ final class SettingsViewController: UITableViewController {
     }
 }
 
-// MARK: - 指で描く（Platform/CompactLayout.swift）
+// MARK: - 選ぶ画面（設定アプリと同じく、押すと次の画面で ✓ を付けて選ぶ）
 
 extension SettingsViewController {
-    /// 自動・オン・オフを選ぶ（iPad でも吹き出しの置き場所が要らないよう、真ん中の選択肢にする）。
+    private func pushChoice(_ title: String, _ sections: [SettingsChoiceViewController.Section]) {
+        navigationController?.pushViewController(SettingsChoiceViewController(title: title, sections: sections), animated: true)
+    }
+
+    /// 指で描く（Platform/CompactLayout.swift）: 自動・オン・オフ。
     fileprivate func chooseFingerDrawing() {
         let kind = DevicePlatform.kind
-        let current = FingerDrawingSettings.load()
-        let alert = UIAlertController(title: FingerDrawingSettings.title(on: kind), message: nil, preferredStyle: .alert)
-        for mode in FingerDrawingMode.allCases {
-            let title = FingerDrawingSettings.label(for: mode) + (mode == current ? " ✓" : "")
-            alert.addAction(UIAlertAction(title: title, style: .default) { _ in
-                FingerDrawingSettings.save(mode)
-            })
-        }
-        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
-        present(alert, animated: true)
+        pushChoice(FingerDrawingSettings.title(on: kind), [
+            .init(header: nil,
+                  footer: "Apple Pencil の無い iPhone・Mac では、指（マウス・トラックパッド）で描きます。描く時は2本指でスクロールします。",
+                  options: FingerDrawingMode.allCases.map { mode in
+                      .init(title: FingerDrawingSettings.label(for: mode), subtitle: nil,
+                            isSelected: { FingerDrawingSettings.load() == mode },
+                            select: { FingerDrawingSettings.save(mode) })
+                  }),
+        ])
     }
-}
 
-// MARK: - 文字の読み取りの言語（Model/RecognitionLanguage.swift）
-
-extension SettingsViewController {
-    /// ページの写真・手書きを読むときの言語を選ぶ（今のアプリの「文書の言語」）。
+    /// 文字の読み取りの言語（Model/RecognitionLanguage.swift。今のアプリの「文書の言語」）。
     fileprivate func chooseRecognitionLanguage() {
-        let current = RecognitionLanguage.load()
-        let alert = UIAlertController(title: "文字の読み取りの言語",
-                                      message: "ページの写真・手書き・スキャンした PDF を読むときの言語です。次に読むページから効きます。",
-                                      preferredStyle: .alert)
-        for language in RecognitionLanguage.allCases {
-            let title = language.title + (language == current ? " ✓" : "")
-            alert.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
-                RecognitionLanguage.save(language)
-                self?.tableView.reloadData()
-            })
-        }
-        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
-        present(alert, animated: true)
+        pushChoice("文字の読み取りの言語", [
+            .init(header: nil,
+                  footer: "ページの写真・手書き・スキャンした PDF を読むときの言語です。次に読むページから効きます。",
+                  options: RecognitionLanguage.allCases.map { language in
+                      .init(title: language.title, subtitle: nil,
+                            isSelected: { RecognitionLanguage.load() == language },
+                            select: { [weak self] in
+                                RecognitionLanguage.save(language)
+                                self?.tableView.reloadData()
+                            })
+                  }),
+        ])
     }
-}
 
-// MARK: - 定規の単位・ノートのタブ・サイドバーの位置
-
-extension SettingsViewController {
     /// 定規の目盛りの単位（今のアプリの「定規の単位」。こちらは cm と mm を分ける）。
     fileprivate func chooseRulerUnit() {
-        let current = RulerSettings.unit()
-        let alert = UIAlertController(title: "定規の単位",
-                                      message: "ページの上に置く定規の目盛りと、定規に沿って引いた線の長さの単位です。",
-                                      preferredStyle: .alert)
-        for unit in RulerUnit.allCases {
-            alert.addAction(UIAlertAction(title: unit.label + (unit == current ? " ✓" : ""), style: .default) { _ in
-                RulerSettings.setUnit(unit)
-            })
-        }
-        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
-        present(alert, animated: true)
+        pushChoice("定規の単位", [
+            .init(header: nil,
+                  footer: "ページの上に置く定規の目盛りと、定規に沿って引いた線の長さの単位です。",
+                  options: RulerUnit.allCases.map { unit in
+                      .init(title: unit.label, subtitle: nil,
+                            isSelected: { RulerSettings.unit() == unit },
+                            select: { RulerSettings.setUnit(unit) })
+                  }),
+        ])
     }
 
-    /// ノートのタブ（開いたノートを編集画面の上にタブで並べる）を出すか。
+    /// ノートのタブ: 出す場所（上・左・出さない）と、タブの幅（一定・数に合わせて縮める）。
     fileprivate func chooseNoteTabs() {
-        let visible = NoteTabsSettings.isVisible()
-        let left = NoteTabsSettings.isLeft()
-        let alert = UIAlertController(title: "ノートのタブ",
-                                      message: "開いたノートを、編集画面の上か左にタブで並べます（2つ以上開いた時。iPad などの広い画面）。",
-                                      preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "上に並べる" + (visible && !left ? " ✓" : ""), style: .default) { _ in
-            NoteTabsSettings.setLeft(false)
-            NoteTabsSettings.setVisible(true)
-        })
-        alert.addAction(UIAlertAction(title: "左に並べる" + (visible && left ? " ✓" : ""), style: .default) { _ in
-            NoteTabsSettings.setLeft(true)
-            NoteTabsSettings.setVisible(true)
-        })
-        alert.addAction(UIAlertAction(title: "表示しない" + (visible ? "" : " ✓"), style: .default) { _ in
-            NoteTabsSettings.setVisible(false)
-        })
-        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
-        present(alert, animated: true)
+        pushChoice("ノートのタブ", [
+            .init(header: "表示する場所",
+                  footer: "開いたノートを、編集画面の上か左にタブで並べます。2つ以上開いた時に、iPad などの広い画面で出ます。",
+                  options: [
+                      .init(title: "上に並べる", subtitle: nil,
+                            isSelected: { NoteTabsSettings.isVisible() && !NoteTabsSettings.isLeft() },
+                            select: {
+                                NoteTabsSettings.setLeft(false)
+                                NoteTabsSettings.setVisible(true)
+                            }),
+                      .init(title: "左に並べる", subtitle: nil,
+                            isSelected: { NoteTabsSettings.isVisible() && NoteTabsSettings.isLeft() },
+                            select: {
+                                NoteTabsSettings.setLeft(true)
+                                NoteTabsSettings.setVisible(true)
+                            }),
+                      .init(title: "表示しない", subtitle: nil,
+                            isSelected: { !NoteTabsSettings.isVisible() },
+                            select: { NoteTabsSettings.setVisible(false) }),
+                  ]),
+            .init(header: "タブの幅",
+                  footer: "上に並べる時のタブの幅です。「数に合わせる」にすると、タブが増えるほど細くなり、たくさん並べても横にスクロールしにくくなります。",
+                  options: [
+                      .init(title: "一定の大きさ", subtitle: nil,
+                            isSelected: { !NoteTabsSettings.shrinks() },
+                            select: { NoteTabsSettings.setShrinks(false) }),
+                      .init(title: "数に合わせる", subtitle: nil,
+                            isSelected: { NoteTabsSettings.shrinks() },
+                            select: { NoteTabsSettings.setShrinks(true) }),
+                  ]),
+        ])
     }
 
     /// 本棚のサイドバーを左右どちらに出すか。
     fileprivate func chooseSidebarEdge() {
-        let current = LibrarySidebarSettings.edge()
-        let alert = UIAlertController(title: "サイドバーの位置", message: "本棚のサイドバー（フォルダの一覧）を出す側です。",
-                                      preferredStyle: .alert)
-        for edge in LibrarySidebarEdge.allCases {
-            alert.addAction(UIAlertAction(title: edge.label + (edge == current ? " ✓" : ""), style: .default) { _ in
-                LibrarySidebarSettings.setEdge(edge)
-            })
-        }
-        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
-        present(alert, animated: true)
+        pushChoice("サイドバーの位置", [
+            .init(header: nil,
+                  footer: "本棚のサイドバー（学習・ライブラリ・フォルダの一覧）を出す側です。",
+                  options: LibrarySidebarEdge.allCases.map { edge in
+                      .init(title: edge.label, subtitle: nil,
+                            isSelected: { LibrarySidebarSettings.edge() == edge },
+                            select: { LibrarySidebarSettings.setEdge(edge) })
+                  }),
+        ])
     }
 }

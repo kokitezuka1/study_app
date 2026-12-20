@@ -1,6 +1,6 @@
 import UIKit
 
-/// 学習支援の「問題」一覧（やること・採点待ち・採点済み）。今のアプリの AssignmentsScreen の移植。
+/// 学習支援の「問題」一覧（やること・採点中・採点済み。それぞれ教科ごとに分ける）。今のアプリの AssignmentsScreen の移植。
 final class AssignmentsViewController: UITableViewController {
     private let hub: AgendaHub
     private var sections: [(title: String, items: [Assignment])] = []
@@ -36,9 +36,23 @@ final class AssignmentsViewController: UITableViewController {
     private func rebuild() {
         let s = hub.assignments.sections
         let all: [(title: String, items: [Assignment])] = [
-            (title: "やること", items: s.todo), (title: "採点待ち", items: s.waiting), (title: "採点済み", items: s.graded),
+            (title: "やること", items: s.todo), (title: "採点中", items: s.waiting), (title: "採点済み", items: s.graded),
         ]
-        sections = all.filter { !$0.items.isEmpty }
+        // 問題も結果も教科ごとに分ける（見出しは「やること ・ 英語」）。教科の順は、そのまとまりの中で先に出てくる順。
+        var grouped: [(title: String, items: [Assignment])] = []
+        for status in all where !status.items.isEmpty {
+            var order: [String] = []
+            var bySubject: [String: [Assignment]] = [:]
+            for item in status.items {
+                let subject = item.subjectGroup
+                if bySubject[subject] == nil { order.append(subject) }
+                bySubject[subject, default: []].append(item)
+            }
+            for subject in order {
+                grouped.append((title: "\(status.title) ・ \(subject)", items: bySubject[subject] ?? []))
+            }
+        }
+        sections = grouped
         tableView.reloadData()
         let service = hub.assignments
         if sections.isEmpty {
@@ -94,7 +108,20 @@ final class AssignmentsViewController: UITableViewController {
         config.secondaryTextProperties.color = .secondaryLabel
         cell.contentConfiguration = config
         cell.accessoryType = .disclosureIndicator
-        if a.status == "graded", let score = a.score, let total = a.total {
+        if a.status == "submitted" {
+            // 採点中: くるくると「採点中」で、採点していることが分かるようにする。
+            let spinner = UIActivityIndicatorView(style: .medium)
+            spinner.startAnimating()
+            let label = UILabel()
+            label.text = a.statusLabel
+            label.font = .preferredFont(forTextStyle: .caption1)
+            label.textColor = .secondaryLabel
+            let stack = UIStackView(arrangedSubviews: [spinner, label])
+            stack.spacing = 6
+            stack.alignment = .center
+            stack.frame = CGRect(origin: .zero, size: stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize))
+            cell.accessoryView = stack
+        } else if a.status == "graded", let score = a.score, let total = a.total {
             let ring = ProgressRingView(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
             ring.progress = total > 0 ? Double(score) / Double(total) : 0
             ring.text = "\(score)/\(total)"

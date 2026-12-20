@@ -63,7 +63,7 @@ final class AssignmentEditorBar: NSObject {
         }
         switch a.status {
         case "submitted":
-            button.title = "採点待ち"
+            button.title = "採点中…"
             button.menu = UIMenu(title: "採点を待っています", children: [
                 UIAction(title: "最新の状態にする", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
                     self?.refresh()

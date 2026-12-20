@@ -142,8 +142,9 @@ final class SecretaryDockButton: UIControl {
     }
 
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-        // ペンシルで書いている途中に手が触れても開かない。
-        if touch.type == .pencil { return false }
+        // ノートに書いている間は、ペンシルが触れても開かない（書いている途中の誤タップ対策）。
+        // 本棚などノートの外では、ペンシルで押しても開く（ペンシルだけで使っている時に「押しても何も起きない」にならないように）。
+        if touch.type == .pencil, isOverWritingScreen { return false }
         UIView.animate(withDuration: 0.12) { self.blur.transform = CGAffineTransform(scaleX: 0.94, y: 0.94) }
         return super.beginTracking(touch, with: event)
     }
@@ -156,6 +157,18 @@ final class SecretaryDockButton: UIControl {
     override func cancelTracking(with event: UIEvent?) {
         super.cancelTracking(with: event)
         UIView.animate(withDuration: 0.18) { self.blur.transform = .identity }
+    }
+
+    /// いま前に出ているのがノートの編集画面か（分からなければ true にして、今までどおり開かない）。
+    private var isOverWritingScreen: Bool {
+        var responder: UIResponder? = self
+        while let current = responder {
+            if let split = current as? LibrarySplitViewController {
+                return split.currentNavigation.topViewController is NoteEditorViewController
+            }
+            responder = current.next
+        }
+        return true
     }
 
     @objc private func tapped() {

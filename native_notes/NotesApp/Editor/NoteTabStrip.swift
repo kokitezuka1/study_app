@@ -14,7 +14,7 @@ struct NoteTabItem: Equatable, Sendable {
 
 /// タブの帯（横に流れる一覧）。中身と操作は NoteTabsCoordinator が渡す。
 @MainActor
-final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionViewDelegate,
+final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout,
     UICollectionViewDragDelegate, UICollectionViewDropDelegate {
     /// 帯の高さ（pt）。
     static let height: CGFloat = 44
@@ -22,6 +22,13 @@ final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionVi
     static let tabWidth: CGFloat = 180
     /// 左に縦に並べる時の帯の幅（pt）。
     static let sideWidth: CGFloat = 200
+    /// 数に合わせて縮める時の、タブ1つの一番小さい幅（pt）。
+    static let minShrunkWidth: CGFloat = 96
+
+    /// 最後のスクロールの位置（タブを押すと編集画面ごと入れ替わり、帯も作り直されるので、ここで覚えて引き継ぐ）。
+    private static var lastOffset: CGPoint = .zero
+    /// 中身を入れ替えた後、帯の大きさが決まったら開いているタブを見える所へ出す。
+    private var needsRevealActive = false
 
     var onSelect: ((String) -> Void)?
     var onClose: ((String) -> Void)?
@@ -82,17 +89,62 @@ final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionVi
     override func layoutSubviews() {
         super.layoutSubviews()
         background.frame = bounds
+        let sizeChanged = collectionView.frame.size != bounds.size
         collectionView.frame = bounds
         let line = 1 / max(traitCollection.displayScale, 1)
         if isVertical {
-            // 左の帯: タブは帯の幅いっぱい、縁の線は右に。
-            let width = max(bounds.width - 16, 60)
-            if flowLayout.itemSize.width != width { flowLayout.itemSize = CGSize(width: width, height: 34) }
+            // 左の帯: 縁の線は右に。
             hairline.frame = CGRect(x: bounds.width - line, y: 0, width: line, height: bounds.height)
         } else {
-            if flowLayout.itemSize.width != Self.tabWidth { flowLayout.itemSize = CGSize(width: Self.tabWidth, height: 34) }
             hairline.frame = CGRect(x: 0, y: bounds.height - line, width: bounds.width, height: line)
         }
+        if sizeChanged { flowLayout.invalidateLayout() }
+        if needsRevealActive, bounds.width > 0, bounds.height > 0 {
+            needsRevealActive = false
+            revealActive()
+        }
+    }
+
+    /// タブ1つの大きさ。左の帯は帯の幅いっぱい。上の帯は一定（180）か、設定で数に合わせて縮める。
+    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout,
+                        sizeForItemAt indexPath: IndexPath) -> CGSize {
+        if isVertical { return CGSize(width: max(bounds.width - 16, 60), height: 34) }
+        guard NoteTabsSettings.shrinks(), !items.isEmpty, bounds.width > 0 else {
+            return CGSize(width: Self.tabWidth, height: 34)
+        }
+        let count = CGFloat(items.count)
+        let available = bounds.width - 16 - flowLayout.minimumLineSpacing * (count - 1)
+        let width = min(Self.tabWidth, max(Self.minShrunkWidth, floor(available / count)))
+        return CGSize(width: width, height: 34)
+    }
+
+    /// タブの幅の設定が変わった: 並べ直す。
+    func tabSizeSettingDidChange() {
+        flowLayout.invalidateLayout()
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === collectionView, bounds.width > 0 else { return }
+        Self.lastOffset = scrollView.contentOffset
+    }
+
+    /// 前の帯のスクロールの位置を引き継ぎ、開いているタブが隠れている時だけ、見える所まで動かす（左端へ戻さない）。
+    private func revealActive() {
+        collectionView.layoutIfNeeded()
+        let size = collectionView.contentSize
+        let maxX = max(0, size.width - collectionView.bounds.width)
+        let maxY = max(0, size.height - collectionView.bounds.height)
+        let previous = Self.lastOffset
+        collectionView.contentOffset = isVertical
+            ? CGPoint(x: 0, y: min(max(previous.y, 0), maxY))
+            : CGPoint(x: min(max(previous.x, 0), maxX), y: 0)
+        guard let activeID, let index = items.firstIndex(where: { $0.id == activeID }),
+              let attributes = collectionView.layoutAttributesForItem(at: IndexPath(item: index, section: 0)) else { return }
+        let visible = CGRect(origin: collectionView.contentOffset, size: collectionView.bounds.size)
+        if !visible.contains(attributes.frame) {
+            collectionView.scrollRectToVisible(attributes.frame.insetBy(dx: -8, dy: -4), animated: false)
+        }
+        Self.lastOffset = collectionView.contentOffset
     }
 
     /// 中身を入れ替える（同じなら何もしない）。開いているタブが見えるようにスクロールする。
@@ -101,10 +153,13 @@ final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionVi
         self.items = items
         self.activeID = activeID
         collectionView.reloadData()
-        if let activeID, let index = items.firstIndex(where: { $0.id == activeID }) {
-            collectionView.layoutIfNeeded()
-            collectionView.scrollToItem(at: IndexPath(item: index, section: 0),
-                                        at: isVertical ? .centeredVertically : .centeredHorizontally, animated: false)
+        flowLayout.invalidateLayout()
+        // 帯の大きさがまだ決まっていない（作ったばかり・隠れている）こともあるので、並べた後に見える所へ出す。
+        needsRevealActive = true
+        setNeedsLayout()
+        if bounds.width > 0, bounds.height > 0 {
+            needsRevealActive = false
+            revealActive()
         }
     }
 
@@ -331,6 +386,7 @@ final class NoteTabsCoordinator: NSObject {
     private func applyPlacement() {
         let left = NoteTabsSettings.isLeft()
         strip.isVertical = left
+        strip.tabSizeSettingDidChange()
         NSLayoutConstraint.deactivate(left ? topConstraints : leftConstraints)
         NSLayoutConstraint.activate(left ? leftConstraints : topConstraints)
         if shown { setShown(true) }

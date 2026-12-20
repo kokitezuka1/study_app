@@ -79,7 +79,17 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
         // 右下の秘書ボタン（本棚にもノートにも出す。押すと小さな秘書の窓。Secretary/SecretaryMiniPanel.swift）。
         // 設定の「秘書を表示」で隠せる。UI テストでは置かない（下の行を押すのを邪魔しないように）。
         if let env = AppServices.shared?.secretary, !ProcessInfo.processInfo.arguments.contains("-UITestTempStore") {
-            SecretaryMiniPanel.installDock(in: self, environment: env)
+            dock = SecretaryMiniPanel.installDock(in: self, environment: env)
+        }
+    }
+
+    /// 右下の秘書ボタン。列の画面が入れ替わっても、いつもいちばん上に置く（下に潜ると押せなくなるため）。
+    private weak var dock: UIView?
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if let dock, view.subviews.last !== dock {
+            view.bringSubviewToFront(dock)
         }
     }
 

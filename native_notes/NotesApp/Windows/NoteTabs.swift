@@ -86,6 +86,18 @@ enum NoteTabsSettings {
         NotificationCenter.default.post(name: didChange, object: nil)
     }
 
+    /// タブの幅を、タブの数に合わせて縮めるか（既定は一定の大きさ）。
+    static let shrinkKey = "notes.tabs.shrink"
+
+    static func shrinks(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: shrinkKey)
+    }
+
+    static func setShrinks(_ shrink: Bool, _ defaults: UserDefaults = .standard) {
+        defaults.set(shrink, forKey: shrinkKey)
+        NotificationCenter.default.post(name: didChange, object: nil)
+    }
+
     /// 設定の一覧に出す今の値。
     static func summary(_ defaults: UserDefaults = .standard) -> String {
         guard isVisible(defaults) else { return "表示しない" }
