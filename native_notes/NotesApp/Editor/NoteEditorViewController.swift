@@ -2992,29 +2992,9 @@ extension NoteEditorViewController {
                 // タブと道具を隠すモード: 道具は出さない（右上の目のボタンで戻す）。
                 navigationItem.centerItemGroups = []
                 toolRow.isHidden = true
-            } else if noteTabs.tabsInBar {
-                // タブをいちばん上の段に置く時は、道具をその下の段に並べる。
-                navigationItem.centerItemGroups = []
-                installToolRowIfNeeded()
-                // 縦画面など幅が足りない時は、ペンの数を減らして、右の方の付箋（暗記マーカー）と ＋ が
-                // 段の外へ押し出されないようにする（UIToolbar は入りきらない右端のボタンを黙って隠す）。
-                let groups = EditorToolbarLayout.groups(of: shownIDs)
-                let otherItems = groups.flatMap { row($0, pens: 0) }.count + 1
-                let fitPens = Self.toolRowPenCount(
-                    totalPens: shownPens, otherItems: otherItems, groups: groups.count + 1, width: view.bounds.width
-                )
-                let fitRows = fitPens == shownPens ? rows
-                    : groups.map { row($0, pens: fitPens) }.filter { !$0.isEmpty } + [[insertItem]]
-                var items: [UIBarButtonItem] = [.flexibleSpace()]
-                for (i, group) in fitRows.enumerated() {
-                    if i > 0 { items.append(.fixedSpace(18)) }
-                    items += group
-                }
-                items.append(.flexibleSpace())
-                toolRow.setItems(items, animated: false)
-                toolRow.isHidden = false
-                view.bringSubviewToFront(toolRow)
             } else {
+                // 道具はバーの真ん中に1列で並べる（タブが上の時も。前のアプリと同じく、タブの段の下はバー1段だけ）。
+                // 幅が足りない時は、バーが入りきらない道具を右の「»」にまとめる。
                 toolRow.isHidden = true
                 navigationItem.centerItemGroups = rows.map { UIBarButtonItemGroup.fixedGroup(items: $0) }
             }

@@ -256,7 +256,7 @@ class DotTileView: UIView {
         surface.layer.cornerRadius = cornerRadius
         if let glass {
             glass.frame = bounds
-            glass.layer.cornerRadius = cornerRadius
+            LiquidGlass.shape(glass, cornerRadius: cornerRadius)
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)

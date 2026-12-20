@@ -72,6 +72,64 @@ final class DocumentStore {
         FileManager.default.fileExists(atPath: fileURL(id).path)
     }
 
+    // MARK: 起動の時の一覧の先読み
+
+    /// 一覧の先読みで読んだ1冊（裏のキューから渡す）。
+    struct ListEntry: Sendable {
+        var path: String
+        var stamp: NoteFileCoordinator.FileStamp
+        var document: StudyDocument
+    }
+
+    /// 一覧を一度でも読み終えたか（先読みか listNotes で）。
+    private(set) var isListWarm = false
+    private var isWarming = false
+    private var warmWaiters: [@MainActor () -> Void] = []
+
+    /// 起動の時に、全部のノートの JSON を裏のキューで読んでおく（12/20「起動が遅い」）。
+    /// 読み終えたら done を呼ぶ。そのあとの listNotes は、変わっていないファイルを読み直さないので速い。
+    /// これまでは起動してすぐ、画面を出す前に全部をメインで読んでいて、その間ずっと黒い画面だった。
+    func warmList(then done: @escaping @MainActor () -> Void) {
+        if isListWarm {
+            done()
+            return
+        }
+        warmWaiters.append(done)
+        guard !isWarming else { return }
+        isWarming = true
+        let directory = self.directory
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let entries = Self.readListEntries(in: directory)
+            await self?.finishWarm(entries)
+        }
+    }
+
+    private func finishWarm(_ entries: [ListEntry]) {
+        for entry in entries where listCache[entry.path] == nil {
+            listCache[entry.path] = (entry.stamp, entry.document)
+        }
+        isListWarm = true
+        isWarming = false
+        let waiters = warmWaiters
+        warmWaiters = []
+        for waiter in waiters { waiter() }
+    }
+
+    /// 保存先の JSON を全部読む（メインの外で呼ぶ）。読めないファイル・読んでいる間に変わったファイルは飛ばす。
+    nonisolated static func readListEntries(in directory: URL) -> [ListEntry] {
+        let urls = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        let decoder = NoteJSON.decoder()
+        var result: [ListEntry] = []
+        for url in urls where url.pathExtension == "json" {
+            guard let stamp = NoteFileCoordinator.stamp(of: url),
+                  let data = try? Data(contentsOf: url),
+                  let document = try? decoder.decode(StudyDocument.self, from: data),
+                  NoteFileCoordinator.stamp(of: url) == stamp else { continue }
+            result.append(ListEntry(path: url.standardizedFileURL.path, stamp: stamp, document: document))
+        }
+        return result
+    }
+
     // MARK: 読む・作る・消す
 
     /// 一覧（新しく更新された順）。読めないファイルは飛ばす。
@@ -107,6 +165,7 @@ final class DocumentStore {
         for path in listCache.keys where !seen.contains(path) {
             listCache[path] = nil
         }
+        isListWarm = true
         return result.sorted { $0.updatedAt > $1.updatedAt }
     }
 

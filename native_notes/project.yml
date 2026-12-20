@@ -62,7 +62,11 @@ targets:
         # iPad の複数ウインドウ（Stage Manager・Split View）。SwiftUI の WindowGroup がウインドウを作る。
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
-        UILaunchScreen: {}
+        # 起動画面: 起動のアニメーションの最初の絵と同じ（黒い画面が続かないように。Platform/LaunchAnimation.swift）。
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+          UIImageName: LaunchPaper
+          UIImageRespectsSafeAreaInsets: false
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

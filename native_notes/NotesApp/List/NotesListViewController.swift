@@ -1215,8 +1215,12 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             } else if !state.isHighlighted && !state.isSelected {
                 // iPadOS 26 では、フォルダの面もガラスにする（使えない端末は今までの塗り）。
                 if let glass = LiquidGlass.makeView(cornerRadius: dot ? 18 : 12) {
+                    // ガラスの形はガラス自身が決める（入れ物で切り抜かない）。縁の線も付けない（バーのボタンと同じ見た目）。
                     background.customView = glass
                     background.backgroundColor = .clear
+                    background.cornerRadius = 0
+                    stroke = nil
+                    strokeWidth = 0
                 } else {
                     background.backgroundColor = dot ? DotTheme.tile : .secondarySystemBackground
                 }

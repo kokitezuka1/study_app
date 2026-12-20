@@ -80,7 +80,16 @@ final class LibraryController {
         folders = Self.sharedFolderStore(for: store)
         sort = LibrarySort(rawValue: UserDefaults.standard.string(forKey: Self.sortKey) ?? "") ?? .updatedDesc
         groupsBySubject = UserDefaults.standard.bool(forKey: Self.subjectSectionsKey)
-        loadDocuments()
+        if store.isListWarm {
+            loadDocuments()
+            LaunchAnimationView.markReady()
+        } else {
+            // 起動の直後: ノートは裏で読み、読み終えたら本棚を描き直す（それまでは起動のアニメーションが隠している）。
+            store.warmList { [weak self] in
+                self?.reload()
+                LaunchAnimationView.markReady()
+            }
+        }
         // 秘書・エージェント・ショートカットがフォルダを変えるときは、この本棚の保存を使ってもらい、変わったら画面を描き直す。
         let folderStore = folders
         SecretaryResources.folderStoreProvider = { folderStore }

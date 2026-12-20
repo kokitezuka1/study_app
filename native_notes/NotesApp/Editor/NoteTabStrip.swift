@@ -532,8 +532,8 @@ final class NoteTabsCoordinator: NSObject {
         moveStrip(toBar: inBar)
         strip.isHidden = !show
         if show && !inBar { editor.view.bringSubviewToFront(strip) }
-        // 上に置く時は帯1段ぶん下げる（タブがバーの中なら、その下の道具の段の分）。
-        let top: CGFloat = show && !left ? NoteTabStripView.height : 0
+        // 上（バーの下）に置く時は帯1段ぶん下げる。バーの上に置く時は、ナビゲーションの方を下げる（moveStrip）。
+        let top: CGFloat = show && !left && !inBar ? NoteTabStripView.height : 0
         let side: CGFloat = show && left ? NoteTabStripView.sideWidth : 0
         if editor.additionalSafeAreaInsets.top != top {
             editor.additionalSafeAreaInsets.top = top

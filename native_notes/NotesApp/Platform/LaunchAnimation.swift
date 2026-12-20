@@ -2,12 +2,27 @@ import UIKit
 
 // 起動の時のアニメーション（12/20「起動が遅く感じないよう、かっこいいアニメーションを」）。
 // アイコンと同じ絵: 黒い点の背景に、少し傾いたプリントが浮かび、手書きの線が走り、オレンジの丸と緑のマーカーが付く。
-// 本棚が出てすぐ上にかぶせ、1秒ほどで大きくなりながら消えて本棚が見える（その間に裏で読み込みが進む）。
+// 起動画面（Info.plist の UILaunchScreen: 色 LaunchBackground と絵 LaunchPaper）と同じ絵から始めるので、
+// 黒い画面のあとに急に絵が出ることはない。線を描いたあと、ノートの一覧が読み終わるのを待って（markReady）、
+// 大きくなりながら消えて本棚が見える。読み込みが長い時は、点がゆっくり明滅して待つ（最長8秒）。
 // 「視差効果を減らす」の時は、動かさずにふっと消すだけ。
 
 @MainActor
 final class LaunchAnimationView: UIView {
     private static var didRun = false
+    /// ノートの一覧を読み終えた（LibraryController が知らせる）。
+    private(set) static var isReady = false
+    static let readyNotification = Notification.Name("LaunchAnimationReady")
+    /// 起動画面の紙の大きさ（Assets の LaunchPaper と同じ。点）。
+    static let paperSize = CGSize(width: 240, height: 300)
+    static let paperAngle: CGFloat = -0.06
+
+    /// ノートの一覧を読み終えた: アニメーションを終わらせてよい。
+    static func markReady() {
+        guard !isReady else { return }
+        isReady = true
+        NotificationCenter.default.post(name: readyNotification, object: nil)
+    }
 
     /// 1回の起動で1度だけ、window の上で流す。
     static func runOnce(in window: UIWindow?) {
@@ -27,7 +42,8 @@ final class LaunchAnimationView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = DotTheme.isOn ? DotTheme.background : .systemBackground
+        // 起動画面と同じ色（ライトは白、ダークは #0A0A0B）。
+        backgroundColor = UIColor(named: "LaunchBackground") ?? (DotTheme.isOn ? DotTheme.background : .systemBackground)
         isUserInteractionEnabled = false
         buildDots()
         buildPaper()
@@ -82,10 +98,10 @@ final class LaunchAnimationView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         dots.frame = bounds
-        let width = min(bounds.width, bounds.height) * 0.26
-        let size = CGSize(width: width, height: width * 1.25)
+        let size = Self.paperSize
         paper.bounds = CGRect(origin: .zero, size: size)
         paper.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        paper.layer.shadowPath = UIBezierPath(roundedRect: paper.bounds, cornerRadius: 6).cgPath
         let w = size.width, h = size.height
         // 手書きの線（ゆるい波を4行）。
         let lines = UIBezierPath()
@@ -114,19 +130,15 @@ final class LaunchAnimationView: UIView {
 
     private func play() {
         layoutIfNeeded()
+        // 起動画面と同じ形（紙は出たまま、同じ傾き）から始める。
+        paper.transform = CGAffineTransform(rotationAngle: Self.paperAngle)
         if UIAccessibility.isReduceMotionEnabled {
             ink.strokeEnd = 1; circle.strokeEnd = 1; marker.strokeEnd = 1; dots.opacity = 1
-            UIView.animate(withDuration: 0.35, delay: 0.25, options: [], animations: { self.alpha = 0 }) { _ in
-                self.removeFromSuperview()
+            waitUntilReady(after: 0.2) { [weak self] in
+                guard let self else { return }
+                UIView.animate(withDuration: 0.3, animations: { self.alpha = 0 }) { _ in self.removeFromSuperview() }
             }
             return
-        }
-        // プリントが下から少し傾いて浮かぶ。
-        paper.transform = CGAffineTransform(translationX: 0, y: 40).rotated(by: -0.02).scaledBy(x: 0.92, y: 0.92)
-        paper.alpha = 0
-        UIView.animate(withDuration: 0.45, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0.4) {
-            self.paper.transform = CGAffineTransform(rotationAngle: -0.06)
-            self.paper.alpha = 1
         }
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0
@@ -134,15 +146,57 @@ final class LaunchAnimationView: UIView {
         fade.duration = 0.5
         dots.opacity = 1
         dots.add(fade, forKey: "fade")
-        draw(ink, from: 0.10, duration: 0.55)
-        draw(circle, from: 0.50, duration: 0.25)
-        draw(marker, from: 0.62, duration: 0.22)
-        // 大きくなりながら消えて、本棚が見える。
-        UIView.animate(withDuration: 0.38, delay: 0.95, options: [.curveEaseIn], animations: {
-            self.paper.transform = CGAffineTransform(rotationAngle: -0.06).scaledBy(x: 2.4, y: 2.4)
+        draw(ink, from: 0.0, duration: 0.5)
+        draw(circle, from: 0.38, duration: 0.25)
+        draw(marker, from: 0.5, duration: 0.22)
+        waitUntilReady(after: 0.75) { [weak self] in self?.finish() }
+    }
+
+    /// 大きくなりながら消えて、本棚が見える。
+    private func finish() {
+        dots.removeAnimation(forKey: "breathe")
+        UIView.animate(withDuration: 0.38, delay: 0, options: [.curveEaseIn], animations: {
+            self.paper.transform = CGAffineTransform(rotationAngle: Self.paperAngle).scaledBy(x: 2.4, y: 2.4)
             self.alpha = 0
         }) { _ in
             self.removeFromSuperview()
+        }
+    }
+
+    private var readyObserver: NSObjectProtocol?
+    /// 読み終わりを待っている間の、終わったらすること（1回だけ呼ぶ）。
+    private var pendingDone: (@MainActor () -> Void)?
+
+    private func finishWaiting() {
+        guard let done = pendingDone else { return }
+        pendingDone = nil
+        if let observer = readyObserver { NotificationCenter.default.removeObserver(observer) }
+        readyObserver = nil
+        done()
+    }
+
+    /// 一覧を読み終えるまで待つ（最低 delay 秒。最長8秒）。待つ間は点がゆっくり明滅する。
+    private func waitUntilReady(after delay: TimeInterval, then done: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            if Self.isReady {
+                done()
+                return
+            }
+            if !UIAccessibility.isReduceMotionEnabled {
+                let breathe = CABasicAnimation(keyPath: "opacity")
+                breathe.fromValue = 1
+                breathe.toValue = 0.35
+                breathe.duration = 0.9
+                breathe.autoreverses = true
+                breathe.repeatCount = .infinity
+                self.dots.add(breathe, forKey: "breathe")
+            }
+            self.pendingDone = done
+            self.readyObserver = NotificationCenter.default.addObserver(forName: Self.readyNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.finishWaiting() }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.finishWaiting() }
         }
     }
 

@@ -25,16 +25,20 @@ final class AppServices {
         guard shared == nil else { return }
         let services = AppServices(store: store, cards: cards)
         shared = services
-        // ネットの様子の見張り（家のサーバーに届かないときの言い方と、Wi-Fi に入ったときのつなぎ直し）。
-        HomeNetworkMonitor.start()
         ExternalAccess.start()
-        services.sync.start()
-        NotificationService.shared.start()
-        // 予定が変わるたびに予定の通知を予約し直し、押したら予定を開く。
-        AgendaNotificationBridge.shared.start(hub: services.agenda)
         ThemeService.shared.start()
         PowerSaver.shared.start()
-        PodcastService.shared.resume()
+        // 画面に関わらないもの（同期など）は、ノートの一覧を裏で読み終えてから始める（12/20「起動の黒い画面が長い」）。
+        // 先に始めると、同期が一覧を読み直す時に、まだ読んでいないノートをメインで全部読んでしまう。
+        store.warmList {
+            // ネットの様子の見張り（家のサーバーに届かないときの言い方と、Wi-Fi に入ったときのつなぎ直し）。
+            HomeNetworkMonitor.start()
+            services.sync.start()
+            NotificationService.shared.start()
+            // 予定が変わるたびに予定の通知を予約し直し、押したら予定を開く。
+            AgendaNotificationBridge.shared.start(hub: services.agenda)
+            PodcastService.shared.resume()
+        }
     }
 
     /// 裏へ回る前に、手元の保存を書き切る。

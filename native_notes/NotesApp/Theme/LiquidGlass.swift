@@ -32,6 +32,22 @@ enum LiquidGlass {
         return .filled()
     }
 
+    /// ガラスの形（角丸）。バーのボタンと同じく、システムの角の決め方（cornerConfiguration）で丸める。
+    /// layer.cornerRadius と clipsToBounds で切り抜くと、ガラスの縁の光り方・透け方がバーのボタンと違って見えていた。
+    static func shape(_ view: UIView, cornerRadius: CGFloat) {
+        #if compiler(>=6.2) && !targetEnvironment(macCatalyst)
+        if #available(iOS 26.0, *) {
+            view.layer.cornerRadius = 0
+            view.clipsToBounds = false
+            view.cornerConfiguration = .corners(radius: .fixed(cornerRadius))
+            return
+        }
+        #endif
+        view.layer.cornerRadius = cornerRadius
+        view.layer.cornerCurve = .continuous
+        view.clipsToBounds = true
+    }
+
     /// ガラスの面（角丸）。使えない時は nil。
     static func makeView(cornerRadius: CGFloat, interactive: Bool = false) -> UIVisualEffectView? {
         #if compiler(>=6.2) && !targetEnvironment(macCatalyst)
@@ -40,9 +56,7 @@ enum LiquidGlass {
             effect.isInteractive = interactive
             let view = UIVisualEffectView(effect: effect)
             view.isUserInteractionEnabled = false
-            view.layer.cornerRadius = cornerRadius
-            view.layer.cornerCurve = .continuous
-            view.clipsToBounds = true
+            shape(view, cornerRadius: cornerRadius)
             return view
         }
         #endif
