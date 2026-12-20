@@ -20,6 +20,8 @@ final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionVi
     static let height: CGFloat = 44
     /// タブ1つの幅（今のアプリと同じ 180）。
     static let tabWidth: CGFloat = 180
+    /// 左に縦に並べる時の帯の幅（pt）。
+    static let sideWidth: CGFloat = 200
 
     var onSelect: ((String) -> Void)?
     var onClose: ((String) -> Void)?
@@ -32,11 +34,25 @@ final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionVi
     private(set) var items: [NoteTabItem] = []
     private(set) var activeID: String?
     private let collectionView: UICollectionView
+    private let flowLayout: UICollectionViewFlowLayout
     private let background = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
     private let hairline = UIView()
 
+    /// 左に縦に並べるか（false なら上に横に並べる）。
+    var isVertical = false {
+        didSet {
+            guard isVertical != oldValue else { return }
+            flowLayout.scrollDirection = isVertical ? .vertical : .horizontal
+            collectionView.alwaysBounceHorizontal = !isVertical
+            collectionView.alwaysBounceVertical = isVertical
+            collectionView.showsVerticalScrollIndicator = false
+            setNeedsLayout()
+        }
+    }
+
     override init(frame: CGRect) {
         let layout = UICollectionViewFlowLayout()
+        flowLayout = layout
         layout.scrollDirection = .horizontal
         layout.itemSize = CGSize(width: Self.tabWidth, height: 34)
         layout.minimumLineSpacing = 4
@@ -68,7 +84,15 @@ final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionVi
         background.frame = bounds
         collectionView.frame = bounds
         let line = 1 / max(traitCollection.displayScale, 1)
-        hairline.frame = CGRect(x: 0, y: bounds.height - line, width: bounds.width, height: line)
+        if isVertical {
+            // 左の帯: タブは帯の幅いっぱい、縁の線は右に。
+            let width = max(bounds.width - 16, 60)
+            if flowLayout.itemSize.width != width { flowLayout.itemSize = CGSize(width: width, height: 34) }
+            hairline.frame = CGRect(x: bounds.width - line, y: 0, width: line, height: bounds.height)
+        } else {
+            if flowLayout.itemSize.width != Self.tabWidth { flowLayout.itemSize = CGSize(width: Self.tabWidth, height: 34) }
+            hairline.frame = CGRect(x: 0, y: bounds.height - line, width: bounds.width, height: line)
+        }
     }
 
     /// 中身を入れ替える（同じなら何もしない）。開いているタブが見えるようにスクロールする。
@@ -79,7 +103,8 @@ final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionVi
         collectionView.reloadData()
         if let activeID, let index = items.firstIndex(where: { $0.id == activeID }) {
             collectionView.layoutIfNeeded()
-            collectionView.scrollToItem(at: IndexPath(item: index, section: 0), at: .centeredHorizontally, animated: false)
+            collectionView.scrollToItem(at: IndexPath(item: index, section: 0),
+                                        at: isVertical ? .centeredVertically : .centeredHorizontally, animated: false)
         }
     }
 
@@ -246,6 +271,10 @@ final class NoteTabsCoordinator: NSObject {
     private let strip = NoteTabStripView()
     private let store: NoteTabStore
     private var shown = false
+    /// 上に横に並べる時の帯の置き場所。
+    private var topConstraints: [NSLayoutConstraint] = []
+    /// 左に縦に並べる時の帯の置き場所。
+    private var leftConstraints: [NSLayoutConstraint] = []
     /// 最後に見たナビゲーションバーの隠れ具合（プレゼンテーションで隠れたら帯も隠す）。
     private var barWasHidden = false
 
@@ -261,13 +290,21 @@ final class NoteTabsCoordinator: NSObject {
         strip.translatesAutoresizingMaskIntoConstraints = false
         strip.isHidden = true
         editor.view.addSubview(strip)
-        // 帯は、安全な範囲の上（ナビゲーションバーのすぐ下）に置き、その分だけ安全な範囲を下げる（additionalSafeAreaInsets）。
-        NSLayoutConstraint.activate([
+        // 上: 帯は、安全な範囲の上（ナビゲーションバーのすぐ下）に置き、その分だけ安全な範囲を下げる（additionalSafeAreaInsets）。
+        // 左（設定で選んだ時）: 帯は、安全な範囲の左に縦に置き、その分だけ安全な範囲を右へ寄せる。
+        topConstraints = [
             strip.leadingAnchor.constraint(equalTo: editor.view.leadingAnchor),
             strip.trailingAnchor.constraint(equalTo: editor.view.trailingAnchor),
             strip.bottomAnchor.constraint(equalTo: editor.view.safeAreaLayoutGuide.topAnchor),
             strip.heightAnchor.constraint(equalToConstant: NoteTabStripView.height),
-        ])
+        ]
+        leftConstraints = [
+            strip.trailingAnchor.constraint(equalTo: editor.view.safeAreaLayoutGuide.leadingAnchor),
+            strip.topAnchor.constraint(equalTo: editor.view.safeAreaLayoutGuide.topAnchor),
+            strip.bottomAnchor.constraint(equalTo: editor.view.bottomAnchor),
+            strip.widthAnchor.constraint(equalToConstant: NoteTabStripView.sideWidth),
+        ]
+        applyPlacement()
         strip.onSelect = { [weak self] id in self?.switchTo(id) }
         strip.onClose = { [weak self] id in self?.close(id) }
         strip.onCloseOthers = { [weak self] id in self?.closeOthers(keeping: id) }
@@ -286,7 +323,17 @@ final class NoteTabsCoordinator: NSObject {
     }
 
     @objc private func somethingChanged() {
+        applyPlacement()
         refresh()
+    }
+
+    /// 設定に合わせて、帯を上か左に置く。
+    private func applyPlacement() {
+        let left = NoteTabsSettings.isLeft()
+        strip.isVertical = left
+        NSLayoutConstraint.deactivate(left ? topConstraints : leftConstraints)
+        NSLayoutConstraint.activate(left ? leftConstraints : topConstraints)
+        if shown { setShown(true) }
     }
 
     /// 編集画面が出た: 開いているノートをタブに加え、帯を描き直す。
@@ -358,9 +405,14 @@ final class NoteTabsCoordinator: NSObject {
         guard let editor else { return }
         strip.isHidden = !show
         if show { editor.view.bringSubviewToFront(strip) }
-        let inset: CGFloat = show ? NoteTabStripView.height : 0
-        if editor.additionalSafeAreaInsets.top != inset {
-            editor.additionalSafeAreaInsets.top = inset
+        let left = strip.isVertical
+        let top: CGFloat = show && !left ? NoteTabStripView.height : 0
+        let side: CGFloat = show && left ? NoteTabStripView.sideWidth : 0
+        if editor.additionalSafeAreaInsets.top != top {
+            editor.additionalSafeAreaInsets.top = top
+        }
+        if editor.additionalSafeAreaInsets.left != side {
+            editor.additionalSafeAreaInsets.left = side
         }
         shown = show
     }

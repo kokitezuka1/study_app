@@ -205,14 +205,15 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         super.viewWillAppear(animated)
         if needsReloadOnAppear {
             needsReloadOnAppear = false
+            // 読み直すと libraryDidChange で一覧と「今日」の欄も描き直すので、ここでは二度しない。
             library.reload()
         } else {
             applySnapshot(animated: false)
+            // 復習やカードをめくって戻った時も、数え直す。
+            refreshTodayDashboard()
         }
         updateBarItems()
         updateRefreshControl()
-        // 復習やカードをめくって戻った時も、数え直す。
-        refreshTodayDashboard()
     }
 
     /// 「今日」の欄を最後に並べた時の一覧の幅。
@@ -222,7 +223,8 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         super.viewDidLayoutSubviews()
         // 幅が変わって「今日」の欄の並び（iPhone の並び・横並び・縦積み・数字の帯の 2×2）が変わったら、描き直す。
         // 並びの種類が同じでも幅が変わったら（サイドバーを出した・隠した時）、欄を今の幅で並べ直す（はみ出して切れないように）。
-        let width = collectionView.bounds.width
+        let insets = collectionView.safeAreaInsets
+        let width = collectionView.bounds.width - insets.left - insets.right
         if layoutShowsTodayDashboard, let shown = todayDashboardLayout,
            shown != currentHomeLayout() || abs(width - lastDashboardWidth) > 0.5 {
             lastDashboardWidth = width
@@ -396,7 +398,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     @objc private func themeDidChange() {
         guard isViewLoaded else { return }
         collectionView.backgroundColor = DotTheme.isOn ? DotTheme.background : .systemBackground
-        applySnapshot(animated: false)
+        applySnapshot(animated: false, reconfigureAll: true)
         collectionView.collectionViewLayout.invalidateLayout()
         refreshVisibleHeaders()
         refreshTodayDashboard()
@@ -1155,7 +1157,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         return CGFloat(page.imageHeight / page.imageWidth)
     }
 
-    private func applySnapshot(animated: Bool) {
+    private func applySnapshot(animated: Bool, reconfigureAll: Bool = false) {
         guard let dataSource else { return }
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let folders: [String]
@@ -1197,8 +1199,15 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         if !folders.isEmpty && (snapshot.numberOfSections > 1 || DotTheme.isOn) { titles[.folders] = "フォルダ" }
 
         // 同じノート・フォルダ（題名・星・数だけ変わったもの）も描き直す。
+        // ノートは、最後の読み直しで中身が変わったものだけ（編集画面から戻った時に全部を描き直すと重いため）。
+        // ドットの見た目は番号を出すので、並びが変わると全部描き直す。
         let before = Set(dataSource.snapshot().itemIdentifiers)
-        snapshot.reconfigureItems(snapshot.itemIdentifiers.filter { before.contains($0) })
+        let changed = (reconfigureAll || DotTheme.isOn) ? nil : library.lastChangedIDs
+        snapshot.reconfigureItems(snapshot.itemIdentifiers.filter { item in
+            guard before.contains(item) else { return false }
+            guard let changed, case .note(let id) = item else { return true }
+            return changed.contains(id)
+        })
         let headersChanged = Set(titles.keys) != Set(sectionTitles.keys) || titles != sectionTitles
         sectionTitles = titles
         dataSource.apply(snapshot, animatingDifferences: animated)

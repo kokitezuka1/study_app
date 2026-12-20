@@ -115,7 +115,7 @@ final class SettingsViewController: UITableViewController {
                     value: { RulerSettings.unit().shortLabel },
                     action: { $0.chooseRulerUnit() }),
                 Row(title: "ノートのタブ", symbol: "rectangle.topthird.inset.filled", color: .systemGray,
-                    value: { NoteTabsSettings.isVisible() ? "表示する" : "表示しない" },
+                    value: { NoteTabsSettings.summary() },
                     action: { $0.chooseNoteTabs() }),
             ]),
             Group(title: "電池", footer: "低電力モードで電源につながっていない間は、文字の読み取りなどの裏の重い処理を控えます。", rows: [
@@ -231,10 +231,16 @@ extension SettingsViewController {
     /// ノートのタブ（開いたノートを編集画面の上にタブで並べる）を出すか。
     fileprivate func chooseNoteTabs() {
         let visible = NoteTabsSettings.isVisible()
+        let left = NoteTabsSettings.isLeft()
         let alert = UIAlertController(title: "ノートのタブ",
-                                      message: "開いたノートを、編集画面の上にタブで並べます（2つ以上開いた時。iPad などの広い画面）。",
+                                      message: "開いたノートを、編集画面の上か左にタブで並べます（2つ以上開いた時。iPad などの広い画面）。",
                                       preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "表示する" + (visible ? " ✓" : ""), style: .default) { _ in
+        alert.addAction(UIAlertAction(title: "上に並べる" + (visible && !left ? " ✓" : ""), style: .default) { _ in
+            NoteTabsSettings.setLeft(false)
+            NoteTabsSettings.setVisible(true)
+        })
+        alert.addAction(UIAlertAction(title: "左に並べる" + (visible && left ? " ✓" : ""), style: .default) { _ in
+            NoteTabsSettings.setLeft(true)
             NoteTabsSettings.setVisible(true)
         })
         alert.addAction(UIAlertAction(title: "表示しない" + (visible ? "" : " ✓"), style: .default) { _ in

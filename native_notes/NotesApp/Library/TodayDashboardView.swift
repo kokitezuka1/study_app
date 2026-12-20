@@ -1078,10 +1078,11 @@ final class TodayDashboardHeaderView: UICollectionReusableView {
         let bottom = dashboardView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6)
         bottom.priority = UILayoutPriority(999)
         // 左右はノートの格子（セクションの余白 14 + セルの余白 10）にそろえる。
+        // iPadOS 26 ではサイドバーが一覧の上に浮くので、セーフエリア（サイドバーの右）から測る（左がサイドバーの下に隠れないように）。
         NSLayoutConstraint.activate([
             dashboardView.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            dashboardView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 24),
-            dashboardView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -24),
+            dashboardView.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 24),
+            dashboardView.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -24),
             bottom,
         ])
     }

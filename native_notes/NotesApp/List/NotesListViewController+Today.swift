@@ -20,7 +20,9 @@ extension NotesListViewController {
 
     /// 今の幅でのホームの並べ方（窓の幅で iPhone の並び・数字の帯の 2×2、一覧の幅で横並び・縦積みを決める）。
     func currentHomeLayout() -> HomeLayout {
-        let contentWidth = collectionView.bounds.width
+        // サイドバーが一覧の上に浮いている時は、その分を引いた幅（見えている幅）で決める。
+        let insets = collectionView.safeAreaInsets
+        let contentWidth = max(0, collectionView.bounds.width - insets.left - insets.right)
         let windowWidth = view.window?.bounds.width ?? splitViewController?.view.bounds.width ?? contentWidth
         return HomeLayout.make(windowWidth: windowWidth, contentWidth: contentWidth)
     }

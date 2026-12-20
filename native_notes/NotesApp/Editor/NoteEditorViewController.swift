@@ -501,7 +501,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         NSLayoutConstraint.activate([
             // 上は画面の端まで（ページはバーの下に潜って流れ、バーの縁はシステムのぼかしで読みやすくする）。
             scrollView.topAnchor.constraint(equalTo: view.topAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            // 左はセーフエリアから（ノートのタブを左に並べた時、帯がページに重ならないように）。
+            scrollView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])

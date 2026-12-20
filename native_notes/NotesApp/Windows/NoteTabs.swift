@@ -73,6 +73,24 @@ enum NoteTabsSettings {
         defaults.set(visible, forKey: visibleKey)
         NotificationCenter.default.post(name: didChange, object: nil)
     }
+
+    /// タブを左に縦に並べるか（既定は上に横に並べる）。
+    static let leftKey = "notes.tabs.left"
+
+    static func isLeft(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: leftKey)
+    }
+
+    static func setLeft(_ left: Bool, _ defaults: UserDefaults = .standard) {
+        defaults.set(left, forKey: leftKey)
+        NotificationCenter.default.post(name: didChange, object: nil)
+    }
+
+    /// 設定の一覧に出す今の値。
+    static func summary(_ defaults: UserDefaults = .standard) -> String {
+        guard isVisible(defaults) else { return "表示しない" }
+        return isLeft(defaults) ? "左に並べる" : "上に並べる"
+    }
 }
 
 /// ウインドウごとのタブの並びの保存（UserDefaults。ウインドウはシーンの persistentIdentifier で見分ける）。

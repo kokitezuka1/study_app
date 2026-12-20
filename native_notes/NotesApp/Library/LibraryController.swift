@@ -138,10 +138,20 @@ final class LibraryController {
         notify()
     }
 
+    /// 最後に読み直した時に中身が変わった（新しく来た）ノートの id。一覧はこれだけ描き直す（nil なら全部）。
+    private(set) var lastChangedIDs: Set<String>?
+
     private func loadDocuments() {
         // 編集画面から戻った直後の、まだ書いていない保存を先に書く（一覧に古い中身を出さないため）。
         store.flushAndWait()
         let all = store.listNotes()
+        let previous = byID
+        if previous.isEmpty {
+            lastChangedIDs = nil
+        } else {
+            // 変わらなかったノートは同じ中身を使い回しているので、比べるのは速い。
+            lastChangedIDs = Set(all.filter { previous[$0.id] != $0 }.map(\.id))
+        }
         documents = all.filter { !$0.isTrashed }
         trash = all.filter(\.isTrashed).sorted { ($0.trashedAt ?? .distantPast) > ($1.trashedAt ?? .distantPast) }
         byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
