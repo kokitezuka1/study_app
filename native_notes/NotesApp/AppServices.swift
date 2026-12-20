@@ -37,6 +37,8 @@ final class AppServices {
             NotificationService.shared.start()
             // 予定が変わるたびに予定の通知を予約し直し、押したら予定を開く。
             AgendaNotificationBridge.shared.start(hub: services.agenda)
+            // ウィジェット「今日の進み具合」に、今日の予定と今週の受講の数を渡す（App Group がある組み立てだけ）。
+            StudyProgressPublisher.shared.start(hub: services.agenda)
             PodcastService.shared.resume()
         }
     }

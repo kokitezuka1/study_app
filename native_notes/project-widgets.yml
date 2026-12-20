@@ -1,13 +1,19 @@
-# ウィジェット（ホーム画面・ロック画面）とコントロールセンターの「スキャン」を足した作り。
-# 共有シート（project-share.yml）と同じく App Group と Apple ID の署名が要るので、普段の組み立てからは外してある。
-# 使う時だけ
+# ウィジェット（今日の進み具合・最近のノート・すぐ始める）とコントロールセンターの「スキャン」を足した作り。
+# アプリとウィジェットは App Group（group.com.kokitezuka.printnote）で受け渡すので、Apple ID の署名が要る
+# （無料の Apple ID でもよい。前のアプリも同じ App Group）。共有シートの拡張は入れない（project-share.yml）。
+# 使う時は
 #   xcodegen generate --spec project-widgets.yml
-# で作り直す（共有シートも一緒に入る）。手順は README の「署名が要るもの」。
+# で作り直す。署名で止まる時は、いつもの project.yml に戻せばアプリはそのまま動く（ウィジェットだけ無い）。
 include:
-  - project-share.yml
+  - project.yml
 
 targets:
   PrintNoteNotes:
+    entitlements:
+      path: NotesApp/PrintNoteNotes.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.kokitezuka.printnote
     dependencies:
       - target: PrintNoteWidgets
         embed: true
@@ -19,6 +25,7 @@ targets:
     sources:
       - WidgetExtension
       - path: NotesApp/Notify/SharedRecentNotes.swift
+      - path: NotesApp/Notify/SharedStudyProgress.swift
     info:
       path: WidgetExtension/Info.plist
       properties:

@@ -50,6 +50,8 @@ enum QuickAction: String, CaseIterable, Sendable {
     case agenda
     case secretary
     case recentNote
+    /// 受講予定表（ウィジェットの受講の部分から。ホーム画面の項目には出さない）。
+    case sapuri
 
     static let typePrefix = "printnote.quick."
     static let noteIDKey = "noteID"
@@ -169,6 +171,8 @@ final class QuickActions {
             split.show(.agenda)
         case .secretary:
             split.show(.secretary)
+        case .sapuri:
+            split.show(.sapuri)
         case .recentNote:
             if let id = request.noteID, split.library.store.exists(id: id) {
                 split.openNote(id: id, skipsTrashed: true)

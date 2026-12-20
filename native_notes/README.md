@@ -797,13 +797,14 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 
 - 共有シートの「ノートに送る」: `ShareExtension/`（送り先に最近のノートを選べる。一覧はアプリが App Group に書く `Notify/SharedRecentNotes.swift`）
 - ウィジェット（最近のノート・すぐ始める。ホーム画面とロック画面）とコントロールセンターの「スキャン」: `WidgetExtension/`
-- 押した時に開くリンク: `printnote://open?note=…`・`printnote://scan`・`printnote://new`・`printnote://review`
+- ウィジェット「今日の進み具合」（小・中・大）: 今日の予定の済んだ数・残り時間・次にやること・まとまりごとの棒と、今週の受講の講座ごとの棒。アプリが予定や受講が変わるたびに App Group の `study-progress.json` に書き（`Agenda/StudyProgressPublisher.swift`・`Notify/SharedStudyProgress.swift`）、`WidgetCenter` で描き直してもらう。ウィジェットは読むだけで通信しない（`WidgetExtension/StudyProgressWidget.swift`）
+- 押した時に開くリンク: `printnote://open?note=…`・`printnote://scan`・`printnote://new`・`printnote://review`・`printnote://agenda`（学習マネージャー）・`printnote://sapuri`（受講予定表）
 
 Mac での手順:
 
 1. Xcode › 設定 › アカウント で Apple ID を足す（無料の Apple ID でもよい。チームはいつもの `WKQ5X9RU93` か、自分の個人チーム）。
-2. `native_notes` で `xcodegen generate --spec project-widgets.yml`（共有シートも一緒に入る。共有シートだけなら `project-share.yml`）。
-3. Xcode で PrintNoteNotes・PrintNoteShare・PrintNoteWidgets の3つの target の「Signing & Capabilities」で Team を選び、App Groups に `group.com.kokitezuka.printnote` が付いているのを確かめる（無ければ ＋ で足す）。
+2. `native_notes` で `xcodegen generate --spec project-widgets.yml`（ウィジェットだけ。共有シートは `project-share.yml`）。
+3. Xcode で PrintNoteNotes・PrintNoteWidgets（共有シートなら PrintNoteShare も）の target の「Signing & Capabilities」で Team を選び、App Groups に `group.com.kokitezuka.printnote` が付いているのを確かめる（無ければ ＋ で足す）。
 4. いつもどおり PrintNoteNotes を iPad に入れる。ウィジェットはホーム画面の長押し › 編集 › ウィジェットを追加 › プリントノート、スキャンはコントロールセンターの編集 › コントロールを追加 から。
 
 無料の Apple ID の署名は7日で切れる（切れたら入れ直す）。前のアプリ（Flutter）も同じ App Group なので、両方入っていると共有シートで送ったものは先に開いた方が取り込む。

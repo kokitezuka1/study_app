@@ -10,6 +10,7 @@ import WidgetKit
 @main
 struct PrintNoteWidgets: WidgetBundle {
     var body: some Widget {
+        StudyProgressWidget()
         RecentNotesWidget()
         QuickStartWidget()
         ScanControl()

@@ -220,7 +220,7 @@ final class ExternalURLHandler {
         }
     }
 
-    /// printnote://scan ・ new ・ review ・ agenda ・ secretary → クイックアクション。
+    /// printnote://scan ・ new ・ review ・ agenda ・ secretary ・ sapuri → クイックアクション。
     static func quickAction(host: String?) -> QuickAction? {
         switch (host ?? "").lowercased() {
         case "scan": .scan
@@ -228,6 +228,7 @@ final class ExternalURLHandler {
         case "review": .todayReview
         case "agenda": .agenda
         case "secretary": .secretary
+        case "sapuri": .sapuri
         default: nil
         }
     }
