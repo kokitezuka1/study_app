@@ -122,7 +122,11 @@ final class SecretaryDockButton: UIControl {
             bannerLabel.topAnchor.constraint(equalTo: banner.contentView.topAnchor, constant: 8),
             bannerLabel.bottomAnchor.constraint(equalTo: banner.contentView.bottomAnchor, constant: -8),
         ])
-        addTarget(self, action: #selector(tapped), for: .primaryActionTriggered)
+        // UIControl を直接継いだボタンは、指を離しても .primaryActionTriggered を自分では送らない
+        // （送るのは UIButton など）。そのため押しても何も起きなかった。指を離した時で開く。
+        addTarget(self, action: #selector(tapped), for: .touchUpInside)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
     }
 
     /// `view` の右下（安全な範囲の内側）に置く。
@@ -142,9 +146,7 @@ final class SecretaryDockButton: UIControl {
     }
 
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-        // ノートに書いている間は、ペンシルが触れても開かない（書いている途中の誤タップ対策）。
-        // 本棚などノートの外では、ペンシルで押しても開く（ペンシルだけで使っている時に「押しても何も起きない」にならないように）。
-        if touch.type == .pencil, isOverWritingScreen { return false }
+        // （ボタンの上で始めた時だけ来るので、ペンシルで押しても開く。誤って触れた時は、離す前に外へずらせば開かない。）
         UIView.animate(withDuration: 0.12) { self.blur.transform = CGAffineTransform(scaleX: 0.94, y: 0.94) }
         return super.beginTracking(touch, with: event)
     }
@@ -168,6 +170,11 @@ final class SecretaryDockButton: UIControl {
             }
             responder = current.next
         }
+        return true
+    }
+
+    override func accessibilityActivate() -> Bool {
+        tapped()
         return true
     }
 

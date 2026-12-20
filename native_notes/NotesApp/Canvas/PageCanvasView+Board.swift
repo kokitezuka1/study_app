@@ -84,6 +84,13 @@ extension PageCanvasView {
         // 拡大は外側で行い、ここでは拡大率を1つに固定して、PencilKit に今の拡大率でくっきり描かせる（layoutCanvas）。
         canvas.isScrollEnabled = false
         canvas.bouncesZoom = false
+        canvas.bounces = false
+        // キャンバスもスクロールビューなので、画面の上の端（ナビゲーションバーの下）に近づくと、
+        // iOS が安全な範囲の分だけ中身をずらす（adjustedContentInset）。ページを動かすたびにずれ方が変わり、
+        // 線だけが背景からずれて「ぐらつく」ように見えていた。ずらさないようにする。
+        canvas.contentInsetAdjustmentBehavior = .never
+        canvas.contentInset = .zero
+        canvas.automaticallyAdjustsScrollIndicatorInsets = false
         // 指はスクロールと拡大だけに使う。Apple Pencil だけで描く。
         canvas.drawingPolicy = acceptsFingerInk ? .anyInput : .pencilOnly
         canvas.overrideUserInterfaceStyle = .light

@@ -692,6 +692,9 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
             canvas.minimumZoomScale = k
             canvas.maximumZoomScale = k
             canvas.pinchGestureRecognizer?.isEnabled = false
+            // 拡大率を変えると、スクロールビューは真ん中を保とうとして中身の位置（contentOffset）を動かす。
+            // キャンバスはページの枠ぴったりなので、いつも左上（0, 0）に戻す（線と背景がずれないように）。
+            if canvas.contentOffset != .zero { canvas.contentOffset = .zero }
         }
     }
 

@@ -66,6 +66,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private lazy var noteTabs = NoteTabsCoordinator(editor: self)
     /// タブをいちばん上の段に置く時の、道具の段。
     fileprivate let toolRow = UIToolbar()
+    /// 道具の段を最後に並べた時の幅。
+    fileprivate var toolRowLaidOutWidth: CGFloat = 0
     /// 暗記マーカーの色（次に作る帯の色）。今のアプリと同じく、ノートを開いている間だけ覚える。
     private var markerColor = MarkerPalette.defaultColor
     /// Apple Pencil を握ったときのパレット（PencilPalette/）。
@@ -348,6 +350,10 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         relayoutPages()
         // 狭い画面で幅が変わったら（回転など）、下のツールバーに入るペンの数を数え直す。
         if isCompactWidth, abs(view.bounds.width - compactToolbarWidth) > 1 {
+            applyBarLayout()
+        } else if !isCompactWidth, noteTabs.tabsInBar, abs(view.bounds.width - toolRowLaidOutWidth) > 1 {
+            // 道具の段は、回転（縦・横）で幅が変わったら並べ直す（入るペンの数が変わる）。
+            toolRowLaidOutWidth = view.bounds.width
             applyBarLayout()
         }
     }
@@ -2720,6 +2726,11 @@ extension NoteEditorViewController {
     fileprivate func restoreLastPage() {
         guard !startPageChosen, !noteWasDeleted else { return }
         startPageChosen = true
+        // 前に見ていた大きさ（拡大率）に戻してから、ページへ移る。
+        if let zoom = NoteZoomMemory.zoom(for: document.id), abs(zoom - committedZoom) > 0.01, scrollView.zoomScale == 1 {
+            committedZoom = min(max(zoom, Self.minZoom), Self.maxZoom)
+            relayoutPages()
+        }
         guard let index = LastPageMemory.startIndex(
             pageIDs: document.pages.map(\.id),
             remembered: LastPageMemory.pageID(for: document.id)
@@ -2733,6 +2744,7 @@ extension NoteEditorViewController {
         let index = currentPageIndex
         guard document.pages.indices.contains(index) else { return }
         LastPageMemory.save(noteID: document.id, pageID: document.pages[index].id, isFirstPage: index == 0)
+        NoteZoomMemory.save(noteID: document.id, zoom: committedZoom)
     }
 }
 
@@ -2793,8 +2805,17 @@ extension NoteEditorViewController {
                 // タブをいちばん上の段に置く時は、道具をその下の段に並べる。
                 navigationItem.centerItemGroups = []
                 installToolRowIfNeeded()
+                // 縦画面など幅が足りない時は、ペンの数を減らして、右の方の付箋（暗記マーカー）と ＋ が
+                // 段の外へ押し出されないようにする（UIToolbar は入りきらない右端のボタンを黙って隠す）。
+                let groups = EditorToolbarLayout.groups(of: shownIDs)
+                let otherItems = groups.flatMap { row($0, pens: 0) }.count + 1
+                let fitPens = Self.toolRowPenCount(
+                    totalPens: shownPens, otherItems: otherItems, groups: groups.count + 1, width: view.bounds.width
+                )
+                let fitRows = fitPens == shownPens ? rows
+                    : groups.map { row($0, pens: fitPens) }.filter { !$0.isEmpty } + [[insertItem]]
                 var items: [UIBarButtonItem] = [.flexibleSpace()]
-                for (i, group) in rows.enumerated() {
+                for (i, group) in fitRows.enumerated() {
                     if i > 0 { items.append(.fixedSpace(18)) }
                     items += group
                 }
@@ -2812,6 +2833,16 @@ extension NoteEditorViewController {
         if view.window != nil, navigationController?.topViewController === self {
             navigationController?.setToolbarHidden(!isCompactWidth || NoteTabsSettings.chromeHidden(), animated: false)
         }
+    }
+
+    /// 道具の段に入るペンの数。ボタン1つ 56pt・まとまりの間 18pt・左右の余白 48pt のめやすで、
+    /// ペン以外の道具は必ず出し、残りにペンを詰める（ペンが1本以上あれば1本は出す）。
+    nonisolated static func toolRowPenCount(totalPens: Int, otherItems: Int, groups: Int, width: CGFloat) -> Int {
+        guard totalPens > 0 else { return 0 }
+        let slot: CGFloat = 56
+        let usable = max(width, 320) - 48 - CGFloat(max(groups - 1, 0)) * 18
+        let slots = Int((usable / slot).rounded(.down)) - otherItems
+        return min(totalPens, max(1, slots))
     }
 
     /// タブをいちばん上に置く時の、道具の段（ナビゲーションバーのすぐ下）。

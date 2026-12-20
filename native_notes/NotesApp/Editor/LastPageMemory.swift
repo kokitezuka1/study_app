@@ -66,3 +66,23 @@ enum NoteOpenedMemory {
         defaults.set(raw, forKey: defaultsKey)
     }
 }
+
+/// ノートごとの拡大率（この端末だけ）。閉じて開き直すと、前の大きさに戻す。
+/// （覚えていなかったので、縮めて書いていたノートを開き直すと、いつも画面の幅に合わせた大きさ＝大きく見えていた。）
+enum NoteZoomMemory {
+    static func key(_ noteID: String) -> String { "notes.zoom.\(noteID)" }
+
+    static func zoom(for noteID: String, defaults: UserDefaults = .standard) -> CGFloat? {
+        let value = defaults.double(forKey: key(noteID))
+        return value > 0 ? CGFloat(value) : nil
+    }
+
+    /// 覚える。ほぼ等倍なら消す（覚えておく値を増やさない）。
+    static func save(noteID: String, zoom: CGFloat, defaults: UserDefaults = .standard) {
+        if abs(zoom - 1) < 0.01 {
+            defaults.removeObject(forKey: key(noteID))
+        } else {
+            defaults.set(Double(zoom), forKey: key(noteID))
+        }
+    }
+}
