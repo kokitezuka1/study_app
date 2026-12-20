@@ -20,8 +20,59 @@ final class AssignmentsViewController: UITableViewController {
         refreshControl = UIRefreshControl()
         refreshControl?.addAction(UIAction { [weak self] _ in self?.refresh() }, for: .valueChanged)
         NotificationCenter.default.addObserver(self, selector: #selector(dataChanged), name: .agendaDataChanged, object: nil)
+        navigationItem.rightBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: [
+            UIAction(title: "やることを全部消す…", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                self?.confirmDeleteAllTodo()
+            },
+        ]))
         rebuild()
         refresh()
+    }
+
+    /// やること（未着手・取り組み中）の問題を全部消す。確かめてから。ノートは消さない。
+    private func confirmDeleteAllTodo() {
+        let todo = hub.assignments.sections.todo
+        guard !todo.isEmpty else { return }
+        let alert = UIAlertController(
+            title: "やることの問題 \(todo.count)件を消しますか？",
+            message: "問題の一覧から外します。家のサーバーには消した印を付けるだけなので、あとで戻せます。問題のノートは消しません。",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "キャンセル", style: .cancel))
+        alert.addAction(UIAlertAction(title: "\(todo.count)件を消す", style: .destructive) { [weak self] _ in
+            self?.delete(todo)
+        })
+        present(alert, animated: true)
+    }
+
+    private func delete(_ list: [Assignment]) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let count = try await self.hub.assignments.softDelete(list)
+                if count < list.count {
+                    self.showMessage("\(list.count)件のうち\(count)件を消しました。残りはつながる時にもう一度試してください。")
+                }
+            } catch {
+                self.showMessage("家のサーバーにつながらないので、消せませんでした。")
+            }
+        }
+    }
+
+    private func showMessage(_ text: String) {
+        let alert = UIAlertController(title: nil, message: text, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
+    }
+
+    override func tableView(_ tableView: UITableView,
+                            trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+        let a = sections[indexPath.section].items[indexPath.row]
+        let delete = UIContextualAction(style: .destructive, title: "消す") { [weak self] _, _, done in
+            self?.delete([a])
+            done(true)
+        }
+        return UISwipeActionsConfiguration(actions: [delete])
     }
 
     @objc private func dataChanged() { rebuild() }

@@ -230,6 +230,14 @@ final class AssignmentService {
         changed()
     }
 
+    /// 一覧から外す（サーバーで消した問題）。
+    func removeLocally(ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        items.removeAll { ids.contains($0.assignmentId) }
+        store.set(.array(items.map { $0.toRecord() }), for: Self.cacheKey)
+        changed()
+    }
+
     /// サーバーの行を入れる（同期の段・テスト用）。
     func replaceAll(records: [JSONValue]) {
         items = records.compactMap { Assignment(record: $0) }

@@ -267,6 +267,26 @@ extension AssignmentService {
         return updated
     }
 
+    /// 問題を消す（サーバーの行に deleted を付けるだけ。行は残るので、サーバーで戻せる。ノートは消さない）。
+    /// 消せた数を返す。つながっていない時は投げる。
+    @discardableResult
+    func softDelete(_ list: [Assignment]) async throws -> Int {
+        let server = try requireServer()
+        var removed: Set<String> = []
+        for assignment in list where !assignment.recordId.isEmpty {
+            let body: JSONObject = [
+                "deleted": .bool(true),
+                "device": .string(server.device),
+                "edited": .number(Double(now().millis)),
+            ]
+            if (try? await server.patchAssignment(recordID: assignment.recordId, body)) != nil {
+                removed.insert(assignment.assignmentId)
+            }
+        }
+        removeLocally(ids: removed)
+        return removed.count
+    }
+
     /// 取り組み始めた（未着手なら取り組み中にする。失敗しても続ける）。
     func markStarted(_ assignment: Assignment) async {
         guard assignment.status == "new", canSubmit else { return }
