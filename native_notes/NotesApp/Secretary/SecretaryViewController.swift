@@ -472,8 +472,8 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
         textView.text = ""
         textViewDidChange(textView)
         stickToBottom = true
-        let device = deviceName
-        Task { await service.send(text, device: device) }
+        // 家の AI 中継に直接聞き、書かれていく途中から出す（Secretary/SecretaryQuickChat.swift）。
+        SecretaryQuickChat.send(text, service: service, device: deviceName)
     }
 
     // MARK: 声で入力
@@ -590,7 +590,7 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
                     guard let self else { return }
                     self.stickToBottom = true
                     let device = self.deviceName
-                    Task { await self.service.send(m.text, device: device) }
+                    SecretaryQuickChat.send(m.text, service: self.service, device: device)
                 })
             }
             return UIMenu(children: items)

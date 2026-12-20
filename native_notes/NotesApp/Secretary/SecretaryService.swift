@@ -157,15 +157,44 @@ final class SecretaryService {
         return nil
     }
 
-    /// `daysBack` 日分の会話（自分の分と秘書の分を時刻順に）。
+    /// `daysBack` 日分の会話（自分の分と秘書の分を時刻順に。すぐ答える会話の分も入れる）。
     func conversation(daysBack: Int = 1) -> [SecretaryMessage] {
         let n = min(max(daysBack, 1), Self.maxDays)
         var lists: [[SecretaryMessage]] = []
         for i in 0..<n {
             lists.append(Self.parseMessages(mem[Self.chatKey(dateBack(i), "user")]))
             lists.append(Self.parseMessages(mem[Self.chatKey(dateBack(i), "secretary")]))
+            lists.append(Self.parseMessages(mem[Self.quickKey(dateBack(i), "user")]))
+            lists.append(Self.parseMessages(mem[Self.quickKey(dateBack(i), "secretary")]))
         }
         return Self.mergeMessages(lists)
+    }
+
+    // MARK: すぐ答える会話（12/21〜。家の AI 中継に直接聞き、書かれていく途中から出す）
+
+    /// すぐ答える会話の置き場所（端末の中だけ。家のサーバーの kv には書かない）。
+    /// kv に書くと家の秘書（secretaryd）もあとから同じ質問に答えて、返事が2つになるため。
+    static func quickKey(_ date: String, _ side: String) -> String { "chat:\(date):quick-\(side)" }
+
+    private var quickSavedAt = Date.distantPast
+
+    /// すぐ答える会話に1通足す（返事の書きかけも同じ id で置き換える）。
+    func putQuick(_ m: SecretaryMessage, side: String, save: Bool) {
+        let rest = Self.quickKey(SecretaryTime.jstDate(m.at), side)
+        var list = Self.parseMessages(mem[rest]).filter { $0.id != m.id }
+        list.append(m)
+        list.sort { $0.at < $1.at }
+        mem[rest] = ["messages": .array(list.map(Self.quickJSON))]
+        if save || clock().timeIntervalSince(quickSavedAt) > 2 {
+            quickSavedAt = clock()
+            saveCache()
+        }
+        changed()
+    }
+
+    private nonisolated static func quickJSON(_ m: SecretaryMessage) -> SecretaryJSON {
+        ["id": .string(m.id), "at": .string(SecretaryTime.jstISO(m.at)), "from": .string(m.from),
+         "device": .string(m.device), "text": .string(m.text), "replyTo": .string(m.replyTo)]
     }
 
     private func userMessages(_ date: String) -> [SecretaryMessage] {

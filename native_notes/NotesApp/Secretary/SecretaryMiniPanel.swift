@@ -313,13 +313,10 @@ final class SecretaryMiniPanelViewController: UIViewController, UIPopoverPresent
 
     private func send() {
         let text = (field.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, environment.isConnected else { return }
+        guard !text.isEmpty else { return }
         field.text = ""
-        let service = self.service
-        let device = deviceName
-        Task {
-            _ = await service.send(text, device: device)
-        }
+        // 家の AI 中継に直接聞き、書かれていく途中から出す（Secretary/SecretaryQuickChat.swift）。
+        SecretaryQuickChat.send(text, service: service, device: deviceName)
         rebuild()
     }
 

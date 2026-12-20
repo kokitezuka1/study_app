@@ -127,6 +127,11 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
         AppNavigation.openNote(id: id, store: library.store, in: currentNavigation, pageIndex: pageIndex)
     }
 
+    /// いま開いているノートの編集画面（無ければ nil）。秘書の会話に、開いているノートを付けるため。
+    var openEditor: NoteEditorViewController? {
+        currentNavigation.topViewController as? NoteEditorViewController
+    }
+
     /// 裏へ回る時: 開いているノートの書きかけを確定する（保存はこの後でまとめて書く）。
     func commitPendingEdits() {
         for navigation in [secondaryNavigation, compactNavigation] {
