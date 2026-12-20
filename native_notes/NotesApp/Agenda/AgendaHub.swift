@@ -126,6 +126,6 @@ final class AgendaHub {
     }
 
     func makeAssignmentsViewController() -> UIViewController { AssignmentsViewController(hub: self) }
-    func makeSapuriViewController() -> UIViewController { SapuriViewController(hub: self) }
+    func makeSapuriViewController() -> UIViewController { SapuriGridViewController(hub: self) }
     func makeGoalsViewController() -> UIViewController { GoalsViewController(hub: self) }
 }
