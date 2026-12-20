@@ -6,7 +6,8 @@ import UIKit
 //   横めくり・見開きは、スクロールビューを横に並べた枠ごとに止める（指でめくる。Apple Pencil は描くので取られない）。
 // - プレゼンテーション: バーを隠し、1ページずつ（見開きは見開きのまま）にして、Apple Pencil はレーザーペンになる。下に前後のボタン。
 // - 解き直し: 自分の書き込み（線・画像・テキスト・暗記マーカー）を隠して、プリント・PDF だけを見せる。
-// - 複製して読む: 同じノート（またはほかのノート）を新しいウインドウで開いて並べる（iPad の複数ウインドウ）。
+// - 複製して読む: 同じノート（同じページから）かほかのノートを、この画面の右半分に並べる（iPad の広い画面）・
+//   新しいウインドウで開く（iPad の複数ウインドウ）・全画面でもう1つ開く（iPhone）。右半分は Editor/ReadAlongPane.swift。
 // 編集画面（NoteEditorViewController.swift）からは、この controller の入口だけを呼ぶ。
 
 @MainActor
@@ -23,6 +24,8 @@ final class PageModeController: NSObject {
     private var lastSignature: Signature?
     private var observing = false
     private lazy var presentationBar = PageModeFloatingBar()
+    /// 右半分に並べているもう1つの編集画面（Editor/ReadAlongPane.swift）。
+    private weak var readAlongPane: ReadAlongPaneController?
     private lazy var redoBanner = PageModeFloatingBar()
 
     /// この値が変わったら、見ていたページの枠に合わせ直す（画面の回転・めくり方・とじ方・ページの数）。
@@ -258,6 +261,8 @@ final class PageModeController: NSObject {
         guard let editor, !isPresenting else { return }
         let index = editor.currentPageIndex
         editor.endTextEditing()
+        // 右半分に並べていたら閉じる（プレゼンテーションは1つのノートを画面いっぱいに）。
+        readAlongPane?.close()
         isPresenting = true
         laserWasOn = editor.editorTools.overlayTool == .laser
         if !laserWasOn { editor.editorTools.select(.laser) }
@@ -380,18 +385,95 @@ final class PageModeController: NSObject {
         return [UIMenu(options: .displayInline, children: view)]
     }
 
-    // MARK: 複製して読む（新しいウインドウで並べる）
+    // MARK: 複製して読む（右半分・新しいウインドウ・全画面）
+
+    /// 右半分に並べているか。
+    var isReadingAlong: Bool { readAlongPane != nil }
+
+    /// 右半分のもう1つの編集画面の書きかけを確定する（ウインドウが裏へ回る時）。
+    func commitReadAlongEdits() {
+        readAlongPane?.editor.commitPendingEdits()
+    }
 
     private func readAlongMenu() -> UIMenu? {
-        guard NotesWindowRouter.shared.canOpenNewWindows else { return nil }
-        return UIMenu(title: "複製して読む", image: UIImage(systemName: "rectangle.split.2x1"), children: [
-            UIAction(title: "このノートを新しいウインドウで開く", image: UIImage(systemName: "macwindow.badge.plus")) { [weak self] _ in
+        guard let editor else { return nil }
+        let options = ReadAlongPlan.options(
+            isRegularWidth: editor.traitCollection.horizontalSizeClass != .compact,
+            canOpenWindows: NotesWindowRouter.shared.canOpenNewWindows,
+            paneOpen: readAlongPane != nil,
+            isPresenting: isPresenting
+        )
+        guard !options.isEmpty else { return nil }
+        return UIMenu(title: "複製して読む", image: UIImage(systemName: "rectangle.split.2x1"),
+                      children: options.map { readAlongAction($0) })
+    }
+
+    private func readAlongAction(_ option: ReadAlongOption) -> UIAction {
+        switch option {
+        case .paneThisNote:
+            return UIAction(title: "このノートを右に並べる", subtitle: "同じページから",
+                            image: UIImage(systemName: "rectangle.split.2x1")) { [weak self] _ in
+                self?.openThisNote(fullScreen: false)
+            }
+        case .panePickNote:
+            return UIAction(title: "ほかのノートを右に並べる…", image: UIImage(systemName: "rectangle.righthalf.inset.filled")) { [weak self] _ in
+                self?.pickNote { [weak self] id in self?.openNote(id: id, fullScreen: false) }
+            }
+        case .closePane:
+            return UIAction(title: "並べて読むのを閉じる", image: UIImage(systemName: "xmark.rectangle")) { [weak self] _ in
+                self?.readAlongPane?.close()
+            }
+        case .windowThisNote:
+            return UIAction(title: "このノートを新しいウインドウで開く", image: UIImage(systemName: "macwindow.badge.plus")) { [weak self] _ in
                 self?.openThisNoteInNewWindow()
-            },
-            UIAction(title: "ほかのノートを新しいウインドウで開く…", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
-                self?.pickNoteToReadAlong()
-            },
-        ])
+            }
+        case .windowPickNote:
+            return UIAction(title: "ほかのノートを新しいウインドウで開く…", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+                self?.pickNote { id in NotesWindowRouter.shared.openInNewWindow(noteID: id) }
+            }
+        case .sheetThisNote:
+            return UIAction(title: "このノートをもう1つ開く", subtitle: "同じページから",
+                            image: UIImage(systemName: "rectangle.on.rectangle")) { [weak self] _ in
+                self?.openThisNote(fullScreen: true)
+            }
+        case .sheetPickNote:
+            return UIAction(title: "ほかのノートを開いて読む…", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+                self?.pickNote { [weak self] id in self?.openNote(id: id, fullScreen: true) }
+            }
+        }
+    }
+
+    /// このノートを、同じページから並べる（右半分か全画面）。
+    private func openThisNote(fullScreen: Bool) {
+        guard let editor else { return }
+        // 書きかけの文字を確定してから（2つの画面の変更は1つにまとまる。Windows/OpenNoteRegistry.swift）。
+        editor.commitPendingEdits()
+        show(document: editor.document, fullScreen: fullScreen)
+    }
+
+    /// ほかのノートを並べる（ロックしてあれば解除してから）。
+    private func openNote(id: String, fullScreen: Bool) {
+        guard let editor else { return }
+        NoteLockFlow.openIfAllowed(noteID: id, presenter: editor) { [weak self] in
+            guard let self, let editor = self.editor else { return }
+            // ほかのウインドウで書きかけの分も読めるよう、予定の保存を先に書く。
+            editor.store.flush(id: id)
+            guard let document = try? editor.store.load(id: id) else { return }
+            self.show(document: document, fullScreen: fullScreen)
+        }
+    }
+
+    private func show(document: StudyDocument, fullScreen: Bool) {
+        guard let editor else { return }
+        let start = ReadAlongPlan.startPage(hostNoteID: editor.document.id, openedNoteID: document.id,
+                                            hostPageIndex: editor.currentPageIndex, pageCount: document.pages.count)
+        if fullScreen {
+            ReadAlongPaneController.presentFullScreen(from: editor, document: document, startPage: start)
+            return
+        }
+        // 並べ直すときは、前の右半分を閉じてから。
+        readAlongPane?.close()
+        readAlongPane = ReadAlongPaneController.showBeside(editor, document: document, startPage: start)
     }
 
     private func openThisNoteInNewWindow() {
@@ -401,13 +483,14 @@ final class PageModeController: NSObject {
         NotesWindowRouter.shared.openInNewWindow(noteID: editor.document.id)
     }
 
-    private func pickNoteToReadAlong() {
+    /// 並べるノートを選ぶ（このノートとゴミ箱は出さない）。
+    private func pickNote(_ onPick: @escaping @MainActor (String) -> Void) {
         guard let editor else { return }
         editor.commitPendingEdits()
         let currentID = editor.document.id
         let documents = editor.store.listNotes().filter { !$0.isTrashed && $0.id != currentID }
         let picker = ReadAlongNotePickerViewController(documents: documents) { picked in
-            NotesWindowRouter.shared.openInNewWindow(noteID: picked.id)
+            onPick(picked.id)
         }
         let nav = UINavigationController(rootViewController: picker)
         nav.modalPresentationStyle = .formSheet
@@ -553,7 +636,7 @@ final class PageModeFloatingBar: UIView {
 
 // MARK: - 並べて読むノートを選ぶ
 
-/// 「複製して読む › ほかのノート」で、新しいウインドウで開くノートを選ぶ（名前・フォルダで絞り込める）。
+/// 「複製して読む › ほかのノート」で、並べるノートを選ぶ（名前・フォルダで絞り込める）。
 @MainActor
 final class ReadAlongNotePickerViewController: UITableViewController, UISearchResultsUpdating {
     private let documents: [StudyDocument]

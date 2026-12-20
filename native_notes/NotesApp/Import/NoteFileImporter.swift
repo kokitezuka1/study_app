@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 
 /// 「ファイル」から選んだ、今のアプリのノート（JSON）または PDF と、画像を、新しいノートにする。
 ///
@@ -39,9 +39,11 @@ enum NoteFileImporter {
 
     /// 選んだファイルから新しいノートを作って保存し、そのノートを返す。重い読み込みは裏で行う。
     /// `inkMode` が `.editable` なら、PDF の書き込み（注釈）を線・テキストボックスにする（NotePDFAnnotations）。
+    /// `window` は帯を出すウインドウ（nil なら前に出ているウインドウ）。
     @MainActor
     static func importFiles(_ urls: [URL], into store: DocumentStore,
-                            inkMode: PDFInkImportMode = .background) async throws -> StudyDocument {
+                            inkMode: PDFInkImportMode = .background,
+                            window: UIWindow? = nil) async throws -> StudyDocument {
         let noteFiles = urls.filter { [Kind.flutterJSON, .pdf].contains(kind(of: $0)) }
         guard let noteURL = noteFiles.first else { throw ImportError.noNoteFile }
         guard noteFiles.count == 1 else { throw ImportError.multipleNoteFiles }
@@ -49,6 +51,10 @@ enum NoteFileImporter {
         let imageURLs = urls.filter { kind(of: $0) == .image }
         let imageDirectory = store.images.directory
         let pdfDirectory = store.pdfDirectory
+
+        // 画面の上の細い帯で、読み込んでいることを知らせる（大きな PDF は時間がかかる。Platform/ActivityStrip.swift）。
+        let activity = ActivityCenter.shared.begin(ImportActivityText.fileLabel(isPDF: isPDF), in: window)
+        defer { activity.finish() }
 
         // ファイルアプリの外のファイルは、読んでいる間だけ開いておく。
         let opened = urls.filter { $0.startAccessingSecurityScopedResource() }

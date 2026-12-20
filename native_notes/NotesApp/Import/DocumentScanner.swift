@@ -43,11 +43,20 @@ enum DocumentScanner {
     #endif
 
     /// スキャンした画像を取り込み（縮めて images/ に書く）、背景にしたページにする。重い所は裏で行う。
-    /// 読めなかった画像は飛ばす。
+    /// 読めなかった画像は飛ばす。進み具合（何枚目）は画面の上の細い帯に出す（Platform/ActivityStrip.swift）。
     static func importPages(_ images: [Data], directory: URL) async -> [StudyPage] {
-        let imported = await Task.detached(priority: .userInitiated) {
-            images.compactMap { ImageStore.importImage($0, into: directory) }
-        }.value
+        let total = images.count
+        let activity = ActivityCenter.shared.begin(ImportActivityText.scanLabel(done: 0, total: total), progress: 0)
+        defer { activity.finish() }
+        var imported: [ImportedImage] = []
+        for (index, data) in images.enumerated() {
+            let image = await Task.detached(priority: .userInitiated) {
+                ImageStore.importImage(data, into: directory)
+            }.value
+            if let image { imported.append(image) }
+            activity.update(ImportActivityText.scanLabel(done: index + 1, total: total),
+                            progress: ImportActivityText.fraction(done: index + 1, total: total))
+        }
         return ScanPages.pages(from: imported)
     }
 
@@ -64,6 +73,30 @@ enum DocumentScanner {
         try library.store.saveImported(document, rawJSON: nil)
         library.reload()
         return document
+    }
+}
+
+/// 取り込みの帯の文字（UI に触らないので単体テストする）。
+enum ImportActivityText {
+    /// 「ファイル」から読むときの文字。
+    nonisolated static func fileLabel(isPDF: Bool) -> String {
+        isPDF ? "PDFを読み込んでいます" : "ノートを読み込んでいます"
+    }
+
+    /// スキャンを取り込むときの文字（「スキャンを取り込んでいます 2/5」）。
+    nonisolated static func scanLabel(done: Int, total: Int) -> String {
+        total > 0 ? "スキャンを取り込んでいます \(min(max(done, 0), total))/\(total)" : "スキャンを取り込んでいます"
+    }
+
+    /// 共有・ドラッグで来たファイルを取り込むときの文字（「ファイルを取り込んでいます 1/3」）。
+    nonisolated static func sharedLabel(done: Int, total: Int) -> String {
+        total > 1 ? "ファイルを取り込んでいます \(min(max(done, 0), total))/\(total)" : "ファイルを取り込んでいます"
+    }
+
+    /// done / total（0〜1）。total が 0 なら 0。
+    nonisolated static func fraction(done: Int, total: Int) -> Double {
+        guard total > 0 else { return 0 }
+        return min(max(Double(done) / Double(total), 0), 1)
     }
 }
 

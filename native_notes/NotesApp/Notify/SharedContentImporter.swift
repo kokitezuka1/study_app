@@ -42,9 +42,22 @@ enum SharedContentImporter {
         let createdNew = target == nil
         let imageDirectory = store.images.directory
 
-        let outcomes = await Task.detached(priority: .userInitiated) {
-            items.map { item in makePages(for: item, imageDirectory: imageDirectory) }
-        }.value
+        // 1項目ずつ裏で作り、進み具合を画面の上の細い帯に出す（PDF は1ページずつ画像にするので時間がかかる）。
+        let total = items.count
+        let activity = ActivityCenter.shared.begin(ImportActivityText.sharedLabel(done: 0, total: total),
+                                                   progress: total > 1 ? 0 : nil)
+        defer { activity.finish() }
+        var outcomes: [Outcome] = []
+        for (index, item) in items.enumerated() {
+            let outcome = await Task.detached(priority: .userInitiated) {
+                makePages(for: item, imageDirectory: imageDirectory)
+            }.value
+            outcomes.append(outcome)
+            if total > 1 {
+                activity.update(ImportActivityText.sharedLabel(done: index + 1, total: total),
+                                progress: ImportActivityText.fraction(done: index + 1, total: total))
+            }
+        }
 
         var result = SharedImportResult()
         var pages: [StudyPage] = []

@@ -46,6 +46,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     lazy var editorTools = EditorToolsController(editor: self)
     /// ページのめくり方（縦・横・見開き・右とじ）・プレゼンテーション・解き直し・複製して読む（Editor/PageModeController.swift）。
     lazy var pageModes = PageModeController(editor: self)
+    /// 題名のメニューの「書き出す」（PDF・書き出しの設定・元データの zip。Editor/EditorExportMenu.swift）。
+    lazy var noteExporter = NoteExportCoordinator(presenter: self, store: store)
     /// フリーボード（ページの外に広げる）とレイヤー（Editor/PageBoardController.swift）。
     lazy var pageBoards = PageBoardController(editor: self)
     /// 問題のノートの「提出」「採点待ち」「点数」のボタン（Agenda/AssignmentEditorBar.swift）。
@@ -1645,7 +1647,8 @@ extension NoteEditorViewController: PageListDelegate {
         pageNumberBadge.alpha = 0
         view.addSubview(pageNumberBadge)
         NSLayoutConstraint.activate([
-            pageNumberBadge.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            // ページの並ぶ所の真ん中（右半分に並べて読む間は左半分の真ん中。Editor/ReadAlongPane.swift）。
+            pageNumberBadge.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
             pageNumberBadge.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16),
         ])
     }
@@ -1871,6 +1874,8 @@ extension NoteEditorViewController {
             currentDocument: { [weak self] in self?.document ?? .blank(title: "") },
             onRestore: { [weak self] restored in self?.replaceDocument(with: restored) }
         )
+        // 書き出す（本棚の長押しと同じ。Editor/EditorExportMenu.swift）。
+        items.append(exportMenu())
         items.append(NoteLockFlow.menuAction(noteID: document.id, presenter: self))
         return items
     }
@@ -2616,6 +2621,8 @@ extension NoteEditorViewController {
     /// ウインドウが裏へ回る時: 書きかけの文字を確定して、保存の予定に入れる。
     func commitPendingEdits() {
         guard isViewLoaded else { return }
+        // 右半分に並べたもう1つの画面も（同じノートなら、見ていたページはこの画面のものを残す）。
+        pageModes.commitReadAlongEdits()
         endTextEditing()
         rememberCurrentPage()
     }

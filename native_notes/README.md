@@ -631,7 +631,7 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 - 作り方: 編集画面を作り直さず、ページの枠の位置だけを変える。横めくり・見開きは、画面1つぶん（× 拡大率）の枠を横に並べ、指を離したら枠ごとに止める（`scrollViewWillEndDragging`。拡大している間は自由に動かし、画面に収まる大きさに戻ったら近い枠に止める。縮小は画面に収まる大きさまで）。スクロールは今までどおり指だけなので、Apple Pencil の線を取られない。最後の枠（右とじは左の端）に「ページを追加」。左右の矢印キーでもめくる。
 - プレゼンテーション: バーと時刻の帯を隠して1ページずつ（縦スクロールのノートも。見開きは見開きのまま）。Apple Pencil はレーザーペンになり（終えると前の道具に戻す）、下に前後のボタン・ページ番号・終了。esc でも終える。
 - 解き直し: 線・貼った画像・テキスト・暗記マーカーを隠して、プリント・PDF の背景だけを見せる（`PageCanvasView.hidesOwnWriting`。隠している間はページに触れても何もしない。図形などの道具はやめ、レーザーペンは使える）。上に「解き直し中」と終了。保存しない（開き直すと戻る。今のアプリと同じ）。
-- 複製して読む: このノート・ほかのノートを新しいウインドウで開く（iPad の複数ウインドウ。`NotesWindowRouter.openInNewWindow`。同じノートの変更は1つにまとまる）。複数ウインドウが使えない端末では出さない。1つの画面の中で並べるのと、同じページから開くのはまだ。
+- 複製して読む: このノート・ほかのノートを新しいウインドウで開く（iPad の複数ウインドウ。`NotesWindowRouter.openInNewWindow`。同じノートの変更は1つにまとまる）。1つの画面の中で並べるのは下の duet/parity-finish。
 - まだ: ハイライトの重ね方（PencilKit のマーカーの描き方は変えられない）。
 - 編集画面への手入れは小さく: `relayoutPages` が並べ方の計算を呼ぶ形に（縦スクロールの計算も `PageLayoutMath.vertical` に移した。中身は同じ）、`scrollToPage`・ノート内検索の移動・拡大の下限・見えているページの余裕（横は左右に1画面）・`scrollViewWillEndDragging`・キーボード・`prefersStatusBarHidden`・メニュー2か所。
 - テスト `Tests/PageLayoutModeTests.swift`（各めくり方の枠・右とじの並び・止まる枠・保存のキー）。新しいファイルがあるので `xcodegen generate` が要る。
@@ -645,7 +645,7 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 - キーボードで答える（`Cards/TypedAnswer.swift`）: カードをめくる画面の右上のキーボードの印で入力欄を出す（書く枠とはどちらか一方）。return で答えを見て、打った答えを手書きと同じ `AnswerJudge` で照らす（選択問題は番号でも、全角の数字でも）。打っている間はスペースや数字のキーを文字として通す。
 - 勉強の小さな記録（`Cards/StudyLog.swift`・`Sync/StudyLogSyncBridge.swift`）: カードを1枚答えるたびにかかった時間（60秒で頭打ち）をその日・束ごとに足し、kv `cardTime:{yyyyMMdd}:{端末}`（`{date, decks, titles, totalMs, updated}`）で送る。調べた英単語（1〜6語の英語だけ）は kv `lookupWord:{語}`（`{word, context, at, date, count}`）。どちらも送るだけで受け取らないので、kv の受け口の版（`kvHandlersVersion`）は変えていない。調べる入口は、選んだ文の翻訳（`NoteAI.makeTranslation`）と単語帳の「ページで探して追加」。
 - 文字の読み取りの言語（`Model/RecognitionLanguage.swift`）: 設定の「書く」に「文字の読み取りの言語」（端末に合わせる・日本語・英語・中国語・韓国語。今のアプリの `documentLanguage` と同じ対応）。`PageTextIndex` が Vision に渡す言語をこれで決める。もう読んだページは読み直さない。定規の単位とサイドバーの位置は duet/tabs-ruler で入れた（下）。
-- 長い処理の知らせ（`Platform/ActivityStrip.swift`）: `ActivityCenter.shared.begin("…", progress:)` → `update` → `finish` で、画面の上に文字と細い帯を出す（触れない薄いウインドウなのでシートの上にも出る。長さがわからない間は光が流れる。ドット（黒）では点の列）。今は単語帳のページ探しで使う。
+- 長い処理の知らせ（`Platform/ActivityStrip.swift`）: `ActivityCenter.shared.begin("…", progress:)` → `update` → `finish` で、画面の上に文字と細い帯を出す（触れない薄いウインドウなのでシートの上にも出る。長さがわからない間は光が流れる。ドット（黒）では点の列）。今は単語帳のページ探しで使う（取り込み・書き出しでも使うようにした。下の duet/parity-finish）。
 - テスト `Tests/MemorizeExtrasTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。
 
 ## 問題を解いて提出・録音の要約・小さな秘書の窓・クイックアクション（duet/problems-quick）
@@ -782,3 +782,11 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 - 変わったらすぐ受け取る: `Sync/HomeRealtime.swift`（SSE の読み方 `SSEParser`、PocketBase の知らせ `HomeRealtimeMessage`、購読 `HomeRealtimeTopics`、つなぎ続ける `HomeRealtimeClient`）。`URLSessionHomeTransport.eventStream` で SSE をつなぐ。設定 `homeSync.realtime`（既定オフ。同期の設定の「すぐに受け取る」）。つながっている間、同期エンジンの見回りは 30秒（変化の直後）・2分。
 - 墓石を捨てるのは、最後に受信が最後までうまくいったのが60日以内で、そのノートに送っていない変更が無い時だけ（`DocCRDT.gcBefore(now:lastSuccessfulPull:hasUnsentChanges:)`、覚え書き `lastPullOkMs`）。送る時の混ぜ合わせでは捨てない。
 - 試験は `Tests/SyncLiveTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。サーバーは変えていない。
+
+## 前のアプリとの差の残り（duet/parity-finish）
+
+- 編集画面の「書き出す」（`Editor/EditorExportMenu.swift`）: 題名のメニュー（名前の変更・履歴・ロックと同じまとまり）に「書き出す › PDFで書き出す／書き出しの設定…／元データ（zip）で書き出す」。本棚の長押しと同じ `NoteExportCoordinator` を使い、書き出しの設定は今見ているページを「このページ」として選べる。区切りは増やしていない。
+- 複製して読む（`Editor/ReadAlongPane.swift`、入口は `Editor/PageModeController.swift`）: iPad の広い画面では「このノートを右に並べる（同じページから）／ほかのノートを右に並べる…」で、編集画面の右半分にもう1つの編集画面（書ける。狭い画面と同じ道具の並び）を開く。左のページは左半分に並べ直す（`scrollView` の右端を右半分の左端にするだけ）。右半分の上の ✕・メニューの「並べて読むのを閉じる」・プレゼンテーションを始めた時・画面が狭くなった時に閉じる。狭い画面では新しいウインドウ、それも使えない iPhone では全画面でもう1つ開く（✕ で閉じる）。どれを出すかは `ReadAlongPlan`。同じノートの変更は `OpenNoteRegistry` で1つにまとまる（ほかのウインドウで開いた時と同じく、もう一方が書くと読み直す）。
+- 長い処理の知らせ（`Platform/ActivityStrip.swift`）を増やした: PDF・ノートの読み込み（`Import/NoteFileImporter.swift`）・スキャンの取り込み（何枚目。`Import/DocumentScanner.swift`）・共有やドラッグで来たファイル（何個目。`Notify/SharedContentImporter.swift`）・PDF/PNG と元データの zip の書き出し（何冊目・何%）。zip の読み込みは前から。書き出しの確かめの表示に「裏で続ける」を足し、閉じても帯に進み具合を残して書き続け、できたら共有シートを出す（その間に画面を閉じても、始めたウインドウで渡す）。帯の文字は `ExportActivityText`・`ImportActivityText`。
+- 編集画面への手入れは小さく: `noteExporter`（1行）・題名のメニューに1行・`commitPendingEdits` で右半分の分も確定・ページ番号の表示を `scrollView` の真ん中に。
+- テスト `Tests/ParityFinishTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。
