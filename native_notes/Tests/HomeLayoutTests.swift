@@ -368,9 +368,13 @@ final class HomeNowRecentTests: XCTestCase {
         let suite = "home-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        // Swift だけの欄は、ふだん隠れている（今のアプリと同じホーム）。
+        XCTAssertTrue(HomeSectionPreference.isNowHidden(defaults))
+        XCTAssertTrue(HomeSectionPreference.isRecentHidden(defaults))
+        XCTAssertFalse(HomeSectionPreference.allHidden(defaults), "今日の欄は出ている")
+        HomeSectionPreference.setNowHidden(false, defaults)
+        HomeSectionPreference.setRecentHidden(false, defaults)
         XCTAssertFalse(HomeSectionPreference.isNowHidden(defaults))
-        XCTAssertFalse(HomeSectionPreference.isRecentHidden(defaults))
-        XCTAssertFalse(HomeSectionPreference.allHidden(defaults))
         TodayDashboardPreference.setHidden(true, defaults)
         HomeSectionPreference.setNowHidden(true, defaults)
         XCTAssertFalse(HomeSectionPreference.allHidden(defaults), "最近開いたノートがまだ出ている")

@@ -448,9 +448,14 @@ enum HomeSectionPreference {
     static let nowHiddenKey = "library.home.now.hidden"
     static let recentHiddenKey = "library.home.recent.hidden"
 
-    static func isNowHidden(_ defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: nowHiddenKey) }
+    // Swift だけの欄なので、ふだんは隠す（ホームを今のアプリと同じ並びにするため）。「⋯」から出せる。
+    static func isNowHidden(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: nowHiddenKey) as? Bool ?? true
+    }
     static func setNowHidden(_ value: Bool, _ defaults: UserDefaults = .standard) { defaults.set(value, forKey: nowHiddenKey) }
-    static func isRecentHidden(_ defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: recentHiddenKey) }
+    static func isRecentHidden(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: recentHiddenKey) as? Bool ?? true
+    }
     static func setRecentHidden(_ value: Bool, _ defaults: UserDefaults = .standard) { defaults.set(value, forKey: recentHiddenKey) }
 
     /// ホームの欄が全部隠れているか（今日・今からやること・最近開いたノート）。

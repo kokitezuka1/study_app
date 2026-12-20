@@ -889,6 +889,20 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 Secretary.present(from: self, environment: env)
             })
         }
+        // Swift だけの画面（サイドバーは今のアプリと同じ6行にしたので、ここから開く）。
+        if let split = splitViewController as? LibrarySplitViewController {
+            tools.append(UIAction(title: "今日の復習", image: UIImage(systemName: "sun.max")) { [weak split] _ in
+                split?.show(.todayReview)
+            })
+            if library.cards != nil {
+                tools.append(UIAction(title: "苦手", image: UIImage(systemName: "exclamationmark.triangle")) { [weak split] _ in
+                    split?.show(.weakPoints)
+                })
+            }
+            tools.append(UIAction(title: "エージェント", image: UIImage(systemName: "sparkles")) { [weak split] _ in
+                split?.show(.agent)
+            })
+        }
         tools.append(UIAction(title: "設定", image: UIImage(systemName: "gearshape")) { [weak self] _ in
             guard let self else { return }
             AppNavigation.presentSettings(from: self)

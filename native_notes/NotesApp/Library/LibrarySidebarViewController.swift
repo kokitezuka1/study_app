@@ -2,7 +2,7 @@ import UIKit
 
 /// 本棚のサイドバー（メモ・ファイル・フリーボードと同じ、サイドバーの見た目のリスト）。
 /// 並びは今のアプリ（Flutter のライブラリ）のサイドメニューと同じ（docs/OLD-HOME-LAYOUT.md）:
-/// 「学習」（今日の予定・秘書・問題・カード・受講予定表・今朝の音声。その後に Swift だけの今日の復習・苦手・エージェント）／
+/// 「学習」（今日の予定・秘書・問題・カード・受講予定表・今朝の音声。Swift だけの今日の復習・苦手・エージェントは本棚の「⋯」）／
 /// 「ライブラリ」（すべて・お気に入り・未分類・ゴミ箱）／「フォルダ」（見出しの「＋」で新しいフォルダ、見出しを押すとたたむ）。
 /// 学習の行の右の数（残りの予定・秘書の知らせ・未提出の問題・今日のカード）は強調の色で出す（今のアプリと同じ）。
 /// 上のバー: 大きな題名「プリントノート」と、右に設定（サイドバーを隠すボタンはシステムのもの）。
@@ -53,8 +53,9 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
     /// 「ライブラリ」の行（今のアプリと同じ順）。
     static var libraryItems: [Item] { [.scope(.all), .scope(.favorites), .scope(.unfiled), .scope(.trash)] }
 
-    /// 「学習」の行の順。今のアプリのサイドメニューと同じ
-    /// 今日の予定 → 秘書 → 問題 → カード → 受講予定表 → 今朝の音声 の後に、Swift だけの 今日の復習 → 苦手 → エージェント。
+    /// 「学習」の行の順。今のアプリのサイドメニューとそのまま同じ
+    /// 今日の予定 → 秘書 → 問題 → カード → 受講予定表 → 今朝の音声。
+    /// Swift だけの 今日の復習・苦手・エージェントは、本棚の「⋯」（その他）に置く（本人の希望でホームを今のアプリと同じに）。
     static func studyItems(hasCards: Bool, hasAgenda: Bool, hasSecretary: Bool) -> [Item] {
         var items: [Item] = []
         if hasAgenda { items.append(.agenda) }
@@ -63,9 +64,6 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         if hasCards { items.append(.decks) }
         if hasAgenda { items.append(.sapuri) }
         items.append(.morningAudio)
-        items.append(.todayReview)
-        if hasCards { items.append(.weakPoints) }
-        items.append(.agent)
         return items
     }
 

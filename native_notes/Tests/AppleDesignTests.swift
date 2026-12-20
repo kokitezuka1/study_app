@@ -61,15 +61,14 @@ final class AppleDesignTests: XCTestCase {
     }
 
     func testSidebarOrderMatchesTheOriginalSideMenu() {
-        // 学習（今のアプリと同じ 今日の予定→秘書→問題→カード→受講予定表→今朝の音声、
-        // その後に Swift だけの 今日の復習→苦手→エージェント）、次にライブラリ。
+        // 学習（今のアプリとそのまま同じ 今日の予定→秘書→問題→カード→受講予定表→今朝の音声）、次にライブラリ。
         XCTAssertEqual(
             LibrarySidebarViewController.studyItems(hasCards: true, hasAgenda: true, hasSecretary: true),
-            [.agenda, .secretary, .assignments, .decks, .sapuri, .morningAudio, .todayReview, .weakPoints, .agent]
+            [.agenda, .secretary, .assignments, .decks, .sapuri, .morningAudio]
         )
         XCTAssertEqual(
             LibrarySidebarViewController.studyItems(hasCards: false, hasAgenda: false, hasSecretary: false),
-            [.morningAudio, .todayReview, .agent]
+            [.morningAudio]
         )
         XCTAssertEqual(
             LibrarySidebarViewController.libraryItems,
