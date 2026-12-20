@@ -134,14 +134,17 @@ enum ShareStaging {
         let index: Int
         let name: String?
         let destinationTitle: String?
+        let destinationDocumentId: String?
     }
 
-    static func stageAll(_ attachments: [ShareAttachment], writer: SharedInboxWriter, destinationTitle: String?) async -> Outcome {
+    static func stageAll(_ attachments: [ShareAttachment], writer: SharedInboxWriter, destinationTitle: String?,
+                         destinationDocumentId: String? = nil) async -> Outcome {
         let batchId = UUID().uuidString
         var outcome = Outcome()
         for (index, attachment) in attachments.enumerated() {
             if Task.isCancelled { break }
-            let context = Context(writer: writer, batchId: batchId, index: index, name: attachment.suggestedName, destinationTitle: destinationTitle)
+            let context = Context(writer: writer, batchId: batchId, index: index, name: attachment.suggestedName, destinationTitle: destinationTitle,
+                                  destinationDocumentId: destinationDocumentId)
             do {
                 let item = try await stage(attachment, context: context)
                 outcome.items.append(item)
@@ -185,7 +188,8 @@ enum ShareStaging {
                         type: ShareStaging.fileType(forExtension: url.pathExtension) ?? type,
                         name: ShareStaging.fileName(context.name, url: url, identifier: identifier),
                         mimeType: ShareStaging.mimeType(url: url, identifier: identifier),
-                        destinationTitle: context.destinationTitle
+                        destinationDocumentId: context.destinationDocumentId,
+                destinationTitle: context.destinationTitle
                     )
                     continuation.resume(returning: item)
                 } catch {
@@ -238,6 +242,7 @@ enum ShareStaging {
                 type: type,
                 name: name,
                 mimeType: UTType(identifier)?.preferredMIMEType,
+                destinationDocumentId: context.destinationDocumentId,
                 destinationTitle: context.destinationTitle
             )
         }
@@ -252,6 +257,7 @@ enum ShareStaging {
                 type: .image,
                 name: SharedInboxWriter.safeFileName(base ?? "画像", fallbackExtension: "png"),
                 mimeType: "image/png",
+                destinationDocumentId: context.destinationDocumentId,
                 destinationTitle: context.destinationTitle
             )
         }
@@ -270,6 +276,7 @@ enum ShareStaging {
                 type: type,
                 name: fileName(context.name, url: url, identifier: identifier),
                 mimeType: mimeType(url: url, identifier: identifier),
+                destinationDocumentId: context.destinationDocumentId,
                 destinationTitle: context.destinationTitle
             )
         }
@@ -278,7 +285,8 @@ enum ShareStaging {
             batchId: context.batchId,
             inputIndex: context.index,
             name: context.name,
-            destinationTitle: context.destinationTitle
+            destinationDocumentId: context.destinationDocumentId,
+                destinationTitle: context.destinationTitle
         )
     }
 
@@ -292,7 +300,8 @@ enum ShareStaging {
             batchId: context.batchId,
             inputIndex: context.index,
             title: context.name,
-            destinationTitle: context.destinationTitle
+            destinationDocumentId: context.destinationDocumentId,
+                destinationTitle: context.destinationTitle
         )
     }
 

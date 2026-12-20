@@ -200,6 +200,11 @@ final class ExternalURLHandler {
     /// 外からの操作のリンクなら受けて true。ほかのリンク（共有の受け取りなど）は false。
     @discardableResult
     func handle(_ url: URL) -> Bool {
+        // ウィジェット・コントロールセンター・ホーム画面のクイックアクションと同じ入口（printnote://scan など）。
+        if url.scheme?.lowercased() == ExternalURL.scheme, let action = Self.quickAction(host: url.host) {
+            QuickActions.shared.run(action)
+            return true
+        }
         switch ExternalURL.parse(url) {
         case .failure(.notExternalCommand):
             return false
@@ -212,6 +217,18 @@ final class ExternalURLHandler {
         case .success(.action(let name, let args, let callbacks)):
             Task { await self.runAction(name: name, args: args, callbacks: callbacks) }
             return true
+        }
+    }
+
+    /// printnote://scan ・ new ・ review ・ agenda ・ secretary → クイックアクション。
+    static func quickAction(host: String?) -> QuickAction? {
+        switch (host ?? "").lowercased() {
+        case "scan": .scan
+        case "new": .newNote
+        case "review": .todayReview
+        case "agenda": .agenda
+        case "secretary": .secretary
+        default: nil
         }
     }
 

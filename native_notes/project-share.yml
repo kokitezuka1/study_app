@@ -26,6 +26,7 @@ targets:
       # 受信箱の形（読む側）と書く側は、アプリと同じファイルをそのまま使う。
       - path: NotesApp/Notify/SharedInbox.swift
       - path: NotesApp/Notify/SharedInboxWriter.swift
+      - path: NotesApp/Notify/SharedRecentNotes.swift
     info:
       path: ShareExtension/Info.plist
       properties:

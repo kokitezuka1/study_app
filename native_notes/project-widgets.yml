@@ -1,0 +1,40 @@
+# ウィジェット（ホーム画面・ロック画面）とコントロールセンターの「スキャン」を足した作り。
+# 共有シート（project-share.yml）と同じく App Group と Apple ID の署名が要るので、普段の組み立てからは外してある。
+# 使う時だけ
+#   xcodegen generate --spec project-widgets.yml
+# で作り直す（共有シートも一緒に入る）。手順は README の「署名が要るもの」。
+include:
+  - project-share.yml
+
+targets:
+  PrintNoteNotes:
+    dependencies:
+      - target: PrintNoteWidgets
+        embed: true
+
+  PrintNoteWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - WidgetExtension
+      - path: NotesApp/Notify/SharedRecentNotes.swift
+    info:
+      path: WidgetExtension/Info.plist
+      properties:
+        CFBundleDisplayName: プリントノート
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: WidgetExtension/PrintNoteWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.kokitezuka.printnote
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kokitezuka.printnote.notes.widgets
+        PRODUCT_NAME: PrintNoteWidgets
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES

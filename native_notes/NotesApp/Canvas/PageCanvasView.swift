@@ -1182,7 +1182,10 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         }
         let k = pointsPerImageUnit
         guard k > 0 else { return }
-        textLayer.addAndEdit(at: CGPoint(x: point.x / k, y: point.y / k), pageSize: imageSize, style: textStyle)
+        // フリーボードで広げたページは、広げた所（ページの外）にも新しい箱を置ける。
+        let pageRect = CGRect(origin: .zero, size: imageSize)
+        let area = inkRegion.contains(pageRect) && inkRegion != pageRect ? inkRegion : nil
+        textLayer.addAndEdit(at: CGPoint(x: point.x / k, y: point.y / k), pageSize: imageSize, style: textStyle, area: area)
     }
 
     // MARK: テキスト（editor から）

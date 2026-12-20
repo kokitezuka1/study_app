@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import PencilKit
 import UIKit
 import UniformTypeIdentifiers
 
@@ -232,10 +233,35 @@ enum NoteClipboard {
         return decode(data)
     }
 
+    /// PencilKit の投げ縄で「コピー」した線（PencilKit の形 com.apple.drawing）。
+    nonisolated static var pencilKitType: String { PKAppleDrawingTypeIdentifier as String }
+
+    /// PencilKit の投げ縄でコピーした線を、このアプリの形にして読む（ノートをまたいで貼るため）。
+    /// 線の座標はコピーした時のキャンバスの座標なので、貼るページの inkScale で画像の座標に直す。
+    @MainActor
+    static func readPencilKitDrawing(inkScale: CGFloat) -> NoteClipboardContent? {
+        guard inkScale > 0, UIPasteboard.general.contains(pasteboardTypes: [pencilKitType]),
+              let data = UIPasteboard.general.data(forPasteboardType: pencilKitType),
+              let drawing = try? PKDrawing(data: data), !drawing.strokes.isEmpty else { return nil }
+        let scaled = drawing.transformed(using: CGAffineTransform(scaleX: 1 / inkScale, y: 1 / inkScale))
+        var strokes: [Stroke] = []
+        for pk in scaled.strokes {
+            for var stroke in InkBridge.strokes(from: pk) {
+                stroke.id = NoteID.make()
+                strokes.append(stroke)
+            }
+        }
+        guard !strokes.isEmpty else { return nil }
+        var content = NoteClipboardContent()
+        content.strokes = strokes
+        content.bounds = scaled.bounds
+        return content
+    }
+
     /// 貼れるものがありそうか（中身は読まない。メニューを出すかの判断だけ）。
     @MainActor
     static var hasPastableContent: Bool {
-        UIPasteboard.general.contains(pasteboardTypes: [pasteboardType]) || UIPasteboard.general.hasImages
+        UIPasteboard.general.contains(pasteboardTypes: [pasteboardType, pencilKitType]) || UIPasteboard.general.hasImages
     }
 }
 

@@ -188,12 +188,12 @@ final class TextNotesView: UIView, UITextViewDelegate {
     // MARK: 文字を打つ
 
     /// 点（画像座標）に新しい箱を作り、すぐ打てるようにする。空のまま終えたら、作らなかったことになる。
-    func addAndEdit(at point: CGPoint, pageSize: CGSize, style: TextStyleSettings) {
+    func addAndEdit(at point: CGPoint, pageSize: CGSize, style: TextStyleSettings, area: CGRect? = nil) {
         endEditing()
         let before = notes
         var note = TextNote(
             id: NoteID.make(),
-            rect: TextNoteGeometry.newBox(at: point, pageSize: pageSize, fontSize: style.fontSize),
+            rect: TextNoteGeometry.newBox(at: point, pageSize: pageSize, fontSize: style.fontSize, area: area),
             text: "",
             color: style.color,
             fontSize: style.fontSize

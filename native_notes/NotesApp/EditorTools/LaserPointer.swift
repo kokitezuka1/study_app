@@ -30,6 +30,37 @@ enum LaserFade {
     }
 }
 
+/// レーザーペンの色と太さ（この端末に覚える。前のアプリのレーザーの設定と同じく、色と太さを選べる）。
+enum LaserSettings {
+    private static let colorKey = "notes.laser.color"
+    private static let widthKey = "notes.laser.widthScale"
+
+    /// 選べる色（赤・オレンジ・緑・青・紫・白）。
+    static let colors: [(name: String, argb: Int)] = [
+        ("赤", 0xFFFF_3B30), ("オレンジ", 0xFFFF_9500), ("緑", 0xFF34_C759),
+        ("青", 0xFF00_7AFF), ("紫", 0xFFAF_52DE), ("白", 0xFFFF_FFFF),
+    ]
+    /// 選べる太さ（既定の太さに掛ける倍率）。
+    static let widths: [(name: String, scale: Double)] = [("細", 0.6), ("中", 1), ("太", 1.8)]
+
+    static func color(_ defaults: UserDefaults = .standard) -> Int {
+        (defaults.object(forKey: colorKey) as? Int) ?? LaserFade.defaultColor
+    }
+
+    static func setColor(_ argb: Int, _ defaults: UserDefaults = .standard) {
+        defaults.set(argb, forKey: colorKey)
+    }
+
+    static func widthScale(_ defaults: UserDefaults = .standard) -> Double {
+        let value = defaults.double(forKey: widthKey)
+        return value > 0 ? value : 1
+    }
+
+    static func setWidthScale(_ scale: Double, _ defaults: UserDefaults = .standard) {
+        defaults.set(scale, forKey: widthKey)
+    }
+}
+
 /// レーザーの跡を描く面（ページの入れ物の上に重ねる。触れない）。
 @MainActor
 final class LaserOverlayView: UIView {

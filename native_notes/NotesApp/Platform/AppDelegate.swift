@@ -131,7 +131,13 @@ final class QuickActions {
     @discardableResult
     func handle(_ item: UIApplicationShortcutItem) -> Bool {
         guard let action = QuickAction(type: item.type) else { return false }
-        pending = (action, item.userInfo?[QuickAction.noteIDKey] as? String)
+        return run(action, noteID: item.userInfo?[QuickAction.noteIDKey] as? String)
+    }
+
+    /// リンク（printnote://scan など。ウィジェット・コントロールセンターから）でも同じことをする。
+    @discardableResult
+    func run(_ action: QuickAction, noteID: String? = nil) -> Bool {
+        pending = (action, noteID)
         waiting?.cancel()
         waiting = Task { [weak self] in
             for _ in 0..<40 {

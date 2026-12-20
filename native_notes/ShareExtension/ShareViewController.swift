@@ -12,6 +12,10 @@ final class ShareViewController: UIViewController {
     private let detailLabel = UILabel()
     private let nameField = UITextField()
     private let footnoteLabel = UILabel()
+    /// 送り先（nil は新しいノート）。
+    private var destination: SharedRecentNote?
+    private let destinationButton = UIButton(type: .system)
+    private var fieldCard: UIView?
 
     private var attachments: [ShareAttachment] = []
     private var writer: SharedInboxWriter?
@@ -102,6 +106,26 @@ final class ShareViewController: UIViewController {
         nameField.accessibilityLabel = "新しいノートの名前"
         nameField.addTarget(self, action: #selector(nameFieldDidEnd), for: .editingDidEndOnExit)
         let fieldCard = Self.card(containing: nameField, insets: NSDirectionalEdgeInsets(top: 11, leading: 14, bottom: 11, trailing: 14))
+        self.fieldCard = fieldCard
+
+        // 送り先: 新しいノート、または最近のノート（アプリが App Group に書いた一覧）。
+        var config = UIButton.Configuration.plain()
+        config.image = UIImage(systemName: "chevron.up.chevron.down")
+        config.imagePlacement = .trailing
+        config.imagePadding = 6
+        config.contentInsets = .zero
+        destinationButton.configuration = config
+        destinationButton.showsMenuAsPrimaryAction = true
+        destinationButton.contentHorizontalAlignment = .leading
+        let destinationLabel = UILabel()
+        destinationLabel.text = "送り先"
+        destinationLabel.font = .preferredFont(forTextStyle: .body)
+        destinationLabel.setContentHuggingPriority(.required, for: .horizontal)
+        let destinationRow = UIStackView(arrangedSubviews: [destinationLabel, destinationButton])
+        destinationRow.axis = .horizontal
+        destinationRow.spacing = 12
+        let destinationCard = Self.card(containing: destinationRow, insets: NSDirectionalEdgeInsets(top: 11, leading: 14, bottom: 11, trailing: 14))
+        updateDestination(nil)
 
         footnoteLabel.text = "ノートを開くと、新しいノートとして取り込まれます。"
         footnoteLabel.font = .preferredFont(forTextStyle: .footnote)
@@ -109,7 +133,7 @@ final class ShareViewController: UIViewController {
         footnoteLabel.textColor = .secondaryLabel
         footnoteLabel.numberOfLines = 0
 
-        let content = UIStackView(arrangedSubviews: [itemCard, fieldCard, footnoteLabel])
+        let content = UIStackView(arrangedSubviews: [itemCard, destinationCard, fieldCard, footnoteLabel])
         content.axis = .vertical
         content.spacing = 12
         content.setCustomSpacing(8, after: fieldCard)
@@ -129,6 +153,30 @@ final class ShareViewController: UIViewController {
             content.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -20),
             content.bottomAnchor.constraint(lessThanOrEqualTo: guide.bottomAnchor, constant: -16),
         ])
+    }
+
+    /// 送り先を変える（nil は新しいノート）。今あるノートを選んだら、名前の欄は隠す。
+    private func updateDestination(_ note: SharedRecentNote?) {
+        destination = note
+        destinationButton.configuration?.title = note?.title ?? "新しいノート"
+        fieldCard?.isHidden = note != nil
+        footnoteLabel.text = note == nil
+            ? "ノートを開くと、新しいノートとして取り込まれます。"
+            : "ノートを開くと、「\(note!.title)」の最後に足されます。"
+        let recent = SharedRecentNotes.read()
+        var items: [UIMenuElement] = [
+            UIAction(title: "新しいノート", image: UIImage(systemName: "plus"), state: note == nil ? .on : .off) { [weak self] _ in
+                self?.updateDestination(nil)
+            },
+        ]
+        if !recent.isEmpty {
+            items.append(UIMenu(title: "最近のノートに足す", options: .displayInline, children: recent.map { entry in
+                UIAction(title: entry.title, state: entry.id == note?.id ? .on : .off) { [weak self] _ in
+                    self?.updateDestination(entry)
+                }
+            }))
+        }
+        destinationButton.menu = UIMenu(children: items)
     }
 
     /// 設定アプリのような角丸の札。
@@ -178,9 +226,12 @@ final class ShareViewController: UIViewController {
         guard !targets.isEmpty else { return }
         view.endEditing(true)
         let title = SharedInboxItem.clean(nameField.text).map { String($0.prefix(80)) }
+        let destinationID = destination?.id
         setBusy(true)
         sendTask = Task { [weak self] in
-            let outcome = await ShareStaging.stageAll(targets, writer: writer, destinationTitle: title)
+            let outcome = await ShareStaging.stageAll(targets, writer: writer,
+                                                      destinationTitle: destinationID == nil ? title : nil,
+                                                      destinationDocumentId: destinationID)
             self?.finish(outcome, writer: writer)
         }
     }

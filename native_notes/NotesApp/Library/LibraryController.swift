@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import WidgetKit
 
 extension Notification.Name {
     /// 本棚の中身（ノート・フォルダ・並び順）が変わった。object は LibraryController。
@@ -169,6 +170,13 @@ final class LibraryController {
 
     private func notify() {
         NotificationCenter.default.post(name: .libraryDidChange, object: self)
+        // 共有シートの送り先に出す、最近のノート（App Group が使える時だけ書く。Notify/SharedRecentNotes.swift）。
+        let recent = documents.sorted { $0.updatedAt > $1.updatedAt }.prefix(SharedRecentNotes.limit)
+            .map { SharedRecentNote(id: $0.id, title: $0.title.isEmpty ? "無題のノート" : $0.title) }
+        if SharedRecentNotes.write(Array(recent)) {
+            // ウィジェット（署名して入れた時だけある）を描き直す。
+            WidgetCenter.shared.reloadAllTimelines()
+        }
     }
 
     func didShow(_ scope: LibraryScope) {

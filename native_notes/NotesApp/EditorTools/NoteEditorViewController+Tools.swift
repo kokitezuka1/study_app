@@ -336,6 +336,8 @@ final class EditorToolsController: NSObject {
         if tool == .laser {
             guard let page = hitPage(at: start, in: container) ?? editor.mostVisiblePage() else { return }
             let width = LaserFade.width(pageWidthInPoints: page.frame.width * editor.scrollView.zoomScale)
+                * CGFloat(LaserSettings.widthScale())
+            laserView.color = InkBridge.uiColor(LaserSettings.color())
             editor.view.bringSubviewToFront(laserView)
             laserView.begin(at: laserView.convert(start, from: container), width: width)
             laserView.move(to: gesture.location(in: laserView))
@@ -1005,6 +1007,12 @@ final class EditorToolsController: NSObject {
             pasteContent(content)
             return
         }
+        // PencilKit の投げ縄でコピーした線も、ほかのノート・ページに貼れるようにする。
+        if let page = editor.mostVisiblePage(),
+           let content = NoteClipboard.readPencilKitDrawing(inkScale: page.inkScale), !content.isEmpty {
+            pasteContent(content)
+            return
+        }
         let board = UIPasteboard.general
         guard board.hasImages else { return }
         let data = board.data(forPasteboardType: UTType.png.identifier)
@@ -1100,26 +1108,53 @@ final class EditorToolsController: NSObject {
 
     // MARK: ページを回す
 
-    /// 一番見えているページを時計回りに90°回す（元に戻せる）。PDF の背景のページは回せない。
+    /// 一番見えているページを時計回りに90°回す（元に戻せる）。PDF の背景のページは、そのページだけ画像にしてから回す。
     func rotateCurrentPage() {
         guard let editor, let view = editor.mostVisiblePage(),
               let page = editor.document.pages.first(where: { $0.id == view.pageID }) else { return }
-        // テンプレートに替えた PDF のページも、回すとテンプレートの印が外れて PDF の背景が出てしまうので回さない。
-        if editor.pdfBackgrounds?.hasBackground(pageID: page.id) == true {
-            showMessage(title: "このページは回せません", message: "PDF のページは回せません。")
-            return
-        }
         resetTransientState()
         let pageID = page.id
         let key = page.imageKey
         let directory = editor.store.images.directory
+        // PDF の背景のページは、そのページだけ PDF を画像にしてから回す（PDF のページそのものは回せないため）。
+        // 画像にしたページは、PDF の背景の対応から外す（ほかのページは PDF のまま）。
+        let pdfIndex = page.usesTemplate ? nil : editor.pdfBackgrounds?.pdfPageIndex(pageID: page.id)
+        let pdfURL = editor.store.pdfURL(noteID: editor.document.id)
+        let pageMapURL = editor.store.pageMapURL(noteID: editor.document.id)
         Task { [weak self] in
+            var sourceKey = key
+            if let pdfIndex {
+                let rendered: String? = await Task.detached(priority: .userInitiated) {
+                    guard let importer = try? PDFPageImporter(url: pdfURL),
+                          let image = try? importer.renderImage(pageAt: pdfIndex, pixelsPerPoint: PDFPageImporter.pixelsPerPoint * 1.5),
+                          let data = UIImage(cgImage: image).jpegData(compressionQuality: 0.9) else { return nil }
+                    let newKey = NoteID.make() + ".jpg"
+                    do {
+                        try data.write(to: directory.appendingPathComponent(newKey), options: .atomic)
+                    } catch {
+                        return nil
+                    }
+                    PDFPageMapFile.remove(pageID: pageID, at: pageMapURL)
+                    return newKey
+                }.value
+                guard let rendered else {
+                    self?.showMessage(title: "このページは回せませんでした", message: "PDF のページを画像にできませんでした。")
+                    return
+                }
+                self?.editor?.pdfBackgrounds?.removeMapping(pageID: pageID)
+                sourceKey = rendered
+                self?.editor?.changePages(actionName: "ページを回転") { document in
+                    guard let index = document.pages.firstIndex(where: { $0.id == pageID }) else { return }
+                    document.pages[index].imageKey = rendered
+                }
+            }
             let newKey: String?
-            if key.isEmpty {
+            let rotateKey = sourceKey
+            if rotateKey.isEmpty {
                 newKey = nil
             } else {
                 newKey = await Task.detached(priority: .userInitiated) {
-                    PageRotation.writeRotatedImage(key: key, in: directory)
+                    PageRotation.writeRotatedImage(key: rotateKey, in: directory)
                 }.value
                 guard newKey != nil else {
                     self?.showMessage(title: "このページは回せませんでした", message: "背景の画像を読めませんでした。")
@@ -1331,6 +1366,25 @@ final class EditorToolsController: NSObject {
                         self?.selectShape(kind)
                     }
                 })
+            }])
+        } else if tool == .laser {
+            // レーザーの長押し: 色と太さ。
+            item.menu = UIMenu(children: [UIDeferredMenuElement.uncached { completion in
+                let color = LaserSettings.color()
+                let scale = LaserSettings.widthScale()
+                let colors = LaserSettings.colors.map { entry in
+                    UIAction(title: entry.name, image: PenToolbox.swatch(entry.argb),
+                             state: entry.argb == color ? .on : .off) { _ in LaserSettings.setColor(entry.argb) }
+                }
+                let widths = LaserSettings.widths.map { entry in
+                    UIAction(title: entry.name, state: abs(entry.scale - scale) < 0.01 ? .on : .off) { _ in
+                        LaserSettings.setWidthScale(entry.scale)
+                    }
+                }
+                completion([
+                    UIMenu(title: "色", options: .displayInline, children: colors),
+                    UIMenu(title: "太さ", options: .displayInline, children: widths),
+                ])
             }])
         } else if tool == .select {
             item.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in

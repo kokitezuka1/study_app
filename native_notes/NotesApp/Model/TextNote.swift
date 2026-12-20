@@ -172,11 +172,13 @@ enum TextNoteGeometry {
     static func minWidth(fontSize: Double) -> Double { fontSize * minWidthRatio }
 
     /// タップした所に作る新しい箱。左上をタップした点に置き、ページからはみ出さないよう左へ寄せる。
-    static func newBox(at point: CGPoint, pageSize: CGSize, fontSize: Double) -> CGRect {
+    static func newBox(at point: CGPoint, pageSize: CGSize, fontSize: Double, area: CGRect? = nil) -> CGRect {
         let width = max(minWidth(fontSize: fontSize), min(pageSize.width * newBoxWidthRatio, pageSize.width))
         let height = singleLineHeight(fontSize: fontSize)
-        let x = min(max(0, point.x), max(0, pageSize.width - width))
-        let y = min(max(0, point.y - height / 2), max(0, pageSize.height - height))
+        // 置ける範囲: ふつうはページの中。フリーボードで広げたページは、広げた所まで（area）。
+        let bounds = area ?? CGRect(origin: .zero, size: pageSize)
+        let x = min(max(bounds.minX, point.x), max(bounds.minX, bounds.maxX - width))
+        let y = min(max(bounds.minY, point.y - height / 2), max(bounds.minY, bounds.maxY - height))
         return CGRect(x: x, y: y, width: width, height: height)
     }
 

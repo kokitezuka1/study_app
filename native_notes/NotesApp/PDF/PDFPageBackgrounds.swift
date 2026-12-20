@@ -73,6 +73,13 @@ final class PDFPageBackgrounds: @unchecked Sendable {
         pageMap[pageID] = index
     }
 
+    /// このページの PDF の背景をやめる（回すために画像にしたページなど）。
+    func removeMapping(pageID: String) {
+        lock.lock()
+        pageMap[pageID] = nil
+        lock.unlock()
+    }
+
     /// 背景に使う PDF のページ番号。
     func pdfPageIndex(pageID: String) -> Int? {
         pageMap[pageID]
@@ -252,6 +259,13 @@ enum PDFPageMapFile {
               let map = try? JSONDecoder().decode([String: Int].self, from: data)
         else { return [:] }
         return map
+    }
+
+    /// ページの対応を外して書く（そのページは PDF の背景を使わなくなる）。
+    static func remove(pageID: String, at url: URL) {
+        var map = read(url)
+        guard map.removeValue(forKey: pageID) != nil, let data = try? JSONEncoder().encode(map) else { return }
+        try? data.write(to: url, options: .atomic)
     }
 
     /// 複製したページを、元のページと同じ PDF のページに対応させて書く。

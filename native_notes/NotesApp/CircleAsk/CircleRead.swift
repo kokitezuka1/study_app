@@ -119,7 +119,7 @@ final class CircleReadViewController: UIViewController, UIPopoverPresentationCon
 
         let note = UILabel()
         note.text = empty ? "文字を読み取れませんでした。もう少し大きく囲むと読めることがあります。"
-            : "間違っている所は、ここで直してから使えます。"
+            : "間違っている所は、ここで直してから使えます。調べたい語だけを選んで「調べる」もできます。"
         note.font = .preferredFont(forTextStyle: .footnote)
         note.textColor = .secondaryLabel
         note.numberOfLines = 0
@@ -146,12 +146,28 @@ final class CircleReadViewController: UIViewController, UIPopoverPresentationCon
         let searchAll = button("全部のノートで探す", "doc.text.magnifyingglass") { [weak self] text in
             self?.close { self?.onSearchAll(Self.searchWords(text)) }
         }
-        for b in [copy, searchNote, searchAll] { b.isEnabled = !empty }
-        let row = UIStackView(arrangedSubviews: [copy, searchNote])
+        // 調べる（辞書）: 選んだ所（選んでいなければ全部）を辞書で引き、英単語なら「調べた英単語」に記録する
+        // （前のアプリのページの文字を選んで「調べる」と同じ。家のサーバーが束「調べた英単語」にする）。
+        let lookUp = button("調べる", "character.book.closed") { [weak self] text in
+            guard let self else { return }
+            let selected = (self.textView.text as NSString).substring(with: self.textView.selectedRange)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let term = selected.isEmpty ? Self.searchWords(text) : String(selected.prefix(80))
+            guard !term.isEmpty else { return }
+            StudyLogStore.shared.recordLookup(term, context: text)
+            let dictionary = UIReferenceLibraryViewController(term: term)
+            self.present(dictionary, animated: true)
+        }
+        for b in [copy, searchNote, searchAll, lookUp] { b.isEnabled = !empty }
+        let row = UIStackView(arrangedSubviews: [copy, lookUp])
         row.axis = .horizontal
         row.spacing = 8
         row.distribution = .fillEqually
-        let stack = UIStackView(arrangedSubviews: [textView, note, row, searchAll])
+        let row2 = UIStackView(arrangedSubviews: [searchNote, searchAll])
+        row2.axis = .horizontal
+        row2.spacing = 8
+        row2.distribution = .fillEqually
+        let stack = UIStackView(arrangedSubviews: [textView, note, row, row2])
         stack.axis = .vertical
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false

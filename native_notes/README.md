@@ -790,3 +790,20 @@ python3 native_notes/scripts/make-home-defaults.py   # リポジトリのいち�
 - 長い処理の知らせ（`Platform/ActivityStrip.swift`）を増やした: PDF・ノートの読み込み（`Import/NoteFileImporter.swift`）・スキャンの取り込み（何枚目。`Import/DocumentScanner.swift`）・共有やドラッグで来たファイル（何個目。`Notify/SharedContentImporter.swift`）・PDF/PNG と元データの zip の書き出し（何冊目・何%）。zip の読み込みは前から。書き出しの確かめの表示に「裏で続ける」を足し、閉じても帯に進み具合を残して書き続け、できたら共有シートを出す（その間に画面を閉じても、始めたウインドウで渡す）。帯の文字は `ExportActivityText`・`ImportActivityText`。
 - 編集画面への手入れは小さく: `noteExporter`（1行）・題名のメニューに1行・`commitPendingEdits` で右半分の分も確定・ページ番号の表示を `scrollView` の真ん中に。
 - テスト `Tests/ParityFinishTests.swift`。新しいファイルがあるので `xcodegen generate` が要る。
+
+## 署名が要るもの（共有シート・ウィジェット・コントロールセンターの「スキャン」）
+
+3つとも App Group（`group.com.kokitezuka.printnote`）でアプリと受け渡すので、Apple ID の署名が要る。普段の組み立て（`project.yml`）には入れていない。コードはできている:
+
+- 共有シートの「ノートに送る」: `ShareExtension/`（送り先に最近のノートを選べる。一覧はアプリが App Group に書く `Notify/SharedRecentNotes.swift`）
+- ウィジェット（最近のノート・すぐ始める。ホーム画面とロック画面）とコントロールセンターの「スキャン」: `WidgetExtension/`
+- 押した時に開くリンク: `printnote://open?note=…`・`printnote://scan`・`printnote://new`・`printnote://review`
+
+Mac での手順:
+
+1. Xcode › 設定 › アカウント で Apple ID を足す（無料の Apple ID でもよい。チームはいつもの `WKQ5X9RU93` か、自分の個人チーム）。
+2. `native_notes` で `xcodegen generate --spec project-widgets.yml`（共有シートも一緒に入る。共有シートだけなら `project-share.yml`）。
+3. Xcode で PrintNoteNotes・PrintNoteShare・PrintNoteWidgets の3つの target の「Signing & Capabilities」で Team を選び、App Groups に `group.com.kokitezuka.printnote` が付いているのを確かめる（無ければ ＋ で足す）。
+4. いつもどおり PrintNoteNotes を iPad に入れる。ウィジェットはホーム画面の長押し › 編集 › ウィジェットを追加 › プリントノート、スキャンはコントロールセンターの編集 › コントロールを追加 から。
+
+無料の Apple ID の署名は7日で切れる（切れたら入れ直す）。前のアプリ（Flutter）も同じ App Group なので、両方入っていると共有シートで送ったものは先に開いた方が取り込む。
