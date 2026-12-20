@@ -49,7 +49,7 @@ final class DeckViewController: UITableViewController {
     /// 復習の間隔（自動・単語・文法・ふつう）。自動ならカードの中身と束の名前から決める。
     private func paceMenu() -> UIMenu {
         let chosen = ReviewPaceSettings.override(for: deckID)
-        let guess = info.map(ReviewPace.detect) ?? .standard
+        let guess = info.map { ReviewPace.detect($0) } ?? .standard
         let auto = UIAction(title: "自動（カードの中身で決める）", state: chosen == nil ? .on : .off) { [weak self] _ in
             self?.setPace(nil)
         }
