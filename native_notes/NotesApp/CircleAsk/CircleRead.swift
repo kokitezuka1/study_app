@@ -35,7 +35,7 @@ enum CircleRead {
                 let typed = host.circleAskTextInRect(pageID: region.pageID, rect: region.rect)
                 let box = await host.circleAskPageImage(pageID: region.pageID, rect: region.rect, maxPixel: 2400)
                 let read: String? = await Task.detached(priority: .userInitiated) {
-                    box.flatMap { recognize($0.image) }
+                    box.flatMap { CircleRead.recognize($0.image) }
                 }.value
                 let text = [read, typed].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
                     .first { !$0.isEmpty } ?? ""
