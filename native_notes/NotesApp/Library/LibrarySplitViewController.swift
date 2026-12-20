@@ -160,44 +160,37 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
                 AppNavigation.openNote(id: noteID, store: store, in: dashboard?.navigationController, pageID: pageID)
             }
             controllers = [dashboard]
+        // 「学習」の行は、今のアプリと同じく右（狭い時は次の画面）にページとして出す（シートにしない）。
         case .agenda:
-            // シートで出す（右の一覧はそのまま）。
-            AppNavigation.presentAgenda(from: self)
-            (compact ? compactSidebar : sidebar).restoreSelection(to: shownDestination)
-            return
+            guard let hub = AppServices.shared?.agenda else { return }
+            controllers = [AgendaViewController(hub: hub)]
         case .secretary:
-            if let env = AppServices.shared?.secretary {
-                Secretary.present(from: self, environment: env)
-            }
-            (compact ? compactSidebar : sidebar).restoreSelection(to: shownDestination)
-            return
+            guard let env = AppServices.shared?.secretary else { return }
+            controllers = [SecretaryViewController(environment: env)]
         case .agent:
             present(NoteAgent.make(context: AgentContext()), animated: true)
             (compact ? compactSidebar : sidebar).restoreSelection(to: shownDestination)
             return
         case .assignments, .sapuri:
-            // 今のアプリのサイドメニューの「問題」「受講予定表」。学習マネージャーの上に積んでシートで出す。
-            let page: AppNavigation.AgendaPage = item == .assignments ? .assignments : .sapuri
-            AppNavigation.presentAgenda(page, from: self)
-            (compact ? compactSidebar : sidebar).restoreSelection(to: shownDestination)
-            return
+            // 今のアプリのサイドメニューの「問題」「受講予定表」。
+            guard let hub = AppServices.shared?.agenda else { return }
+            controllers = [item == .assignments ? hub.makeAssignmentsViewController() : hub.makeSapuriViewController()]
         case .morningAudio:
             // 今朝の音声（朝の学校連絡）。
-            MorningAudioViewController.present(from: self)
-            (compact ? compactSidebar : sidebar).restoreSelection(to: shownDestination)
-            return
+            controllers = [MorningAudioViewController()]
         case .foldersHeader:
             return
         }
         switch item {
-        case .todayReview, .decks, .weakPoints: shownDestination = item
+        case .todayReview, .decks, .weakPoints, .agenda, .secretary, .assignments, .sapuri, .morningAudio:
+            shownDestination = item
         default: shownDestination = nil
         }
         if compact {
             compactNavigation.setViewControllers([compactSidebar] + controllers, animated: true)
         } else {
             secondaryNavigation.setViewControllers(controllers, animated: false)
-            if item == .todayReview || item == .decks || item == .weakPoints { sidebar.select(item) }
+            if shownDestination == item { sidebar.select(item) }
         }
     }
 
