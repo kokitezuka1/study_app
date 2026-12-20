@@ -16,7 +16,7 @@ import UIKit
 @MainActor
 enum SecretaryQuickChat {
     /// 1回の質問に付ける会話の続きの上限（往復）。
-    static let historyTurns = 12
+    nonisolated static let historyTurns = 12
 
     /// 送って、答えを書かれていく途中から会話に出す。
     static func send(_ text: String, service: SecretaryService, device: String) {
