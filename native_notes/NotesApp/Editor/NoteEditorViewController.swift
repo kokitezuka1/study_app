@@ -35,7 +35,11 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     /// ペンケース・消しゴムの設定（Pens/PenToolbox.swift。保存もそこ）。
     private let penBox = PenToolbox()
     private var pens: [PenSettings] { penBox.pens }
-    private var activePen = 0
+    private var activePen = 0 {
+        didSet { if oldValue != activePen { rememberPensForNote() } }
+    }
+    /// ノートごとのペンの状態を戻している間は、覚え直さない。
+    private var restoringNotePens = false
     /// いまの道具の種類。ペンは activePen のペンを使う。
     private enum ToolKind { case pen, eraser, lasso, marker, text }
     private var toolKind: ToolKind = .pen {
@@ -259,6 +263,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             name: .NSUndoManagerDidCloseUndoGroup,
             object: inkUndoManager
         )
+        restorePensForNote()
         refreshTool()
         updateUndoButtons()
         // 同期・秘書がこのノートを書き換えたら、ファイルから読み直す。
@@ -837,6 +842,31 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         case .marker: .marker(color: markerColor)
         case .text: .text
         }
+    }
+
+    /// このノートで最後に使ったペンの太さ・色・濃さと、選んでいたペンに戻す（Pens/NotePenMemory.swift）。
+    private func restorePensForNote() {
+        guard let saved = NotePenMemory.entry(for: document.id) else { return }
+        restoringNotePens = true
+        defer { restoringNotePens = false }
+        for (id, state) in saved.pens {
+            guard let index = penBox.index(ofPen: id) else { continue }
+            penBox.updatePen(at: index) { pen in
+                pen.size = min(max(state.size, PenSettings.minSize), PenSettings.maxSize)
+                pen.color = state.color
+                pen.opacity = min(max(state.opacity, PenSettings.minOpacity), 1)
+            }
+        }
+        if let id = saved.activePenID, let index = penBox.index(ofPen: id) {
+            activePen = index
+        }
+    }
+
+    /// いまのペンの状態を、このノートの分として覚える。
+    private func rememberPensForNote() {
+        guard !restoringNotePens, isViewLoaded else { return }
+        let activeID = pens.indices.contains(activePen) ? pens[activePen].id : nil
+        NotePenMemory.record(noteID: document.id, pens: pens, activePenID: activeID)
     }
 
     private func selectPen(_ index: Int) {
@@ -1846,6 +1876,7 @@ extension NoteEditorViewController: NoteSearchDelegate {
 extension NoteEditorViewController: PenToolboxHost {
     func penToolboxPensDidChange(_ toolbox: PenToolbox, rebuildItems: Bool) {
         activePen = min(max(activePen, 0), max(pens.count - 1, 0))
+        rememberPensForNote()
         systemPicker.pensDidChange()
         if rebuildItems || penItems.count != pens.count {
             rebuildPenItems()
