@@ -98,8 +98,13 @@ final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionVi
         } else {
             hairline.frame = CGRect(x: 0, y: bounds.height - line, width: bounds.width, height: line)
         }
-        if sizeChanged { flowLayout.invalidateLayout() }
-        if needsRevealActive, bounds.width > 0, bounds.height > 0 {
+        if sizeChanged {
+            flowLayout.invalidateLayout()
+            // 幅が変わった（バーに入って縮んだ・回転など）後は、位置を合わせ直す（左端のタブが半分切れないよう）。
+            needsRevealActive = true
+        }
+        // バーに入れた直後は、縮む前のとても広い幅で一度並ぶ。その時は位置を決めない（覚えた位置が 0 に潰れるため）。
+        if needsRevealActive, bounds.width > 0, bounds.width < 4_000, bounds.height > 0 {
             needsRevealActive = false
             revealActive()
         }
@@ -124,7 +129,7 @@ final class NoteTabStripView: UIView, UICollectionViewDataSource, UICollectionVi
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard scrollView === collectionView, bounds.width > 0 else { return }
+        guard scrollView === collectionView, bounds.width > 0, bounds.width < 4_000, !needsRevealActive else { return }
         Self.lastOffset = scrollView.contentOffset
     }
 
@@ -365,10 +370,6 @@ final class NoteTabsCoordinator: NSObject {
     private(set) var tabsInBar = false
     /// ナビゲーションバーに置く時の入れ物。
     private let barHolder = NoteTabBarHolder()
-    /// 最後に帯の幅を測った時のバーの幅。
-    private var lastMeasuredBarWidth: CGFloat = 0
-    /// バーの幅ごとの、測った帯の幅（編集画面はタブを移るたびに作り直されるので、ここで引き継ぐ）。
-    private static var knownWidths: [Int: CGFloat] = [:]
 
     init(editor: NoteEditorViewController, store: NoteTabStore = .shared) {
         self.editor = editor
@@ -445,11 +446,6 @@ final class NoteTabsCoordinator: NSObject {
 
     /// 画面の並びが変わった（プレゼンテーションでバーを隠した時など。viewDidLayoutSubviews から）。
     func layoutDidChange() {
-        if tabsInBar {
-            fitBarHolder()
-            // 回転・Split View の直後はバーのボタンの位置が少し遅れて決まるので、もう一度測る。
-            DispatchQueue.main.async { [weak self] in self?.fitBarHolder() }
-        }
         let hidden = editor?.navigationController?.isNavigationBarHidden ?? false
         guard hidden != barWasHidden else { return }
         barWasHidden = hidden
@@ -528,70 +524,6 @@ final class NoteTabsCoordinator: NSObject {
         }
     }
 
-    /// ナビゲーションバーの中の帯の幅を、左右のボタンの間に収まる幅にする。
-    /// （大きいまま渡すと、バーが真ん中に置いて左右を切り、左のタブの名前が見えなくなっていた。）
-    private func fitBarHolder() {
-        guard let bar = editor?.navigationController?.navigationBar, bar.bounds.width > 0,
-              barHolder.window != nil else { return }
-        // バーの幅が変わった（回転・Split View・初めて置いた）時は、いったん細くしてボタンを本来の位置に並べさせ、
-        // 並んだ後で測り直す（帯が広すぎると右のボタンが押し出され、正しく測れないため）。
-        if abs(bar.bounds.width - lastMeasuredBarWidth) > 1 {
-            lastMeasuredBarWidth = bar.bounds.width
-            // 同じバーの幅で前に測った幅があれば、それから始める（タブを移るたびに細くなって見えないよう）。
-            barHolder.fittedWidth = Self.knownWidths[Int(bar.bounds.width.rounded())] ?? 240
-            DispatchQueue.main.async { [weak self] in self?.fitBarHolder() }
-            return
-        }
-        // 編集画面のバーは .editor の並び: 帯（titleView）は左のボタン（戻る・元に戻す）のすぐ右に置かれ、
-        // その右に題名のメニューの「▾」が付く。帯の右端から右へ「指が当たる所」を調べて、
-        // ▾ を飛ばした次のボタン（目・検索…）までを使える幅にする。
-        // （ボタンの中身の作りは iOS ごとに違うので、view の並びではなく hitTest で測る。）
-        let holderFrame = barHolder.convert(barHolder.bounds, to: bar)
-        let y = holderFrame.midY
-        let step: CGFloat = 2
-        func hitsButton(at x: CGFloat) -> Bool {
-            guard let hit = bar.hitTest(CGPoint(x: x, y: y), with: nil), hit !== bar else { return false }
-            if hit === barHolder || hit.isDescendant(of: barHolder) { return false }
-            var view: UIView? = hit
-            while let current = view, current !== bar {
-                if current is UIControl { return true }
-                if current.gestureRecognizers?.isEmpty == false, current.bounds.width < bar.bounds.width * 0.5 { return true }
-                view = current.superview
-            }
-            return false
-        }
-        let limit = bar.bounds.width - bar.safeAreaInsets.right
-        var x = holderFrame.maxX + 1
-        var reserved: CGFloat = 0
-        // 帯のすぐ右（44pt 以内）にある小さいボタンは題名の ▾。その分は空けておく。
-        var chevronEnd: CGFloat?
-        var probe = x
-        while probe < min(holderFrame.maxX + 44, limit) {
-            if hitsButton(at: probe) {
-                var end = probe
-                while end < limit, hitsButton(at: end) { end += step }
-                if end - probe < 56 { chevronEnd = end }
-                break
-            }
-            probe += step
-        }
-        if let chevronEnd {
-            reserved = chevronEnd - holderFrame.maxX
-            x = chevronEnd + 4
-        }
-        var trailingEdge = limit - bar.layoutMargins.right
-        while x < limit {
-            if hitsButton(at: x) { trailingEdge = x; break }
-            x += step
-        }
-        let gap: CGFloat = 12
-        let width = max(160, trailingEdge - gap - reserved - holderFrame.minX)
-        Self.knownWidths[Int(bar.bounds.width.rounded())] = width
-        if abs(barHolder.fittedWidth - width) > 1 {
-            barHolder.fittedWidth = width
-        }
-    }
-
     /// 帯を、ナビゲーションバーの中か、編集画面の上（ナビゲーションバーの下）へ移す。
     private func moveStrip(toBar: Bool) {
         guard let editor else { return }
@@ -608,7 +540,6 @@ final class NoteTabsCoordinator: NSObject {
                 strip.bottomAnchor.constraint(equalTo: barHolder.bottomAnchor),
             ])
             editor.navigationItem.titleView = barHolder
-            DispatchQueue.main.async { [weak self] in self?.fitBarHolder() }
         } else {
             guard strip.superview !== editor.view else { return }
             NoteTabStripView.placementChanged(to: strip.isVertical ? "side" : "top")
@@ -676,20 +607,14 @@ final class NoteTabsCoordinator: NSObject {
 final class NoteTabBarHolder: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
+        // とても広い幅を頼み、縮みやすくしておくと、バーが左右のボタンの間いっぱいに広げてくれる
+        // （検索バーを titleView に置く時と同じやり方）。幅を自分で測ると iOS ごとに狂うのでやめた。
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        setContentHuggingPriority(.required, for: .horizontal)
+        setContentHuggingPriority(.defaultLow, for: .horizontal)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// 左右のボタンの間の幅（NoteTabsCoordinator が測って入れる）。
-    var fittedWidth: CGFloat = 400 {
-        didSet {
-            invalidateIntrinsicContentSize()
-            frame.size.width = fittedWidth
-        }
-    }
-
-    override var intrinsicContentSize: CGSize { CGSize(width: fittedWidth, height: 40) }
+    override var intrinsicContentSize: CGSize { CGSize(width: 10_000, height: 40) }
 }
