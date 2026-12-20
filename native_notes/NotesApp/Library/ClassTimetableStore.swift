@@ -134,6 +134,8 @@ final class ClassCalendarSource {
         observer = NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: made, queue: .main) { _ in
             MainActor.assumeIsolated {
                 ClassCalendarSource.shared.cache = nil
+                // カレンダーが変わった（秘書が来週の時間割を入れた など）: 時間割を作り直す。
+                TimetableCalendarFill.runIfNeeded(force: true)
                 NotificationCenter.default.post(name: HomeClassPreference.didChange, object: nil)
             }
         }
@@ -156,6 +158,14 @@ final class ClassCalendarSource {
         guard isAuthorized else { return [] }
         let key = AgendaTime.dateKey(date, calendar: calendar)
         if let cache, cache.day == key, now.timeIntervalSince(cache.at) < Self.cacheLifetime { return cache.events }
+        let found = uncachedEvents(on: date, calendar: calendar)
+        cache = (day: key, at: now, events: found)
+        return found
+    }
+
+    /// その日の予定を、覚えておいた分を使わずに読む（許可が無ければ空。時間割を作る時に使う）。
+    func uncachedEvents(on date: Date, calendar: Calendar = .current) -> [ClassCalendarEvent] {
+        guard isAuthorized else { return [] }
         let store = eventStore()
         let start = calendar.startOfDay(for: date)
         guard let end = calendar.date(byAdding: .day, value: 1, to: start) else { return [] }
@@ -167,7 +177,6 @@ final class ClassCalendarSource {
             let endMinutes = Int(to.timeIntervalSince(start) / 60)
             found.append(ClassCalendarEvent(title: event.title ?? "", start: startMinutes, end: endMinutes, isAllDay: event.isAllDay))
         }
-        cache = (day: key, at: now, events: found)
         return found
     }
 }

@@ -244,6 +244,8 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         super.viewDidAppear(animated)
         library.didShow(scope)
         becomeFirstResponder()
+        // 時間割をカレンダーから入れる設定なら、少し時間がたっていれば入れ直す（3時間おき・カレンダーが変わった時）。
+        TimetableCalendarFill.runIfNeeded()
         startHomeClock()
         if navigationController?.viewControllers.first === self {
             MorningAudioPrompt.presentIfNeeded(from: self)

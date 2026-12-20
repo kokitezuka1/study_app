@@ -59,6 +59,7 @@ final class ClassNotesSettingsViewController: UITableViewController {
         let source = ClassCalendarSource.shared
         if source.isAuthorized {
             HomeClassPreference.setUsesCalendar(true)
+            fillFromCalendar(quiet: true)
             return
         }
         guard source.canAsk else {
@@ -71,8 +72,25 @@ final class ClassNotesSettingsViewController: UITableViewController {
             if !granted {
                 self?.calendarSwitch.setOn(false, animated: true)
                 self?.showCalendarDenied()
+            } else {
+                self?.fillFromCalendar(quiet: true)
             }
         }
+    }
+
+    /// カレンダーの授業の予定から、時間割を今すぐ作って入れる。
+    private func fillFromCalendar(quiet: Bool) {
+        let filled = TimetableCalendarFill.run()
+        tableView.reloadData()
+        guard !filled || !quiet else { return }
+        let alert = UIAlertController(
+            title: filled ? "時間割を入れました" : "授業の予定が見つかりません",
+            message: filled
+                ? "カレンダーの授業の予定から、曜日ごとの時間割とコマの時刻を入れました。カレンダーが変わると、自動で入れ直します。"
+                : "この iPad の「カレンダー」に、授業の予定が見つかりませんでした。Google カレンダーを使っている時は、設定アプリの「カレンダー › アカウント」に Google のアカウントを入れてください。",
+            preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
     }
 
     private func showCalendarDenied() {
@@ -141,7 +159,7 @@ final class ClassNotesSettingsViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch Section(rawValue: section) {
-        case .options: return 3
+        case .options: return HomeClassPreference.usesCalendar() && ClassCalendarSource.shared.isAuthorized ? 4 : 3
         case .timetable: return WeeklyTimetable.weekdayNames.count + 1
         case .subjects: return max(1, subjectRows.count)
         case nil: return 0
@@ -164,7 +182,9 @@ final class ClassNotesSettingsViewController: UITableViewController {
         case .options:
             return statusText()
         case .timetable:
-            return "カレンダーの授業を使う時は、その日のカレンダーに授業の予定（題名が教科名）があればそちらを使います。"
+            return HomeClassPreference.usesCalendar()
+                ? "カレンダーの授業の予定（秘書が入れている「総数」「古探」などの予定）から、曜日ごとの時間割を自動で入れます。その日のカレンダーに授業の予定があれば、そちらを先に使います。"
+                : "「カレンダーから時間割を入れる」をオンにすると、カレンダーの授業の予定から自動で入ります。"
         case .subjects:
             return "決めていない教科は自動で選びます: ノートの教科 → フォルダの名前 → 題名 → その授業の時間に開いた記録の順。"
                 + "「数学Ⅱ・数II・数学2」「英コミュ・英語コミュニケーション」「世界史探究・世界史」などは同じ教科とみなします。"
@@ -201,10 +221,15 @@ final class ClassNotesSettingsViewController: UITableViewController {
                 button.sizeToFit()
                 button.accessibilityIdentifier = "classNotesLead"
                 cell.accessoryView = button
-            default:
-                content.text = "カレンダーの授業も使う"
+            case 2:
+                content.text = "カレンダーから時間割を入れる"
                 calendarSwitch.isOn = HomeClassPreference.usesCalendar() && ClassCalendarSource.shared.isAuthorized
                 cell.accessoryView = calendarSwitch
+            default:
+                content.text = "今すぐカレンダーから入れ直す"
+                content.textProperties.color = .tintColor
+                cell.selectionStyle = .default
+                cell.accessibilityIdentifier = "classNotesFillNow"
             }
         case .timetable:
             let table = HomeClassPreference.timetable()
@@ -254,6 +279,8 @@ final class ClassNotesSettingsViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         switch Section(rawValue: indexPath.section) {
+        case .options where indexPath.row == 3:
+            fillFromCalendar(quiet: false)
         case .timetable:
             if indexPath.row < WeeklyTimetable.weekdayNames.count {
                 navigationController?.pushViewController(TimetableDayViewController(day: indexPath.row), animated: true)
