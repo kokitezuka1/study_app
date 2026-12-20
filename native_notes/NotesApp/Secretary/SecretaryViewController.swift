@@ -236,7 +236,8 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
         let margins = view.layoutMarginsGuide
         topMax = topScroll.heightAnchor.constraint(lessThanOrEqualTo: view.heightAnchor, multiplier: 0.4)
         let fit = topScroll.heightAnchor.constraint(equalTo: topStack.heightAnchor)
-        fit.priority = .defaultHigh
+        // 字の縮みにくさ（750）より弱くする。同じ強さだと、上限に当たったとき中身のほうが押しつぶされて字が重なる。
+        fit.priority = UILayoutPriority(740)
         NSLayoutConstraint.activate([
             topScroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
             topScroll.leadingAnchor.constraint(equalTo: margins.leadingAnchor),

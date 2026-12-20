@@ -408,17 +408,29 @@ final class SecretaryReportView: UIView {
         stack.addArrangedSubview(header)
         guard isOpen else { return }
         for s in report.sections {
+            // 点は見出しの1行目の高さにそろえる（firstBaseline だと行の高さが決まらず、行どうしが重なっていた）。
             let dot = UIView()
             dot.backgroundColor = SecretaryStyle.levelColor(s.level)
             dot.layer.cornerRadius = 4
             dot.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([dot.widthAnchor.constraint(equalToConstant: 8), dot.heightAnchor.constraint(equalToConstant: 8)])
+            let dotBox = UIView()
+            dotBox.translatesAutoresizingMaskIntoConstraints = false
+            dotBox.addSubview(dot)
+            let lineHeight = UIFont.preferredFont(forTextStyle: .subheadline).lineHeight
+            NSLayoutConstraint.activate([
+                dot.widthAnchor.constraint(equalToConstant: 8), dot.heightAnchor.constraint(equalToConstant: 8),
+                dotBox.widthAnchor.constraint(equalToConstant: 8),
+                dotBox.heightAnchor.constraint(equalToConstant: max(8, lineHeight)),
+                dot.centerXAnchor.constraint(equalTo: dotBox.centerXAnchor),
+                dot.centerYAnchor.constraint(equalTo: dotBox.centerYAnchor),
+            ])
             let open = expanded.contains(s.key + s.title)
             let body = open ? s.lines.joined(separator: "\n") : s.summary
             let title = SecretaryStyle.label(s.title, style: .subheadline, weight: .semibold)
             let text = SecretaryStyle.label(body, style: .footnote, color: .secondaryLabel)
             text.isHidden = body.isEmpty
-            let row = SecretaryStyle.hstack([dot, SecretaryStyle.vstack([title, text], spacing: 2)], spacing: 8, alignment: .firstBaseline)
+            for l in [title, text] { l.setContentCompressionResistancePriority(.required, for: .vertical) }
+            let row = SecretaryStyle.hstack([dotBox, SecretaryStyle.vstack([title, text], spacing: 2)], spacing: 8, alignment: .top)
             let key = s.key + s.title
             let tap = UITapGestureRecognizer(target: self, action: #selector(toggleSection(_:)))
             row.addGestureRecognizer(tap)
