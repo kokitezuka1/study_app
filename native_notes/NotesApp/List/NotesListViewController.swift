@@ -795,6 +795,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             ("今日の予定", "calendar", .agenda),
             ("秘書", "person.crop.circle.badge.checkmark", .secretary),
             ("問題", "pencil.and.list.clipboard", .assignments),
+            ("問題の箱", "tray.full", .problemBox),
             ("カード（単語帳）", "rectangle.on.rectangle.angled", .decks),
             ("受講予定表", "tablecells", .sapuri),
             ("今朝の音声", "headphones", .morningAudio),

@@ -101,10 +101,9 @@ final class SapuriGridViewController: UIViewController, UIContextMenuInteraction
         // 凡例（色だけに頼らず、記号と文字も付ける）。
         var legend: [UIView] = []
         for st in SapuriStatus.allCases {
-            let icon = UIImageView(image: UIImage(systemName: st.symbolName))
-            icon.tintColor = AgendaStyle.sapuriColor(st)
-            icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 13)
-            let text = label(s.legendOf(st), style: .caption1)
+            let icon = Self.statusIcon(st, color: AgendaStyle.sapuriColor(st), side: 15)
+            let text = label(s.legendOf(st), style: .caption1, lines: 1)
+            text.setContentHuggingPriority(.required, for: .horizontal)
             let item = UIStackView(arrangedSubviews: [icon, text])
             item.spacing = 4
             item.alignment = .center
@@ -296,9 +295,7 @@ final class SapuriGridViewController: UIViewController, UIContextMenuInteraction
             box.layer.borderColor = color.withAlphaComponent(0.55).cgColor
             box.layer.borderWidth = 1
             rows.append(label(text, style: .footnote, weight: .bold, lines: textLines))
-            let icon = UIImageView(image: UIImage(systemName: overall.symbolName))
-            icon.tintColor = color
-            icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 12)
+            let icon = Self.statusIcon(overall, color: color, side: 14)
             let status = label(selfOnly ? overall.short : "\(overall.short) \(data.done)/\(data.total)\(selfText)",
                                style: .caption2, weight: .bold, color: color, lines: 1)
             let line = UIStackView(arrangedSubviews: [icon, status])
@@ -401,6 +398,22 @@ final class SapuriGridViewController: UIViewController, UIContextMenuInteraction
     }
 
     // MARK: 部品
+
+    /// 状態の丸。大きさを決めておく（決めないと、横に引き伸ばされて楕円になっていた）。
+    private static func statusIcon(_ status: SapuriStatus, color: UIColor, side: CGFloat) -> UIImageView {
+        let icon = UIImageView(image: UIImage(systemName: status.symbolName,
+                                              withConfiguration: UIImage.SymbolConfiguration(pointSize: side - 2)))
+        icon.tintColor = color
+        icon.contentMode = .scaleAspectFit
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            icon.widthAnchor.constraint(equalToConstant: side),
+            icon.heightAnchor.constraint(equalToConstant: side),
+        ])
+        icon.setContentHuggingPriority(.required, for: .horizontal)
+        icon.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return icon
+    }
 
     private func label(_ text: String, style: UIFont.TextStyle, weight: UIFont.Weight? = nil,
                        color: UIColor = .label, lines: Int = 0) -> UILabel {

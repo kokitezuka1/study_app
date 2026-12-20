@@ -21,6 +21,8 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         case agent
         /// 問題（学習マネージャーの問題の画面）。
         case assignments
+        /// 問題の箱（AI が毎日出す問題。ノートとは別の置き場）。
+        case problemBox
         /// 受講予定表。
         case sapuri
         /// 今朝の音声（朝の学校連絡）。
@@ -61,6 +63,7 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         if hasAgenda { items.append(.agenda) }
         if hasSecretary { items.append(.secretary) }
         if hasAgenda { items.append(.assignments) }
+        if hasAgenda { items.append(.problemBox) }
         if hasCards { items.append(.decks) }
         if hasAgenda { items.append(.sapuri) }
         items.append(.morningAudio)
@@ -75,6 +78,8 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         var secretary = 0
         /// 未提出の問題。
         var assignments = 0
+        /// 問題の箱のやること。
+        var problemBox = 0
         /// 今日の復習のカード。
         var cardsDue = 0
 
@@ -83,6 +88,7 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
             case .agenda: agendaLeft
             case .secretary: secretary
             case .assignments: assignments
+            case .problemBox: problemBox
             case .decks: cardsDue
             default: 0
             }
@@ -92,7 +98,7 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
     /// 数を強調の色で出す行か（学習の行。ライブラリ・フォルダの冊数は灰色）。
     static func highlightsCount(_ item: Item) -> Bool {
         switch item {
-        case .agenda, .secretary, .assignments, .decks: true
+        case .agenda, .secretary, .assignments, .problemBox, .decks: true
         default: false
         }
     }
@@ -106,6 +112,7 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
                 counts.agendaLeft = progress.total - progress.done
             }
             counts.assignments = hub.assignments.todoCount
+            counts.problemBox = hub.problemBox.todoCount
         }
         counts.secretary = AppServices.shared?.secretary.badgeCount ?? 0
         if let store = library.cards?.store {
@@ -156,7 +163,7 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         NotificationCenter.default.addObserver(self, selector: #selector(libraryDidShowScope), name: .libraryDidShowScope, object: library)
         NotificationCenter.default.addObserver(self, selector: #selector(themeDidChange), name: ThemeService.didChange, object: nil)
         // 学習の行の数: 予定・問題が変わった時、秘書の知らせが来た時、日付が変わった時に数え直す。
-        for name in [Notification.Name.agendaDataChanged, SecretaryService.didChange, SecretaryActionCenter.didChange,
+        for name in [Notification.Name.agendaDataChanged, .problemBoxChanged, SecretaryService.didChange, SecretaryActionCenter.didChange,
                      UIApplication.significantTimeChangeNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(studyDataDidChange), name: name, object: nil)
         }
@@ -369,6 +376,11 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
             content.image = UIImage(systemName: "pencil.and.list.clipboard")
             count = studyCounts.count(for: item)
             cell.accessibilityIdentifier = "sidebar-assignments"
+        case .problemBox:
+            content.text = "問題の箱"
+            content.image = UIImage(systemName: "tray.full")
+            count = studyCounts.count(for: item)
+            cell.accessibilityIdentifier = "sidebar-problemBox"
         case .sapuri:
             content.text = "受講予定表"
             content.image = UIImage(systemName: "tablecells")

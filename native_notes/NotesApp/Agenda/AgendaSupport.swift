@@ -262,6 +262,8 @@ protocol AgendaRemote: Sendable {
     func agendaJobStatus(_ job: String) async throws -> JSONValue
     /// 問題の開く・提出に使う口（行の書き換え・ファイル・採点の依頼）。つながっていなければ nil。
     var assignmentServer: (any AssignmentServer)? { get }
+    /// 問題の箱（problem_box）の口。つながっていなければ nil。
+    var problemBoxServer: (any ProblemBoxServer)? { get }
 }
 
 extension AgendaRemote {

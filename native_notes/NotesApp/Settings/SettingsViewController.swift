@@ -1,14 +1,21 @@
 import UIKit
 
 /// 設定（設定アプリのような角丸のリスト）。テーマ・通知・朝の学校連絡・つなぐ先（家のサーバー）・省電力の様子をまとめる。
+/// iPad では iPad の「設定」アプリと同じく、左に項目の一覧、右に選んだ項目の中身を出す。上に検索の欄と、アプリの名前の欄。
 @MainActor
-final class SettingsViewController: UITableViewController {
+final class SettingsViewController: UITableViewController, UISearchResultsUpdating {
     private struct Row {
         var title: String
         var symbol: String
         var color: UIColor
         var value: @MainActor () -> String?
         var action: @MainActor (SettingsViewController) -> Void
+        /// 検索で引っかける言葉（題名のほかに）。
+        var keywords: String = ""
+        /// いちばん上のアプリの欄（大きな記号と2行）。
+        var isHeader = false
+        /// 押すとシートが出る（右の欄には出さない）行。
+        var presents = false
     }
 
     private struct Group {
@@ -17,13 +24,35 @@ final class SettingsViewController: UITableViewController {
         var rows: [Row]
     }
 
+    private var allGroups: [Group] = []
+    /// 検索で絞った後のまとまり。
     private var groups: [Group] = []
+    private var query = ""
+    /// 右の欄に出している行（iPad の2列のとき、選んだ印を残す）。
+    private var shownTitle: String?
 
     /// ナビゲーション付きで作る（シートで出す・どこかへ push するなら `SettingsViewController()` をそのまま）。
+    /// iPad では、iPad の「設定」アプリと同じ2列（左に一覧、右に中身）にして、画面いっぱいに出す。
     static func make() -> UIViewController {
-        let navigation = UINavigationController(rootViewController: SettingsViewController())
-        navigation.navigationBar.prefersLargeTitles = true
-        return navigation
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            let navigation = UINavigationController(rootViewController: SettingsViewController())
+            navigation.navigationBar.prefersLargeTitles = true
+            return navigation
+        }
+        let split = UISplitViewController(style: .doubleColumn)
+        let list = SettingsViewController()
+        list.shownTitle = "テーマ"
+        split.setViewController(list, for: .primary)
+        split.setViewController(ThemeSettingsViewController(), for: .secondary)
+        split.preferredDisplayMode = .oneBesideSecondary
+        split.preferredSplitBehavior = .tile
+        split.presentsWithGesture = false
+        split.displayModeButtonVisibility = .never
+        split.preferredPrimaryColumnWidthFraction = 0.36
+        split.minimumPrimaryColumnWidth = 320
+        split.maximumPrimaryColumnWidth = 420
+        split.modalPresentationStyle = .fullScreen
+        return split
     }
 
     init() {
@@ -37,13 +66,22 @@ final class SettingsViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "設定"
+        navigationController?.navigationBar.prefersLargeTitles = true
+        navigationItem.largeTitleDisplayMode = .always
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "cell")
+        let search = UISearchController(searchResultsController: nil)
+        search.searchResultsUpdater = self
+        search.obscuresBackgroundDuringPresentation = false
+        search.searchBar.placeholder = "設定を検索"
+        navigationItem.searchController = search
+        navigationItem.hidesSearchBarWhenScrolling = false
         if navigationController?.viewControllers.first === self, presentingViewController != nil {
             navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
                 self?.dismiss(animated: true)
             })
         }
-        groups = makeGroups()
+        allGroups = makeGroups()
+        groups = allGroups
         for name in [ThemeService.didChange, NotificationService.didChange, PowerSaver.didChange, ExternalAccessSettings.didChange, AgentSettings.didChange, PencilPaletteSettings.didChange, FingerDrawingSettings.didChange,
                      RulerSettings.didChange, NoteTabsSettings.didChange, LibrarySidebarSettings.didChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(somethingChanged), name: name, object: nil)
@@ -59,12 +97,66 @@ final class SettingsViewController: UITableViewController {
         tableView.reloadData()
     }
 
+    // MARK: 検索
+
+    func updateSearchResults(for searchController: UISearchController) {
+        query = (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty {
+            groups = allGroups
+        } else {
+            groups = allGroups.compactMap { group in
+                guard !group.rows.contains(where: \.isHeader) else { return nil }
+                let rows = group.rows.filter { row in
+                    [row.title, row.keywords, group.title ?? "", group.footer ?? ""]
+                        .contains { $0.localizedCaseInsensitiveContains(query) }
+                }
+                return rows.isEmpty ? nil : Group(title: group.title, footer: nil, rows: rows)
+            }
+        }
+        tableView.reloadData()
+        let empty = !query.isEmpty && groups.isEmpty
+        if empty {
+            var config = UIContentUnavailableConfiguration.search()
+            config.text = "「\(query)」に合う設定はありません"
+            contentUnavailableConfiguration = config
+        } else {
+            contentUnavailableConfiguration = nil
+        }
+    }
+
+    // MARK: 右の欄に出す
+
+    /// iPad の2列のときは右の欄に、そうでなければ次の画面に出す。
+    func showSetting(_ controller: UIViewController, title: String? = nil) {
+        if let split = splitViewController, !split.isCollapsed {
+            shownTitle = title ?? shownTitle
+            split.setViewController(controller, for: .secondary)
+            tableView.reloadData()
+        } else {
+            navigationController?.pushViewController(controller, animated: true)
+        }
+    }
+
+    private var isTwoColumn: Bool { splitViewController.map { !$0.isCollapsed } ?? false }
+
     private func makeGroups() -> [Group] {
         [
+            Group(title: nil, footer: nil, rows: [
+                Row(title: "プリントノート", symbol: "note.text", color: .systemOrange,
+                    value: {
+                        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+                        let server = ConnectionSettingsStore().load().shared.address.isEmpty
+                            ? (HomeServerDefaults.bundled.hasAddress ? "家のサーバー: 組み込み" : "家のサーバー: 未設定")
+                            : "家のサーバー: 設定済み"
+                        return version.isEmpty ? server : "バージョン \(version) ・ \(server)"
+                    },
+                    action: { $0.showSetting(ConnectionsSettingsViewController(), title: "プリントノート") },
+                    keywords: "つなぐ先 サーバー 同期", isHeader: true),
+            ]),
             Group(title: "外観", footer: "色や明るさと、本棚のサイドバーを出す側です。", rows: [
                 Row(title: "テーマ", symbol: "paintpalette.fill", color: .systemBlue,
                     value: { ThemeService.shared.preferences.summary },
-                    action: { $0.navigationController?.pushViewController(ThemeSettingsViewController(), animated: true) }),
+                    action: { $0.showSetting(ThemeSettingsViewController()) }),
                 Row(title: "サイドバーの位置", symbol: "sidebar.left", color: .systemBlue,
                     value: { LibrarySidebarSettings.edge().label },
                     action: { $0.chooseSidebarEdge() }),
@@ -75,12 +167,12 @@ final class SettingsViewController: UITableViewController {
                         let s = NotificationService.shared.settings
                         return s.enabled ? String(format: "%d:%02d", s.hour, s.minute) : "オフ"
                     },
-                    action: { $0.navigationController?.pushViewController(NotificationSettingsViewController(), animated: true) }),
+                    action: { $0.showSetting(NotificationSettingsViewController()) }),
             ]),
             Group(title: "音声", footer: nil, rows: [
                 Row(title: "朝の学校連絡", symbol: "headphones", color: .systemOrange,
                     value: { nil },
-                    action: { MorningAudioViewController.present(from: $0) }),
+                    action: { MorningAudioViewController.present(from: $0) }, presents: true),
             ]),
             Group(title: "接続", footer: "同期・AI・秘書・朝の音声とPodcastがつなぐ家のサーバーを、ここ1か所で設定します。機能ごとの細かい設定も、この中にあります。", rows: [
                 Row(title: "つなぐ先", symbol: "server.rack", color: .systemGray,
@@ -88,21 +180,21 @@ final class SettingsViewController: UITableViewController {
                         guard ConnectionSettingsStore().load().shared.address.isEmpty else { return "設定済み" }
                         return HomeServerDefaults.bundled.hasAddress ? "組み込み" : "未設定"
                     },
-                    action: { $0.navigationController?.pushViewController(ConnectionsSettingsViewController(), animated: true) }),
+                    action: { $0.showSetting(ConnectionsSettingsViewController()) }),
                 Row(title: "外からの操作", symbol: "square.stack.3d.up.fill", color: .systemPink,
                     value: { ExternalAccessSettings.shared.writePolicy.label },
-                    action: { $0.navigationController?.pushViewController(ExternalAccessSettingsViewController(), animated: true) }),
+                    action: { $0.showSetting(ExternalAccessSettingsViewController()) }),
             ]),
             Group(title: "AI", footer: "エージェントにどこまで任せるか、AIの答え方（囲んで質問の送り先・返事の速さ）、Apple Pencil を握ったときの動きを決めます。", rows: [
                 Row(title: "エージェント", symbol: "sparkles", color: .systemPurple,
                     value: { AgentSettings.mode().label },
-                    action: { $0.present(NoteAgent.makeSettings(), animated: true) }),
+                    action: { $0.present(NoteAgent.makeSettings(), animated: true) }, keywords: "任せる 確認", presents: true),
                 Row(title: "AIの答え方", symbol: "slider.horizontal.3", color: .systemPurple,
                     value: { nil },
-                    action: { $0.navigationController?.pushViewController(AISettingsViewController(preferencesOnly: true), animated: true) }),
+                    action: { $0.showSetting(AISettingsViewController(preferencesOnly: true)) }),
                 Row(title: "Apple Pencil", symbol: "applepencil", color: .systemGray,
                     value: { PencilPaletteSettings.load().squeeze.label },
-                    action: { $0.navigationController?.pushViewController(PencilSettingsViewController(), animated: true) }),
+                    action: { $0.showSetting(PencilSettingsViewController()) }),
             ]),
             Group(title: "書く", footer: "ノートに書く時の動きと、開いたノートのタブの出し方です。", rows: [
                 Row(title: FingerDrawingSettings.title(on: DevicePlatform.kind), symbol: "hand.draw.fill", color: .systemIndigo,
@@ -137,30 +229,56 @@ final class SettingsViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let row = groups[indexPath.section].rows[indexPath.row]
         let cell = tableView.dequeueReusableCell(withIdentifier: "cell", for: indexPath)
-        var content = UIListContentConfiguration.valueCell()
-        content.text = row.title
-        content.secondaryText = row.value()
-        content.image = Self.icon(row.symbol, color: row.color)
-        cell.contentConfiguration = content
+        if row.isHeader {
+            // 設定アプリのいちばん上（名前の欄）と同じ、大きな記号と2行。
+            var content = UIListContentConfiguration.subtitleCell()
+            content.text = row.title
+            content.textProperties.font = .preferredFont(forTextStyle: .title2)
+            content.secondaryText = row.value()
+            content.secondaryTextProperties.color = .secondaryLabel
+            content.image = Self.icon(row.symbol, color: row.color, size: 60, pointSize: 30, radius: 14)
+            content.imageToTextPadding = 14
+            content.directionalLayoutMargins = .init(top: 12, leading: 0, bottom: 12, trailing: 0)
+            cell.contentConfiguration = content
+        } else {
+            var content = UIListContentConfiguration.valueCell()
+            content.text = row.title
+            content.secondaryText = row.value()
+            content.image = Self.icon(row.symbol, color: row.color)
+            cell.contentConfiguration = content
+        }
         let tappable = row.title != "省電力"
-        cell.accessoryType = tappable ? .disclosureIndicator : .none
+        // 2列のときは、右の欄に出している行を選んだ色にして、「>」は出さない（iPad の「設定」と同じ）。
+        cell.accessoryType = tappable && !isTwoColumn ? .disclosureIndicator : .none
         cell.selectionStyle = tappable ? .default : .none
         return cell
     }
 
+    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        let row = groups[indexPath.section].rows[indexPath.row]
+        if isTwoColumn, !row.presents, row.title == shownTitle {
+            tableView.selectRow(at: indexPath, animated: false, scrollPosition: .none)
+        }
+    }
+
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
-        groups[indexPath.section].rows[indexPath.row].action(self)
+        let row = groups[indexPath.section].rows[indexPath.row]
+        if !isTwoColumn || row.presents || row.title == "省電力" {
+            tableView.deselectRow(at: indexPath, animated: true)
+        }
+        shownTitle = row.presents ? shownTitle : row.title
+        row.action(self)
     }
 
     /// 設定アプリと同じ、色の角丸の中に白い記号。
-    private static func icon(_ symbol: String, color: UIColor) -> UIImage {
-        let size = CGSize(width: 29, height: 29)
+    private static func icon(_ symbol: String, color: UIColor, size side: CGFloat = 29,
+                             pointSize: CGFloat = 16, radius: CGFloat = 7) -> UIImage {
+        let size = CGSize(width: side, height: side)
         return UIGraphicsImageRenderer(size: size).image { _ in
             let rect = CGRect(origin: .zero, size: size)
             color.setFill()
-            UIBezierPath(roundedRect: rect, cornerRadius: 7).fill()
-            let configuration = UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)
+            UIBezierPath(roundedRect: rect, cornerRadius: radius).fill()
+            let configuration = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
             if let glyph = UIImage(systemName: symbol, withConfiguration: configuration)?
                 .withTintColor(.white, renderingMode: .alwaysOriginal) {
                 let origin = CGPoint(x: (size.width - glyph.size.width) / 2, y: (size.height - glyph.size.height) / 2)
@@ -174,7 +292,7 @@ final class SettingsViewController: UITableViewController {
 
 extension SettingsViewController {
     private func pushChoice(_ title: String, _ sections: [SettingsChoiceViewController.Section]) {
-        navigationController?.pushViewController(SettingsChoiceViewController(title: title, sections: sections), animated: true)
+        showSetting(SettingsChoiceViewController(title: title, sections: sections), title: shownTitle)
     }
 
     /// 指で描く（Platform/CompactLayout.swift）: 自動・オン・オフ。

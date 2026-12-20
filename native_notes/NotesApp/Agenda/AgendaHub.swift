@@ -21,6 +21,8 @@ final class AgendaHub {
     /// 授業でわからなかったこと（kv `classQuestion:{id}`）。振り返りの項目を済ませると「わかった」にする。
     let classQuestions: ClassQuestionStore
     private(set) var remote: AgendaRemote
+    /// 問題の箱（ノートとは別の置き場。サーバーから読む）。
+    lazy var problemBox = ProblemBoxService(hub: self)
 
     init(store: AgendaKVStore, remote: AgendaRemote = OfflineAgendaRemote(),
          documents: DocumentStore? = nil, cards: CardLibrary? = nil, classQuestions: ClassQuestionStore? = nil,
@@ -53,6 +55,10 @@ final class AgendaHub {
         assignments.remote = remote
         sapuri.remote = remote
         goals.remote = remote
+        // 問題の箱の数を、サイドバーにすぐ出せるように読んでおく。
+        if remote.problemBoxServer != nil {
+            Task { [weak self] in await self?.problemBox.reload() }
+        }
     }
 
     /// 裏へ回る前に書き切る。
@@ -127,5 +133,6 @@ final class AgendaHub {
 
     func makeAssignmentsViewController() -> UIViewController { AssignmentsViewController(hub: self) }
     func makeSapuriViewController() -> UIViewController { SapuriGridViewController(hub: self) }
+    func makeProblemBoxViewController() -> UIViewController { ProblemBoxViewController(hub: self) }
     func makeGoalsViewController() -> UIViewController { GoalsViewController(hub: self) }
 }

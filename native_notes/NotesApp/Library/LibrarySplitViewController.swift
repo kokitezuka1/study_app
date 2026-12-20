@@ -185,6 +185,9 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
             // 今のアプリのサイドメニューの「問題」「受講予定表」。
             guard let hub = AppServices.shared?.agenda else { return }
             controllers = [item == .assignments ? hub.makeAssignmentsViewController() : hub.makeSapuriViewController()]
+        case .problemBox:
+            guard let hub = AppServices.shared?.agenda else { return }
+            controllers = [hub.makeProblemBoxViewController()]
         case .morningAudio:
             // 今朝の音声（朝の学校連絡）。
             controllers = [MorningAudioViewController()]
@@ -192,7 +195,7 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
             return
         }
         switch item {
-        case .todayReview, .decks, .weakPoints, .agenda, .secretary, .assignments, .sapuri, .morningAudio:
+        case .todayReview, .decks, .weakPoints, .agenda, .secretary, .assignments, .problemBox, .sapuri, .morningAudio:
             shownDestination = item
         default: shownDestination = nil
         }

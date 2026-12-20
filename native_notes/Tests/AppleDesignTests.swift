@@ -64,7 +64,7 @@ final class AppleDesignTests: XCTestCase {
         // 学習（今のアプリとそのまま同じ 今日の予定→秘書→問題→カード→受講予定表→今朝の音声）、次にライブラリ。
         XCTAssertEqual(
             LibrarySidebarViewController.studyItems(hasCards: true, hasAgenda: true, hasSecretary: true),
-            [.agenda, .secretary, .assignments, .decks, .sapuri, .morningAudio]
+            [.agenda, .secretary, .assignments, .problemBox, .decks, .sapuri, .morningAudio]
         )
         XCTAssertEqual(
             LibrarySidebarViewController.studyItems(hasCards: false, hasAgenda: false, hasSecretary: false),
