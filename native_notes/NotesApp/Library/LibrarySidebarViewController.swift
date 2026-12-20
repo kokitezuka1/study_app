@@ -132,6 +132,29 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         fatalError("init(coder:) は使わない")
     }
 
+    /// iPadOS 26 の標準のサイドバーと同じく、画面から少し浮いたガラスの板にする（12/21）。
+    /// 前は分割画面の左の列の昔の面（primaryBackgroundStyle = .sidebar）と、一覧の不透明な背景のままだった。
+    private func applyGlassBackground() {
+        guard LiquidGlass.isAvailable else { return }
+        collectionView.backgroundColor = .clear
+        let holder = UIView()
+        let backdrop = LiquidBackdropView(dark: DotTheme.isOn || traitCollection.userInterfaceStyle == .dark)
+        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        holder.addSubview(backdrop)
+        if let glass = LiquidGlass.makeView(cornerRadius: 26) {
+            glass.translatesAutoresizingMaskIntoConstraints = false
+            holder.addSubview(glass)
+            NSLayoutConstraint.activate([
+                glass.topAnchor.constraint(equalTo: holder.topAnchor, constant: 8),
+                glass.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -8),
+                glass.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 8),
+                glass.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -8),
+            ])
+        }
+        backdrop.frame = holder.bounds
+        collectionView.backgroundView = holder
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "プリントノート"
@@ -140,6 +163,7 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         navigationItem.largeTitleDisplayMode = .always
         collectionView.setCollectionViewLayout(makeLayout(), animated: false)
         collectionView.accessibilityIdentifier = "librarySidebar"
+        applyGlassBackground()
         collectionView.dragDelegate = self
         collectionView.dropDelegate = self
         collectionView.dragInteractionEnabled = true
@@ -222,7 +246,12 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
             guard let self else { return nil }
             var config = UICollectionLayoutListConfiguration(appearance: self.isCompact ? .insetGrouped : .sidebar)
             // iPadOS 26 は、横の欄をシステムのガラスのままにする（塗ると Liquid Glass が消える）。
-            if DotTheme.isOn && !LiquidGlass.isAvailable { config.backgroundColor = DotTheme.background }
+            if LiquidGlass.isAvailable {
+                // iPadOS 26: 一覧の背景は透明にし、下に敷いた浮いたガラスの板（applyGlassBackground）を見せる。
+                config.backgroundColor = .clear
+            } else if DotTheme.isOn {
+                config.backgroundColor = DotTheme.background
+            }
             let section = self.dataSource?.sectionIdentifier(for: sectionIndex)
             // 「学習」「ライブラリ」は見出しだけ、「フォルダ」は見出しの行でたたむ（今のアプリと同じ）。
             config.headerMode = section == .folders ? .firstItemInSection : .supplementary

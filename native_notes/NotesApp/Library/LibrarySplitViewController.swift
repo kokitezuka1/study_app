@@ -45,7 +45,8 @@ final class LibrarySplitViewController: UISplitViewController, UINavigationContr
 
         preferredDisplayMode = .oneBesideSecondary
         preferredSplitBehavior = .tile
-        primaryBackgroundStyle = .sidebar
+        // iPadOS 26 は、左の列の昔の面を使わず、サイドバー自身の浮いたガラスの板を見せる（LibrarySidebarViewController）。
+        primaryBackgroundStyle = LiquidGlass.isAvailable ? .none : .sidebar
         // サイドバーの位置（設定の「外観 › サイドバーの位置」。左が標準）。
         primaryEdge = LibrarySidebarSettings.edge().primaryEdge
         setViewController(UINavigationController(rootViewController: sidebar), for: .primary)

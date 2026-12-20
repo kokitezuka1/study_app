@@ -32,6 +32,9 @@ final class NoteGridCell: UICollectionViewCell {
     private let pagesLabel = DotMatrixLabel(pitch: 1.6, color: DotTheme.dotNeutral)
     private var standardConstraints: [NSLayoutConstraint] = []
     private var dotConstraints: [NSLayoutConstraint] = []
+    /// iPadOS 26: 紙の絵と名前・日付を、ガラスのカードに入れる（12/21「2で」）。
+    private var glassConstraints: [NSLayoutConstraint] = []
+    private var activeConstraints: [NSLayoutConstraint] = []
     private(set) var isDotStyle = false
 
     override init(frame: CGRect) {
@@ -155,7 +158,26 @@ final class NoteGridCell: UICollectionViewCell {
             dateLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -inset),
             dateLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -inset),
         ]
-        NSLayoutConstraint.activate(standardConstraints)
+        let card: CGFloat = 12
+        glassConstraints = [
+            paper.topAnchor.constraint(equalTo: contentView.topAnchor, constant: card),
+            paper.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: card),
+            paper.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -card),
+            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: card),
+            titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -card),
+            dateLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: card),
+            dateLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -card),
+            dateLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -card),
+        ]
+        activeConstraints = LiquidGlass.isAvailable ? glassConstraints : standardConstraints
+        NSLayoutConstraint.activate(activeConstraints)
+        if LiquidGlass.isAvailable {
+            // 紙はそのまま見せ、その周りをガラスのカードで包む。ペンを近づけると浮く。
+            tile.usesGlass = true
+            tile.cornerRadius = 20
+            tile.isHidden = false
+            LiquidGlass.addHover(to: self)
+        }
         NSLayoutConstraint.activate([
             tile.topAnchor.constraint(equalTo: contentView.topAnchor),
             tile.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
@@ -230,10 +252,12 @@ final class NoteGridCell: UICollectionViewCell {
     func setDotStyle(_ on: Bool, index: Int? = nil, pages: Int? = nil) {
         if on != isDotStyle {
             isDotStyle = on
-            NSLayoutConstraint.deactivate(on ? standardConstraints : dotConstraints)
-            NSLayoutConstraint.activate(on ? dotConstraints : standardConstraints)
+            let next = on ? dotConstraints : (LiquidGlass.isAvailable ? glassConstraints : standardConstraints)
+            NSLayoutConstraint.deactivate(activeConstraints)
+            NSLayoutConstraint.activate(next)
+            activeConstraints = next
         }
-        tile.isHidden = !on
+        tile.isHidden = !(on || LiquidGlass.isAvailable)
         indexLabel.isHidden = !on
         pagesLabel.isHidden = !on
         indexLabel.text = on ? index.map(DotHeading.number) ?? "" : ""

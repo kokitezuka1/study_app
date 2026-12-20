@@ -1199,6 +1199,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         }
         cell.accessories = accessories
         cell.accessibilityIdentifier = "folderCell"
+        LiquidGlass.addHover(to: cell)
         let editing = isEditing
         cell.configurationUpdateHandler = { cell, state in
             var background = UIBackgroundConfiguration.listGroupedCell().updated(for: state)
@@ -1216,9 +1217,10 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 // iPadOS 26 では、フォルダの面もガラスにする（使えない端末は今までの塗り）。
                 if let glass = LiquidGlass.makeView(cornerRadius: dot ? 18 : 12) {
                     // ガラスの形はガラス自身が決める（入れ物で切り抜かない）。縁の線も付けない（バーのボタンと同じ見た目）。
+                    // 12/21: 一覧の行の背景（listGroupedCell）は、自分の面や影を足して、上の「今からやること」の板と
+                    // 違う質感に見えていた。何も足さない背景（clear）の上にガラスだけを置く（上の板と同じ書き方）。
+                    background = UIBackgroundConfiguration.clear()
                     background.customView = glass
-                    background.backgroundColor = .clear
-                    background.cornerRadius = 0
                     stroke = nil
                     strokeWidth = 0
                 } else {
