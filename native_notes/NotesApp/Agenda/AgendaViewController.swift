@@ -70,8 +70,15 @@ final class AgendaViewController: UITableViewController {
 
     // MARK: 画面
 
+    /// 行をホームの板と同じガラスにする（GlassScreen）。
+    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        GlassScreen.styleCell(cell)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
+        // ホームと同じ背景とガラスの行（Theme/LiquidGlass.swift の GlassScreen。12/21「統一感」）。
+        GlassScreen.applyBackground(tableView)
         navigationItem.largeTitleDisplayMode = .always
         tableView.register(AgendaCheckCell.self, forCellReuseIdentifier: AgendaCheckCell.reuseID)
         tableView.register(MorningSummaryCell.self, forCellReuseIdentifier: MorningSummaryCell.reuseID)

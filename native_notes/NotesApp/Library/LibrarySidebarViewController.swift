@@ -132,27 +132,13 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         fatalError("init(coder:) は使わない")
     }
 
-    /// iPadOS 26 の標準のサイドバーと同じく、画面から少し浮いたガラスの板にする（12/21）。
-    /// 前は分割画面の左の列の昔の面（primaryBackgroundStyle = .sidebar）と、一覧の不透明な背景のままだった。
+    /// iPadOS 26 の標準のサイドバー（システムが浮いたガラスの板にする）を、そのまま見せる（12/21）。
+    /// 前は自分でも色のにじみとガラスの板を重ねていて、システムのガラスと二重になり、白っぽく文字が薄く見えた。
+    /// 今は一覧の背景を透明にするだけ。後ろの色のにじみは、分割画面全体に1枚だけ敷く（LibrarySplitViewController）。
     private func applyGlassBackground() {
         guard LiquidGlass.isAvailable else { return }
         collectionView.backgroundColor = .clear
-        let holder = UIView()
-        let backdrop = LiquidBackdropView(dark: DotTheme.isOn || traitCollection.userInterfaceStyle == .dark)
-        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        holder.addSubview(backdrop)
-        if let glass = LiquidGlass.makeView(cornerRadius: 26) {
-            glass.translatesAutoresizingMaskIntoConstraints = false
-            holder.addSubview(glass)
-            NSLayoutConstraint.activate([
-                glass.topAnchor.constraint(equalTo: holder.topAnchor, constant: 8),
-                glass.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -8),
-                glass.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 8),
-                glass.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -8),
-            ])
-        }
-        backdrop.frame = holder.bounds
-        collectionView.backgroundView = holder
+        collectionView.backgroundView = nil
     }
 
     override func viewDidLoad() {

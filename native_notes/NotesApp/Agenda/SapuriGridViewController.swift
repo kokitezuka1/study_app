@@ -35,6 +35,7 @@ final class SapuriGridViewController: UIViewController, UIContextMenuInteraction
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemGroupedBackground
+        GlassScreen.applyBackground(view)  // ホームと同じ背景（12/21「統一感」）
         navigationItem.largeTitleDisplayMode = .never
         let list = UIBarButtonItem(image: UIImage(systemName: "list.bullet"), primaryAction: UIAction { [weak self] _ in
             guard let self else { return }

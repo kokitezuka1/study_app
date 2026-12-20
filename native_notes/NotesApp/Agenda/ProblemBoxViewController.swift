@@ -17,8 +17,15 @@ final class ProblemBoxViewController: UITableViewController {
 
     private var service: ProblemBoxService { hub.problemBox }
 
+    /// 行をホームの板と同じガラスにする（GlassScreen）。
+    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        GlassScreen.styleCell(cell)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
+        // ホームと同じ背景とガラスの行（Theme/LiquidGlass.swift の GlassScreen。12/21「統一感」）。
+        GlassScreen.applyBackground(tableView)
         navigationItem.largeTitleDisplayMode = .never
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "cell")
         refreshControl = UIRefreshControl()

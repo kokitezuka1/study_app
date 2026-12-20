@@ -67,6 +67,7 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
         super.viewDidLoad()
         title = "秘書"
         view.backgroundColor = .systemBackground
+        GlassScreen.applyBackground(view)  // ホームと同じ背景（12/21「統一感」）
         navigationItem.largeTitleDisplayMode = .never
         configureNavigationItems()
         buildTop()

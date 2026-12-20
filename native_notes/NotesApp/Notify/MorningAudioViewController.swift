@@ -52,6 +52,7 @@ final class MorningAudioViewController: UIViewController {
         super.viewDidLoad()
         title = "朝の学校連絡"
         view.backgroundColor = .systemGroupedBackground
+        GlassScreen.applyBackground(view)  // ホームと同じ背景（12/21「統一感」）
         // シートで出した時だけ「閉じる」を出す（本棚の右にページとして出した時は要らない）。
         if navigationController?.presentingViewController != nil || presentingViewController != nil {
             navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in

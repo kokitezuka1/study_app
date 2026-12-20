@@ -422,7 +422,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
     private func applyHomeBackground() {
         collectionView.backgroundColor = DotTheme.isOn ? DotTheme.background : .systemBackground
         if LiquidGlass.isAvailable {
-            collectionView.backgroundView = LiquidBackdropView(dark: DotTheme.isOn)
+            GlassScreen.applyBackground(collectionView)
             collectionView.backgroundColor = .clear
         } else {
             collectionView.backgroundView = nil

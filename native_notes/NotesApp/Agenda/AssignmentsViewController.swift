@@ -14,8 +14,15 @@ final class AssignmentsViewController: UITableViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// 行をホームの板と同じガラスにする（GlassScreen）。
+    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        GlassScreen.styleCell(cell)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
+        // ホームと同じ背景とガラスの行（Theme/LiquidGlass.swift の GlassScreen。12/21「統一感」）。
+        GlassScreen.applyBackground(tableView)
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "cell")
         refreshControl = UIRefreshControl()
         refreshControl?.addAction(UIAction { [weak self] _ in self?.refresh() }, for: .valueChanged)

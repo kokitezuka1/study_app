@@ -119,12 +119,27 @@ enum LiquidGlass {
         view.clipsToBounds = true
     }
 
+    /// 板・タイル・行のガラス（アプリの全部の画面で同じもの。12/21「統一感」）。使えない時は nil。
+    /// バーのボタンと同じくらい明るく見えるよう、ダークの時だけ白を少し混ぜる（12/21「両方」）。
+    static func panelEffect(interactive: Bool = false) -> UIVisualEffect? {
+        #if compiler(>=6.2) && !targetEnvironment(macCatalyst)
+        if #available(iOS 26.0, *) {
+            let effect = UIGlassEffect()
+            effect.tintColor = UIColor { trait in
+                trait.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.12) : .clear
+            }
+            effect.isInteractive = interactive
+            return effect
+        }
+        #endif
+        return nil
+    }
+
     /// ガラスの面（角丸）。使えない時は nil。
     static func makeView(cornerRadius: CGFloat, interactive: Bool = false) -> UIVisualEffectView? {
         #if compiler(>=6.2) && !targetEnvironment(macCatalyst)
         if #available(iOS 26.0, *) {
             let effect = UIGlassEffect()
-            // 板・タイルは、バーのボタンと同じくらい明るく見えるよう、ダークの時だけ白を少し混ぜる（12/21「両方」）。
             effect.tintColor = UIColor { trait in
                 trait.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.12) : .clear
             }
@@ -136,6 +151,42 @@ enum LiquidGlass {
         }
         #endif
         return nil
+    }
+}
+
+/// アプリの画面に、ホームと同じ背景とガラスの行を付ける共通の部品（12/21「デザインには統一感を」）。
+/// 左の欄から開く画面（今日の予定・秘書・問題・問題の箱・カード・受講予定表・今朝の音声）とホームが同じ書き方を使う。
+/// 背景 = LiquidBackdropView（色のにじみ）、板・行 = LiquidGlass.panelEffect / makeView。
+@MainActor
+enum GlassScreen {
+    /// 一覧（表・コレクション）の後ろに、ホームと同じ背景を敷く。
+    static func applyBackground(_ scrollView: UIScrollView) {
+        guard LiquidGlass.isAvailable else { return }
+        scrollView.backgroundColor = .clear
+        if let table = scrollView as? UITableView {
+            table.backgroundView = LiquidBackdropView(dark: true)
+        } else if let collection = scrollView as? UICollectionView {
+            collection.backgroundView = LiquidBackdropView(dark: true)
+        }
+    }
+
+    /// ふつうの画面の後ろに、ホームと同じ背景を敷く（いちばん後ろに置く）。
+    static func applyBackground(_ view: UIView) {
+        guard LiquidGlass.isAvailable else { return }
+        view.backgroundColor = .clear
+        let backdrop = LiquidBackdropView(dark: true)
+        backdrop.frame = view.bounds
+        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.insertSubview(backdrop, at: 0)
+    }
+
+    /// 表の行を、ホームの板と同じガラスにする（まとまりの角の丸めはシステムのまま）。willDisplay から呼ぶ。
+    static func styleCell(_ cell: UITableViewCell) {
+        guard let effect = LiquidGlass.panelEffect() else { return }
+        var background = UIBackgroundConfiguration.listGroupedCell()
+        background.backgroundColor = .clear
+        background.visualEffect = effect
+        cell.backgroundConfiguration = background
     }
 }
 
@@ -152,22 +203,38 @@ final class LiquidBackdropView: UIView {
         UIColor(red: 0.90, green: 0.68, blue: 0.40, alpha: 1),   // 琥珀
     ]
 
-    init(dark: Bool) {
+    /// dark は昔の呼び方の名残で、使わない（今は画面のライト・ダークに自分で合わせる。12/21「統一感」）。
+    init(dark: Bool = true) {
         super.init(frame: .zero)
         isUserInteractionEnabled = false
-        // ダークの地も、真っ黒より少し明るく（ガラスが暗い板に見えないように）。
-        base.backgroundColor = dark ? UIColor(red: 0.09, green: 0.09, blue: 0.11, alpha: 1) : .systemBackground
+        // ダークの地は、真っ黒より少し明るく（ガラスが暗い板に見えないように）。
+        base.backgroundColor = UIColor { trait in
+            trait.userInterfaceStyle == .dark ? UIColor(red: 0.09, green: 0.09, blue: 0.11, alpha: 1) : .systemBackground
+        }
         addSubview(base)
-        for color in colors {
+        for _ in colors {
             let blob = CAGradientLayer()
             blob.type = .radial
-            // 12/21: ガラスの透け方が見えるよう、にじみを強めに（前は 0.38 / 0.30）。
-            blob.colors = [color.withAlphaComponent(dark ? 0.62 : 0.45).cgColor, color.withAlphaComponent(0).cgColor]
             blob.startPoint = CGPoint(x: 0.5, y: 0.5)
             blob.endPoint = CGPoint(x: 1, y: 1)
             layer.addSublayer(blob)
             blobs.append(blob)
         }
+        applyColors()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: LiquidBackdropView, _: UITraitCollection) in
+            view.applyColors()
+        }
+    }
+
+    /// にじみの濃さ（ダーク 0.62・ライト 0.45。12/21 に強めた）。
+    private func applyColors() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (blob, color) in zip(blobs, colors) {
+            blob.colors = [color.withAlphaComponent(dark ? 0.62 : 0.45).cgColor, color.withAlphaComponent(0).cgColor]
+        }
+        CATransaction.commit()
     }
 
     @available(*, unavailable)
