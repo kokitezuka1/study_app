@@ -1147,6 +1147,11 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
             delegate?.pageCanvas(self, didToggleRevealOf: id)
             return
         }
+        // しまえる付箋は、見出しの行をタップすると、しまう ⇄ 広げる。
+        if layerSettings.isUsable(.text), let id = textLayer.foldHeaderID(at: point) {
+            textLayer.toggleFold(id)
+            return
+        }
         // テキストは画像より上。選んである箱をもう一度タップすると打ち直す。
         if layerSettings.isUsable(.text), let id = textLayer.noteID(at: point) {
             if textLayer.selectedID == id {
@@ -1185,6 +1190,11 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     /// 全部差し替える（読み込み・元に戻す・やり直しで使う。知らせない）。
     func setTextNotes(_ notes: [TextNote]) {
         textLayer.setNotes(notes)
+    }
+
+    /// その箱の文字を打ち始める（しまえる付箋を自分で貼った直後など）。
+    func beginEditingTextNote(_ id: String) {
+        textLayer.beginEditing(id)
     }
 
     func selectTextNote(_ id: String?) {

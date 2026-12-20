@@ -47,6 +47,8 @@ final class GlobalSearchViewController: UITableViewController, UISearchResultsUp
 
     private let searchController = UISearchController(searchResultsController: nil)
     private var query = ""
+    /// 開いた時に入れておく検索の文字。
+    var initialQuery: String?
     private var scope: GlobalSearchScope = .all
     private var results = GlobalSearchResults.empty
     private var sections: [Section] = []
@@ -111,11 +113,13 @@ final class GlobalSearchViewController: UITableViewController, UISearchResultsUp
     static func makeNavigation(
         store: DocumentStore,
         cards: CardLibrary? = nil,
+        query: String? = nil,
         open: @escaping (String, Int) -> Void,
         openCard: ((String, String) -> Void)? = nil
     ) -> UINavigationController {
         let controller = GlobalSearchViewController(store: store, cards: cards, open: open, openCard: openCard)
         controller.showsCloseButton = true
+        controller.initialQuery = query
         let navigation = UINavigationController(rootViewController: controller)
         navigation.modalPresentationStyle = .pageSheet
         return navigation
@@ -189,6 +193,11 @@ final class GlobalSearchViewController: UITableViewController, UISearchResultsUp
         if !didActivateSearch {
             didActivateSearch = true
             searchController.isActive = true
+            // 読み取った文字などから開いた時は、その文字で探しておく。
+            if let initialQuery, !initialQuery.isEmpty {
+                searchController.searchBar.text = initialQuery
+                updateSearchResults(for: searchController)
+            }
         }
     }
 

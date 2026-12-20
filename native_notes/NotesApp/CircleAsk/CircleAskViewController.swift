@@ -50,6 +50,7 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
     private var lastFailed: (question: String, display: String, quick: CircleAskQuick?)?
     private var needsSettings = false
     private var pasted: Set<Int> = []
+    private var stuck: Set<Int> = []
     private var carded: Set<Int> = []
     private var copied: Set<Int> = []
     private var finished = false
@@ -470,6 +471,22 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
         reloadActionRows()
     }
 
+    /// 答えを、しまえる付箋にして囲んだ所の横に置く（見出しは質問。しまった形で置くので、ページは散らからない）。
+    private func stick(_ index: Int) {
+        guard let host, turns.indices.contains(index), let answer = turns[index].answer, !stuck.contains(index) else { return }
+        let text = CircleAskPrompt.plainText(answer)
+        let question = turns[index].display.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = question.isEmpty ? "AIの答え" : String(question.prefix(24))
+        if host.circleAskInsertFoldingSticky(pageID: region.pageID, nextTo: region.rect, title: title, text: text) {
+            stuck.insert(index)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            UIAccessibility.post(notification: .announcement, argument: "付箋にしまいました")
+        } else {
+            showAlert(title: "付箋にできませんでした", message: "ページが見つかりませんでした。")
+        }
+        reloadActionRows()
+    }
+
     private func makeCard(_ index: Int) {
         guard turns.indices.contains(index), let answer = turns[index].answer, !carded.contains(index) else { return }
         let turn = turns[index]
@@ -675,6 +692,10 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
         let paste = button("ノートに貼る", done: "貼りました", symbol: "text.badge.plus", isDone: pasted.contains(index)) { [weak self] in
             self?.paste(index)
         }
+        let sticky = button("付箋にしまう", done: "しまいました", symbol: "note.text", isDone: stuck.contains(index)) { [weak self] in
+            self?.stick(index)
+        }
+        sticky.isEnabled = !stuck.contains(index)
         let card = button("カードにする", done: "カードにしました", symbol: "rectangle.on.rectangle.angled", isDone: carded.contains(index)) { [weak self] in
             self?.makeCard(index)
         }
@@ -682,7 +703,8 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
         let copy = button("コピー", done: "コピーしました", symbol: "doc.on.doc", isDone: copied.contains(index)) { [weak self] in
             self?.copy(index)
         }
-        install([leadingRow([paste, card, copy])], in: cell)
+        // 4つは1列に入りきらないので、貼る2つ ／ ほかの2つ に分ける。
+        install([leadingRow([sticky, paste]), leadingRow([card, copy])], in: cell)
         return cell
     }
 
@@ -715,6 +737,7 @@ final class CircleAskViewController: UIViewController, UITableViewDataSource, UI
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             UIMenu(children: [
                 UIAction(title: "コピー", image: UIImage(systemName: "doc.on.doc")) { _ in self?.copy(i) },
+                UIAction(title: "付箋にしまう", image: UIImage(systemName: "note.text")) { _ in self?.stick(i) },
                 UIAction(title: "ノートに貼る", image: UIImage(systemName: "text.badge.plus")) { _ in self?.paste(i) },
                 UIAction(title: "カードにする", image: UIImage(systemName: "rectangle.on.rectangle.angled")) { _ in self?.makeCard(i) },
             ])

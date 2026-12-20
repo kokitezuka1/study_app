@@ -198,6 +198,26 @@ final class DotBarsView: UIView {
 class DotTileView: UIView {
     private let surface = UIView()
     private let highlight = CAGradientLayer()
+    /// ガラスの面（usesGlass の時だけ）。
+    private var glass: UIVisualEffectView?
+
+    /// iPadOS 26 の Liquid Glass の面にする（使えない端末では今までの塗りのまま）。
+    var usesGlass = false {
+        didSet {
+            guard usesGlass != oldValue else { return }
+            glass?.removeFromSuperview()
+            glass = nil
+            if usesGlass, let view = LiquidGlass.makeView(cornerRadius: cornerRadius) {
+                insertSubview(view, at: 0)
+                glass = view
+                surface.isHidden = true
+                layer.shadowOpacity = 0
+            } else {
+                surface.isHidden = false
+            }
+            setNeedsLayout()
+        }
+    }
 
     var fillColor: UIColor = DotTheme.tile {
         didSet { surface.backgroundColor = fillColor }
@@ -234,6 +254,10 @@ class DotTileView: UIView {
         super.layoutSubviews()
         surface.frame = bounds
         surface.layer.cornerRadius = cornerRadius
+        if let glass {
+            glass.frame = bounds
+            glass.layer.cornerRadius = cornerRadius
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         highlight.frame = CGRect(x: 0, y: 0, width: bounds.width, height: min(64, bounds.height * 0.5))

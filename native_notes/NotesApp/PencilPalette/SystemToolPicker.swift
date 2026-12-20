@@ -39,6 +39,12 @@ protocol SystemToolPickerHost: AnyObject {
     func systemPickerSetRuler(_ on: Bool)
     /// 弧の隅のボタン（投げ縄＋きらきら）＝「囲んで質問」。
     func systemPickerCircleAsk()
+    /// 暗記マーカーの今の色（弧の付箋の絵の色）。
+    var systemPickerMarkerColor: Int { get }
+    /// 弧の「付箋」（暗記マーカー）を選んだ。
+    func systemPickerSelectMarker()
+    /// 弧の「しまえる付箋」を押した。
+    func systemPickerInsertFoldingSticky()
 }
 
 @MainActor
@@ -59,6 +65,7 @@ final class SystemToolPickerBridge: NSObject, PKToolPickerObserver {
     private var kinds: [String: Kind] = [:]
     private var eraserID: String?
     private var lassoID: String?
+    private var markerID: String?
     /// 前に組んだペンの形（id と種類の並び。変わったら組み直す）。
     private var builtSignature: [String] = []
     /// 弧から来た変更をエディタに伝えている最中（その結果の pensDidChange で組み直さない）。
@@ -72,6 +79,10 @@ final class SystemToolPickerBridge: NSObject, PKToolPickerObserver {
         case eraser
         case lasso
         case ruler
+        /// 暗記マーカー（付箋）。PencilKit に無い道具なので、自分で作った道具（PKToolPickerCustomItem）で出す。
+        case marker
+        /// しまえる付箋を貼る（選ぶと貼って、前の道具に戻す。ボタンの代わり）。
+        case foldingSticky
     }
 
     var isActive: Bool { picker != nil }
@@ -182,6 +193,15 @@ final class SystemToolPickerBridge: NSObject, PKToolPickerObserver {
         let lasso = PKToolPickerLassoItem()
         items.append(lasso)
         kinds[lasso.identifier] = .lasso
+        // 握った時の弧にも、付箋（暗記マーカー）と、しまえる付箋を並べる。
+        let marker = Self.customItem(identifier: "app.marker", name: "付箋", symbol: "rectangle.fill.on.rectangle.fill",
+                                     tint: InkBridge.uiColor(host.systemPickerMarkerColor))
+        items.append(marker)
+        kinds[marker.identifier] = .marker
+        let sticky = Self.customItem(identifier: "app.foldingSticky", name: "しまえる付箋", symbol: "note.text.badge.plus",
+                                     tint: UIColor(red: 1, green: 0.88, blue: 0.51, alpha: 1))
+        items.append(sticky)
+        kinds[sticky.identifier] = .foldingSticky
         let ruler = PKToolPickerRulerItem()
         items.append(ruler)
         kinds[ruler.identifier] = .ruler
@@ -192,6 +212,7 @@ final class SystemToolPickerBridge: NSObject, PKToolPickerObserver {
         self.kinds = kinds
         eraserID = eraser.identifier
         lassoID = lasso.identifier
+        markerID = marker.identifier
         builtSignature = signature(for: pens)
         self.picker = picker
 
@@ -231,7 +252,8 @@ final class SystemToolPickerBridge: NSObject, PKToolPickerObserver {
             return "pen.\(id)"
         case .eraser: return eraserID
         case .lasso: return lassoID
-        case .marker, .text: return nil
+        case .marker: return markerID
+        case .text: return nil
         }
     }
 
@@ -271,7 +293,25 @@ final class SystemToolPickerBridge: NSObject, PKToolPickerObserver {
             host.systemPickerSelectLasso()
         case .ruler:
             break
+        case .marker:
+            host.systemPickerSelectMarker()
+        case .foldingSticky:
+            // 道具ではなくボタンとして使う: 貼ってから、弧の選びを今の道具へ戻す。
+            host.systemPickerInsertFoldingSticky()
+            DispatchQueue.main.async { [weak self] in self?.toolDidChange() }
         }
+    }
+
+    /// 弧に並べる自分の道具（絵だけの四角い道具）。
+    private static func customItem(identifier: String, name: String, symbol: String, tint: UIColor) -> PKToolPickerCustomItem {
+        var config = PKToolPickerCustomItem.Configuration(identifier: identifier, name: name)
+        config.allowsColorSelection = false
+        config.imageProvider = { _ in
+            let base = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 30, weight: .regular))
+                ?? UIImage(systemName: "square.fill")!
+            return base.withTintColor(tint, renderingMode: .alwaysOriginal)
+        }
+        return PKToolPickerCustomItem(configuration: config)
     }
 
     func toolPickerIsRulerActiveDidChange(_ toolPicker: PKToolPicker) {

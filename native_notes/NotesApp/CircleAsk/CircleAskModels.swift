@@ -28,6 +28,8 @@ protocol CircleAskHost: AnyObject, Sendable {
     func circleAskPageContext(pageID: String) -> CircleAskPageContext
     /// 答えを、枠の横にテキストボックスとして貼る（元に戻せるように）。貼れたら true。
     func circleAskInsertTextBox(pageID: String, nextTo rect: CGRect, text: String) -> Bool
+    /// 答えを、枠の横に「しまえる付箋」として貼る（見出しは質問、しまった形で置く）。貼れたら true。
+    func circleAskInsertFoldingSticky(pageID: String, nextTo rect: CGRect, title: String, text: String) -> Bool
     /// 答えをカードにして単語帳に入れる。
     func circleAskAddCard(front: String, back: String, pageID: String) async throws
     /// 吹き出し（iPad）・シート（iPhone）を出す画面。

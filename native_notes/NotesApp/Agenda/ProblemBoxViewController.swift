@@ -388,6 +388,72 @@ final class ProblemBoxSolveViewController: UIViewController, UITextViewDelegate 
         }
         if rows.isEmpty { rows.append(label("採点が終わりました", style: .body)) }
         stack.addArrangedSubview(card(title: "結果", body: vstack(rows, spacing: 10)))
+        if EnglishCorrection.applies(subject: item.subject) { buildCorrection() }
+    }
+
+    // MARK: 英語の添削（元の文を直して見せる。Agenda/EnglishCorrection.swift）
+
+    private var correctionTask: Task<Void, Never>?
+    private var correctionError: String?
+
+    private func buildCorrection() {
+        let body: UIView
+        if let items = EnglishCorrection.cached(recordId: item.recordId, edited: item.edited) {
+            body = correctionList(items)
+        } else if let correctionError {
+            let retry = UIButton(configuration: .tinted(), primaryAction: UIAction(title: "もう一度") { [weak self] _ in
+                self?.correctionError = nil
+                self?.startCorrection()
+            })
+            body = vstack([label(correctionError, style: .callout, color: .secondaryLabel), retry], spacing: 8)
+        } else {
+            let spinner = UIActivityIndicatorView(style: .medium)
+            spinner.startAnimating()
+            let row = UIStackView(arrangedSubviews: [spinner, label("あなたの英文を直しています…", style: .callout)])
+            row.spacing = 8
+            row.alignment = .center
+            body = row
+            startCorrection()
+        }
+        stack.addArrangedSubview(card(title: "添削（あなたの文を直すと）", body: body))
+    }
+
+    private func correctionList(_ items: [EnglishCorrectionItem]) -> UIView {
+        guard !items.isEmpty else { return label("直す英文はありませんでした。", style: .callout, color: .secondaryLabel) }
+        let font = UIFont.preferredFont(forTextStyle: .body)
+        var rows: [UIView] = []
+        for entry in items {
+            let diff = UILabel()
+            diff.numberOfLines = 0
+            diff.attributedText = EnglishCorrection.diffText(original: entry.original, corrected: entry.corrected, font: font)
+            var lines: [UIView] = []
+            if !entry.no.isEmpty { lines.append(label("問\(entry.no)", style: .subheadline, weight: .semibold, color: .secondaryLabel)) }
+            lines.append(diff)
+            if !entry.reason.isEmpty { lines.append(label(entry.reason, style: .footnote, color: .secondaryLabel)) }
+            rows.append(vstack(lines, spacing: 4))
+        }
+        rows.append(label("赤の線は消す語、緑の太字は足す語です。", style: .caption1, color: .tertiaryLabel))
+        return vstack(rows, spacing: 14)
+    }
+
+    private func startCorrection() {
+        guard correctionTask == nil else { return }
+        let current = item
+        let server = service.server
+        correctionTask = Task { [weak self] in
+            var image: Data?
+            if current.answerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !current.answerImage.isEmpty {
+                image = try? await server?.downloadBlob(current.answerImage)
+            }
+            do {
+                let items = try await EnglishCorrection.request(item: current, answerImage: image)
+                EnglishCorrection.store(items, recordId: current.recordId, edited: current.edited)
+            } catch {
+                self?.correctionError = "添削できませんでした（\(error.localizedDescription)）"
+            }
+            self?.correctionTask = nil
+            if self?.item.recordId == current.recordId { self?.rebuild() }
+        }
     }
 
     func textViewDidChange(_ textView: UITextView) {

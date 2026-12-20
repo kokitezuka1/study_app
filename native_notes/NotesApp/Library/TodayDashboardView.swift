@@ -169,6 +169,8 @@ final class TodayDashboardView: UIView {
             // 標準のテーマでは影を付けない（システムの面と同じ）。
             tile.layer.shadowOpacity = 0
         }
+        // iPadOS 26 では、ホームの面もバーと同じガラスの面にする。
+        tile.usesGlass = LiquidGlass.isAvailable
         content.translatesAutoresizingMaskIntoConstraints = false
         tile.addSubview(content)
         NSLayoutConstraint.activate([

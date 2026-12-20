@@ -15,6 +15,11 @@ final class CircleAskOverlayView: UIView {
 
     static let hintText = "聞きたいところを囲んでください"
 
+    /// 上に出す案内の文字（読み取りの時は変える）。
+    var hint: String = CircleAskOverlayView.hintText {
+        didSet { hintLabel.text = hint }
+    }
+
     private enum Phase {
         case drawing
         case locked

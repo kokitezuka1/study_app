@@ -36,10 +36,12 @@ enum AppNavigation {
     }
 
     /// アプリ全体の検索（シート）。
-    static func presentGlobalSearch(from presenter: UIViewController, store: DocumentStore, cards: CardLibrary?, navigation: UINavigationController?) {
+    static func presentGlobalSearch(from presenter: UIViewController, store: DocumentStore, cards: CardLibrary?,
+                                    navigation: UINavigationController?, query: String? = nil) {
         let search = GlobalSearchViewController.makeNavigation(
             store: store,
             cards: cards,
+            query: query,
             open: { [weak presenter, weak navigation] noteID, pageIndex in
                 let nav = navigation
                 guard let presenter else { return }

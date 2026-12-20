@@ -50,14 +50,64 @@ enum TextNoteDrawing {
     /// 文字に合わせて高さを直した箱（幅と左上はそのまま）。
     nonisolated static func fitted(_ note: TextNote) -> TextNote {
         var n = note
+        if note.isFoldable {
+            // しまえる付箋: 見出しの1行 ＋（広げている時だけ）本文。
+            let header = FoldingStickyGeometry.headerHeight(note)
+            let body = note.isFolded || note.text.isEmpty ? 0
+                : textHeight(note, width: Double(note.rect.width)) + TextNoteGeometry.padding(fontSize: note.fontSize)
+            n.rect.size.height = CGFloat(header + body)
+            return n
+        }
         n.rect.size.height = CGFloat(TextNoteGeometry.boxHeight(
             textHeight: textHeight(note, width: Double(note.rect.width)), fontSize: note.fontSize))
         return n
     }
 
+    /// しまえる付箋を描く（見出しは太字、しまっていなければ下に本文）。
+    nonisolated private static func drawFoldingSticky(_ note: TextNote, in rect: CGRect, scale: CGFloat, context: CGContext) {
+        let pad = CGFloat(TextNoteGeometry.padding(fontSize: note.fontSize)) * scale
+        let radius = CGFloat(note.fontSize * 0.25) * scale
+        let path = UIBezierPath(roundedRect: rect, cornerRadius: radius)
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: 1 * scale), blur: 3 * scale,
+                          color: UIColor.black.withAlphaComponent(0.18).cgColor)
+        context.setFillColor(InkBridge.uiColor(note.boxColor).cgColor)
+        context.addPath(path.cgPath)
+        context.fillPath()
+        context.restoreGState()
+        let header = CGFloat(FoldingStickyGeometry.headerHeight(note)) * scale
+        var titleNote = note
+        titleNote.bold = true
+        let titleAttributes = attributes(for: titleNote, scale: scale)
+        UIGraphicsPushContext(context)
+        NSAttributedString(string: note.foldHeaderText, attributes: titleAttributes).draw(
+            with: CGRect(x: rect.minX + pad, y: rect.minY + pad, width: rect.width - pad * 2, height: header - pad),
+            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+            context: nil
+        )
+        if !note.isFolded, !note.text.isEmpty {
+            context.setStrokeColor(UIColor.black.withAlphaComponent(0.15).cgColor)
+            context.setLineWidth(max(0.5, 0.04 * CGFloat(note.fontSize) * scale))
+            context.move(to: CGPoint(x: rect.minX + pad, y: rect.minY + header))
+            context.addLine(to: CGPoint(x: rect.maxX - pad, y: rect.minY + header))
+            context.strokePath()
+            NSAttributedString(string: note.text, attributes: attributes(for: note, scale: scale)).draw(
+                with: CGRect(x: rect.minX + pad, y: rect.minY + header + pad / 2,
+                             width: rect.width - pad * 2, height: rect.height - header - pad / 2),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                context: nil
+            )
+        }
+        UIGraphicsPopContext()
+    }
+
     /// 回転する前の箱を、`rect`（いまの座標）に描く。座標は左上が原点・y が下向き（UIKit と同じ向き）。
     /// `scale` は rect の座標で、画像座標1あたりの大きさ。
     nonisolated static func drawUnrotated(_ note: TextNote, in rect: CGRect, scale: CGFloat, context: CGContext) {
+        if note.isFoldable {
+            drawFoldingSticky(note, in: rect, scale: scale, context: context)
+            return
+        }
         let pad = CGFloat(TextNoteGeometry.padding(fontSize: note.fontSize)) * scale
         let radius = CGFloat(note.fontSize * 0.2) * scale
         if note.boxStyle == 1 {
@@ -83,7 +133,7 @@ enum TextNoteDrawing {
 
     /// ページのテキストを全部描く層（PDF の書き出し・サムネイル）。座標はページの画像座標（y が下向き）。
     nonisolated static let layer: NotePageDrawing = { page, context in
-        for note in page.textNotes where !note.text.isEmpty {
+        for note in page.textNotes where !note.text.isEmpty || note.isFoldable {
             context.saveGState()
             context.translateBy(x: note.rect.midX, y: note.rect.midY)
             context.rotate(by: CGFloat(note.rotation) * .pi / 180)

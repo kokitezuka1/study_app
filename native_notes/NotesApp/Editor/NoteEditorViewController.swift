@@ -156,6 +156,24 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private var moreItem = UIBarButtonItem()
     /// 「＋」: 写真・ファイル・カメラ・定規（書く道具ではないが、紙に足すもの）。
     private(set) var insertItem = UIBarButtonItem()
+    /// 投げ縄の隣の「囲んでAIに質問」（押すと囲む面。長押しで「囲んで文字を読む」）。
+    private(set) lazy var circleAskItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(
+            image: CircleAsk.menuImage,
+            primaryAction: UIAction(title: CircleAsk.title) { [weak self] _ in self?.startCircleAsk() },
+            menu: UIMenu(children: [
+                UIAction(title: CircleAsk.title, subtitle: "囲んだところをAIに聞く", image: CircleAsk.menuImage) { [weak self] _ in
+                    self?.startCircleAsk()
+                },
+                UIAction(title: CircleRead.title, subtitle: "印刷も手書きも。コピー・検索に", image: CircleRead.menuImage) { [weak self] _ in
+                    self?.startCircleRead()
+                },
+            ])
+        )
+        item.accessibilityIdentifier = "circleAsk"
+        item.accessibilityLabel = CircleAsk.title
+        return item
+    }()
     /// 録音のボタン（Recording/RecordingToolbarItems.swift）。
     private var recordingItems: RecordingToolbarItems?
     /// 1日1回の自動の履歴（History/NoteHistory.swift）。
@@ -389,6 +407,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         lassoItem.accessibilityIdentifier = "lasso"
         lassoItem.menu = UIMenu(children: [
             UIAction(title: "AIに聞く（囲んで質問）", image: CircleAsk.menuImage) { [weak self] _ in self?.startCircleAsk() },
+            UIAction(title: "文字を読み取る（コピー・検索）", image: CircleRead.menuImage) { [weak self] _ in self?.startCircleRead() },
             UIDeferredMenuElement.uncached { [weak self] completion in
                 completion(self?.editorTools.lassoMenuElements() ?? [])
             },
@@ -2067,6 +2086,9 @@ extension NoteEditorViewController {
             UIAction(title: CircleAsk.title, subtitle: "囲んだところだけ聞く（⌘⇧A）", image: CircleAsk.menuImage) { [weak self] _ in
                 self?.startCircleAsk()
             },
+            UIAction(title: CircleRead.title, subtitle: "印刷も手書きも。コピー・検索に", image: CircleRead.menuImage) { [weak self] _ in
+                self?.startCircleRead()
+            },
         ]
         let work: [UIMenuElement] = [
             UIAction(title: "エージェントに頼む", subtitle: "ノート・カード・予定を代わりに作る（⌘J）", image: UIImage(systemName: "sparkles")) { [weak self] _ in
@@ -2233,7 +2255,12 @@ extension NoteEditorViewController {
         let ruler = UIAction(title: "定規", image: UIImage(systemName: "ruler"), state: isRulerOn ? .on : .off) { [weak self] _ in
             self?.toggleRuler()
         }
+        let sticky = UIAction(title: "しまえる付箋", subtitle: "見出しをタップで、しまう・広げる",
+                              image: UIImage(systemName: "note.text.badge.plus")) { [weak self] _ in
+            self?.insertFoldingSticky()
+        }
         return [
+            UIMenu(options: .displayInline, children: [sticky]),
             UIMenu(title: "画像・書類", options: .displayInline,
                    children: imageMenu().children + EditorInsertExtras.menuElements(for: self)),
         ] + editorTools.insertMenuElements(leadingTools: [ruler])
@@ -2544,7 +2571,33 @@ extension NoteEditorViewController: CircleAskHost {
         pencilPalette.dismiss(animated: true)
         endTextEditing()
         syncAfterUndoOrRedo()
+        // 「Siriではなく、このアプリのAIに聞きたい」（12/20）: 送り先が Siri になっていたら、一度だけ AI に戻す。
+        let resetKey = "circleAsk.routeResetToNoteAI.v1"
+        if !UserDefaults.standard.bool(forKey: resetKey) {
+            UserDefaults.standard.set(true, forKey: resetKey)
+            var preferences = AIAnswerPreferences.load()
+            if preferences.circleAskRoute != .noteAI {
+                preferences.circleAskRoute = .noteAI
+                AIAnswerPreferences.save(preferences)
+            }
+        }
         CircleAsk.begin(in: view, host: self)
+    }
+
+    /// 囲んで文字を読む（印刷も手書きも）。読んだ文字はコピー・このノートで探す・全部のノートで探す（CircleAsk/CircleRead.swift）。
+    func startCircleRead() {
+        pencilPalette.dismiss(animated: true)
+        endTextEditing()
+        syncAfterUndoOrRedo()
+        CircleRead.begin(in: view, host: self, onSearchNote: { [weak self] text in
+            guard let self, !text.isEmpty else { return }
+            self.searchQuery = text
+            self.showSearch()
+        }, onSearchAll: { [weak self] text in
+            guard let self, let services = AppServices.shared else { return }
+            AppNavigation.presentGlobalSearch(from: self, store: self.store, cards: services.cards,
+                                              navigation: self.navigationController, query: text)
+        })
     }
 
     var circleAskNoteID: String { document.id }
@@ -2596,6 +2649,40 @@ extension NoteEditorViewController: CircleAskHost {
         note.boxStyle = 1
         note.editedAt = Int(Date().timeIntervalSince1970 * 1000)
         note = TextNoteDrawing.fitted(note)
+        changeTextNotes(pageID: pageID, from: page.textNotes, to: page.textNotes + [note])
+        return true
+    }
+
+    /// しまえる付箋を自分で貼る: 見えているページの真ん中あたりに置き、すぐ打てるようにする。
+    /// 何も打たずに終えたら、付箋は残らない（テキストの箱と同じ）。
+    func insertFoldingSticky() {
+        guard let pageView = mostVisiblePage(),
+              let page = document.pages.first(where: { $0.id == pageView.pageID }),
+              pageView.bounds.width > 0, page.imageWidth > 0 else { return }
+        endTextEditing()
+        let k = pageView.bounds.width / CGFloat(page.imageWidth)
+        let visible = pageContainer.convert(scrollView.bounds, from: scrollView)
+        let shown = pageView.frame.intersection(visible)
+        let centerInPage = shown.isNull
+            ? CGPoint(x: pageView.bounds.midX, y: pageView.bounds.midY)
+            : CGPoint(x: shown.midX - pageView.frame.minX, y: shown.midY - pageView.frame.minY)
+        let size = CGSize(width: page.imageWidth, height: page.imageHeight)
+        let fontSize = TextStyleSettings.sizePresets[0].size * page.imageWidth / StudyPage.blankWidth
+        let width = min(size.width * 0.45, max(fontSize * 12, size.width * 0.3))
+        let x = min(max(0, centerInPage.x / k - width / 2), max(0, size.width - width))
+        let y = min(max(0, centerInPage.y / k - fontSize * 2), max(0, size.height - fontSize * 4))
+        let note = TextNote.foldingSticky(rect: CGRect(x: x, y: y, width: width, height: fontSize * 2),
+                                          title: "", text: "", fontSize: fontSize, folded: false)
+        changeTextNotes(pageID: page.id, from: page.textNotes, to: page.textNotes + [note])
+        pageView.beginEditingTextNote(note.id)
+    }
+
+    func circleAskInsertFoldingSticky(pageID: String, nextTo rect: CGRect, title: String, text: String) -> Bool {
+        guard let page = document.pages.first(where: { $0.id == pageID }) else { return false }
+        let size = CGSize(width: page.imageWidth, height: page.imageHeight)
+        let fontSize = TextStyleSettings.sizePresets[0].size * page.imageWidth / StudyPage.blankWidth
+        let frame = CircleAskGeometry.textBoxRect(nextTo: rect, pageSize: size, fontSize: fontSize)
+        let note = TextNote.foldingSticky(rect: frame, title: title, text: text, fontSize: fontSize, folded: true)
         changeTextNotes(pageID: pageID, from: page.textNotes, to: page.textNotes + [note])
         return true
     }
@@ -2671,6 +2758,9 @@ extension NoteEditorViewController: SystemToolPickerHost {
     }
 
     func systemPickerCircleAsk() { startCircleAsk() }
+    var systemPickerMarkerColor: Int { markerColor }
+    func systemPickerSelectMarker() { selectMarker() }
+    func systemPickerInsertFoldingSticky() { insertFoldingSticky() }
 }
 
 // MARK: - 別のウインドウ（iPad の複数ウインドウ）
@@ -2766,7 +2856,7 @@ extension NoteEditorViewController {
                 switch id {
                 case .pens: Array(penItems.prefix(pens))
                 case .eraser: [eraserItem]
-                case .lasso: [lassoItem]
+                case .lasso: [lassoItem, circleAskItem]
                 case .text: [textItem]
                 case .marker: [markerItem]
                 case .reveal: [revealItem]

@@ -1202,7 +1202,13 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
                 stroke = .tintColor
                 strokeWidth = 2
             } else if !state.isHighlighted && !state.isSelected {
-                background.backgroundColor = dot ? DotTheme.tile : .secondarySystemBackground
+                // iPadOS 26 では、フォルダの面もガラスにする（使えない端末は今までの塗り）。
+                if let glass = LiquidGlass.makeView(cornerRadius: dot ? 18 : 12) {
+                    background.customView = glass
+                    background.backgroundColor = .clear
+                } else {
+                    background.backgroundColor = dot ? DotTheme.tile : .secondarySystemBackground
+                }
             }
             if let stroke {
                 background.strokeColor = stroke

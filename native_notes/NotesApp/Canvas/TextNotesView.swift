@@ -166,6 +166,25 @@ final class TextNotesView: UIView, UITextViewDelegate {
         onChange?(before)
     }
 
+    /// しまえる付箋の見出しの上か（点はこの層の pt）。
+    func foldHeaderID(at point: CGPoint) -> String? {
+        guard scale > 0 else { return nil }
+        let p = CGPoint(x: point.x / scale, y: point.y / scale)
+        guard let note = notes.last(where: { TextNoteGeometry.contains($0, p) }),
+              FoldingStickyGeometry.headerContains(note, p) else { return nil }
+        return note.id
+    }
+
+    /// しまえる付箋を、しまう ⇄ 広げる（元に戻せる変更として知らせる）。
+    func toggleFold(_ id: String) {
+        guard let index = notes.firstIndex(where: { $0.id == id }), notes[index].isFoldable else { return }
+        if editingID == id { endEditing() }
+        let before = notes
+        notes[index].setFolded(!notes[index].isFolded)
+        layoutNotes()
+        onChange?(before)
+    }
+
     // MARK: 文字を打つ
 
     /// 点（画像座標）に新しい箱を作り、すぐ打てるようにする。空のまま終えたら、作らなかったことになる。
@@ -187,9 +206,14 @@ final class TextNotesView: UIView, UITextViewDelegate {
 
     /// 箱の文字を打ち直す。
     func beginEditing(_ id: String, before: [TextNote]? = nil) {
-        guard let note = notes.first(where: { $0.id == id }) else { return }
+        guard var note = notes.first(where: { $0.id == id }) else { return }
         if editingID != nil, editingID != id { endEditing() }
         editBefore = before ?? notes
+        // しまってある付箋は、打つ前に広げる（取り消したら、しまった形に戻る）。
+        if note.isFolded, let index = notes.firstIndex(where: { $0.id == id }) {
+            notes[index].setFolded(false)
+            note = notes[index]
+        }
         editingID = id
         selectedID = id
         let field = editor ?? makeEditor()
