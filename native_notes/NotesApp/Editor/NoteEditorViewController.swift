@@ -1332,6 +1332,38 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             let utf16Index = (prefix as NSString).length
             return CircleRead.wordRange(in: line.text, at: utf16Index)
         }
+        // まず iOS 標準の選択（青いつまみ・標準のメニュー）で、その語を選ぶ。できない時だけ、前の読み取り画面を出す。
+        #if !targetEnvironment(macCatalyst)
+        if let selection, selection.length > 0 {
+            let word = (line.text as NSString).substring(with: selection)
+            let lineIndex = layout.lines.firstIndex(where: { $0.text == line.text && $0.bounds == line.bounds }) ?? 0
+            let before = layout.lines.prefix(lineIndex).map(\.text).joined(separator: "\n")
+                + "\n" + (line.text as NSString).substring(to: selection.location)
+            let occurrence = Self.count(of: word, in: before)
+            page.beginLiveTextSelection(word: word, occurrence: occurrence) { [weak self, weak page] ok in
+                guard !ok, let self, let page else { return }
+                self.showReadSheet(line: line, selection: selection, page: page)
+            }
+            return
+        }
+        #endif
+        showReadSheet(line: line, selection: selection, page: page)
+    }
+
+    /// 語が何回出てくるか（大文字小文字は区別しない）。
+    nonisolated private static func count(of word: String, in text: String) -> Int {
+        guard !word.isEmpty else { return 0 }
+        var n = 0
+        var from = text.startIndex
+        while let r = text.range(of: word, options: [.caseInsensitive], range: from..<text.endIndex) {
+            n += 1
+            from = r.upperBound
+        }
+        return n
+    }
+
+    /// 前の読み取り画面（標準の選択が使えない時）。
+    private func showReadSheet(line: TextLine, selection: NSRange?, page: PageCanvasView) {
         let k = page.bounds.width / max(page.imageSize.width, 1)
         let lineRect = CGRect(x: line.bounds.minX * k, y: line.bounds.minY * k,
                               width: line.bounds.width * k, height: line.bounds.height * k)

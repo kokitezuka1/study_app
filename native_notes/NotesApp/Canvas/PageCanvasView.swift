@@ -266,8 +266,11 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     private var itemPressGesture: UILongPressGestureRecognizer?
     private var textPressGesture: UILongPressGestureRecognizer?
     #if !targetEnvironment(macCatalyst)
-    /// iOS 標準の文字の選択（下の extension）。
+    /// iOS 標準の文字の選択（選んでいる間だけ置く。下の extension）。
     fileprivate var liveText: ImageAnalysisInteraction?
+    /// 背景の絵を読んだ結果（最初の長押しで読む）。
+    fileprivate var liveTextAnalysis: ImageAnalysis?
+    fileprivate var liveTextImage: CGImage?
     /// 読むたびに増やす（古い読み取りの結果を当てない）。
     fileprivate var liveTextToken = 0
     #endif
@@ -398,11 +401,15 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         press.delegate = self
         itemPressGesture = press
         addGestureRecognizer(makeGesture(press))
-        // 何も無い所を指で長押し → iOS 標準の文字の選択（写真アプリ・Safari と同じ。青いつまみで範囲を変え、
-        // コピー・調べる・翻訳などの標準のメニュー）。12/21「普通の iOS のやつにして欲しい」。
-        #if !targetEnvironment(macCatalyst)
-        installLiveText()
-        #endif
+        // 何も無い所を指で長押し → そこの語を、iOS 標準の文字の選択（青いつまみ・コピー・調べる・翻訳のメニュー）で選ぶ。
+        // 標準の選択（ImageAnalysisInteraction）はページに置きっぱなしにすると、ペンの線まで取ってしまい書けなくなった
+        // （12/21）。そのため、ふだんは置かず、指の長押しの時だけ置いて、選択が終わったら外す（下の extension）。
+        let textPress = UILongPressGestureRecognizer(target: self, action: #selector(handleTextPress(_:)))
+        textPress.minimumPressDuration = 0.5
+        textPress.allowableMovement = 12
+        textPress.delegate = self
+        textPressGesture = textPress
+        addGestureRecognizer(makeGesture(textPress))
         let menu = UIEditMenuInteraction(delegate: self)
         addInteraction(menu)
         editMenu = menu
@@ -482,13 +489,19 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
             backgroundView.isHidden = true
             backgroundPixelsPerPoint = nil
             #if !targetEnvironment(macCatalyst)
-            analyzeLiveText(nil)
+            endLiveText()
+            liveTextAnalysis = nil
             #endif
             return
         }
         backgroundView.image = UIImage(cgImage: rendered.image)
         #if !targetEnvironment(macCatalyst)
-        analyzeLiveText(rendered.image)
+        // 背景が変わったら、読んだ文字は使わない（次の長押しで読み直す）。
+        if liveTextImage !== rendered.image {
+            endLiveText()
+            liveTextAnalysis = nil
+            liveTextImage = nil
+        }
         #endif
         // 元ページの層を隠している時は、敷いても見せない。
         backgroundView.isHidden = !layerSettings.isVisible(.background)
@@ -1594,38 +1607,67 @@ private struct PageLiveTextImage: @unchecked Sendable {
 }
 
 extension PageCanvasView: @preconcurrency ImageAnalysisInteractionDelegate {
-    fileprivate func installLiveText() {
-        guard ImageAnalyzer.isSupported, liveText == nil else { return }
-        let interaction = ImageAnalysisInteraction()
-        interaction.delegate = self
-        interaction.preferredInteractionTypes = []
-        let before = Set((gestureRecognizers ?? []).map(ObjectIdentifier.init))
-        addInteraction(interaction)
-        // 標準の選択の長押しは指だけにする（ペンを止めて書き始めた時に選択が始まらないように）。
-        for gesture in gestureRecognizers ?? [] where !before.contains(ObjectIdentifier(gesture)) {
-            gesture.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+    /// 指で長押しした語を、iOS 標準の選択で選ぶ。word はその語、occurrence はページの文字の中で何番目に出てくるか（0から）。
+    /// 選べなければ done(false)（呼んだ側は前の読み取り画面を出す）。
+    func beginLiveTextSelection(word: String, occurrence: Int, done: @escaping @MainActor (Bool) -> Void) {
+        guard ImageAnalyzer.isSupported, let cgImage = backgroundView.image?.cgImage, !backgroundView.isHidden,
+              !word.isEmpty else {
+            done(false)
+            return
         }
-        liveText = interaction
-    }
-
-    /// 背景の絵が変わった: 文字を読み直す（読み終わるまでは選べない）。
-    fileprivate func analyzeLiveText(_ image: CGImage?) {
-        guard let interaction = liveText else { return }
+        if let analysis = liveTextAnalysis, liveTextImage === cgImage {
+            done(select(word: word, occurrence: occurrence, analysis: analysis))
+            return
+        }
         liveTextToken += 1
         let token = liveTextToken
-        interaction.analysis = nil
-        interaction.preferredInteractionTypes = []
-        guard let image else { return }
-        let box = PageLiveTextImage(image: UIImage(cgImage: image))
+        let box = PageLiveTextImage(image: UIImage(cgImage: cgImage))
         var configuration = ImageAnalyzer.Configuration([.text])
         configuration.locales = ["ja-JP", "en-US"]
         let request = configuration
         Task { @MainActor [weak self] in
             let analysis = try? await LiveTextShared.analyzer.analyze(box.image, configuration: request)
-            guard let self, self.liveTextToken == token, let analysis, let interaction = self.liveText else { return }
-            interaction.analysis = analysis
-            interaction.preferredInteractionTypes = .textSelection
+            guard let self, self.liveTextToken == token, let analysis else {
+                done(false)
+                return
+            }
+            self.liveTextAnalysis = analysis
+            self.liveTextImage = cgImage
+            done(self.select(word: word, occurrence: occurrence, analysis: analysis))
         }
+    }
+
+    /// 選んでいる間だけ、標準の選択をページに置く。
+    private func select(word: String, occurrence: Int, analysis: ImageAnalysis) -> Bool {
+        endLiveText()
+        let interaction = ImageAnalysisInteraction()
+        interaction.delegate = self
+        addInteraction(interaction)
+        interaction.analysis = analysis
+        interaction.preferredInteractionTypes = .textSelection
+        let text = interaction.text
+        var ranges: [Range<String.Index>] = []
+        var from = text.startIndex
+        while let r = text.range(of: word, options: [.caseInsensitive], range: from..<text.endIndex) {
+            ranges.append(r)
+            from = r.upperBound
+        }
+        guard !ranges.isEmpty else {
+            removeInteraction(interaction)
+            return false
+        }
+        interaction.selectedRanges = [ranges[min(max(occurrence, 0), ranges.count - 1)]]
+        liveText = interaction
+        return true
+    }
+
+    /// 標準の選択を外す（ペンで書けるように戻す）。
+    func endLiveText() {
+        guard let interaction = liveText else { return }
+        liveText = nil
+        interaction.resetTextSelection()
+        interaction.preferredInteractionTypes = []
+        removeInteraction(interaction)
     }
 
     /// 背景の絵は、ページの枠いっぱいに引き伸ばして描いている（scaleToFill）。
@@ -1633,11 +1675,10 @@ extension PageCanvasView: @preconcurrency ImageAnalysisInteractionDelegate {
         CGRect(x: 0, y: 0, width: 1, height: 1)
     }
 
-    func interaction(_ interaction: ImageAnalysisInteraction, shouldBeginAt point: CGPoint,
-                     for interactionType: ImageAnalysisInteraction.InteractionTypes) -> Bool {
-        // 背景を隠している時、物（付箋・文字・画像）の上、文字を打つ道具・暗記マーカーの道具の時は、文字の選択はしない。
-        guard !backgroundView.isHidden else { return false }
-        return !hasMenuItem(at: point) && !isTextTool && !isMarkerTool
+    /// 選択が消えたら（ほかの所を触った・コピーした後など）、すぐ外す。
+    func textSelectionDidChange(_ interaction: ImageAnalysisInteraction) {
+        guard interaction === liveText, !interaction.hasActiveTextSelection else { return }
+        DispatchQueue.main.async { [weak self] in self?.endLiveText() }
     }
 }
 #endif
