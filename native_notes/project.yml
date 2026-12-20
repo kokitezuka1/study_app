@@ -78,6 +78,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.kokitezuka.printnote.notes
         PRODUCT_NAME: PrintNoteNotes
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_PREVIEWS: NO
 
   PrintNoteNotesTests:
