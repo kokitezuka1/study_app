@@ -835,9 +835,14 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     }
 
     /// 画像は裏で読む（ページの描画を止めない）。読み終わったら、まだ同じ画像なら入れる。
+    /// 手元に無ければ（同期で画像がまだ届いていなければ）、家のサーバーから取ってきてから読む。
     private func loadImage(key: String, into id: String) {
         guard let url = imageStore?.url(for: key) else { return }
         Task { [weak self] in
+            if !FileManager.default.fileExists(atPath: url.path), HomeSyncFiles.isSafeBlobKey(key),
+               let sync = AppServices.shared?.sync {
+                _ = await sync.ensureBlob(key)
+            }
             let loaded = await Task.detached(priority: .userInitiated) {
                 ImageStore.loadThumbnail(at: url).map { LoadedImage(image: UIImage(cgImage: $0)) }
             }.value

@@ -395,11 +395,24 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
         refreshTodayDashboard()
     }
 
+    /// 同期でノートが続けて届く間は、読み直しを少し待ってまとめる（1冊ごとに一覧を作り直すと重いため）。
+    private var pendingElsewhereReload: Task<Void, Never>?
+
     @objc private func notesChangedElsewhere() {
-        if view.window != nil {
-            library.reload()
-        } else {
+        guard view.window != nil else {
             needsReloadOnAppear = true
+            return
+        }
+        guard pendingElsewhereReload == nil else { return }
+        pendingElsewhereReload = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard let self else { return }
+            self.pendingElsewhereReload = nil
+            if self.view.window != nil {
+                self.library.reload()
+            } else {
+                self.needsReloadOnAppear = true
+            }
         }
     }
 

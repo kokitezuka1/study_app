@@ -58,20 +58,30 @@ final class NoteThumbnailRenderer: @unchecked Sendable {
             }
             let background = pdfBackgroundSource(noteID: noteID, page: page)
             let fingerprint = ThumbnailFingerprint.of(page, extra: "note|\(Self.pixelWidth)|\(background?.stamp ?? "")")
+            // 背景や貼った画像がまだ同期で届いていない時は、描いても覚えない（届いた後に描き直すため）。
+            let missingImage = background == nil && Self.hasMissingImage(page, directory: imageDirectory)
             let image: UIImage
-            if let stored = disk.image(noteID: noteID, fingerprint: fingerprint) {
+            if !missingImage, let stored = disk.image(noteID: noteID, fingerprint: fingerprint) {
                 image = stored
             } else {
                 let backgroundImage = background.flatMap { source in
                     try? source.importer.renderImage(pageAt: source.index, pixelsPerPoint: Self.pixelWidth / source.width)
                 } ?? PageBackgroundImage.load(page, directory: imageDirectory, maxPixel: Int(Self.pixelWidth * 1.5))
                 guard let drawn = Self.draw(page: page, background: backgroundImage, imageDirectory: imageDirectory, usedArea: true) else { return }
-                disk.store(drawn, noteID: noteID, fingerprint: fingerprint)
+                if !missingImage { disk.store(drawn, noteID: noteID, fingerprint: fingerprint) }
                 image = drawn
             }
             let rendered = RenderedThumbnail(image: image)
-            cache.setObject(rendered, forKey: key as NSString, cost: rendered.byteCost)
+            if !missingImage { cache.setObject(rendered, forKey: key as NSString, cost: rendered.byteCost) }
             Task { @MainActor in completion(rendered.image) }
+        }
+    }
+
+    /// ページの背景か貼った画像のファイルが、まだ手元に無いか。
+    private static func hasMissingImage(_ page: StudyPage, directory: URL) -> Bool {
+        let keys = [page.imageKey] + page.imageNotes.map(\.imageKey)
+        return keys.contains { key in
+            !key.isEmpty && !FileManager.default.fileExists(atPath: directory.appendingPathComponent(key).path)
         }
     }
 

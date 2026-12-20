@@ -148,11 +148,16 @@ protocol HomeSyncLocal: AnyObject, Sendable {
     func blob(_ key: String) -> Data?
     func hasBlob(_ key: String) -> Bool
     func writeBlob(_ key: String, _ data: Data)
+    /// ノートのファイルの見分け（中身が変われば変わる文字列。無ければ nil）。
+    func documentStamp(_ id: String) -> String?
 }
 
 extension HomeSyncLocal {
     /// ページが参照する画像のキー（背景・元の背景・貼った画像。今のアプリの imageKeysOfJson）。
     func imageKeys(of json: JSONObject) -> Set<String> { HomeSyncKeys.imageKeys(json) }
+
+    /// ノートのファイルの見分け（中身が変われば変わる文字列）。分からなければ nil（毎回読む）。
+    func documentStamp(_ id: String) -> String? { nil }
 }
 
 enum HomeSyncKeys {
@@ -215,6 +220,11 @@ final class FileHomeSyncLocal: HomeSyncLocal, @unchecked Sendable {
     func document(_ id: String) -> JSONObject? {
         guard let url = url(id) else { return nil }
         return files.readJSON(url)
+    }
+
+    func documentStamp(_ id: String) -> String? {
+        guard let url = url(id), let stamp = NoteFileCoordinator.stamp(of: url) else { return nil }
+        return "\(stamp.size):\(stamp.modified.timeIntervalSince1970):\(stamp.fileNumber)"
     }
 
     @discardableResult

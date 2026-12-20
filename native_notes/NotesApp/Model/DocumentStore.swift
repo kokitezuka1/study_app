@@ -28,6 +28,8 @@ final class DocumentStore {
     private var saveTasks: [String: Task<Void, Never>] = [:]
     /// 裏のキューへ送ったが、書き終わったかまだ確かめていないノート。読む・消す前に書き終わりを待つ。
     private var flushedIDs: Set<String> = []
+    /// 一覧で読んだノート（ファイルの見分けが同じ間は使い回す）。
+    private var listCache: [String: (stamp: NoteFileCoordinator.FileStamp, document: StudyDocument)] = [:]
 
     init(directory: URL) throws {
         self.directory = directory
@@ -73,15 +75,39 @@ final class DocumentStore {
     // MARK: 読む・作る・消す
 
     /// 一覧（新しく更新された順）。読めないファイルは飛ばす。
+    /// 変わっていないファイルは読み直さない（同期でノートが届くたびに全部を読み直すと、とても重くなるため）。
     func listNotes() -> [StudyDocument] {
         let urls = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
-        return urls
-            .filter { $0.pathExtension == "json" }
-            .compactMap { url -> StudyDocument? in
-                guard let data = try? Data(contentsOf: url) else { return nil }
-                return try? NoteJSON.decoder().decode(StudyDocument.self, from: data)
+        var seen: Set<String> = []
+        var result: [StudyDocument] = []
+        for url in urls where url.pathExtension == "json" {
+            let path = url.standardizedFileURL.path
+            seen.insert(path)
+            guard let stamp = NoteFileCoordinator.stamp(of: url) else {
+                listCache[path] = nil
+                continue
             }
-            .sorted { $0.updatedAt > $1.updatedAt }
+            if let cached = listCache[path], cached.stamp == stamp {
+                result.append(cached.document)
+                continue
+            }
+            guard let data = try? Data(contentsOf: url),
+                  let document = try? NoteJSON.decoder().decode(StudyDocument.self, from: data) else {
+                listCache[path] = nil
+                continue
+            }
+            // 読んでいる間に書き換わっていたら覚えない（次に読み直す）。
+            if NoteFileCoordinator.stamp(of: url) == stamp {
+                listCache[path] = (stamp, document)
+            } else {
+                listCache[path] = nil
+            }
+            result.append(document)
+        }
+        for path in listCache.keys where !seen.contains(path) {
+            listCache[path] = nil
+        }
+        return result.sorted { $0.updatedAt > $1.updatedAt }
     }
 
     /// ノートを読む。保存を待っている版があればそれを返す（別のウインドウが開いても、最新の中身から始める）。

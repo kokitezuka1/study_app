@@ -290,8 +290,14 @@ final class PageImageBackgrounds: @unchecked Sendable {
     }
 
     /// 背景を返す（覚えていればすぐ、無ければ読んでから。どちらもメインスレッド）。読めなければ呼ばない。
+    /// 手元に無くてサーバーへ取りに行っている画像のキー（メインスレッドだけで触る）。
+    private var fetching: Set<String> = []
+
+    /// 手元に画像が無い時は、家のサーバーから取ってきてからもう一度読む（同期は画像を後から少しずつ取るため、
+    /// 開いたページの背景がまだ届いていないことがある）。
     @MainActor
-    func load(_ page: StudyPage, completion: @escaping @MainActor @Sendable (RenderedBackground) -> Void) {
+    func load(_ page: StudyPage, fetchIfMissing: Bool = true,
+              completion: @escaping @MainActor @Sendable (RenderedBackground) -> Void) {
         let key = page.imageKey
         guard !key.isEmpty else { return }
         if let cached = cache.object(forKey: key as NSString) {
@@ -301,10 +307,29 @@ final class PageImageBackgrounds: @unchecked Sendable {
         let directory = directory
         let maxPixel = Int(min(max(page.imageWidth, page.imageHeight), 4096))
         queue.async { [self] in
-            guard let image = PageBackgroundImage.load(page, directory: directory, maxPixel: max(maxPixel, 320)) else { return }
+            guard let image = PageBackgroundImage.load(page, directory: directory, maxPixel: max(maxPixel, 320)) else {
+                let missing = !FileManager.default.fileExists(atPath: directory.appendingPathComponent(key).path)
+                guard fetchIfMissing, missing else { return }
+                Task { @MainActor in self.fetchThenLoad(page, completion: completion) }
+                return
+            }
             let rendered = RenderedBackground(image: image, pixelsPerPoint: Self.marker)
             cache.setObject(rendered, forKey: key as NSString, cost: image.width * image.height * 4)
             Task { @MainActor in completion(rendered) }
+        }
+    }
+
+    @MainActor
+    private func fetchThenLoad(_ page: StudyPage, completion: @escaping @MainActor @Sendable (RenderedBackground) -> Void) {
+        let key = page.imageKey
+        guard HomeSyncFiles.isSafeBlobKey(key), !fetching.contains(key),
+              let sync = AppServices.shared?.sync else { return }
+        fetching.insert(key)
+        Task { @MainActor in
+            let data = await sync.ensureBlob(key)
+            self.fetching.remove(key)
+            guard data != nil else { return }
+            self.load(page, fetchIfMissing: false, completion: completion)
         }
     }
 }

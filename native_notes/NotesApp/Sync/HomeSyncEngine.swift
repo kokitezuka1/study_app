@@ -88,6 +88,14 @@ actor HomeSyncEngine {
     /// 受け口がまだ無かった kv の行（キー → 値・行）。
     private var unhandledKv: [String: (JSONValue?, JSONObject)] = [:]
     private var prefetchMisses: [String: Date] = [:]
+    /// ノートごとの、画像・文字の配置のキー（ファイルの見分けが同じ間は使い回す）。
+    private struct BlobKeysEntry {
+        var stamp: String
+        var updated: String
+        var skip: Bool
+        var keys: [String]
+    }
+    private var blobKeysCache: [String: BlobKeysEntry] = [:]
     private var prefetching = false
     /// realtime（SSE）がつながっているか。つながっている間は、見回りの受信の間隔を長くする。
     private(set) var realtimeConnected = false
@@ -1106,18 +1114,37 @@ actor HomeSyncEngine {
 
     /// 手元に無い画像と文字の配置のキー（ゴミ箱に無いノート、新しく更新されたノートから順）。
     func missingBlobKeys() -> [String] {
-        var docs: [(String, JSONObject)] = []
+        // ノートのファイルが変わっていなければ、前に調べたキーを使う（毎回すべてのノートを読むと重いため）。
+        var docs: [(String, [String])] = []
+        var liveIDs: Set<String> = []
         for id in local.documentIDs() {
-            guard let json = local.document(id), json["sync"] != .bool(false),
-                  SyncJSON.string(json["trashed"]) == nil else { continue }
-            docs.append((SyncJSON.dartString(json["updated"]), json))
+            liveIDs.insert(id)
+            let stamp = local.documentStamp(id)
+            let entry: BlobKeysEntry
+            if let stamp, let cached = blobKeysCache[id], cached.stamp == stamp {
+                entry = cached
+            } else {
+                guard let json = local.document(id) else {
+                    blobKeysCache[id] = nil
+                    continue
+                }
+                let skip = json["sync"] == .bool(false) || SyncJSON.string(json["trashed"]) != nil
+                let list = skip ? [] : HomeSyncKeys.textLayoutKeys(json).sorted() + HomeSyncKeys.imageKeys(json).sorted()
+                entry = BlobKeysEntry(stamp: stamp ?? "", updated: SyncJSON.dartString(json["updated"]),
+                                      skip: skip, keys: list)
+                if stamp != nil { blobKeysCache[id] = entry } else { blobKeysCache[id] = nil }
+            }
+            if entry.skip { continue }
+            docs.append((entry.updated, entry.keys))
+        }
+        for id in blobKeysCache.keys where !liveIDs.contains(id) {
+            blobKeysCache[id] = nil
         }
         docs.sort { SyncJSON.compare($0.0, $1.0) > 0 }
         let current = now()
         var seen: Set<String> = []
         var keys: [String] = []
-        for (_, json) in docs {
-            let list = HomeSyncKeys.textLayoutKeys(json).sorted() + HomeSyncKeys.imageKeys(json).sorted()
+        for (_, list) in docs {
             for key in list where seen.insert(key).inserted {
                 if let miss = prefetchMisses[key], current.timeIntervalSince(miss) < 600 { continue }
                 if !HomeSyncFiles.isSafeBlobKey(key) || local.hasBlob(key) { continue }
