@@ -166,7 +166,7 @@ final class SettingsViewController: UITableViewController, UISearchResultsUpdati
                     action: { $0.showSetting(ConnectionsSettingsViewController(), title: "プリントノート") },
                     keywords: "つなぐ先 サーバー 同期", isHeader: true),
             ]),
-            Group(title: "全般", footer: "本棚のサイドバーを出す側、知らせる時刻、朝の学校連絡、電池の節約です。", rows: [
+            Group(title: "全般", footer: "本棚のサイドバーを出す側、知らせる時刻、朝の学校連絡、この端末で使っている容量、電池の節約です。", rows: [
                 Row(title: "サイドバーの位置", symbol: "sidebar.left", color: .systemGray,
                     value: { LibrarySidebarSettings.edge().label },
                     action: { $0.chooseSidebarEdge() }, keywords: "左 右"),
@@ -179,6 +179,9 @@ final class SettingsViewController: UITableViewController, UISearchResultsUpdati
                 Row(title: "朝の学校連絡", symbol: "headphones", color: .systemOrange,
                     value: { nil },
                     action: { MorningAudioViewController.present(from: $0) }, keywords: "音声", presents: true),
+                Row(title: "容量の内訳", symbol: "internaldrive.fill", color: .systemGray,
+                    value: { nil },
+                    action: { $0.showSetting(StorageUsageViewController()) }, keywords: "容量 ストレージ GB 重い キャッシュ"),
                 Row(title: "省電力", symbol: "battery.25percent", color: .systemGreen,
                     value: { PowerSaver.shared.saving ? "節約中" : "通常" },
                     action: { _ in }, keywords: "電池 バッテリー"),
