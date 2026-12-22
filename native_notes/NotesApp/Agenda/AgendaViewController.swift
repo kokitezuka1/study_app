@@ -396,7 +396,7 @@ final class AgendaViewController: UITableViewController {
                       detail: detail.isEmpty ? nil : detail,
                       checked: p.verified || p.selfReported, locked: p.verified,
                       tint: p.verified ? AgendaStyle.sapuriColor(.done) : .tintColor,
-                      extras: lectureExtras(course: p.course, subject: "")),
+                      extras: lectureExtras(course: p.course, subject: "", lecture: p.n)),
                 onToggle: p.verified ? nil : { [weak self] in
                     self?.hub.sapuri.setSelfReported(p.course.key, p.n, !p.selfReported)
                 }
@@ -731,6 +731,15 @@ final class AgendaViewController: UITableViewController {
     private func extras(for item: AgendaItem, primary: Target?) -> [AgendaCheckCell.Extra] {
         var out: [AgendaCheckCell.Extra] = []
         let course = sapuriCourse(for: item)
+        // スタサプの項目は、その講座の専用テキスト（ノートアプリに入っているもの）を、その講のページで開く。
+        if let course, let textID = sapuriTextID(course: course) {
+            let lecture = SapuriTextFinder.lectureNumber(in: item.task)
+            out.append(.init(title: "テキスト", symbol: "book.fill") { [weak self] in
+                self?.openText(textID, lecture: lecture)
+            })
+            if course.canOpen { out.append(sapuriExtra(course)) }
+            return out
+        }
         // ノート: 予定に付いたノート。無ければ、スタサプの講座のノート（題名に講座名とスタサプ）。
         var noteID = ""
         if !item.noteId.isEmpty, hub.documents?.exists(id: item.noteId) == true { noteID = item.noteId }
@@ -773,9 +782,11 @@ final class AgendaViewController: UITableViewController {
     }
 
     /// 今週の受講の行の右に並べるボタン（講座のノートとスタサプ）。
-    private func lectureExtras(course: SapuriCourse, subject: String) -> [AgendaCheckCell.Extra] {
+    private func lectureExtras(course: SapuriCourse, subject: String, lecture: Int? = nil) -> [AgendaCheckCell.Extra] {
         var out: [AgendaCheckCell.Extra] = []
-        if let id = sapuriNoteID(course: course, subject: subject) {
+        if let textID = sapuriTextID(course: course) {
+            out.append(.init(title: "テキスト", symbol: "book.fill") { [weak self] in self?.openText(textID, lecture: lecture) })
+        } else if let id = sapuriNoteID(course: course, subject: subject) {
             out.append(.init(title: "ノート", symbol: "book.fill") { [weak self] in self?.openNote(id) })
         } else if course.canOpen {
             out.append(sapuriNewNoteExtra(course))
@@ -812,6 +823,40 @@ final class AgendaViewController: UITableViewController {
             }
         }
         return best?.course
+    }
+
+    /// 講座の専用テキスト（題名に「テキスト」があり、講座の名前に合うノート）。無ければ nil。
+    private func sapuriTextID(course: SapuriCourse) -> String? {
+        let cacheKey = "text:" + course.key
+        if let cached = sapuriNoteCache[cacheKey] { return cached.isEmpty ? nil : cached }
+        guard let store = hub.documents else { return nil }
+        let candidates = store.listNotes().map { SapuriTextFinder.Candidate(id: $0.id, title: $0.title, updatedAt: $0.updatedAt) }
+        let hit = SapuriTextFinder.bestText(names: [course.title, course.label, course.displayLabel], candidates: candidates)
+        sapuriNoteCache[cacheKey] = hit?.id ?? ""
+        return hit?.id
+    }
+
+    /// テキストを開く。講の番号が分かり、テキストが PDF から作ったノートなら、その講のページへ。
+    private func openText(_ id: String, lecture: Int?) {
+        guard let store = hub.documents, store.exists(id: id) else {
+            message("テキストがこの端末にありません")
+            return
+        }
+        guard let lecture, let document = try? store.load(id: id) else {
+            AppNavigation.openNote(id: id, store: store, in: navigationController)
+            return
+        }
+        let pdfURL = store.pdfURL(noteID: id)
+        let pageMap = PDFPageMapFile.read(store.pageMapURL(noteID: id))
+        let pageIDs = document.pages.map(\.id)
+        Task { [weak self] in
+            let pdfIndex = await Task.detached(priority: .userInitiated) {
+                SapuriTextFinder.pdfPageIndex(of: lecture, pdfURL: pdfURL)
+            }.value
+            guard let self else { return }
+            let index = pdfIndex.flatMap { SapuriTextFinder.notePageIndex(pdfIndex: $0, pageMap: pageMap, pageIDs: pageIDs) }
+            AppNavigation.openNote(id: id, store: store, in: self.navigationController, pageIndex: index)
+        }
     }
 
     /// 講座のノート（題名に「スタサプ」と講座名か教科名があるノート。いちばん新しいもの）。

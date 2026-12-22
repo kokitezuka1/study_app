@@ -116,6 +116,9 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private lazy var imageBackgrounds = PageImageBackgrounds(directory: store.images.directory)
     /// いま敷いている（敷こうとしている）背景画像（ページの id → 画像のキー）。
     private var shownImageBackgrounds: [String: String] = [:]
+    /// 背景を取れなかった時の頼み直し（1つだけ待たせる）と、その回数（開いている間）。
+    private var backgroundRetryTask: Task<Void, Never>?
+    private var backgroundRetryCount = 0
     /// いま背景に欲しい細かさ（ページの id → PDF の1点あたりのピクセル数）。描き上がった画像はこれと同じ時だけ敷く。
     private var wantedBackgrounds: [String: Double] = [:]
     private var penItems: [UIBarButtonItem] = []
@@ -648,7 +651,10 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     /// PDF の背景のあるページは、PDF のほうを使う。
     private func updateImageBackgrounds(visible: CGRect) {
         let pdf = pdfBackgrounds
-        for (view, page) in zip(pageViews, document.pages) where view.pageID == page.id {
+        // 並びが一時的にずれていても（ページを足した直後など）飛ばさないよう、id で引く（12/22 背景が白いまま）。
+        let pagesByID = Dictionary(document.pages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for view in pageViews {
+            guard let page = pagesByID[view.pageID] else { continue }
             if pdf?.hasBackground(pageID: page.id) == true, !page.usesTemplate { continue }
             let pageID = page.id
             let wanted = view.frame.intersects(visible) ? page.imageKey : ""
@@ -659,13 +665,28 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
                 continue
             }
             imageBackgrounds.load(page, failed: { [weak self] in
-                // 読めなかった・取れなかった: 「敷いた」印を外す（次にページが見えた時・同期で届いた時にもう一度頼む）。
+                // 読めなかった・取れなかった: 「敷いた」印を外し、少し待ってもう一度頼む（スクロールしなくても）。
                 guard let self, self.shownImageBackgrounds[pageID] == wanted else { return }
                 self.shownImageBackgrounds[pageID] = nil
+                self.scheduleBackgroundRetry()
             }) { [weak self, weak view] rendered in
                 guard let self, let view, self.shownImageBackgrounds[pageID] == wanted else { return }
                 view.setBackground(rendered)
             }
+        }
+    }
+
+    /// 背景を取れなかったページのために、少し後で見えているページの背景を頼み直す（続けて失敗した時は間を空ける）。
+    private func scheduleBackgroundRetry() {
+        guard backgroundRetryTask == nil, backgroundRetryCount < 5 else { return }
+        backgroundRetryCount += 1
+        let delay = UInt64(min(30, 3 * backgroundRetryCount)) * 1_000_000_000
+        backgroundRetryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: delay)
+            guard let self, !Task.isCancelled else { return }
+            self.backgroundRetryTask = nil
+            guard self.isViewLoaded, self.view.window != nil else { return }
+            self.updateVisiblePages()
         }
     }
 

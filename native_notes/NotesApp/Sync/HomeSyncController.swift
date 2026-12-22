@@ -371,7 +371,13 @@ final class HomeSyncController {
         Task { await engine.noteOpened(noteID) }
         // PDF の背景がまだ届いていなければ、ここで取る（取れたら編集画面が読み直す）。
         if let pdfs = pdfBackgrounds {
-            Task { await pdfs.ensurePDF(noteID: noteID) }
+            // 取れなかった時（つながりが弱い時など）は、少し間を空けてもう2回だけ頼む（背景が白いまま残らないように）。
+            Task {
+                for delay: UInt64 in [0, 3, 10] {
+                    if delay > 0 { try? await Task.sleep(nanoseconds: delay * 1_000_000_000) }
+                    if await pdfs.ensurePDF(noteID: noteID) { return }
+                }
+            }
         }
     }
 

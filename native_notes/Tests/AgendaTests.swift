@@ -317,6 +317,23 @@ final class AgendaTests: XCTestCase {
         XCTAssertEqual(s.currentWeekIndex(date(2026, 12, 10)), 1)
     }
 
+    func testSapuriTextFinderPicksTheMatchingText() {
+        let d = Date(timeIntervalSince1970: 0)
+        let texts = [
+            SapuriTextFinder.Candidate(id: "kanbun", title: "[新版] ベーシックレベル漢文-テキスト", updatedAt: d),
+            SapuriTextFinder.Candidate(id: "bunpo", title: "[新版] 高1・高2 古文<文法編>-テキスト", updatedAt: d),
+            SapuriTextFinder.Candidate(id: "dokkai", title: "高1・高2 古文<読解編>-テキスト", updatedAt: d),
+            SapuriTextFinder.Candidate(id: "note", title: "漢文のノート", updatedAt: d),
+        ]
+        XCTAssertEqual(SapuriTextFinder.bestText(names: ["【新版】ベーシックレベル漢文", "漢文"], candidates: texts)?.id, "kanbun")
+        XCTAssertEqual(SapuriTextFinder.bestText(names: ["高1・高2 古文＜文法編＞"], candidates: texts)?.id, "bunpo")
+        XCTAssertEqual(SapuriTextFinder.bestText(names: ["古文 読解編"], candidates: texts)?.id, "dokkai")
+        XCTAssertNil(SapuriTextFinder.bestText(names: ["化学基礎"], candidates: texts))
+        XCTAssertEqual(SapuriTextFinder.lectureNumber(in: "漢文スタサプ第１講(基礎知識)"), 1)
+        XCTAssertEqual(SapuriTextFinder.lectureNumber(in: "第 12 講"), 12)
+        XCTAssertEqual(SapuriTextFinder.notePageIndex(pdfIndex: 3, pageMap: ["a": 2, "b": 3], pageIDs: ["a", "b"]), 1)
+    }
+
     func testSapuriCarriesUnfinishedLecturesToThisWeek() throws {
         let text = sapuriText.replacingOccurrences(of: #""lectures":[1,2],"status":["done","done"]"#,
                                                    with: #""lectures":[1,2],"status":["done","todo"]"#)
