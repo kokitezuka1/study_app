@@ -223,7 +223,7 @@ final class RecordingTests: XCTestCase {
     // MARK: 文字起こし・要約の形
 
     func testInsightDecodesBothKeyStylesAndSkipsEmptyText() throws {
-        let data = json(#"{"segments":[{"s":0,"e":1500,"t":" こんにちは "},{"start":1500,"end":3000.9,"text":"二つ目"},{"s":3000,"e":4000,"t":"  "}],"summary":"# 要点","transcribedAt":1733900000000,"summarizedAt":null}"#)
+        let data = json(##"{"segments":[{"s":0,"e":1500,"t":" こんにちは "},{"start":1500,"end":3000.9,"text":"二つ目"},{"s":3000,"e":4000,"t":"  "}],"summary":"# 要点","transcribedAt":1733900000000,"summarizedAt":null}"##)
         let insight = try JSONDecoder().decode(RecordingInsight.self, from: data)
         XCTAssertEqual(insight.segments, [
             TranscriptSegment(startMilliseconds: 0, endMilliseconds: 1500, text: "こんにちは"),
