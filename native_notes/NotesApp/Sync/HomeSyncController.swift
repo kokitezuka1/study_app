@@ -135,6 +135,11 @@ final class HomeSyncController {
 
     /// 設定がそろっていれば同期を始める（そろっていなければ何もしない）。
     func start() {
+        // シミュレーターでは、-AllowHomeSync を付けた時だけ（設定画面からつなぎ直しても同じ）。
+        guard AppServices.homeSyncAllowed else {
+            publish(HomeSyncSnapshot())
+            return
+        }
         guard engine == nil, isConfigured else {
             publish(engine == nil ? HomeSyncSnapshot() : snapshot)
             return
