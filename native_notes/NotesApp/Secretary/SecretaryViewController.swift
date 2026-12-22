@@ -147,6 +147,9 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
         table.register(SecretaryBubbleCell.self, forCellReuseIdentifier: SecretaryBubbleCell.reuseID)
         table.register(SecretaryCaptionCell.self, forCellReuseIdentifier: SecretaryCaptionCell.reuseID)
         table.register(UITableViewCell.self, forCellReuseIdentifier: "earlier")
+        // 会話の表だけ黒い四角に見えないよう、ホームと同じ背景を透かす（12/23 シミュレーター確認）。
+        table.backgroundColor = .clear
+        didTable.backgroundColor = .clear
         didTable.register(UITableViewCell.self, forCellReuseIdentifier: "did")
         didTable.isHidden = true
     }

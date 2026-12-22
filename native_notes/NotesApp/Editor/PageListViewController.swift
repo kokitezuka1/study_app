@@ -115,17 +115,24 @@ final class PageListViewController: UIViewController, UICollectionViewDelegate, 
     }
 
     /// 幅に合わせて、1枚 150〜190 点ほどの列にする。
+    ///
+    /// 1枚の幅は列の数から決めて、はっきり渡す（12/23 シミュレーター確認: サムネイルが一覧の幅いっぱいの1枚になり、
+    /// 2列目が画面の外にはみ出していた。`repeatingSubitem:count:` は、旧い `subitem:count:` と違って
+    /// 部品の幅（ここでは fractionalWidth(1) = 列の幅いっぱい）をそのまま使うため）。
     private static func layout() -> UICollectionViewLayout {
         UICollectionViewCompositionalLayout { _, environment in
             let width = environment.container.effectiveContentSize.width
             let columns = max(2, Int((width - 32) / 170))
-            let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(240)))
+            let spacing: CGFloat = 16
+            let usable = max(width - 40 - spacing * CGFloat(columns - 1), CGFloat(columns) * 60)
+            let itemWidth = (usable / CGFloat(columns)).rounded(.down)
+            let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .absolute(itemWidth), heightDimension: .estimated(240)))
             let group = NSCollectionLayoutGroup.horizontal(
                 layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .estimated(240)),
                 repeatingSubitem: item,
                 count: columns
             )
-            group.interItemSpacing = .fixed(16)
+            group.interItemSpacing = .fixed(spacing)
             let section = NSCollectionLayoutSection(group: group)
             section.interGroupSpacing = 20
             section.contentInsets = .init(top: 16, leading: 20, bottom: 24, trailing: 20)
@@ -404,6 +411,11 @@ final class PageThumbnailCell: UICollectionViewCell {
         imageView.layer.cornerCurve = .continuous
         imageView.clipsToBounds = true
         imageView.translatesAutoresizingMaskIntoConstraints = false
+        // 絵の大きさ（何千点もある）でセルの高さが決まらないよう、形はページの縦横比に任せる。
+        imageView.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        imageView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        imageView.setContentHuggingPriority(.defaultLow, for: .vertical)
+        imageView.setContentHuggingPriority(.defaultLow, for: .horizontal)
         frameView.addSubview(imageView)
 
         numberLabel.font = .preferredFont(forTextStyle: .footnote)
@@ -449,7 +461,7 @@ final class PageThumbnailCell: UICollectionViewCell {
     func configure(number: Int, total: Int, aspect: Double, isCurrent: Bool, isBookmarked: Bool) {
         aspectConstraint?.isActive = false
         aspectConstraint = frameView.heightAnchor.constraint(equalTo: frameView.widthAnchor, multiplier: CGFloat(1 / max(aspect, 0.1)))
-        aspectConstraint?.priority = .defaultHigh
+        aspectConstraint?.priority = .init(999)
         aspectConstraint?.isActive = true
         isCurrentPage = isCurrent
         numberLabel.text = "\(number)"

@@ -34,6 +34,7 @@ final class NoteSearchViewController: UIViewController, UISearchBarDelegate, UIT
     private let counterLabel = UILabel()
     private let previousButton = UIButton(type: .system)
     private let nextButton = UIButton(type: .system)
+    private let closeButton = UIButton(type: .system)
     private let counterRow = UIStackView()
     private let progressView = UIProgressView(progressViewStyle: .default)
     private let progressLabel = UILabel()
@@ -89,6 +90,16 @@ final class NoteSearchViewController: UIViewController, UISearchBarDelegate, UIT
         counterRow.addArrangedSubview(UIView())
         counterRow.addArrangedSubview(previousButton)
         counterRow.addArrangedSubview(nextButton)
+        // 閉じるボタン（12/23 シミュレーター確認: iPad で閉じる手段が見えず、戻るボタンも効かなかった。
+        // 検索欄の「キャンセル」は文字を打っている間しか出ない）。
+        closeButton.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
+        closeButton.tintColor = .secondaryLabel
+        closeButton.accessibilityLabel = "閉じる"
+        closeButton.accessibilityIdentifier = "searchClose"
+        closeButton.addAction(UIAction { [weak self] _ in self?.close() }, for: .primaryActionTriggered)
+        closeButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        closeButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        counterRow.addArrangedSubview(closeButton)
 
         progressLabel.font = .preferredFont(forTextStyle: .caption1)
         progressLabel.textColor = .secondaryLabel
@@ -238,7 +249,8 @@ final class NoteSearchViewController: UIViewController, UISearchBarDelegate, UIT
         close()
     }
 
-    private func close() {
+    /// 検索の画面を閉じる（編集画面の検索ボタンをもう一度押した時も）。
+    func close() {
         stopIndexing()
         dismiss(animated: true)
         delegate?.noteSearchDidClose(self)

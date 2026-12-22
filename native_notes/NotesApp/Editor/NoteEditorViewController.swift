@@ -91,6 +91,9 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private(set) var fingerDrawingOn = false
     /// 狭い画面で下のツールバーに出しているペンの数（入らないペンは「⋯ › ペン」）と、その時の幅。
     private var compactPenCount = 0
+    /// 広い画面でも、バーの幅が足りない時（iPad の縦など）は、ページ一覧と AI を「⋯」の中へ移す（12/23 シミュレーター確認:
+    /// 縦向きでペン・消しゴムが右上の「»」に隠れていた）。
+    fileprivate var regularBarIsNarrow = false
     private var compactToolbarWidth: CGFloat = 0
     /// 中身を見せている付箋（ノートを開き直すと隠れた状態に戻る。Dart の _revealedStickers と同じ）。
     private var revealedStickers: Set<String> = []
@@ -384,7 +387,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         // 狭い画面で幅が変わったら（回転など）、下のツールバーに入るペンの数を数え直す。
         if isCompactWidth, abs(view.bounds.width - compactToolbarWidth) > 1 {
             applyBarLayout()
-        } else if !isCompactWidth, noteTabs.tabsInBar, abs(view.bounds.width - toolRowLaidOutWidth) > 1 {
+        } else if !isCompactWidth, abs(view.bounds.width - toolRowLaidOutWidth) > 1 {
             // 道具の段は、回転（縦・横）で幅が変わったら並べ直す（入るペンの数が変わる）。
             toolRowLaidOutWidth = view.bounds.width
             applyBarLayout()
@@ -1967,7 +1970,11 @@ final class PageNumberBadge: UIView {
 extension NoteEditorViewController: NoteSearchDelegate {
     /// 検索の画面を出す（開いていれば、検索の欄に戻る）。
     private func showSearch() {
-        if let searchPanel, searchPanel.presentingViewController != nil { return }
+        // 出ている時にもう一度押したら閉じる（12/23 シミュレーター確認: 押しても閉じなかった）。
+        if let searchPanel, searchPanel.presentingViewController != nil {
+            searchPanel.close()
+            return
+        }
         endTextEditing()
         let panel = NoteSearchViewController(index: textIndex, query: searchQuery)
         panel.delegate = self
@@ -2376,6 +2383,12 @@ extension NoteEditorViewController {
             deleteStudyGuide: { [weak self] id in self?.deleteStudyGuide(id) }
         )
         var elements: [UIMenuElement] = isCompactWidth ? compactMenuElements() : []
+        if !isCompactWidth, regularBarIsNarrow {
+            elements.append(UIMenu(options: .displayInline, children: [
+                UIMenu(title: "ページ", image: UIImage(systemName: "square.grid.2x2"), children: pageMenuElements()),
+                UIMenu(title: "AI", image: UIImage(systemName: "sparkles"), children: aiMenuElements()),
+            ]))
+        }
         if !isCompactWidth, let pensMenu = hiddenPenMenu() {
             elements.append(UIMenu(options: .displayInline, children: [pensMenu]))
         }
@@ -2473,14 +2486,19 @@ extension NoteEditorViewController {
             NoteTabsSettings.setChromeHidden(!NoteTabsSettings.chromeHidden())
         })
         chrome.accessibilityLabel = hidden ? "タブと道具を出す" : "タブと道具を隠す"
-        groups.append(UIBarButtonItemGroup.fixedGroup(items: [chrome]))
+        chrome.title = chrome.accessibilityLabel
+        moreItem.title = "その他"
         if isCompactWidth {
-            // 狭い画面: 検索・ページ・AI は「⋯」の上に入れる（compactMenuElements）。
+            // 狭い画面: 検索・ページ・AI・タブと道具を隠す は「⋯」の上に入れる（compactMenuElements）。
+            // 目のボタンもバーに置くと、iPhone では右の2つがまとめて名前のない「⋯」に畳まれていた（12/23 シミュレーター確認）。
             groups.append(UIBarButtonItemGroup.fixedGroup(items: [moreItem]))
         } else {
+            groups.append(UIBarButtonItemGroup.fixedGroup(items: [chrome]))
             // アウトライン（目次としおり）は前のアプリのツールバーと同じく、すぐ押せる所に置く（12/22。今までは
             // ページ一覧の長押しのメニューの中だけで、見つからなかった）。
-            groups.append(UIBarButtonItemGroup.fixedGroup(items: [searchItem, tocItem, pageListItem, aiItem, moreItem]))
+            let items = regularBarIsNarrow ? [searchItem, tocItem, moreItem]
+                                           : [searchItem, tocItem, pageListItem, aiItem, moreItem]
+            groups.append(UIBarButtonItemGroup.fixedGroup(items: items))
         }
         navigationItem.trailingItemGroups = groups
     }
@@ -3036,14 +3054,29 @@ extension NoteEditorViewController {
             setToolbarItems(NoteTabsSettings.chromeHidden() ? nil
                             : EditorCompactToolbar.spaced(items) { UIBarButtonItem.flexibleSpace() }, animated: false)
         } else {
-            compactPenCount = shownPens
             compactToolbarWidth = 0
             setToolbarItems(nil, animated: false)
-            // 書く道具 ／ 覚える道具 を別のまとまりに（docs/DESIGN-RULES.md）。＋ はいつも右端に1つで置く。
+            // 幅が足りない時（iPad の縦など）は、右の並びを短くし、真ん中に入るだけのペンを出す。
+            // 入りきらないペンは「⋯ › ペン」から選ぶ（hiddenPenMenu）。道具がバーの「»」に隠れないようにするため。
+            let width = view.bounds.width
+            regularBarIsNarrow = width < 1180
             let shownIDs = layout.items.filter { $0 != .pens || shownPens > 0 }
-            let rows = EditorToolbarLayout.groups(of: shownIDs)
-                .map { row($0, pens: shownPens) }
+            let groupedIDs = EditorToolbarLayout.groups(of: shownIDs)
+            let otherCount = groupedIDs.map { row($0, pens: 0).count }.reduce(0, +) + 1
+            let trailingCount = (regularBarIsNarrow ? 4 : 6) + (KobunTools.isClassical(document) ? 1 : 0)
+            let pens = width > 0
+                ? Self.toolRowPenCount(totalPens: shownPens, otherItems: otherCount, groups: groupedIDs.count + 1,
+                                       width: width - CGFloat(2 + trailingCount) * 52 - 120)
+                : shownPens
+            compactPenCount = pens
+            toolRowLaidOutWidth = width
+            let rows = groupedIDs
+                .map { row($0, pens: pens) }
                 .filter { !$0.isEmpty } + [[insertItem]]
+            // 入りきらずにバーの「»」へ回った時も、アイコンだけでなく名前が出るようにする。
+            for item in rows.joined() where item.title == nil && item.image != nil {
+                item.title = item.accessibilityLabel
+            }
             if NoteTabsSettings.chromeHidden() {
                 // タブと道具を隠すモード: 道具は出さない（右上の目のボタンで戻す）。
                 navigationItem.centerItemGroups = []
@@ -3099,6 +3132,10 @@ extension NoteEditorViewController {
             UIAction(title: "アウトライン", image: UIImage(systemName: "list.bullet.indent")) { [weak self] _ in self?.showToc() },
             UIMenu(title: "ページ", image: UIImage(systemName: "square.grid.2x2"), children: pageMenuElements()),
             UIMenu(title: "AI", image: UIImage(systemName: "sparkles"), children: aiMenuElements()),
+            UIAction(title: NoteTabsSettings.chromeHidden() ? "タブと道具を出す" : "タブと道具を隠す",
+                     image: UIImage(systemName: NoteTabsSettings.chromeHidden() ? "eye" : "eye.slash")) { _ in
+                NoteTabsSettings.setChromeHidden(!NoteTabsSettings.chromeHidden())
+            },
             UIAction(title: "暗記マーカーを見せる・隠す", image: revealItem.image,
                      attributes: revealItem.isEnabled ? [] : .disabled) { [weak self] _ in
                 self?.toggleStickersOnMostVisiblePage()
