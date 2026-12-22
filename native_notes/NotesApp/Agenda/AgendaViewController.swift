@@ -334,7 +334,7 @@ final class AgendaViewController: UITableViewController {
         rows += s.verified.map { .sapuri($0) }
         return [Section(
             header: "今週の受講(スタサプ)", headerDetail: "確認済み \(s.verified.count)/\(all)",
-            footer: "チェックは自己申告です。スタサプでの完了は、受講予定表に反映されたときに「確認済み」になります。",
+            footer: "チェックは自己申告です。スタサプでの完了は、受講予定表に反映されたときに「確認済み」になります。前の週に終わらなかった講は、今週に持ち越して先に出します。",
             rows: rows
         )]
     }
@@ -385,7 +385,8 @@ final class AgendaViewController: UITableViewController {
             return checkCell(item, at: indexPath, prominent: false, tint: .tintColor)
         case .sapuri(let p):
             let cell = tableView.dequeueReusableCell(withIdentifier: AgendaCheckCell.reuseID, for: indexPath)
-            let badge = p.verified ? "スタサプで確認済み" : (p.selfReported ? "自己申告済み" : nil)
+            let badge = p.verified ? "スタサプで確認済み"
+                : (p.selfReported ? "自己申告済み" : (p.isCarried ? SapuriService.carriedLabel(p.carriedFrom) : nil))
             let detail = [(!p.course.selfOnly && !p.name.isEmpty) ? p.name : nil, badge].compactMap { $0 }.joined(separator: "\n")
             (cell as? AgendaCheckCell)?.configure(
                 .init(title: "\(p.course.displayLabel) \(p.course.lectureTitle(p.n))",

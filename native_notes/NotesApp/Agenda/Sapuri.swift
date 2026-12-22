@@ -264,7 +264,10 @@ struct SapuriPending: Equatable, Sendable {
     var name: String
     var status: SapuriStatus
     var selfReported: Bool
+    /// 前の週から持ち越した講なら、その週の月曜（YYYY-MM-DD）。今週の分は空。
+    var carriedFrom = ""
     var verified: Bool { status == .done }
+    var isCarried: Bool { !carriedFrom.isEmpty }
 }
 
 /// 受講予定表。kv `sapuri:schedule`（確認済みの状態）を読み、自己申告だけを kv `sapuri:selfReport` に書く。
@@ -382,17 +385,40 @@ final class SapuriService {
     }
 
     /// その日を含む週の講義（スタサプでの状態つき）。
+    /// 前の週までに終わらなかった講（スタサプで完了でも自己申告でもないもの）は、今週の分の前に持ち越して出す
+    /// （12/22 本人「未達の部分は来週に持ち越して進めるようにして」）。表（サーバーの受講予定表）は変えない。
     func pending(for date: String) -> [SapuriPending] {
         guard let s = schedule, let week = s.weekOf(date: date) else { return [] }
         var out: [SapuriPending] = []
         for c in s.courses {
             let cell = week.cell(c.key)
+            let thisWeek = Set(cell.lectures)
+            var seen = Set<Int>()
+            // 古い週から順に、終わっていない講を持ち越す（同じ講が2つの週にあれば古い方の1回だけ）。
+            for past in s.weeks where past.start < week.start {
+                let old = past.cell(c.key)
+                for n in old.lectures where !thisWeek.contains(n) && !seen.contains(n) {
+                    let status = old.statusOf(n)
+                    let doneOnServer = status == .done || c.lecture(n)?.status == .done
+                    guard !doneOnServer, !isSelfReported(c.key, n) else { continue }
+                    seen.insert(n)
+                    out.append(SapuriPending(course: c, n: n, name: c.lecture(n)?.name ?? "",
+                                             status: status, selfReported: false, carriedFrom: past.start))
+                }
+            }
             for n in cell.lectures {
                 out.append(SapuriPending(course: c, n: n, name: c.lecture(n)?.name ?? "",
                                          status: cell.statusOf(n), selfReported: isSelfReported(c.key, n)))
             }
         }
         return out
+    }
+
+    /// 持ち越しの印（「12/7の週から」）。
+    nonisolated static func carriedLabel(_ start: String) -> String {
+        let parts = start.split(separator: "-")
+        guard parts.count == 3, let m = Int(parts[1]), let d = Int(parts[2]) else { return "前の週から" }
+        return "\(m)/\(d)の週から持ち越し"
     }
 
     /// 予定の画面に出す今週の受講: 過ぎた週なら空。まだ確認されていないものを先に。

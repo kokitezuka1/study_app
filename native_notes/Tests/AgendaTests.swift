@@ -317,6 +317,20 @@ final class AgendaTests: XCTestCase {
         XCTAssertEqual(s.currentWeekIndex(date(2026, 12, 10)), 1)
     }
 
+    func testSapuriCarriesUnfinishedLecturesToThisWeek() throws {
+        let text = sapuriText.replacingOccurrences(of: #""lectures":[1,2],"status":["done","done"]"#,
+                                                   with: #""lectures":[1,2],"status":["done","todo"]"#)
+        let hub = makeHub([SapuriService.scheduleKey: .string(text)], now: date(2026, 12, 10))
+        let svc = hub.sapuri
+        let pending = svc.pending(for: "2026-12-10")
+        XCTAssertEqual(pending.map { "\($0.course.key)#\($0.n)" },
+                       ["zeta#2", "zeta#3", "zeta#4", "zeta#5", "zeta#8", "alpha#1", "alpha#2"], "持ち越しは今週の分の前")
+        XCTAssertEqual(pending.first?.carriedFrom, "2026-11-30")
+        XCTAssertEqual(SapuriService.carriedLabel("2026-11-30"), "11/30の週から持ち越し")
+        svc.setSelfReported("zeta", 2, true)
+        XCTAssertFalse(svc.pending(for: "2026-12-10").contains { $0.isCarried }, "自分で済ませた講は持ち越さない")
+    }
+
     func testSapuriSelfReportAndAgendaSection() throws {
         let hub = makeHub([SapuriService.scheduleKey: .string(sapuriText)], now: date(2026, 12, 10))
         let svc = hub.sapuri

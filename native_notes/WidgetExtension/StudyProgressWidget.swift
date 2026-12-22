@@ -51,6 +51,8 @@ struct StudyProgressWidget: Widget {
             StudyProgressView(entry: entry)
                 .containerBackground(for: .widget) { StudyWidgetBackground() }
         }
+        // 余白はこちらで決める（外の枠と中の板の隙間を、上下左右と板どうしで同じにする。12/22「上の隙間が狭くてださい」）。
+        .contentMarginsDisabled()
         .configurationDisplayName("今日の進み具合")
         .description("今日の予定の進み具合と、今週の受講の達成度を見られます。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
@@ -77,15 +79,23 @@ struct StudyWidgetBackground: View {
     }
 }
 
-/// ガラスの板（中・大の区切り）。
+/// 外の枠と中の板、板どうしの隙間（どこも同じ）。
+enum StudyWidgetMetrics {
+    static let gap: CGFloat = 12
+    /// 小（板が無い）の余白。
+    static let smallPadding: CGFloat = 16
+}
+
+/// ガラスの板（中・大の区切り）。角は外の枠と同じ中心の丸み（ContainerRelativeShape）。
 struct StudyGlassPanel<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         content
-            .padding(10)
+            .padding(StudyWidgetMetrics.gap)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
+            .background(.white.opacity(0.10), in: ContainerRelativeShape())
+            .overlay(ContainerRelativeShape().strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
+            .clipShape(ContainerRelativeShape())
     }
 }
 
@@ -128,7 +138,7 @@ struct StudyBar: View {
     private var fraction: Double { total == 0 ? 0 : min(1, Double(done) / Double(total)) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Text(name).font(.caption.weight(.medium)).lineLimit(1)
                 Spacer(minLength: 4)
@@ -141,7 +151,7 @@ struct StudyBar: View {
                         .widgetAccentable()
                 }
             }
-            .frame(height: 6)
+            .frame(height: 5)
         }
     }
 }
@@ -195,12 +205,13 @@ struct StudyProgressView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(StudyWidgetMetrics.smallPadding)
         .widgetURL(StudyWidgetLink.agenda)
     }
 
     // 中: 左に今日の輪と次にやること、右に講座ごとの受講の棒。
     private var medium: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: StudyWidgetMetrics.gap) {
             Link(destination: StudyWidgetLink.agenda) {
                 StudyGlassPanel {
                     VStack(alignment: .leading, spacing: 6) {
@@ -221,16 +232,17 @@ struct StudyProgressView: View {
                 StudyGlassPanel { lectureList(limit: 3) }
             }
         }
+        .padding(StudyWidgetMetrics.gap)
     }
 
     // 大: 上にまとまりごとの棒、下に講座ごとの受講の棒。
     private var large: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: StudyWidgetMetrics.gap) {
             Link(destination: StudyWidgetLink.agenda) {
                 StudyGlassPanel {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 12) {
-                            StudyRing(done: done, total: total, lineWidth: 9, tint: todayTint).frame(width: 72, height: 72)
+                            StudyRing(done: done, total: total, lineWidth: 8, tint: todayTint).frame(width: 64, height: 64)
                             VStack(alignment: .leading, spacing: 3) {
                                 Label("今日の予定", systemImage: "checklist").font(.subheadline.weight(.semibold))
                                 Text(remainingText).font(.caption.weight(.semibold))
@@ -239,21 +251,24 @@ struct StudyProgressView: View {
                                 }
                             }
                         }
-                        ForEach(Array(blocks.prefix(4).enumerated()), id: \.offset) { _, b in
+                        ForEach(Array(blocks.prefix(3).enumerated()), id: \.offset) { _, b in
                             StudyBar(name: b.name, done: b.done, total: b.total, tint: todayTint)
                         }
                     }
                 }
+                // 上の板は中身の高さだけ。残りを受講の板に（はみ出して上の隙間が詰まらないように）。
+                .fixedSize(horizontal: false, vertical: true)
             }
             Link(destination: StudyWidgetLink.sapuri) {
-                StudyGlassPanel { lectureList(limit: 5) }
+                StudyGlassPanel { lectureList(limit: max(2, 5 - max(0, blocks.count - 2))) }
             }
         }
+        .padding(StudyWidgetMetrics.gap)
     }
 
     @ViewBuilder
     private func lectureList(limit: Int) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Label(p.weekLabel.isEmpty ? "今週の受講" : "受講（\(p.weekLabel)）", systemImage: "play.rectangle")
                     .font(.caption.weight(.semibold)).lineLimit(1)
