@@ -739,6 +739,9 @@ final class AgendaViewController: UITableViewController {
         if !noteID.isEmpty, !(primaryIsNote && noteID == item.noteId) {
             let id = noteID
             out.append(.init(title: "ノート", symbol: "book.fill") { [weak self] in self?.openNote(id) })
+        } else if noteID.isEmpty, let course, course.canOpen {
+            // スタサプのボタンがある行には、ノートが見つからなくてもノートのボタンを出す（押すと講座のノートを作って開く）。
+            out.append(sapuriNewNoteExtra(course))
         }
         if let course, course.canOpen {
             out.append(sapuriExtra(course))
@@ -746,11 +749,36 @@ final class AgendaViewController: UITableViewController {
         return out
     }
 
+    /// 講座のノートがまだ無い時のノートのボタン。押すと「<講座名> スタサプ」のノートを作って開く
+    /// （次からは題名で見つかるので、同じノートが開く）。
+    private func sapuriNewNoteExtra(_ course: SapuriCourse) -> AgendaCheckCell.Extra {
+        let title = "\(course.displayLabel) スタサプ"
+        let key = course.key
+        return .init(title: "ノート", symbol: "book") { [weak self] in
+            guard let self, let store = self.hub.documents else { return }
+            // 押すまでの間に別の端末から届いていれば、それを開く。
+            self.sapuriNoteCache[key] = nil
+            if let id = self.sapuriNoteID(course: course, subject: "") {
+                self.openNote(id)
+                return
+            }
+            do {
+                let doc = try store.create(title: title)
+                self.sapuriNoteCache[key] = doc.id
+                self.openNote(doc.id)
+            } catch {
+                self.message("ノートを作れませんでした")
+            }
+        }
+    }
+
     /// 今週の受講の行の右に並べるボタン（講座のノートとスタサプ）。
     private func lectureExtras(course: SapuriCourse, subject: String) -> [AgendaCheckCell.Extra] {
         var out: [AgendaCheckCell.Extra] = []
         if let id = sapuriNoteID(course: course, subject: subject) {
             out.append(.init(title: "ノート", symbol: "book.fill") { [weak self] in self?.openNote(id) })
+        } else if course.canOpen {
+            out.append(sapuriNewNoteExtra(course))
         }
         if course.canOpen { out.append(sapuriExtra(course)) }
         return out
