@@ -20,6 +20,16 @@ final class AppServices {
         sync = HomeSyncController.make(store: store, cards: cards)
     }
 
+    /// 家のサーバーとの同期を始めてよいか。シミュレーターでは、本物のノート（サーバーの94件など）に
+    /// 触れないよう、起動引数 `-AllowHomeSync` を付けた時だけ同期する（12/22 シミュレーターでの確認用）。
+    static var homeSyncAllowed: Bool {
+        #if targetEnvironment(simulator)
+        return ProcessInfo.processInfo.arguments.contains("-AllowHomeSync")
+        #else
+        return true
+        #endif
+    }
+
     /// アプリの起動時に一度だけ呼ぶ。
     static func start(store: DocumentStore, cards: CardLibrary) {
         guard shared == nil else { return }
@@ -33,7 +43,7 @@ final class AppServices {
         store.warmList {
             // ネットの様子の見張り（家のサーバーに届かないときの言い方と、Wi-Fi に入ったときのつなぎ直し）。
             HomeNetworkMonitor.start()
-            services.sync.start()
+            if Self.homeSyncAllowed { services.sync.start() }
             NotificationService.shared.start()
             // 予定が変わるたびに予定の通知を予約し直し、押したら予定を開く。
             AgendaNotificationBridge.shared.start(hub: services.agenda)
