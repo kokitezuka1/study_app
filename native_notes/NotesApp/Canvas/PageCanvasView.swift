@@ -1658,8 +1658,14 @@ extension PageCanvasView: @preconcurrency ImageAnalysisInteractionDelegate {
         configuration.locales = ["ja-JP", "en-US"]
         let request = configuration
         Task { @MainActor [weak self] in
-            // ページを並べる間の読み込みと重ならないよう、少し待ってから読む。
-            try? await Task.sleep(nanoseconds: 400_000_000)
+            // 文字の読み取り（Vision）は重い。スクロールの最中や、画面の外（先に背景を敷いておく上下のページ）では読まず、
+            // スクロールが止まって画面に見えている時だけ読む（12/22「PDF が重い」: 敷くたびに全部のページを読んでいた）。
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            while true {
+                guard let self, self.liveTextToken == token, self.window != nil else { return }
+                if self.isOnScreenAndStill { break }
+                try? await Task.sleep(nanoseconds: 400_000_000)
+            }
             guard let self, self.liveTextToken == token else { return }
             let analysis = try? await LiveTextShared.analyzer.analyze(box.image, configuration: request)
             guard self.liveTextToken == token, let analysis, let interaction = self.liveText else { return }
@@ -1667,6 +1673,22 @@ extension PageCanvasView: @preconcurrency ImageAnalysisInteractionDelegate {
             interaction.preferredInteractionTypes = self.pencilHovering ? [] : .textSelection
             self.restrictLiveTextToFinger()
         }
+    }
+
+    /// 画面に見えていて、外側のスクロール（めくり・拡大）が止まっているか。
+    fileprivate var isOnScreenAndStill: Bool {
+        guard let window else { return false }
+        let frame = convert(bounds, to: window)
+        guard frame.intersects(window.bounds) else { return false }
+        var view = superview
+        while let current = view {
+            if let scroll = current as? UIScrollView,
+               scroll.isDragging || scroll.isDecelerating || scroll.isZooming || scroll.isTracking {
+                return false
+            }
+            view = current.superview
+        }
+        return true
     }
 
     /// 標準の選択が付けた手の認識を、指のタッチだけにする（ペンのタッチで選択が始まらないように）。

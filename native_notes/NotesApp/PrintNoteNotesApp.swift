@@ -97,6 +97,10 @@ struct NotesSceneView: View {
 
     var body: some View {
         NotesRootView(store: store, cards: cards, holder: holder, initialNote: initialNote, openNoteID: $openNoteID)
+            // 画面の上（時刻の帯）と下（ホームのバーの帯）まで本棚を広げる。付けないと SwiftUI が安全な領域の内側に置き、
+            // 上下の端に本棚の背景と違う色の帯が出ていた（12/22「上と下のバーが直っていない」）。
+            // 中の UIKit の画面は、ウインドウの安全な領域をそのまま受け取るので、ボタンが帯に隠れることはない。
+            .ignoresSafeArea()
             // 外から来たリンク・ファイルは、受け取ったウインドウを「いちばん新しい」にしてから、いちばん前のウインドウで扱う。
             .onOpenURL { url in
                 NotesWindowRouter.shared.markActive(holder.split)

@@ -488,9 +488,10 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         searchItem.accessibilityIdentifier = "noteSearch"
         tocItem = UIBarButtonItem(
             image: UIImage(systemName: "list.bullet.indent"),
-            primaryAction: UIAction(title: "目次") { [weak self] _ in self?.showToc() }
+            primaryAction: UIAction(title: "アウトライン") { [weak self] _ in self?.showToc() }
         )
         tocItem.accessibilityIdentifier = "toc"
+        tocItem.accessibilityLabel = "アウトライン（目次としおり）"
         aiItem = UIBarButtonItem(
             image: UIImage(systemName: "sparkles"),
             primaryAction: UIAction(title: "AIに質問") { [weak self] _ in self?.showAIChat() },
@@ -2477,7 +2478,9 @@ extension NoteEditorViewController {
             // 狭い画面: 検索・ページ・AI は「⋯」の上に入れる（compactMenuElements）。
             groups.append(UIBarButtonItemGroup.fixedGroup(items: [moreItem]))
         } else {
-            groups.append(UIBarButtonItemGroup.fixedGroup(items: [searchItem, pageListItem, aiItem, moreItem]))
+            // アウトライン（目次としおり）は前のアプリのツールバーと同じく、すぐ押せる所に置く（12/22。今までは
+            // ページ一覧の長押しのメニューの中だけで、見つからなかった）。
+            groups.append(UIBarButtonItemGroup.fixedGroup(items: [searchItem, tocItem, pageListItem, aiItem, moreItem]))
         }
         navigationItem.trailingItemGroups = groups
     }
@@ -3093,6 +3096,7 @@ extension NoteEditorViewController {
             UIAction(title: "ノート内を検索", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
                 self?.showSearch()
             },
+            UIAction(title: "アウトライン", image: UIImage(systemName: "list.bullet.indent")) { [weak self] _ in self?.showToc() },
             UIMenu(title: "ページ", image: UIImage(systemName: "square.grid.2x2"), children: pageMenuElements()),
             UIMenu(title: "AI", image: UIImage(systemName: "sparkles"), children: aiMenuElements()),
             UIAction(title: "暗記マーカーを見せる・隠す", image: revealItem.image,
