@@ -225,8 +225,13 @@ final class SettingsViewController: UITableViewController, UISearchResultsUpdati
             Group(title: "接続", footer: "同期・AI・秘書・朝の音声とPodcastがつなぐ家のサーバーを、ここ1か所で設定します。機能ごとの細かい設定も、この中にあります。", rows: [
                 Row(title: "つなぐ先", symbol: "server.rack", color: .systemGray,
                     value: {
-                        guard ConnectionSettingsStore().load().shared.address.isEmpty else { return "設定済み" }
-                        return HomeServerDefaults.bundled.hasAddress ? "組み込み" : "未設定"
+                        // アドレスだけで「設定済み」にしない（12/22 iPhone: 設定済みなのに同期・今日の予定が出ない）。
+                        let shared = ConnectionSettingsStore().load().shared
+                        if shared.address.isEmpty {
+                            return HomeServerDefaults.bundled.hasAddress ? "組み込み" : "未設定"
+                        }
+                        if shared.serverKey.isEmpty && !HomeServerDefaults.bundled.hasSyncKey { return "合言葉が未入力" }
+                        return "設定済み"
                     },
                     action: { $0.showSetting(ConnectionsSettingsViewController()) }, keywords: "サーバー 同期 合言葉"),
                 Row(title: "外からの操作", symbol: "square.stack.3d.up.fill", color: .systemPink,
