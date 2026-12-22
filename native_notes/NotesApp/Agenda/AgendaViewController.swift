@@ -10,6 +10,8 @@ final class AgendaViewController: UITableViewController {
     private var date: String
     private var sections: [Section] = []
     private var reloadScheduled = false
+    /// 講座ごとのスタサプのノート（id。無ければ空）。組み直すたびに数え直す。
+    private var sapuriNoteCache: [String: String] = [:]
     /// カードの項目をめくりに行った項目（戻ってきたら、全部済んでいれば完了にする）。
     private var pendingCards: (date: String, item: AgendaItem)?
     /// 閉じても消さない要望欄の下書き。
@@ -204,6 +206,7 @@ final class AgendaViewController: UITableViewController {
     // MARK: 中身を組む
 
     private func rebuild() {
+        sapuriNoteCache = [:]
         sections = makeSections()
         tableView.reloadData()
     }
@@ -392,7 +395,8 @@ final class AgendaViewController: UITableViewController {
                 .init(title: "\(p.course.displayLabel) \(p.course.lectureTitle(p.n))",
                       detail: detail.isEmpty ? nil : detail,
                       checked: p.verified || p.selfReported, locked: p.verified,
-                      tint: p.verified ? AgendaStyle.sapuriColor(.done) : .tintColor),
+                      tint: p.verified ? AgendaStyle.sapuriColor(.done) : .tintColor,
+                      extras: lectureExtras(course: p.course, subject: "")),
                 onToggle: p.verified ? nil : { [weak self] in
                     self?.hub.sapuri.setSelfReported(p.course.key, p.n, !p.selfReported)
                 }
@@ -416,7 +420,7 @@ final class AgendaViewController: UITableViewController {
         (cell as? AgendaCheckCell)?.configure(
             .init(title: item.task, detail: detail.isEmpty ? nil : detail, checked: checked, tint: tint,
                   prominent: prominent, actionTitle: target?.short, actionSymbol: target?.symbol,
-                  actionTint: target?.tint ?? .tintColor),
+                  actionTint: target?.tint ?? .tintColor, extras: extras(for: item, primary: target)),
             onToggle: { [weak self] in self?.toggle(item) },
             onAction: target?.open
         )
@@ -719,6 +723,79 @@ final class AgendaViewController: UITableViewController {
             }
         }
         return nil
+    }
+
+    // MARK: ノート・スタサプのボタン（12/22「カードみたいに、ノートとスタサプの講義を開くボタンを全部に」）
+
+    /// 予定の1項目の右に並べる、主のボタン（カード・問題など）以外の開くボタン。
+    private func extras(for item: AgendaItem, primary: Target?) -> [AgendaCheckCell.Extra] {
+        var out: [AgendaCheckCell.Extra] = []
+        let course = sapuriCourse(for: item)
+        // ノート: 予定に付いたノート。無ければ、スタサプの講座のノート（題名に講座名とスタサプ）。
+        var noteID = ""
+        if !item.noteId.isEmpty, hub.documents?.exists(id: item.noteId) == true { noteID = item.noteId }
+        if noteID.isEmpty, let course { noteID = sapuriNoteID(course: course, subject: item.subject) ?? "" }
+        let primaryIsNote = primary?.short == "ノート"
+        if !noteID.isEmpty, !(primaryIsNote && noteID == item.noteId) {
+            let id = noteID
+            out.append(.init(title: "ノート", symbol: "book.fill") { [weak self] in self?.openNote(id) })
+        }
+        if let course, course.canOpen {
+            out.append(sapuriExtra(course))
+        }
+        return out
+    }
+
+    /// 今週の受講の行の右に並べるボタン（講座のノートとスタサプ）。
+    private func lectureExtras(course: SapuriCourse, subject: String) -> [AgendaCheckCell.Extra] {
+        var out: [AgendaCheckCell.Extra] = []
+        if let id = sapuriNoteID(course: course, subject: subject) {
+            out.append(.init(title: "ノート", symbol: "book.fill") { [weak self] in self?.openNote(id) })
+        }
+        if course.canOpen { out.append(sapuriExtra(course)) }
+        return out
+    }
+
+    private func sapuriExtra(_ course: SapuriCourse) -> AgendaCheckCell.Extra {
+        let key = course.key
+        return .init(title: "スタサプ", symbol: "play.rectangle.fill", tint: .systemOrange) { [weak self] in
+            guard let self, let url = self.hub.sapuri.courseURL(key) else { return }
+            UIApplication.shared.open(url) { [weak self] ok in
+                if !ok { self?.message("スタサプを開けませんでした") }
+            }
+        }
+    }
+
+    /// 予定の項目がどのスタサプの講座か（「漢文スタサプ第1講」など。講座名がいちばん長く合うもの）。
+    private func sapuriCourse(for item: AgendaItem) -> SapuriCourse? {
+        guard let courses = hub.sapuri.schedule?.courses else { return nil }
+        let text = item.task + " " + item.subject
+        let looksSapuri = text.contains("スタサプ") || text.range(of: "第[0-9０-９]+講", options: .regularExpression) != nil
+        guard looksSapuri else { return nil }
+        var best: (course: SapuriCourse, length: Int)?
+        for c in courses where !c.selfOnly {
+            for name in [c.displayLabel, c.title, c.label] where !name.isEmpty && text.contains(name) {
+                if name.count > (best?.length ?? 0) { best = (c, name.count) }
+            }
+        }
+        if best == nil, !item.subject.isEmpty {
+            if let c = courses.first(where: { !$0.selfOnly && ($0.displayLabel == item.subject || $0.title.contains(item.subject)) }) {
+                return c
+            }
+        }
+        return best?.course
+    }
+
+    /// 講座のノート（題名に「スタサプ」と講座名か教科名があるノート。いちばん新しいもの）。
+    private func sapuriNoteID(course: SapuriCourse, subject: String) -> String? {
+        if let cached = sapuriNoteCache[course.key] { return cached.isEmpty ? nil : cached }
+        guard let store = hub.documents else { return nil }
+        let names = [course.displayLabel, course.title, course.label, subject].filter { !$0.isEmpty }
+        let hit = store.listNotes().first { doc in
+            doc.title.contains("スタサプ") && names.contains { doc.title.contains($0) }
+        }
+        sapuriNoteCache[course.key] = hit?.id ?? ""
+        return hit?.id
     }
 
     /// 授業でわからなかったことを記録したノートの、そのページを開く。

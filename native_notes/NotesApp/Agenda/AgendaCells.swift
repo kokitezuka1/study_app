@@ -9,9 +9,16 @@ final class AgendaCheckCell: UITableViewCell {
     private let actionButton = LiquidGlass.button(configuration: LiquidGlass.tinted())
     private var onToggle: (@MainActor () -> Void)?
     private var onAction: (@MainActor () -> Void)?
+    /// 右のボタンの前に並べる、ほかの開くボタン（ノート・スタサプなど）。
+    private let extraStack = UIStackView()
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
+        extraStack.axis = .horizontal
+        extraStack.spacing = 6
+        extraStack.alignment = .center
+        extraStack.setContentHuggingPriority(.required, for: .horizontal)
+        extraStack.setContentCompressionResistancePriority(.required, for: .horizontal)
         checkButton.translatesAutoresizingMaskIntoConstraints = false
         checkButton.addAction(UIAction { [weak self] _ in self?.onToggle?() }, for: .primaryActionTriggered)
         actionButton.translatesAutoresizingMaskIntoConstraints = false
@@ -22,7 +29,7 @@ final class AgendaCheckCell: UITableViewCell {
         actionButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         listView.translatesAutoresizingMaskIntoConstraints = false
 
-        let stack = UIStackView(arrangedSubviews: [checkButton, listView, actionButton])
+        let stack = UIStackView(arrangedSubviews: [checkButton, listView, extraStack, actionButton])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.alignment = .center
         stack.spacing = 4
@@ -53,6 +60,16 @@ final class AgendaCheckCell: UITableViewCell {
         var actionTitle: String?
         var actionSymbol: String?
         var actionTint: UIColor = .tintColor
+        /// 右のボタンの前に並べる、ほかの開くボタン。
+        var extras: [Extra] = []
+    }
+
+    /// ほかの開くボタン（カードのボタンと同じ見た目）。
+    struct Extra {
+        var title: String
+        var symbol: String
+        var tint: UIColor = .tintColor
+        var open: @MainActor () -> Void
     }
 
     func configure(_ m: Model, onToggle: (@MainActor () -> Void)?, onAction: (@MainActor () -> Void)? = nil) {
@@ -96,6 +113,25 @@ final class AgendaCheckCell: UITableViewCell {
         } else {
             actionButton.isHidden = true
         }
+
+        for view in extraStack.arrangedSubviews { view.removeFromSuperview() }
+        for extra in m.extras {
+            var c = LiquidGlass.tinted()
+            c.title = extra.title
+            c.image = UIImage(systemName: extra.symbol)
+            c.imagePadding = 4
+            c.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
+            c.cornerStyle = .capsule
+            c.buttonSize = .small
+            let open = extra.open
+            let button = LiquidGlass.button(configuration: c, primaryAction: UIAction { _ in open() })
+            button.tintColor = extra.tint
+            button.accessibilityLabel = extra.title
+            button.setContentHuggingPriority(.required, for: .horizontal)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+            extraStack.addArrangedSubview(button)
+        }
+        extraStack.isHidden = m.extras.isEmpty
     }
 }
 
