@@ -168,6 +168,18 @@ enum GlassScreen {
         } else if let collection = scrollView as? UICollectionView {
             collection.backgroundView = LiquidBackdropView(dark: true)
         }
+        softenEdges(scrollView)
+    }
+
+    /// 上と下の端を、ぼかして消えていく端（soft）にする。iPad では下の端が「固い」端になり、
+    /// 一覧が下で真っすぐ切れて暗い帯が出ていた（12/22「上と下に細い切れた線」）。
+    static func softenEdges(_ scrollView: UIScrollView) {
+        #if compiler(>=6.2) && !targetEnvironment(macCatalyst)
+        if #available(iOS 26.0, *) {
+            scrollView.topEdgeEffect.style = .soft
+            scrollView.bottomEdgeEffect.style = .soft
+        }
+        #endif
     }
 
     /// ふつうの画面の後ろに、ホームと同じ背景を敷く（いちばん後ろに置く）。

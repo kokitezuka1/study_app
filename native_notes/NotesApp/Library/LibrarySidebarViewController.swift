@@ -139,6 +139,7 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         guard LiquidGlass.isAvailable else { return }
         collectionView.backgroundColor = .clear
         collectionView.backgroundView = nil
+        GlassScreen.softenEdges(collectionView)
     }
 
     override func viewDidLoad() {

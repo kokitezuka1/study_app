@@ -303,17 +303,25 @@ final class PageImageBackgrounds: @unchecked Sendable {
         cache.totalCostLimit = Self.cacheLimitBytes
     }
 
-    /// 手元に無くてサーバーへ取りに行っている画像のキー（メインスレッドだけで触る）。
-    private var fetching: Set<String> = []
+    /// 手元に無くてサーバーへ取りに行っている画像のキーと、届くのを待っている頼み（メインスレッドだけで触る）。
+    /// 同じ画像を2つ目の頼みが待つ時に、前は黙って捨てていたので、そのページの背景が白いまま残った（12/22）。
+    private var fetching: [String: [(StudyPage, Waiter)]] = [:]
 
-    /// 背景を返す（覚えていればすぐ、無ければ読んでから。どちらもメインスレッド）。読めなければ呼ばない。
+    struct Waiter {
+        var completion: @MainActor @Sendable (RenderedBackground) -> Void
+        var failed: (@MainActor @Sendable () -> Void)?
+    }
+
+    /// 背景を返す（覚えていればすぐ、無ければ読んでから。どちらもメインスレッド）。
     /// 手元に画像が無い時は、家のサーバーから取ってきてからもう一度読む（同期は画像を後から少しずつ取るため、
-    /// 開いたページの背景がまだ届いていないことがある）。
+    /// 開いたページの背景がまだ届いていないことがある）。読めなかった時・取れなかった時は failed を呼ぶ
+    /// （呼ぶ側が「敷いた」印を外して、次に見えた時にもう一度頼めるように）。
     @MainActor
     func load(_ page: StudyPage, fetchIfMissing: Bool = true,
+              failed: (@MainActor @Sendable () -> Void)? = nil,
               completion: @escaping @MainActor @Sendable (RenderedBackground) -> Void) {
         let key = page.imageKey
-        guard !key.isEmpty else { return }
+        guard !key.isEmpty else { failed?(); return }
         if let cached = cache.object(forKey: key as NSString) {
             completion(cached)
             return
@@ -323,8 +331,13 @@ final class PageImageBackgrounds: @unchecked Sendable {
         queue.async { [self] in
             guard let image = PageBackgroundImage.load(page, directory: directory, maxPixel: max(maxPixel, 320)) else {
                 let missing = !FileManager.default.fileExists(atPath: directory.appendingPathComponent(key).path)
-                guard fetchIfMissing, missing else { return }
-                Task { @MainActor in self.fetchThenLoad(page, completion: completion) }
+                Task { @MainActor in
+                    if fetchIfMissing, missing {
+                        self.fetchThenLoad(page, waiter: Waiter(completion: completion, failed: failed))
+                    } else {
+                        failed?()
+                    }
+                }
                 return
             }
             let rendered = RenderedBackground(image: image, pixelsPerPoint: Self.marker)
@@ -334,16 +347,27 @@ final class PageImageBackgrounds: @unchecked Sendable {
     }
 
     @MainActor
-    private func fetchThenLoad(_ page: StudyPage, completion: @escaping @MainActor @Sendable (RenderedBackground) -> Void) {
+    private func fetchThenLoad(_ page: StudyPage, waiter: Waiter) {
         let key = page.imageKey
-        guard HomeSyncFiles.isSafeBlobKey(key), !fetching.contains(key),
-              let sync = AppServices.shared?.sync else { return }
-        fetching.insert(key)
+        guard HomeSyncFiles.isSafeBlobKey(key), let sync = AppServices.shared?.sync else {
+            waiter.failed?()
+            return
+        }
+        if fetching[key] != nil {
+            fetching[key, default: []].append((page, waiter))
+            return
+        }
+        fetching[key] = [(page, waiter)]
         Task { @MainActor in
             let data = await sync.ensureBlob(key)
-            self.fetching.remove(key)
-            guard data != nil else { return }
-            self.load(page, fetchIfMissing: false, completion: completion)
+            let waiting = self.fetching.removeValue(forKey: key) ?? []
+            for (page, waiter) in waiting {
+                if data == nil {
+                    waiter.failed?()
+                } else {
+                    self.load(page, fetchIfMissing: false, failed: waiter.failed, completion: waiter.completion)
+                }
+            }
         }
     }
 }

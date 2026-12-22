@@ -28,6 +28,9 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     private var applyingOtherWindowEdit = false
     /// このノートが消された（もう保存しない）。
     private var noteWasDeleted = false
+    /// 画面から離れる途中（戻る・ほかの画面へ）。タブの帯・ツールバーを片付けると安全な領域が変わり、
+    /// その時にページを並べ直すと、戻る動きの間にノートが一瞬大きくなる（12/22）。離れる間は並べ直さない。
+    private var isLeavingScreen = false
     /// 全ページで1つの元に戻す履歴（ページをまたいで、描いた順に戻る）。
     let inkUndoManager = UndoManager()
     /// 元に戻す履歴の目印（同期で届いた変更とぶつかる操作だけを外す。Sync/RemoteDocumentDiff.swift）。
@@ -313,6 +316,11 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        if isLeavingScreen {
+            // 戻るのをやめた（途中で指を戻した）・ほかの画面から戻ってきた: 並べ直しを戻す。
+            isLeavingScreen = false
+            view.setNeedsLayout()
+        }
         setBackSwipeEnabled(false)
         // 狭い画面では書く道具を下のツールバーに出す（広い画面では出さない）。
         navigationController?.setToolbarHidden(!isCompactWidth, animated: animated)
@@ -330,6 +338,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        isLeavingScreen = true
         autoTitle.cancel()
         endTextEditing()
         rememberCurrentPage()
@@ -367,6 +376,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         noteTabs.layoutDidChange()
+        guard !isLeavingScreen else { return }
         relayoutPages()
         // 狭い画面で幅が変わったら（回転など）、下のツールバーに入るペンの数を数え直す。
         if isCompactWidth, abs(view.bounds.width - compactToolbarWidth) > 1 {
@@ -648,7 +658,11 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
                 view.setBackground(nil)
                 continue
             }
-            imageBackgrounds.load(page) { [weak self, weak view] rendered in
+            imageBackgrounds.load(page, failed: { [weak self] in
+                // 読めなかった・取れなかった: 「敷いた」印を外す（次にページが見えた時・同期で届いた時にもう一度頼む）。
+                guard let self, self.shownImageBackgrounds[pageID] == wanted else { return }
+                self.shownImageBackgrounds[pageID] = nil
+            }) { [weak self, weak view] rendered in
                 guard let self, let view, self.shownImageBackgrounds[pageID] == wanted else { return }
                 view.setBackground(rendered)
             }
