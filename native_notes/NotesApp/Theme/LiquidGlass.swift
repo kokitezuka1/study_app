@@ -264,25 +264,7 @@ final class LiquidBackdropView: UIView {
             blob.position = CGPoint(x: bounds.width * spot.x, y: bounds.height * spot.y)
         }
         CATransaction.commit()
-        startDrifting()
-    }
-
-    private var drifting = false
-
-    /// ゆっくり漂わせる（20〜30秒で行って戻る）。
-    private func startDrifting() {
-        guard !drifting, bounds.width > 0, !UIAccessibility.isReduceMotionEnabled else { return }
-        drifting = true
-        for (index, blob) in blobs.enumerated() {
-            let move = CABasicAnimation(keyPath: "position")
-            let dx = bounds.width * (index.isMultiple(of: 2) ? 0.12 : -0.10)
-            let dy = bounds.height * (index == 1 ? 0.10 : -0.08)
-            move.toValue = NSValue(cgPoint: CGPoint(x: blob.position.x + dx, y: blob.position.y + dy))
-            move.duration = 22 + Double(index) * 4
-            move.autoreverses = true
-            move.repeatCount = .infinity
-            move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            blob.add(move, forKey: "drift")
-        }
+        // にじみはもう動かさない（12/22「スクロールで FPS が下がる」）。ずっと動いていると、上に載ったガラス
+        // （ノートのカード・行・ボタン）が毎フレーム後ろを描き直すので、スクロールのたびに重くなっていた。
     }
 }
