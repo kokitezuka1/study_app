@@ -65,7 +65,8 @@ final class NoteSearchViewController: UIViewController, UISearchBarDelegate, UIT
         searchBar.returnKeyType = .search
         searchBar.scopeButtonTitles = ["すべてのページ", "このページ"]
         searchBar.showsScopeBar = true
-        searchBar.showsCancelButton = true
+        // 閉じるのは右上の × に任せる（検索欄の「キャンセル」は、打っている間しか出ず、iPhone では × が2つ並んでいた）。
+        searchBar.showsCancelButton = false
         searchBar.searchTextField.accessibilityIdentifier = "noteSearchField"
         searchBar.sizeToFit()
 
@@ -99,7 +100,6 @@ final class NoteSearchViewController: UIViewController, UISearchBarDelegate, UIT
         closeButton.addAction(UIAction { [weak self] _ in self?.close() }, for: .primaryActionTriggered)
         closeButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         closeButton.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        counterRow.addArrangedSubview(closeButton)
 
         progressLabel.font = .preferredFont(forTextStyle: .caption1)
         progressLabel.textColor = .secondaryLabel
@@ -122,7 +122,16 @@ final class NoteSearchViewController: UIViewController, UISearchBarDelegate, UIT
         header.isLayoutMarginsRelativeArrangement = true
         header.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 16, bottom: 4, trailing: 8)
 
-        let stack = UIStackView(arrangedSubviews: [searchBar, header, tableView])
+        // × は検索欄の横に置く。件数の行の中だと、0件の間は行ごと隠れて × も出なかった（12/23 シミュレーター再確認）。
+        let topRow = UIStackView(arrangedSubviews: [searchBar, closeButton])
+        topRow.axis = .horizontal
+        topRow.alignment = .top   // 検索欄の下に「すべてのページ／このページ」が付くので、× は欄の高さにそろえる
+        closeButton.setContentHuggingPriority(.required, for: .horizontal)
+        closeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        topRow.spacing = 0
+        topRow.isLayoutMarginsRelativeArrangement = true
+        topRow.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 8)
+        let stack = UIStackView(arrangedSubviews: [topRow, header, tableView])
         stack.axis = .vertical
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
