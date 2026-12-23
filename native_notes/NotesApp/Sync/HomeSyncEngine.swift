@@ -12,6 +12,8 @@ struct HomeSyncSnapshot: Sendable, Equatable {
     var pushErrorCount = 0
     /// まだ送れていない小さなデータ（kv）の数。
     var pendingKvCount = 0
+    /// サーバーにあって、まだ受け取っていないノートの数（入れ直した直後など）。
+    var waitingNoteCount = 0
 }
 
 /// 他の端末から届いた kv の1行を受け取る口。key は頭（prefix）を除いたもの、value は削除なら nil。
@@ -101,6 +103,8 @@ actor HomeSyncEngine {
     private(set) var realtimeConnected = false
     /// realtime の知らせで予定した受信。
     private var nudgeTask: Task<Void, Never>?
+    /// 今受け取っているまとまりのうち、まだのノートの数。
+    private var notesInBatch = 0
     /// 受信している間に、もう一度受信を頼まれた（終わったらすぐ、もう一度受信する）。
     private var pullRequested = false
 
@@ -151,7 +155,8 @@ actor HomeSyncEngine {
     var snapshot: HomeSyncSnapshot {
         HomeSyncSnapshot(enabled: true, busy: pushing || pulling, lastSyncAt: lastSyncAt, lastError: lastError,
                          pendingPushCount: pushQueue.count, pushErrorCount: noteErrors.count,
-                         pendingKvCount: state.keys(withPrefix: "pendingKv:").count)
+                         pendingKvCount: state.keys(withPrefix: "pendingKv:").count,
+                         waitingNoteCount: notesInBatch + state.keys(withPrefix: Self.failedPrefix).count)
     }
 
     private func publish() {
@@ -197,6 +202,11 @@ actor HomeSyncEngine {
         } else if !isActive {
             // 裏に回る前に、たまっている変更を送り切る。
             await flushPushes()
+            state.flush()
+            // 受信の途中なら、iOS が待ってくれる間（30秒ほど）は続ける。
+            while pulling && !active && !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
             state.flush()
         }
     }
@@ -696,15 +706,11 @@ actor HomeSyncEngine {
         publish()
         var activity = false
         pullError = nil
+        let startedAt = now()
         do {
-            await retryFailedNotes()
-
             try await pullCollection("notes", perPage: 100) { batch in
-                for record in batch {
-                    if SyncJSON.string(record["device"]) != self.device { activity = true }
-                    guard let noteID = SyncJSON.string(record["note_id"]) else { continue }
-                    await self.applyNote(noteID, meta: record, pages: [])
-                }
+                for record in batch where SyncJSON.string(record["device"]) != self.device { activity = true }
+                await self.applyNoteRows(batch)
             }
             // 小さなデータ（単語帳・予定・受講予定表など）は、ページより先に取る。
             // ページは数千行あり、途中で切れると、後ろの kv にいつまでもたどり着かなかった。
@@ -715,19 +721,19 @@ actor HomeSyncEngine {
                     await self.receiveKv(record)
                 }
             }
+            // 取り直しは、予定などの小さなデータの後（遅いノートが1冊あっても、予定が止まらないように）。
+            await retryFailedNotes()
             // ページは大きいので、少しずつ取る。
             try await pullCollection("pages", perPage: 20) { batch in
+                for record in batch where SyncJSON.string(record["device"]) != self.device { activity = true }
                 var byNote: [String: [JSONObject]] = [:]
                 var order: [String] = []
-                for record in batch {
-                    if SyncJSON.string(record["device"]) != self.device { activity = true }
+                for record in self.newPageRows(batch) {
                     guard let noteID = SyncJSON.string(record["note_id"]) else { continue }
                     if byNote[noteID] == nil { order.append(noteID) }
                     byNote[noteID, default: []].append(record)
                 }
-                for noteID in order {
-                    await self.applyNote(noteID, meta: nil, pages: byNote[noteID] ?? [])
-                }
+                await self.applyInOrder(order.map { (noteID: $0, meta: nil, pages: byNote[$0] ?? []) })
             }
             if activity { markSyncActivity() }
             lastPullAt = now()
@@ -738,7 +744,10 @@ actor HomeSyncEngine {
         } catch {
             pullError = "受信できませんでした: \(error.localizedDescription)"
             pullFailures += 1
+            // つながりが切れて受け取れなかったノートは、5分待たずに、次の受信ですぐ取り直す。
+            if Self.isConnectionLoss(error) { retryWithoutWaiting(failedSince: startedAt) }
         }
+        notesInBatch = 0
         pulling = false
         publish()
         if pullRequested {
@@ -781,29 +790,143 @@ actor HomeSyncEngine {
         }
     }
 
-    /// 受け取りに失敗したノート（壊れた行など）で、受信全体を止めない。
-    private func applyNote(_ noteID: String, meta: JSONObject?, pages: [JSONObject]) async {
-        do {
-            try await applyRemote(noteID, metaRecord: meta, pageRecords: pages)
-            state.set("failed:\(noteID)", nil)
-        } catch {
-            state.set("failed:\(noteID)", .number(Double(Int64((now().timeIntervalSince1970 * 1000).rounded()))))
-            pullError = "一部のノートを受信できませんでした: \(error.localizedDescription)"
+    // MARK: 受け取れなかったノート
+
+    /// 受け取れなかったノートの覚え書き（値は失敗した時刻のミリ秒。0 なら次の受信ですぐ取り直す）。
+    static let failedPrefix = "failed:"
+    /// 続けてこの数のノートで通信が切れたら、つながっていないと見て、残りは次の受信に回す
+    /// （時間切れを何十冊分も待たないため）。
+    static let connectionLossLimit = 2
+
+    /// サーバーが答えた失敗ではなく、通信が切れた・時間切れ・途中で止めた失敗か。
+    static func isConnectionLoss(_ error: Error) -> Bool {
+        (error as? HomeSyncError)?.isServerAnswer != true
+    }
+
+    private var nowMillis: Int64 { Int64((now().timeIntervalSince1970 * 1000).rounded()) }
+
+    private func markFailed(_ noteID: String, at ms: Int64) {
+        state.set(Self.failedPrefix + noteID, .number(Double(ms)))
+    }
+
+    private func retryWithoutWaiting(failedSince start: Date) {
+        let startMs = Int64((start.timeIntervalSince1970 * 1000).rounded(.down))
+        for key in state.keys(withPrefix: Self.failedPrefix) {
+            if let at = SyncJSON.int64(state.value(key)), at >= startMs { state.set(key, .number(0)) }
         }
     }
 
-    /// 前回、受け取りに失敗したノートを、サーバーから取り直して試す（5分おき）。
+    /// 受け取りに失敗したノート（壊れた行など）で、受信全体を止めない。通信が切れた失敗なら false を返す。
+    @discardableResult
+    private func applyNote(_ noteID: String, meta: JSONObject?, pages: [JSONObject]) async -> Bool {
+        do {
+            try await applyRemote(noteID, metaRecord: meta, pageRecords: pages)
+            state.set(Self.failedPrefix + noteID, nil)
+            return true
+        } catch {
+            markFailed(noteID, at: nowMillis)
+            pullError = "一部のノートを受信できませんでした: \(error.localizedDescription)"
+            return !Self.isConnectionLoss(error)
+        }
+    }
+
+    /// 順に受け取る。つながっていないと分かったら、残りは試さずに次の受信へ回す。
+    private func applyInOrder(_ items: [(noteID: String, meta: JSONObject?, pages: [JSONObject])]) async {
+        var lost = 0
+        for (i, item) in items.enumerated() {
+            if lost >= Self.connectionLossLimit || Task.isCancelled {
+                markFailed(item.noteID, at: 0)
+                continue
+            }
+            lost = await applyNote(item.noteID, meta: item.meta, pages: item.pages) ? 0 : lost + 1
+            if notesInBatch > 0 {
+                notesInBatch = items.count - i - 1
+                if i % 5 == 4 { publish() }
+            }
+        }
+    }
+
+    /// ノート情報の行を取り込む。ページの少ないノートから順に取るので、何百ページもある教科書を待たずに
+    /// ふつうのノートが先に一覧へ出る（ノートどうしは独立なので、順を変えても結果は同じ）。
+    private func applyNoteRows(_ batch: [JSONObject]) async {
+        let localIDs = Set(local.documentIDs())
+        var items: [(noteID: String, meta: JSONObject?, pages: [JSONObject])] = []
+        for record in batch {
+            guard let noteID = SyncJSON.string(record["note_id"]) else { continue }
+            if localIDs.contains(noteID) && alreadyApplied(noteID, record) { continue }
+            items.append((noteID: noteID, meta: record, pages: []))
+        }
+        notesInBatch = items.count
+        publish()
+        await applyInOrder(Self.smallestFirst(items))
+        notesInBatch = 0
+    }
+
+    private static func smallestFirst(
+        _ items: [(noteID: String, meta: JSONObject?, pages: [JSONObject])]
+    ) -> [(noteID: String, meta: JSONObject?, pages: [JSONObject])] {
+        let sizes = items.map { SyncJSON.array(SyncJSON.object($0.meta?["meta"])?["pageIds"])?.count ?? 0 }
+        return items.indices.sorted { (sizes[$0], $0) < (sizes[$1], $1) }.map { items[$0] }
+    }
+
+    /// このノート情報の行は、もう取り込んである（途中で切れて同じまとまりを取り直した時に、読み直しを省く）。
+    private func alreadyApplied(_ noteID: String, _ record: JSONObject) -> Bool {
+        guard record["deleted"] != .bool(true), state.value(Self.failedPrefix + noteID) == nil,
+              Self.hasMarker(record["meta"]), let sent = state.string("meta:\(noteID)") else { return false }
+        let plain = Self.plain(record["meta"])
+        guard sent == jsonFingerprint(plain) else { return false }
+        let gone = SyncJSON.object(plain["pagesGone"]) ?? [:]
+        let have = Set(state.stringList("pages:\(noteID)"))
+        return (SyncJSON.array(plain["pageIds"]) ?? []).compactMap { SyncJSON.string($0) }
+            .allSatisfy { have.contains($0) || gone[$0] != nil }
+    }
+
+    /// ページの行のうち、まだ取り込んでいないもの。入れ直した直後は、ノートと一緒に取ったばかりのページが
+    /// 何千行もここをもう一度通る。同じ中身を1冊ずつ混ぜ直すと何分もかかり、その間は新しいノートや予定を受け取れない。
+    private func newPageRows(_ batch: [JSONObject]) -> [JSONObject] {
+        let localIDs = Set(local.documentIDs())
+        var pagesOf: [String: Set<String>] = [:]
+        return batch.filter { record in
+            guard record["deleted"] != .bool(true), Self.hasMarker(record["data"]),
+                  let noteID = SyncJSON.string(record["note_id"]), localIDs.contains(noteID),
+                  state.value(Self.failedPrefix + noteID) == nil,
+                  let pageID = SyncJSON.string(record["page_id"]),
+                  let known = state.string("page:\(pageID)") else { return true }
+            if pagesOf[noteID] == nil { pagesOf[noteID] = Set(state.stringList("pages:\(noteID)")) }
+            guard pagesOf[noteID]?.contains(pageID) == true else { return true }
+            return known != jsonFingerprint(Self.plain(record["data"]))
+        }
+    }
+
+    /// 前に受け取れなかったノートを、サーバーから取り直して試す（サーバーが答えた失敗は5分おき）。
     private func retryFailedNotes() async {
-        let nowMs = Int64((now().timeIntervalSince1970 * 1000).rounded())
-        for key in state.keys(withPrefix: "failed:") {
-            let noteID = String(key.dropFirst("failed:".count))
-            if let at = SyncJSON.int64(state.value(key)), nowMs - at < 5 * 60 * 1000 { continue }
+        let nowMs = nowMillis
+        let due = state.keys(withPrefix: Self.failedPrefix).filter { key in
+            SyncJSON.int64(state.value(key)).map { nowMs - $0 >= 5 * 60 * 1000 } ?? true
+        }
+        guard !due.isEmpty else { return }
+        var items: [(noteID: String, meta: JSONObject?, pages: [JSONObject])] = []
+        for key in due {
+            let noteID = String(key.dropFirst(Self.failedPrefix.count))
             do {
-                let meta = try await api.get("notes", HomeSyncRecordID.note(noteID))
-                let pages = try await api.list("pages", filter: "note_id = \"\(noteID)\"", sort: "updated", limit: 500)
-                await applyNote(noteID, meta: meta, pages: pages)
+                items.append((noteID: noteID, meta: try await api.get("notes", HomeSyncRecordID.note(noteID)), pages: []))
             } catch {
-                // 次の機会にまた試す。
+                // つながらないなら、次の機会にまた試す。
+                if Self.isConnectionLoss(error) { return }
+            }
+        }
+        var lost = 0
+        for item in Self.smallestFirst(items) where lost < Self.connectionLossLimit && !Task.isCancelled {
+            do {
+                // 上限より多い時に新しい行を落とさないよう、新しい順に取って、古い順に戻す。
+                let pages = try await api.list("pages", filter: "note_id = \"\(item.noteID)\"", sort: "-updated",
+                                               limit: Self.bulkPageLimit)
+                let ok = await applyNote(item.noteID, meta: item.meta, pages: pages.reversed())
+                lost = ok ? 0 : lost + 1
+            } catch {
+                markFailed(item.noteID, at: nowMillis)
+                pullError = "一部のノートを受信できませんでした: \(error.localizedDescription)"
+                lost = Self.isConnectionLoss(error) ? lost + 1 : 0
             }
         }
     }
@@ -846,9 +969,13 @@ actor HomeSyncEngine {
             // （1ページずつ取ると、何千ページもあるとノートが出るまでとても時間がかかるため）。
             if missing.count >= 3 {
                 let wanted = Set(missing)
-                // まとめて取れなかった時（遅い回線で時間切れなど）は、今までどおり1ページずつ取る。
-                let bulk = (try? await api.list("pages", filter: "note_id = \"\(noteID)\"", sort: "updated",
-                                                limit: Self.bulkPageLimit)) ?? []
+                var bulk: [JSONObject] = []
+                do {
+                    bulk = try await api.list("pages", filter: "note_id = \"\(noteID)\"", sort: "updated",
+                                              limit: Self.bulkPageLimit)
+                } catch let error as HomeSyncError where error.isServerAnswer || error == .timeout {
+                    // まとめて取れなかった時（遅い回線で時間切れなど）は、1ページずつ取る。
+                }
                 for record in bulk {
                     guard let id = SyncJSON.string(record["page_id"]), wanted.contains(id) else { continue }
                     have.insert(id)
@@ -956,8 +1083,14 @@ actor HomeSyncEngine {
                 needPush = true
             }
         }
-        if metaRecord != nil && jsonFingerprint(Self.metaOf(merged)) != jsonFingerprint(metaPlain) {
-            needPush = true
+        if metaRecord != nil {
+            let metaHash = jsonFingerprint(Self.metaOf(merged))
+            if metaHash != jsonFingerprint(metaPlain) {
+                needPush = true
+            } else if Self.hasMarker(metaData) {
+                // サーバーと同じになったノート情報も「送り済み」。
+                state.set("meta:\(noteID)", .string(metaHash))
+            }
         }
         state.set("pages:\(noteID)", .array(Self.pageIDs(merged).map { .string($0) }))
         if wrote { onRemoteChange?(noteID) }

@@ -239,7 +239,8 @@ struct HomeSyncClient: HomeSyncAPI {
     func list(_ collection: String, filter: String, sort: String, limit: Int) async throws -> [JSONObject] {
         var query = ["perPage=\(limit)", "sort=\(Self.encodeQuery(sort))", "skipTotal=1"]
         if !filter.isEmpty { query.append("filter=\(Self.encodeQuery(filter))") }
-        let r = try await call("GET", "/api/collections/\(collection)/records?\(query.joined(separator: "&"))")
+        // 何百ページもまとめて頼むと、サーバーが答え始めるまで時間がかかることがある。
+        let r = try await call("GET", "/api/collections/\(collection)/records?\(query.joined(separator: "&"))", timeout: 180)
         guard r.ok else { throw Self.failure("一覧の取得", r) }
         return Self.items(r)
     }

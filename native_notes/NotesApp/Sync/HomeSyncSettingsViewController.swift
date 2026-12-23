@@ -8,7 +8,7 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
         case address, backup, key, certificate
         case enabled
         case test, syncNow
-        case lastSync, pending, error
+        case lastSync, waiting, pending, error
         case prefetch
         case realtime
     }
@@ -39,7 +39,9 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
 
     private var sections: [[Row]] {
         var list: [[Row]] = [[.address, .backup, .key, .certificate], [.enabled], [.test]]
-        var status: [Row] = [.lastSync, .pending]
+        var status: [Row] = [.lastSync]
+        if controller.snapshot.waitingNoteCount > 0 { status.append(.waiting) }
+        status.append(.pending)
         if controller.snapshot.lastError != nil { status.append(.error) }
         if controller.engine != nil { status.append(.syncNow) }
         list.append(status)
@@ -247,6 +249,9 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
             } else {
                 content.secondaryText = snapshot.busy ? "同期しています…" : "まだ同期していません"
             }
+        case .waiting:
+            content.text = "受け取り待ち"
+            content.secondaryText = "ノート \(snapshot.waitingNoteCount)冊"
         case .pending:
             content.text = "未送信"
             var text = "\(snapshot.pendingPushCount)件"
