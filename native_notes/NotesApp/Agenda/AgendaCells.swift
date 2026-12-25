@@ -1,6 +1,7 @@
 import UIKit
 
 /// リマインダーの行と同じ形: 左の丸で完了、真ん中に題と説明、右に開くボタン（任意）。
+/// iPhone のように幅がせまい時は、ボタンを文字の下の段に置く。
 final class AgendaCheckCell: UITableViewCell {
     static let reuseID = "AgendaCheckCell"
 
@@ -11,6 +12,17 @@ final class AgendaCheckCell: UITableViewCell {
     private var onAction: (@MainActor () -> Void)?
     /// 右のボタンの前に並べる、ほかの開くボタン（ノート・スタサプなど）。
     private let extraStack = UIStackView()
+    /// 開くボタンの全部（extraStack と actionButton）。広い時は文字の右、せまい時は文字の下。
+    private let buttonRow = UIStackView()
+    /// 丸・文字・（広い時は）ボタン。
+    private let mainRow = UIStackView()
+    /// せまい時にボタンを置く、文字の下の段。
+    private let belowRow = UIStackView()
+
+    /// 行の幅がこれより小さければ、ボタンを文字の下に置く。
+    /// ボタンは縮まないので、横に並べると文字が残りの幅（iPhone で3〜5文字分）に押し込まれる。
+    static let narrowWidth: CGFloat = 480
+    private(set) var showsButtonsBelow = false
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -29,10 +41,22 @@ final class AgendaCheckCell: UITableViewCell {
         actionButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         listView.translatesAutoresizingMaskIntoConstraints = false
 
-        let stack = UIStackView(arrangedSubviews: [checkButton, listView, extraStack, actionButton])
+        for view in [extraStack, actionButton] { buttonRow.addArrangedSubview(view) }
+        buttonRow.alignment = .center
+        buttonRow.spacing = 4
+        for view in [checkButton, listView, buttonRow] { mainRow.addArrangedSubview(view) }
+        mainRow.alignment = .center
+        mainRow.spacing = 4
+        // 左は文字の始まりにそろえる（丸44 + 間4 + 文字の余白4）。右の空きは spacer が受け持つ。
+        belowRow.isLayoutMarginsRelativeArrangement = true
+        belowRow.insetsLayoutMarginsFromSafeArea = false
+        belowRow.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: Self.textLeading, bottom: 12, trailing: 0)
+        belowRow.addArrangedSubview(UIView())
+        belowRow.isHidden = true
+
+        let stack = UIStackView(arrangedSubviews: [mainRow, belowRow])
+        stack.axis = .vertical
         stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.alignment = .center
-        stack.spacing = 4
         contentView.addSubview(stack)
         NSLayoutConstraint.activate([
             checkButton.widthAnchor.constraint(equalToConstant: 44),
@@ -47,6 +71,47 @@ final class AgendaCheckCell: UITableViewCell {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private static let textLeading: CGFloat = 52
+
+    /// 表が行の高さを決める時に、行の幅が分かる。そこでボタンの置き場所も決める（回転や画面の分割でも呼ばれる）。
+    override func systemLayoutSizeFitting(
+        _ targetSize: CGSize,
+        withHorizontalFittingPriority horizontalFittingPriority: UILayoutPriority,
+        verticalFittingPriority: UILayoutPriority
+    ) -> CGSize {
+        if targetSize.width > 0 { placeButtons(width: targetSize.width) }
+        return super.systemLayoutSizeFitting(targetSize, withHorizontalFittingPriority: horizontalFittingPriority,
+                                             verticalFittingPriority: verticalFittingPriority)
+    }
+
+    private func placeButtons(width: CGFloat) {
+        let hasButtons = !extraStack.isHidden || !actionButton.isHidden
+        let below = hasButtons && width < Self.narrowWidth
+        if below != showsButtonsBelow {
+            showsButtonsBelow = below
+            if below {
+                belowRow.insertArrangedSubview(buttonRow, at: 0)
+            } else {
+                mainRow.addArrangedSubview(buttonRow)
+            }
+            belowRow.isHidden = !below
+        }
+        buttonRow.isHidden = !hasButtons
+        setButtonAxis(.horizontal)
+        // 大きな文字の設定などで横に入りきらなければ、ボタンを縦に並べる。
+        if below {
+            let room = width - 6 - Self.textLeading - contentView.layoutMargins.right
+            if buttonRow.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width > room { setButtonAxis(.vertical) }
+        }
+    }
+
+    private func setButtonAxis(_ axis: NSLayoutConstraint.Axis) {
+        for stack in [buttonRow, extraStack] where stack.axis != axis {
+            stack.axis = axis
+            stack.alignment = axis == .vertical ? .leading : .center
+        }
+    }
 
     struct Model {
         var title: String
