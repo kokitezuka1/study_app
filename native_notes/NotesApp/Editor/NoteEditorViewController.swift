@@ -110,6 +110,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     /// 確定している拡大率（ページの枠を実際の大きさで並べている倍率）。
     /// 拡大中は外側のスクロールビューの zoomScale で見せ、止まったらここに取り込んで並べ直す。
     private var committedZoom: CGFloat = 1
+    /// 拡大を確定している途中（ページの枠と見えている位置がそろうまで、見えるページを決め直さない）。
+    private var isCommittingZoom = false
     /// PDF から作ったノートの背景（PDF から作っていなければ nil）。開いた時に1回だけ読む。
     lazy var pdfBackgrounds: PDFPageBackgrounds? = PDFPageBackgrounds.load(
         pdfURL: store.pdfURL(noteID: document.id),
@@ -634,6 +636,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     /// 画面に見えているページ（上下に1画面ぶんの余裕）にだけ PencilKit のキャンバスを載せる。
     private func updateVisiblePages() {
+        guard !isCommittingZoom else { return }
         let margin = scrollView.bounds.height
         // 横めくり・見開きは、左右に1画面ぶんの余裕（次・前のページをめくる前に載せておく）。
         let marginX = pageModes.pagedLayout == nil ? 0 : scrollView.bounds.width
@@ -1539,10 +1542,16 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         guard abs(scale - 1) > 0.0001 else { return }
         let visibleOffset = scrollView.contentOffset
         committedZoom = min(max(committedZoom * scale, Self.minZoom), Self.maxZoom)
+        // zoomScale を 1 に戻してから位置（contentOffset）を戻すまでの間は、ページの枠と位置が食い違っている。
+        // ここで見えるページを決めると、いま画面にあるページが「見えない」になって背景とキャンバスを外し、
+        // すぐ後で敷き直すので、拡大縮小のたびに背景が一瞬白くなっていた（12/26）。位置がそろってから1回だけ決める。
+        isCommittingZoom = true
         scrollView.zoomScale = 1
         applyZoomLimits()
         relayoutPages()
         scrollView.contentOffset = visibleOffset
+        isCommittingZoom = false
+        updateVisiblePages()
         pageModes.zoomDidEnd()
     }
 
