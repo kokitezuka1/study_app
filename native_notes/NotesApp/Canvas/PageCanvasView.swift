@@ -412,9 +412,8 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
         textPress.delegate = self
         textPressGesture = textPress
         addGestureRecognizer(makeGesture(textPress))
-        #if !targetEnvironment(macCatalyst)
-        installLiveText()
-        #endif
+        // 標準の文字の選択は、ページが画面に近づいた時（attachCanvas）に付ける。数百ページのテキストを開くたびに
+        // 全部のページに付けると、開くのが遅くなる（12/26）。
         let menu = UIEditMenuInteraction(delegate: self)
         addInteraction(menu)
         editMenu = menu
@@ -513,6 +512,9 @@ final class PageCanvasView: UIView, PKCanvasViewDelegate {
     /// キャンバスを載せ、保存されている線を読み込む。読み込みは元に戻す履歴に入れない。
     /// 手書きのレイヤーごとに1枚ずつ載せ、書くレイヤーのキャンバスだけを触れるようにする。
     func attachCanvas(undoManager: UndoManager) {
+        #if !targetEnvironment(macCatalyst)
+        installLiveText()
+        #endif
         guard inkCanvases.isEmpty else {
             // 画面から下ろしていたキャンバスは、そのまま載せ直す（線も元に戻す履歴もそのまま）。
             if isParked { unparkCanvases() }

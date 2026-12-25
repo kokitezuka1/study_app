@@ -85,6 +85,7 @@ final class HomeSyncController {
     private let network = HomeSyncNetworkWatcher()
     private var cardsTask: Task<Void, Never>?
     private var lastPrefetch: Date?
+    private var lastSpaceCheck: (at: Date, ok: Bool)?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     /// ネットの様子の知らせ（家の Wi-Fi に入ったら、待ち時間を待たずに送受信する）。
     private var networkObserver: NSObjectProtocol?
@@ -331,7 +332,7 @@ final class HomeSyncController {
         config.prefetch = mode
         config.save(defaults)
         lastPrefetch = nil
-        if mode != .off { prefetchIfAllowed() }
+        if mode != .off { prefetchIfAllowed(force: true) }
     }
 
     private func publish(_ snapshot: HomeSyncSnapshot) {
@@ -373,7 +374,12 @@ final class HomeSyncController {
     /// ノートを開いた・ファイルから読み直した。
     func noteOpened(_ noteID: String) {
         guard let engine else { return }
-        Task { await engine.noteOpened(noteID) }
+        Task {
+            // 開いたノートの残りのページを、先に手元へ入れる（めくるたびに待たないように）。
+            await engine.prioritizeBlobs(of: noteID)
+            prefetchIfAllowed(force: true)
+            await engine.noteOpened(noteID)
+        }
         // PDF の背景がまだ届いていなければ、ここで取る（取れたら編集画面が読み直す）。
         if let pdfs = pdfBackgrounds {
             // 取れなかった時（つながりが弱い時など）は、少し間を空けてもう2回だけ頼む（背景が白いまま残らないように）。
@@ -510,26 +516,73 @@ final class HomeSyncController {
 
     // MARK: 前もって保存
 
-    private func prefetchAllowedNow() -> Bool {
+    /// 前もって保存を止めている理由（設定の画面に出す）。止めていなければ nil。
+    enum PrefetchHold: Equatable {
+        case off, needsWiFi, needsCharging, lowPower, noSpace
+    }
+
+    /// これより空きが少なくなったら、前もって保存しない（写真やほかのアプリの分を残す）。
+    static let minimumFreeBytes: Int64 = 2_000_000_000
+
+    var prefetchHold: PrefetchHold? {
+        if config.prefetch == .off { return .off }
         let device = UIDevice.current
         if !device.isBatteryMonitoringEnabled { device.isBatteryMonitoringEnabled = true }
         let charging = device.batteryState == .charging || device.batteryState == .full
-        if ProcessInfo.processInfo.isLowPowerModeEnabled && !charging { return false }
-        return config.prefetch.allows(onWiFi: network.onWiFi, charging: charging)
+        if ProcessInfo.processInfo.isLowPowerModeEnabled && !charging { return .lowPower }
+        if !config.prefetch.allows(onWiFi: network.onWiFi, charging: charging) {
+            return network.onWiFi ? .needsCharging : .needsWiFi
+        }
+        return hasFreeSpace() ? nil : .noSpace
     }
 
-    /// 条件（Wi-Fi・充電）を満たしていれば、手元に無い画像を取ってくる（1分に1回まで）。
-    func prefetchIfAllowed() {
-        guard let engine, prefetchAllowedNow() else { return }
-        if let last = lastPrefetch, Date().timeIntervalSince(last) < 60 { return }
+    /// 端末の空きがまだあるか（1枚ごとに聞かれるので、10秒は前の答えを使う）。
+    private func hasFreeSpace() -> Bool {
+        if let last = lastSpaceCheck, Date().timeIntervalSince(last.at) < 10 { return last.ok }
+        // URL は前の値を覚えていることがあるので、毎回作り直して聞く。
+        let folder = URL(fileURLWithPath: imagesDirectory.path, isDirectory: true)
+        let free = (try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+            .volumeAvailableCapacityForImportantUsage
+        let ok = free.map { $0 > Self.minimumFreeBytes } ?? true
+        lastSpaceCheck = (Date(), ok)
+        return ok
+    }
+
+    private func prefetchAllowedNow() -> Bool { prefetchHold == nil }
+
+    /// 条件（Wi-Fi・充電・空き）を満たしていれば、手元に無い画像と PDF を取ってくる。
+    /// force でなければ1分に1回まで（同期のたびに呼ばれるため）。
+    func prefetchIfAllowed(force: Bool = false) {
+        guard engine != nil, prefetchAllowedNow() else { return }
+        if !force, let last = lastPrefetch, Date().timeIntervalSince(last) < 60 { return }
         lastPrefetch = Date()
+        Task { await self.prefetchNow() }
+    }
+
+    /// 前もって保存を、終わるか条件が外れるまで続ける（裏で起こされた時は、これを待つ）。
+    func prefetchNow() async {
+        guard let engine else { return }
         let controller = self
-        let pdfs = pdfBackgrounds
-        Task {
-            await engine.prefetchMissingBlobs { await controller.prefetchAllowedNow() }
-            // 届いたけれどまだ取っていない PDF の背景も、同じ条件で取る。
-            if let pdfs { await pdfs.fetchWanted { await controller.prefetchAllowedNow() } }
+        // PDF は1冊が大きいので、数千枚の画像が終わるのを待たせず、並べて取る。
+        if let pdfs = pdfBackgrounds {
+            Task { await pdfs.fetchWanted { await controller.prefetchAllowedNow() } }
         }
+        await engine.prefetchMissingBlobs {
+            // 止めた・つなぎ直した後は、古いエンジンでは続けない。
+            guard !Task.isCancelled, await controller.engine === engine else { return false }
+            return await controller.prefetchAllowedNow()
+        }
+        // もう別の所から始まっていれば、それが終わるまで待つ（裏で起こされた時に、始まってすぐ終わりにしないため）。
+        while !Task.isCancelled, await engine.isPrefetching {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+    }
+
+    /// 端末に入っている画像の数と、まだの PDF の数（設定の画面に出す）。
+    func offlineCoverage() async -> (blobs: HomeSyncBlobCoverage, waitingPDFs: Int)? {
+        guard let engine else { return nil }
+        let blobs = await engine.blobCoverage()
+        return (blobs, pdfBackgrounds?.wantedNoteIDs.count ?? 0)
     }
 
     // MARK: 接続を確かめる

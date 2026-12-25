@@ -88,6 +88,20 @@ enum SapuriTextFinder {
         return firstAny
     }
 
+    /// pdfPageIndex と同じ。見つけた答えをこの端末に覚え、同じ PDF なら次からは探さない（見つからなかったことは覚えない）。
+    nonisolated static func rememberedPDFPageIndex(of lecture: Int, noteID: String, pdfURL: URL,
+                                                   defaults: UserDefaults = .standard) -> Int? {
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: pdfURL.path))?[.size] as? NSNumber else { return nil }
+        let storeKey = "sapuri.lecturePages"
+        let key = "\(noteID)#\(lecture)#\(size.int64Value)"
+        if let page = (defaults.dictionary(forKey: storeKey)?[key] as? NSNumber)?.intValue { return page }
+        guard let page = pdfPageIndex(of: lecture, pdfURL: pdfURL) else { return nil }
+        var all = defaults.dictionary(forKey: storeKey) ?? [:]
+        all[key] = page
+        defaults.set(all, forKey: storeKey)
+        return page
+    }
+
     /// PDF のページ番号を、ノートのページの並びの番号にする（PDF から作ったノートの対応表で）。
     nonisolated static func notePageIndex(pdfIndex: Int, pageMap: [String: Int], pageIDs: [String]) -> Int? {
         pageIDs.firstIndex { pageMap[$0] == pdfIndex }

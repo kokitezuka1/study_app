@@ -229,6 +229,8 @@ enum BackgroundRefresh {
                 // 次の回を先に頼んでおく（今回が途中で止められても続くように）。
                 BackgroundRefresh.schedule()
                 await HomeSyncController.shared?.syncNow()
+                // 残りの時間で、まだ手元に無いページの画像を入れておく（時間切れになったら止まり、次の回に続きから）。
+                await HomeSyncController.shared?.prefetchNow()
                 box.task.setTaskCompleted(success: !Task.isCancelled)
             }
             // 時間切れの知らせはどのキューから来てもよいように、アクターに属さない形にする。

@@ -9,7 +9,7 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
         case enabled
         case test, syncNow
         case lastSync, waiting, pending, error
-        case prefetch
+        case prefetch, coverage, fillNow
         case realtime
     }
 
@@ -24,6 +24,9 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
     private var testing = false
     private var testResult: (ok: Bool, message: String)?
     private var syncing = false
+    /// 端末に入っている画像の数と、まだの PDF の数（数えている間は nil）。
+    private var coverage: (blobs: HomeSyncBlobCoverage, waitingPDFs: Int)?
+    private var coverageTask: Task<Void, Never>?
 
     static func make(controller: HomeSyncController) -> UIViewController {
         UINavigationController(rootViewController: HomeSyncSettingsViewController(controller: controller))
@@ -45,7 +48,7 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
         if controller.snapshot.lastError != nil { status.append(.error) }
         if controller.engine != nil { status.append(.syncNow) }
         list.append(status)
-        list.append([.prefetch])
+        list.append(controller.engine == nil ? [.prefetch] : [.prefetch, .coverage, .fillNow])
         list.append([.realtime])
         return list
     }
@@ -91,6 +94,62 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
 
         NotificationCenter.default.addObserver(self, selector: #selector(statusChanged),
                                                name: .homeSyncStatusDidChange, object: controller)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        watchCoverage()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        coverageTask?.cancel()
+        coverageTask = nil
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    /// 端末に入った数を、この画面を出している間だけ数え直す。まだ入れている途中は、画面が消えないようにする
+    /// （画面が消えるとアプリが止まり、取るのも止まるため）。
+    private func watchCoverage() {
+        coverageTask?.cancel()
+        coverageTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let controller = self?.controller else { return }
+                let now = await controller.offlineCoverage()
+                guard let self, !Task.isCancelled else { return }
+                let changed = now?.blobs != self.coverage?.blobs || now?.waitingPDFs != self.coverage?.waitingPDFs
+                self.coverage = now
+                UIApplication.shared.isIdleTimerDisabled = self.isFilling
+                if changed { self.statusChanged() }
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+        }
+    }
+
+    /// まだ手元に無い物があり、取れる条件もそろっているか。
+    private var isFilling: Bool {
+        guard let coverage, controller.prefetchHold == nil else { return false }
+        return !coverage.blobs.isComplete || coverage.waitingPDFs > 0
+    }
+
+    private var coverageText: String {
+        guard let coverage else { return "数えています…" }
+        var text = coverage.blobs.isComplete ? "全部入っています" : "\(coverage.blobs.stored) / \(coverage.blobs.total)枚"
+        if coverage.waitingPDFs > 0 { text += "・PDF あと\(coverage.waitingPDFs)冊" }
+        return text
+    }
+
+    /// 前もって保存の説明。止まっている時は、その理由。
+    private var prefetchFooter: String {
+        let base = "ページの画像と文字の配置と PDF を、開く前に手元へ入れておきます。入った物は、ネットにつながらなくても開けます。"
+        switch controller.prefetchHold {
+        case nil: return isFilling ? base + "入れ終わるまで、この画面を開いたままにすると早く終わります。" : base
+        case .off: return base
+        case .needsWiFi: return base + "今は Wi-Fi につながっていないので、待っています。"
+        case .needsCharging: return base + "今は充電していないので、待っています。"
+        case .lowPower: return base + "低電力モードの間は、充電中だけ入れます。"
+        case .noSpace: return base + "端末の空きが2GBより少ないので、止めています。"
+        }
     }
 
     @objc private func statusChanged() {
@@ -185,7 +244,7 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
         switch sections[section].first {
         case .address: "接続"
         case .lastSync: "同期の様子"
-        case .prefetch: "画像を前もって保存"
+        case .prefetch: "オフラインで使う"
         case .realtime: "ほかの端末の変更"
         default: nil
         }
@@ -200,7 +259,7 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
         case .test:
             testing ? "確かめています…" : testResult?.message
         case .prefetch:
-            "ページの画像と文字の配置を、開く前に手元へ入れておきます。"
+            prefetchFooter
         case .realtime:
             "オンにすると、ほかの端末が書いたらすぐに受け取ります（家のサーバーの realtime）。"
                 + "サーバーの設定によってはつながりません。その時も、今までどおり数十秒おきに受け取ります。"
@@ -296,6 +355,14 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
             button.sizeToFit()
             content.secondaryText = nil
             cell.accessoryView = button
+        case .coverage:
+            content.text = "端末に入っている分"
+            content.secondaryText = coverageText
+        case .fillNow:
+            content = .cell()
+            content.text = isFilling ? "入れています…" : "今すぐ入れる"
+            content.textProperties.color = controller.prefetchHold == nil ? .tintColor : .secondaryLabel
+            cell.selectionStyle = .default
         case .realtime:
             content = .cell()
             content.text = "すぐに受け取る"
@@ -326,6 +393,9 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
         switch sections[indexPath.section][indexPath.row] {
         case .test: test()
         case .syncNow: syncNow()
+        case .fillNow:
+            controller.prefetchIfAllowed(force: true)
+            watchCoverage()
         default: break
         }
     }

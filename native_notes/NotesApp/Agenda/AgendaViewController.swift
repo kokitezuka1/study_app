@@ -850,8 +850,9 @@ final class AgendaViewController: UITableViewController {
         let pageMap = PDFPageMapFile.read(store.pageMapURL(noteID: id))
         let pageIDs = document.pages.map(\.id)
         Task { [weak self] in
+            // 前に見つけた講のページは覚えておく（押すたびに PDF の文字を頭から読んでいて、開くまで待たされていた。12/26）。
             let pdfIndex = await Task.detached(priority: .userInitiated) {
-                SapuriTextFinder.pdfPageIndex(of: lecture, pdfURL: pdfURL)
+                SapuriTextFinder.rememberedPDFPageIndex(of: lecture, noteID: id, pdfURL: pdfURL)
             }.value
             guard let self else { return }
             let index = pdfIndex.flatMap { SapuriTextFinder.notePageIndex(pdfIndex: $0, pageMap: pageMap, pageIDs: pageIDs) }

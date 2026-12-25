@@ -296,11 +296,23 @@ final class PageImageBackgrounds: @unchecked Sendable {
 
     private let directory: URL
     private let queue = DispatchQueue(label: "notes.image.background", qos: .userInitiated)
-    private let cache = NSCache<NSString, RenderedBackground>()
+    /// 読んだ背景の覚え。アプリで1つ（ノートを閉じても残るので、同じノートを開き直すとすぐ出る。12/26）。
+    /// メモリが足りない時は NSCache が自分で捨てる。
+    /// NSCache はどのスレッドから使ってもよい。
+    nonisolated(unsafe) private static let sharedCache: NSCache<NSString, RenderedBackground> = {
+        let cache = NSCache<NSString, RenderedBackground>()
+        cache.totalCostLimit = cacheLimitBytes
+        return cache
+    }()
+    private var cache: NSCache<NSString, RenderedBackground> { Self.sharedCache }
 
     init(directory: URL) {
         self.directory = directory
-        cache.totalCostLimit = Self.cacheLimitBytes
+    }
+
+    /// 覚えの鍵（置き場所が違えば別の画像）。
+    private func cacheKey(_ key: String) -> NSString {
+        directory.appendingPathComponent(key).path as NSString
     }
 
     /// 手元に無くてサーバーへ取りに行っている画像のキーと、届くのを待っている頼み（メインスレッドだけで触る）。
@@ -322,7 +334,7 @@ final class PageImageBackgrounds: @unchecked Sendable {
               completion: @escaping @MainActor @Sendable (RenderedBackground) -> Void) {
         let key = page.imageKey
         guard !key.isEmpty else { failed?(); return }
-        if let cached = cache.object(forKey: key as NSString) {
+        if let cached = cache.object(forKey: cacheKey(key)) {
             completion(cached)
             return
         }
@@ -341,7 +353,7 @@ final class PageImageBackgrounds: @unchecked Sendable {
                 return
             }
             let rendered = RenderedBackground(image: image, pixelsPerPoint: Self.marker)
-            cache.setObject(rendered, forKey: key as NSString, cost: image.width * image.height * 4)
+            cache.setObject(rendered, forKey: cacheKey(key), cost: image.width * image.height * 4)
             Task { @MainActor in completion(rendered) }
         }
     }

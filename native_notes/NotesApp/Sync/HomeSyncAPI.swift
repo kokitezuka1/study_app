@@ -117,6 +117,8 @@ protocol HomeSyncAPI: Sendable {
     func downloadBlob(_ key: String) async throws -> Data?
     /// ファイルの取り出し口（`/api/files/blobs/<id>/<file>`）を、まとめて調べる。無いキーは入らない。
     func blobFilePaths(_ keys: [String]) async throws -> [String: String]
+    /// 取り出し口（blobFilePaths の答え）が分かっているファイルを取る（行を引き直さないので、1往復で済む）。
+    func downloadBlob(_ key: String, path: String) async throws -> Data?
     func deleteBlob(_ key: String) async throws
     /// 大きなファイルを、メモリに読み込まずに置く（すでにあれば何もしない）。
     func uploadBlobFile(_ key: String, fileURL: URL) async throws
@@ -125,6 +127,11 @@ protocol HomeSyncAPI: Sendable {
 }
 
 extension HomeSyncAPI {
+    /// 既定（テストの偽サーバーなど）: キーで取る。
+    func downloadBlob(_ key: String, path: String) async throws -> Data? {
+        try await downloadBlob(key)
+    }
+
     /// 既定（テストの偽サーバーなど）: 読み込んで uploadBlob に渡す。
     func uploadBlobFile(_ key: String, fileURL: URL) async throws {
         try await uploadBlob(key, Data(contentsOf: fileURL))
@@ -333,6 +340,13 @@ struct HomeSyncClient: HomeSyncAPI {
         guard let record = try await get("blobs", id),
               let file = SyncJSON.string(record["file"]), !file.isEmpty else { return nil }
         let r = try await call("GET", "/api/files/blobs/\(id)/\(file)", timeout: 15 * 60)
+        guard r.ok else { throw Self.failure("ファイルの取得", r) }
+        return r.body
+    }
+
+    func downloadBlob(_ key: String, path: String) async throws -> Data? {
+        let r = try await call("GET", path, timeout: 5 * 60)
+        if r.status == 404 { return nil }
         guard r.ok else { throw Self.failure("ファイルの取得", r) }
         return r.body
     }

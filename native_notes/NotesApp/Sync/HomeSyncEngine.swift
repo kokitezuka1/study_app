@@ -16,6 +16,13 @@ struct HomeSyncSnapshot: Sendable, Equatable {
     var waitingNoteCount = 0
 }
 
+/// ページの画像と文字の配置が、この端末にどれだけ入っているか。
+struct HomeSyncBlobCoverage: Sendable, Equatable {
+    var stored = 0
+    var total = 0
+    var isComplete: Bool { stored >= total }
+}
+
 /// 他の端末から届いた kv の1行を受け取る口。key は頭（prefix）を除いたもの、value は削除なら nil。
 typealias HomeSyncKvHandler = @Sendable (_ key: String, _ value: JSONValue?, _ record: JSONObject) async -> Void
 
@@ -94,11 +101,18 @@ actor HomeSyncEngine {
     private struct BlobKeysEntry {
         var stamp: String
         var updated: String
+        /// 題名に「テキスト」があるノート（スタサプのテキストなど）。
+        var isText: Bool
         var skip: Bool
         var keys: [String]
     }
     private var blobKeysCache: [String: BlobKeysEntry] = [:]
     private var prefetching = false
+    /// 前もって保存の途中か。
+    var isPrefetching: Bool { prefetching }
+    /// 開いたノート（新しく開いた順。openedNoteLimit 冊まで）と、並び順が変わった回数。
+    private var openedNotes: [String] = []
+    private var blobOrderVersion = 0
     /// realtime（SSE）がつながっているか。つながっている間は、見回りの受信の間隔を長くする。
     private(set) var realtimeConnected = false
     /// realtime の知らせで予定した受信。
@@ -1197,7 +1211,8 @@ actor HomeSyncEngine {
     func isBlobOnServer(_ key: String) -> Bool { state.bool("blob:\(key)") }
 
     /// 手元に無ければサーバーから取ってきて手元に置く。画像は少し待って3回まで試す。
-    func ensureBlob(_ key: String, retries: [TimeInterval] = [0, 0.6, 2]) async -> Data? {
+    /// エンジンの順番を待たない（受信・混ぜ合わせの最中でも、開いたページの画像をすぐ取りに行く）。
+    nonisolated func ensureBlob(_ key: String, retries: [TimeInterval] = [0, 0.6, 2]) async -> Data? {
         if let data = local.blob(key) { return data }
         for delay in retries {
             if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
@@ -1207,7 +1222,7 @@ actor HomeSyncEngine {
     }
 
     /// サーバーから取る（取れたら手元に書く）。
-    func downloadBlob(_ key: String) async -> Data? {
+    nonisolated func downloadBlob(_ key: String) async -> Data? {
         guard HomeSyncFiles.isSafeBlobKey(key) else { return nil }
         do {
             guard let data = try await api.downloadBlob(key) else { return nil }
@@ -1266,10 +1281,29 @@ actor HomeSyncEngine {
         }
     }
 
-    /// 手元に無い画像と文字の配置のキー（ゴミ箱に無いノート、新しく更新されたノートから順）。
-    func missingBlobKeys() -> [String] {
-        // ノートのファイルが変わっていなければ、前に調べたキーを使う（毎回すべてのノートを読むと重いため）。
-        var docs: [(String, [String])] = []
+    /// 開いたノート（新しく開いた順）。前もって取る時に、いちばん先にする。
+    static let openedNoteLimit = 8
+
+    /// このノートの画像を先に取る（ノートを開いた時）。前もって取っている途中なら、次のまとまりから順番が変わる。
+    func prioritizeBlobs(of noteID: String) {
+        guard openedNotes.first != noteID else { return }
+        openedNotes.removeAll { $0 == noteID }
+        openedNotes.insert(noteID, at: 0)
+        if openedNotes.count > Self.openedNoteLimit { openedNotes.removeLast() }
+        blobOrderVersion += 1
+    }
+
+    /// 前もって取る順: 開いたノート（新しく開いた順）→ テキスト（題名に「テキスト」。更新が古いので、更新順だと
+    /// いつまでも最後だった。12/26）→ ほかのノート。同じ組の中は、新しく更新されたノートから。
+    private func blobRank(noteID: String, isText: Bool) -> Int {
+        if let i = openedNotes.firstIndex(of: noteID) { return i }
+        return isText ? Self.openedNoteLimit : Self.openedNoteLimit + 1
+    }
+
+    /// ゴミ箱に無い・同期するノートの、画像と文字の配置のキー（先に取る順。重なりは除く）。
+    /// ノートのファイルが変わっていなければ、前に調べたキーを使う（毎回すべてのノートを読むと重いため）。
+    private func blobKeysInOrder() -> [String] {
+        var docs: [(rank: Int, updated: String, keys: [String])] = []
         var liveIDs: Set<String> = []
         for id in local.documentIDs() {
             liveIDs.insert(id)
@@ -1285,45 +1319,139 @@ actor HomeSyncEngine {
                 let skip = json["sync"] == .bool(false) || SyncJSON.string(json["trashed"]) != nil
                 let list = skip ? [] : HomeSyncKeys.textLayoutKeys(json).sorted() + HomeSyncKeys.imageKeys(json).sorted()
                 entry = BlobKeysEntry(stamp: stamp ?? "", updated: SyncJSON.dartString(json["updated"]),
+                                      isText: SyncJSON.dartString(json["title"]).contains("テキスト"),
                                       skip: skip, keys: list)
                 if stamp != nil { blobKeysCache[id] = entry } else { blobKeysCache[id] = nil }
             }
             if entry.skip { continue }
-            docs.append((entry.updated, entry.keys))
+            docs.append((blobRank(noteID: id, isText: entry.isText), entry.updated, entry.keys))
         }
         for id in blobKeysCache.keys where !liveIDs.contains(id) {
             blobKeysCache[id] = nil
         }
-        docs.sort { SyncJSON.compare($0.0, $1.0) > 0 }
-        let current = now()
+        docs.sort { a, b in
+            if a.rank != b.rank { return a.rank < b.rank }
+            return SyncJSON.compare(a.updated, b.updated) > 0
+        }
         var seen: Set<String> = []
         var keys: [String] = []
-        for (_, list) in docs {
-            for key in list where seen.insert(key).inserted {
-                if let miss = prefetchMisses[key], current.timeIntervalSince(miss) < 600 { continue }
-                if !HomeSyncFiles.isSafeBlobKey(key) || local.hasBlob(key) { continue }
+        for doc in docs {
+            for key in doc.keys where seen.insert(key).inserted && HomeSyncFiles.isSafeBlobKey(key) {
                 keys.append(key)
             }
         }
         return keys
     }
 
+    /// 手元に無い画像と文字の配置のキー（先に取る順）。少し前にサーバーに無いと分かったものは除く。
+    func missingBlobKeys() -> [String] {
+        let current = now()
+        return blobKeysInOrder().filter { key in
+            if let miss = prefetchMisses[key], current.timeIntervalSince(miss) < 600 { return false }
+            return !local.hasBlob(key)
+        }
+    }
+
+    /// 画像と文字の配置の、手元にある数・全部の数（設定の画面に出す）。
+    func blobCoverage() -> HomeSyncBlobCoverage {
+        let keys = blobKeysInOrder()
+        return HomeSyncBlobCoverage(stored: keys.reduce(0) { $0 + (local.hasBlob($1) ? 1 : 0) }, total: keys.count)
+    }
+
+    /// 一度に取り出し口を調べる数（サーバーに聞く1回分）と、同時に取る数。
+    static let prefetchChunk = 40
+    static let prefetchLanes = 4
+
+    private enum BlobFetch: Sendable {
+        case stored, missing, disconnected, cannotStore, stopped
+    }
+
     /// 手元に無い画像・文字の配置を、サーバーから前もって取ってくる（1つごとに allowed を確かめる）。取れた数。
+    ///
+    /// 前は1つずつ、行を引く・中身を取るの2往復で取っていて、数千枚のテキストがいつまでも終わらなかった（12/26）。
+    /// 取り出し口をまとめて調べ、中身は同時に prefetchLanes 個ずつ取る。
+    /// つながらなくなったら、そこで止める（残りを「無い」と数えない。次に同期できた時に続きから取る）。
     @discardableResult
-    func prefetchMissingBlobs(allowed: @Sendable () async -> Bool) async -> Int {
+    func prefetchMissingBlobs(allowed: @escaping @Sendable () async -> Bool) async -> Int {
         guard !prefetching else { return 0 }
         prefetching = true
         defer { prefetching = false }
         var fetched = 0
-        for key in missingBlobKeys() {
-            guard await allowed() else { break }
-            if await downloadBlob(key) != nil {
-                prefetchMisses[key] = nil
-                fetched += 1
-            } else {
-                prefetchMisses[key] = now()
+        var order = blobOrderVersion
+        var keys = missingBlobKeys()[...]
+        while !keys.isEmpty {
+            if order != blobOrderVersion {
+                // 途中でノートを開いた: そのノートの分を先にして、並べ直す。
+                order = blobOrderVersion
+                keys = missingBlobKeys()[...]
+                continue
             }
+            guard await allowed() else { return fetched }
+            let chunk = Array(keys.prefix(Self.prefetchChunk))
+            keys = keys.dropFirst(chunk.count)
+            guard let paths = try? await api.blobFilePaths(chunk) else { return fetched }
+            for key in chunk where paths[key] == nil { prefetchMisses[key] = now() }
+            let results = await fetchBlobs(chunk.compactMap { key in paths[key].map { (key, $0) } }, allowed: allowed)
+            var stop = false
+            for (key, result) in results {
+                switch result {
+                case .stored:
+                    prefetchMisses[key] = nil
+                    fetched += 1
+                case .missing:
+                    prefetchMisses[key] = now()
+                case .disconnected:
+                    // いつも時間切れになる1枚があっても、次の回はその先へ進めるように、少しの間は後回しにする。
+                    prefetchMisses[key] = now()
+                    stop = true
+                case .cannotStore, .stopped:
+                    stop = true
+                }
+            }
+            if stop { return fetched }
         }
         return fetched
+    }
+
+    /// 取り出し口の分かっているファイルを、同時にいくつか取って手元に置く。つながらない・置けない時は、残りを頼まない。
+    private nonisolated func fetchBlobs(_ items: [(key: String, path: String)],
+                                        allowed: @escaping @Sendable () async -> Bool) async -> [(String, BlobFetch)] {
+        await withTaskGroup(of: (String, BlobFetch).self) { group in
+            var results: [(String, BlobFetch)] = []
+            var next = 0
+            var stopped = false
+            func addNext() {
+                guard !stopped, next < items.count else { return }
+                let item = items[next]
+                next += 1
+                group.addTask { (item.key, await self.fetchBlob(item.key, path: item.path, allowed: allowed)) }
+            }
+            for _ in 0..<Self.prefetchLanes { addNext() }
+            while let result = await group.next() {
+                results.append(result)
+                switch result.1 {
+                case .stored, .missing: break
+                case .disconnected, .cannotStore, .stopped: stopped = true
+                }
+                addNext()
+            }
+            return results
+        }
+    }
+
+    private nonisolated func fetchBlob(_ key: String, path: String,
+                                       allowed: @Sendable () async -> Bool) async -> BlobFetch {
+        guard await allowed() else { return .stopped }
+        // 待っている間に、開いたページの頼みで届いていることがある。
+        if local.hasBlob(key) { return .stored }
+        do {
+            guard let data = try await api.downloadBlob(key, path: path) else { return .missing }
+            local.writeBlob(key, data)
+            state.set("blob:\(key)", .bool(true))
+            // 書けていなければ（空きが無いなど）、取り続けても無駄なので止める。
+            return local.hasBlob(key) ? .stored : .cannotStore
+        } catch {
+            return Self.isConnectionLoss(error) ? .disconnected : .missing
+        }
     }
 }
