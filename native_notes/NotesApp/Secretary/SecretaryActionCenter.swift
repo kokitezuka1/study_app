@@ -132,6 +132,11 @@ final class SecretaryActionCenter {
     var autoRun: SecretaryAutoRunSettings?
     /// ロックしたノートか（ロックしたノートを変える命令は、必ずカードで聞く）。
     var isLocked: @MainActor (String) -> Bool = { _ in false }
+    /// この端末でロックしているノートの id の全部。端末の様子に入れて、家のサーバーがロックしたノートを触らないようにする。
+    /// nil（調べる口が無い）なら書かない。書いていない端末があると、サーバーは「分からない」として断る。
+    var lockedIDs: (@MainActor () -> Set<String>)?
+    /// ロックが変わった知らせの名前（付けた時だけ、変わるたびに端末の様子を書き直す）。
+    var lockChange: Notification.Name?
     /// 記録と控えの、この端末の写し。付けると、前に開いた時の記録を読む。
     var undoStore: SecretaryUndoStore? {
         didSet { if let undoStore, history.isEmpty { history = undoStore.loadRecords() } }
@@ -188,6 +193,11 @@ final class SecretaryActionCenter {
         observers.append(center.addObserver(forName: SecretaryAutoRunSettings.didChange, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in try? await self?.writePresence() }
         })
+        if let lockChange {
+            observers.append(center.addObserver(forName: lockChange, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in try? await self?.writePresence() }
+            })
+        }
         observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in await self?.setForeground(true) }
         })
@@ -265,14 +275,16 @@ final class SecretaryActionCenter {
 
     func writePresence() async throws {
         let device = UIDevice.current
-        try await transport.writeKv(Self.presencePrefix + transport.device, [
+        var row: SecretaryObject = [
             "at": .string(SecretaryTime.jstISO(clock())),
             "foreground": .bool(foreground),
             "platform": .string(device.userInterfaceIdiom == .pad ? "iPadOS" : "iOS"),
             "name": .string(device.name),
             // 秘書が「実行を押して」と言うべきかを知るため。
             "autoRun": .bool(autoRun?.enabled ?? false),
-        ])
+        ]
+        if let lockedIDs { row["locked"] = .array(lockedIDs().sorted().map { .string($0) }) }
+        try await transport.writeKv(Self.presencePrefix + transport.device, .object(row))
     }
 
     // MARK: 命令を受ける
