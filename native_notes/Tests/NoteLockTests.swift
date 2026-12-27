@@ -150,4 +150,15 @@ final class NoteLockTests: XCTestCase {
             XCTFail("認証の失敗")
         }
     }
+
+    func testLockingAndUnlockingTellOthers() {
+        let store = NoteLockStore(defaults: defaults)
+        let told = expectation(forNotification: NoteLockStore.didChange, object: nil)
+        told.expectedFulfillmentCount = 2
+        told.assertForOverFulfill = true
+        store.setLocked("a", true)
+        store.setLocked("a", false)
+        store.setLocked("a", false) // もともとロックしていないので、知らせない
+        wait(for: [told], timeout: 1)
+    }
 }

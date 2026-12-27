@@ -301,6 +301,7 @@ enum SecretaryStandardActions {
             let devices: [SecretaryJSON] = rows.map { r -> SecretaryJSON in
                 var o = r.data.object ?? [:]
                 o["device"] = .string(String(r.key.dropFirst(presencePrefix.count)))
+                o["locked"] = nil // ロックしたノートの一覧は、答えに出さない
                 return .object(o)
             }
             return .read(SecretaryActionOutcome("端末 \(devices.count) 台", data: ["devices": .array(devices)]))

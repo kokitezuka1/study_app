@@ -9,6 +9,8 @@ import LocalAuthentication
 final class NoteLockStore: @unchecked Sendable {
     static let defaultsKey = "noteLocks"
     static let method = "deviceOwner"
+    /// ロックをかけた・外した。家のサーバーに「どのノートがロックか」を知らせ直すため（SecretaryActionCenter.writePresence）。
+    static let didChange = Notification.Name("NoteLockStoreDidChange")
 
     private let defaults: UserDefaults
 
@@ -30,6 +32,7 @@ final class NoteLockStore: @unchecked Sendable {
 
     func setLocked(_ noteID: String, _ locked: Bool, at date: Date = Date()) {
         var all = entries()
+        guard locked || all[noteID] != nil else { return }
         if locked {
             all[noteID] = [
                 "method": Self.method,
@@ -39,6 +42,7 @@ final class NoteLockStore: @unchecked Sendable {
             all.removeValue(forKey: noteID)
         }
         defaults.set(all, forKey: Self.defaultsKey)
+        NotificationCenter.default.post(name: Self.didChange, object: nil)
     }
 }
 

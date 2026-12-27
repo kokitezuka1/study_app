@@ -49,6 +49,8 @@ final class SecretaryEnvironment {
         if let transport {
             let center = SecretaryActionCenter(transport: transport, repo: repo, registry: registry())
             center.openHandler = openHandler
+            center.lockedIDs = { NoteLockStore().lockedIDs() }
+            center.lockChange = NoteLockStore.didChange
             actions = center
             Task { await center.start() }
             Task { await self.service.refresh() }
