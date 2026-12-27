@@ -151,7 +151,7 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
 - 解説1区切り分を1つの命令で受け取り、この端末が声と動きを合わせて再生する（`NotesApp/Explain/`）。命令はすぐ終わり、再生は後で進む。手順は30個、1手順の動きは12個、`say` は300字まで。
 - 動きの `type`: `move`（指す）・`circle`・`box`・`underline`・`highlight`（場所が要る）、`line`・`arrow`（`points`）、`write`（`text`。`at` は文字の左上、`find`・`box` ならそのすぐ下）、`wait`（`seconds`）。
 - 場所は `find`（ページの中の文字。端末で読み取った位置に合わせる。1行の中の短い語）か、`box`・`at`（`page_image` の全体の絵に対する割合）。両方書くと、`box` に近い所のその文字に合わせ、見つからなければ `box` を使う。`find` だけで見つからなければ、全体を断る。
-- `aloud: true` なら、家のサーバーで作った自然な声（`POST /ai/tts`。部品は `server/ai-bridge/tts_voice.py`）で話し、線はその声の位置に合わせて動く。`on` の語は、その語を話す少し前に動き始める。声は先に作っておき、できるまで線も待つ。
+- `aloud: true` なら、家のサーバーで作った自然な声（`POST /ai/tts`。部品は `server/ai-bridge/tts_voice.py`）で話し、線はその声の位置に合わせて動く。`on` の語は、その語を話す少し前に動き始める。声は先に作っておき、できるまで線も待つ。文の中の英語（小文字を含む2文字以上の語の続き）は、同じ名前の英語用の声が読む。
 - 声は `voice`: `auto`（サーバーの決めた声）・`device`（端末の読み上げ）・声の名前。一度送ると次からも続く。月の上限・キーが無い・つながらない時は、その解説の終わりまで端末の読み上げに替わり、訳が返事と `explain_state` の `voice` に出る。
 - 色は `color`（purple・red・blue・green・orange・black。省略なら purple）、線の太さは `width`（thin・thick。省略なら thin）。太さは `circle`・`box`・`underline`・`line`・`arrow` と `write` の字に効く。`highlight` は `black` だと灰色になるので、オレンジで出す。
 - `on` は話す文の中の語。声がそこまで来たら動きを始める。書かない動きは、手順の始めから順に。

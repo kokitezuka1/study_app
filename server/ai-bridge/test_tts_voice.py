@@ -1,10 +1,12 @@
 """tts_voice.py の試験(Google にはつながず、にせの返事で確かめる)。python3 -m unittest test_tts_voice"""
 
+import array
 import base64
 import contextlib
 import datetime as dt
 import io
 import json
+import math
 import pathlib
 import stat
 import tempfile
@@ -16,7 +18,26 @@ from unittest import mock
 import tts_voice as t
 
 KEY = "fake-key-for-tests-0123456789"
-WAV = b"RIFF" + b"\0" * 100
+
+
+def tone(*spans, length, level=6000):
+    """区間(秒)だけ声の出ている音。"""
+    out = array.array("h", bytes(2 * int(length * t.RATE)))
+    for start, end in spans:
+        for i in range(int(start * t.RATE), int(end * t.RATE)):
+            out[i] = int(level * math.sin(i * 0.06))
+    return out
+
+
+def gaps(sound):
+    """アプリ(ExplainWave.voicedSpans)と同じ見方での、0.12 秒以上の黙り。"""
+    levels = t._levels(sound)
+    limit = max(sorted(levels, reverse=True)[len(levels) // 10] * 0.05, 30)
+    on = [i for i, v in enumerate(levels) if v > limit]
+    return [(b - a - 1) / 100 for a, b in zip(on, on[1:]) if b - a > 12]
+
+
+WAV = t._wav(tone((0.2, 0.7), length=1))
 
 
 class Google:
@@ -145,7 +166,7 @@ class VoiceTests(unittest.TestCase):
 
     def test_old_sounds_are_removed_first(self):
         self.key()
-        with mock.patch.object(t, "CACHE_BYTES", 250):
+        with mock.patch.object(t, "CACHE_BYTES", int(len(WAV) * 2.5)):
             for text in "あいう":
                 t.synthesize(text)
         self.assertEqual(len(list((t.DATA_DIR / "cache").glob("*.wav"))), 2)
@@ -156,6 +177,99 @@ class VoiceTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(t.main(["samples", str(self.root / "out")]), 0)
         self.assertEqual(sorted(p.stem for p in (self.root / "out").iterdir()), sorted(t.SAMPLES))
+
+
+    # ---- 英語と日本語
+
+    def test_splits_english_words_and_puts_back_the_same_text(self):
+        for text, english in {
+            "ナッジとは、a little change、小さな変化。that のうしろ": ["a little change、", "that "],
+            "lead 人 to do で、導く": ["lead ", "to do "],
+            "SVO の O は目的語。AI と x の値。H2O": [],
+            "S + V + that節と to不定詞": ["that", "to"],
+            "I have a pen. は現在形": ["I have a pen. "],
+            "「who lives next door」が主格": ["「who lives next door」"],
+            "彼は「Hello!」と言った。": ["Hello!」"],
+            "can’t と don't、who/which": ["can’t ", "don't、who/which"],
+            "It is fine.": ["It is fine."],
+            "SVO": [],
+            "日本語だけ。": [],
+        }.items():
+            with self.subTest(text):
+                split = t.pieces(text)
+                self.assertEqual("".join(p for _, p in split), text)
+                self.assertEqual([p for language, p in split if language == t.ENGLISH], english)
+                self.assertTrue(all(t._speaks(p) for _, p in split))
+
+    def test_readings_right_after_english(self):
+        def asked(text):
+            return [p for _, p in t.spoken(t.pieces(text))]
+
+        self.assertEqual(asked("Nudges は、人の行動"), ["Nudges", "わ、人の行動"])
+        self.assertEqual(asked("home へ行く"), ["home", "え行く"])
+        self.assertEqual(asked("yes はい。"), ["yes", "はい。"])
+        self.assertEqual(asked("that節が続く"), ["that", "せつが続く"])
+        self.assertEqual(asked("that節点"), ["that", "節点"])
+        self.assertEqual(asked("ナッジは a little change、小さな"), ["ナッジは", "a little change,", "小さな"])
+        self.assertEqual(asked("はじめに that"), ["はじめに", "that"])
+
+    def test_joints_without_a_comma_are_shorter_than_the_app_sees(self):
+        sound = tone((0.4, 1.0), length=1.5)
+        parts = [("この ", sound), ("who ", sound), ("が主格。", sound), ("who、", sound), ("です", sound)]
+        joined = t.join(parts)
+        found = gaps(joined)
+        self.assertEqual(len(found), 2, "句読点の所だけ、黙りに見える")
+        self.assertAlmostEqual(found[0], t.PAUSES["。"] + t.JOIN_EDGES, delta=0.03)
+        self.assertAlmostEqual(found[1], t.PAUSES["、"] + t.JOIN_EDGES, delta=0.03)
+        self.assertEqual(t.join(parts[:1]), sound, "1つだけなら、そのまま")
+
+    def test_breath_at_a_joint_is_closed_up(self):
+        breath = tone((0.0, 0.5), length=0.5, level=120)
+        first = tone((0.1, 0.9), length=0.9) + breath
+        self.assertEqual(gaps(t.join([("人 ", first), ("to do", breath + tone((0, 0.8), length=1))])), [])
+
+    def test_quiet_piece_is_brought_closer(self):
+        joined = t.join([("これは", tone((0.1, 1.1), length=1.2)), ("who", tone((0.1, 0.6), length=0.7, level=4500))])
+        levels = [v for v in t._levels(joined) if v > 1000]
+        self.assertLess(max(levels) / min(levels[-20:-10]), 1.15)
+
+    def test_mixed_sentence_uses_both_voices_and_counts_each_part_once(self):
+        self.key()
+        status, kind, audio = t.handle({"text": "この who が主格。that も主格。", "voice": "Puck"})
+        self.assertEqual((status, kind), (200, "audio/wav"))
+        self.assertGreater(len(t._samples(audio)) / t.RATE, 2)
+        asked = {(b["input"]["text"], b["voice"]["languageCode"], b["voice"]["name"]) for b in map(lambda r: json.loads(r.data), self.google.requests)}
+        self.assertEqual(asked, {
+            ("この", "ja-JP", "ja-JP-Chirp3-HD-Puck"), ("who", "en-US", "en-US-Chirp3-HD-Puck"),
+            ("が主格。", "ja-JP", "ja-JP-Chirp3-HD-Puck"), ("that", "en-US", "en-US-Chirp3-HD-Puck"),
+            ("も主格。", "ja-JP", "ja-JP-Chirp3-HD-Puck")})
+        self.assertEqual(t._usage()["chars"], sum(len(x[0]) for x in asked))
+        # 同じ語は、ほかの文でも作り直さない。
+        t.handle({"text": "この who と", "voice": "Puck"})
+        self.assertEqual(len(self.google.requests), 6)
+
+    def test_part_refused_part_made(self):
+        self.key()
+        real = t._google
+
+        def google(text, voice, key, language=t.JAPANESE):
+            if language == t.ENGLISH:
+                raise t.VoiceError(502, "refused", "だめ")
+            return real(text, voice, key, language)
+
+        with mock.patch.object(t, "_google", google):
+            self.assertEqual(self.code({"text": "この who です"}), (502, "refused"))
+        self.assertEqual(t._usage()["chars"], len("この") + len("です"))
+        self.assertEqual(self.code({"text": "この who です"})[0], 200)
+        self.assertEqual(t._usage()["chars"], len("このwhoです"))
+
+    def test_try_command(self):
+        self.key()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(t.main(["try", "この who です", str(self.root / "a.wav"), "Puck"]), 0)
+        self.assertIn("en-US: who", out.getvalue())
+        self.assertTrue((self.root / "a.wav").read_bytes().startswith(b"RIFF"))
 
 
 if __name__ == "__main__":

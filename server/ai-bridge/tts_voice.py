@@ -11,11 +11,15 @@ bridge.py の `POST /tts`(アプリからは `/ai/tts`)が、ほかの道と同�
   文字でもバイトでも超えないように、50万文字か90万バイトの早い方で止める(日本語はおよそ30万文字)。
   数えた記録が読めない時は、0 とみなさずに止める。
 - 同じ文・同じ声は、前に作った音を使う(数えない)。
+- 文の中の英語は、同じ名前の英語用の声に読ませて、日本語とつなげる。つなぎ目の黙りは短くそろえる:
+  アプリは 0.12 秒より長い黙りを句読点と合わせて線を動かすので、句読点の無いつなぎ目はそれより短くする。
 """
 
 from __future__ import annotations
 
+import array
 import base64
+import concurrent.futures
 import contextlib
 import datetime as dt
 import fcntl
@@ -24,6 +28,8 @@ import hashlib
 import json
 import os
 import pathlib
+import re
+import struct
 import sys
 import tempfile
 import threading
@@ -40,6 +46,14 @@ BYTE_LIMIT = 900_000
 MAX_CHARS = 1_000
 CACHE_BYTES = 400 * 1024 * 1024
 TIMEOUT = 20
+
+RATE = 24_000
+JAPANESE, ENGLISH = "ja-JP", "en-US"
+# つなぎ目の黙り(秒)。前の文の終わりの記号で決める。
+PAUSES = {"、": 0.25, "，": 0.25, ",": 0.25, "。": 0.45, "．": 0.45, ".": 0.45, "!": 0.45, "！": 0.45, "?": 0.45, "？": 0.45,
+          "：": 0.3, ":": 0.3, "；": 0.3, ";": 0.3}
+JOIN_PAUSE = 0.02
+JOIN_EDGES = 0.06  # つなぎ目の前後に残す、小さい子音の分
 
 DEFAULT_VOICE = "Kore"
 VOICES = frozenset(
@@ -120,6 +134,177 @@ def _exclusive():
         yield
 
 
+# ---- 英語と日本語に分ける
+
+_JAPANESE = re.compile(r"[\u3041-\u30ff\u3400-\u9fff々]")
+_WORD = r"[A-Za-z][A-Za-z0-9]*(?:['’\-][A-Za-z0-9]+)*"
+_ENGLISH = re.compile(rf"{_WORD}(?:[ ,.;:!?'\"()/]+(?:{_WORD}|[0-9]+))*")
+_LOWER_WORD = re.compile(r"(?<![A-Za-z])[A-Za-z]*[a-z][A-Za-z]*(?![A-Za-z])")
+_CLOSING = "、。，．,.!?！？:：;；)）」』】\"”’'"
+
+
+def pieces(text: str) -> list[tuple[str, str]]:
+    """文を (言葉, 文字) の並びにする。つなげると元の文に戻る。
+
+    英語にするのは、小文字を含む2文字以上の語がある続きだけ(「SVO」「x」「AI」は日本語の声のまま)。
+    続きの頭の a や I、間の記号も英語に入れる。後ろの句読点は、前の続きに付ける。"""
+    if not _JAPANESE.search(text):
+        english = any(len(w) > 1 for w in _LOWER_WORD.findall(text))
+        return [(ENGLISH if english else JAPANESE, text)]
+    out: list[tuple[str, str]] = []
+
+    def add(language: str, part: str) -> None:
+        if not part:
+            return
+        if out and (out[-1][0] == language or not _speaks(part)):
+            out[-1] = (out[-1][0], out[-1][1] + part)
+        else:
+            out.append((language, part))
+
+    at = 0
+    for match in _ENGLISH.finditer(text):
+        if not any(len(w) > 1 for w in _LOWER_WORD.findall(match[0])):
+            continue
+        add(JAPANESE, text[at : match.start()])
+        end = match.end()
+        while end < len(text) and text[end] in _CLOSING + " ":
+            end += 1
+        add(ENGLISH, text[match.start() : end])
+        at = end
+    add(JAPANESE, text[at:])
+    # 文の頭の「(」や「「」だけの切れはしは、次の続きに付ける。
+    if len(out) > 1 and not _speaks(out[0][1]):
+        out[:2] = [(out[1][0], out[0][1] + out[1][1])]
+    return out
+
+
+def _speaks(part: str) -> bool:
+    """声になる字があるか。"""
+    return any(c.isalnum() for c in part)
+
+
+_TO_ENGLISH = str.maketrans({"、": ",", "，": ",", "。": ".", "．": ".", "！": "!", "？": "?", "：": ":", "；": ";",
+                             "「": '"', "」": '"', "『": '"', "』": '"', "（": "(", "）": ")", "’": "'"})
+
+# 英語のすぐ後ろの切れはしだけを渡すと読み違える字。「は」は助詞なので「わ」、「節」は「せつ」。
+_PARTICLE = re.compile(r"は(?!い[、。！]|じめ|じま|っきり|ずだ|ずで|ずの|ずが|やい|やく)|へ(?!ん|た|や|ら|り)")
+_ONE_KANJI = re.compile(r"[節形句文人語詞](?![\u3400-\u9fff々])")
+_READING = {"節": "せつ", "形": "けい", "句": "く", "文": "ぶん", "人": "ひと", "語": "ご", "詞": "し"}
+
+
+def spoken(split: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """声に頼む文字。英語には英語の記号で渡し(「、」で終わる語も、続きのある読み方になる)、日本語の頭は読みを直す。"""
+    out = []
+    for i, (language, part) in enumerate(split):
+        part = part.strip()
+        if language == ENGLISH:
+            part = part.translate(_TO_ENGLISH)
+        elif i > 0:
+            if _PARTICLE.match(part):
+                part = {"は": "わ", "へ": "え"}[part[0]] + part[1:]
+            elif _ONE_KANJI.match(part):
+                part = _READING[part[0]] + part[1:]
+        out.append((language, part))
+    return out
+
+
+# ---- 音をつなぐ
+
+
+def _samples(wav: bytes) -> array.array:
+    """WAV(16ビット・1つの音)の中身。"""
+    at = 12
+    if wav[:4] == b"RIFF" and wav[8:12] == b"WAVE":
+        while at + 8 <= len(wav):
+            name, size = wav[at : at + 4], struct.unpack_from("<I", wav, at + 4)[0]
+            if name == b"fmt " and struct.unpack_from("<HHIIHH", wav, at + 8)[1:3] + (wav[at + 22],) != (1, RATE, 16):
+                break
+            if name == b"data":
+                body = wav[at + 8 : at + 8 + size]
+                sound = array.array("h", body[: len(body) // 2 * 2])
+                if sys.byteorder == "big":
+                    sound.byteswap()
+                return sound
+            at += 8 + size + size % 2
+    raise VoiceError(502, "network", "Google から届いた声の形が違います")
+
+
+def _wav(sound: array.array) -> bytes:
+    if sys.byteorder == "big":
+        sound = sound[:]
+        sound.byteswap()
+    body = sound.tobytes()
+    return struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(body), b"WAVE", b"fmt ", 16, 1, 1, RATE, RATE * 2, 2, 16,
+                       b"data", len(body)) + body
+
+
+def _levels(sound: array.array) -> list[float]:
+    """10ミリ秒ごとの大きさ。"""
+    step = RATE // 100
+    return [(sum(v * v for v in part) / len(part)) ** 0.5 for part in (sound[i : i + step] for i in range(0, len(sound), step))]
+
+
+def _voiced(sound: array.array) -> tuple[int, int, float]:
+    """声の出ている始まりと終わり(標本の番号)と、ふつうの大きさ。"""
+    levels = _levels(sound)
+    if not levels:
+        return 0, 0, 0.0
+    loud = sorted(levels, reverse=True)
+    limit = max(loud[len(loud) // 10] * 0.05, 30)  # アプリ(ExplainWave)と同じ数え方
+    on = [i for i, v in enumerate(levels) if v > limit]
+    if not on:
+        return 0, len(sound), 0.0
+    talking = sorted(levels[i] for i in on)
+    step = RATE // 100
+    # 小さい子音を切らないように、前後を少し残す(合わせて 0.06 秒)。
+    return max(on[0] - 3, 0) * step, min((on[-1] + 4) * step, len(sound)), talking[len(talking) // 2]
+
+
+def join(parts: list[tuple[str, array.array]]) -> array.array:
+    """(文字, 音) をつなぐ。つなぎ目の黙りをそろえ、大きさを日本語に寄せる(最初の声に合わせる)。"""
+    if len(parts) == 1:
+        return parts[0][1]
+    spans = [_voiced(sound) for _, sound in parts]
+    longest = max(range(len(parts)), key=lambda i: spans[i][1] - spans[i][0])
+    target = spans[longest][2]
+    out = array.array("h")
+    joints: list[tuple[int, float]] = []  # つなぎ目の位置と、そこに置きたい黙りの長さ
+    fade = RATE // 200
+    for i, ((text, sound), (start, end, level)) in enumerate(zip(parts, spans)):
+        first, last = i == 0, i == len(parts) - 1
+        part = sound[0 if first else start : len(sound) if last else end]
+        gain = min(max(target / level, 0.6), 1.6) if level and target else 1.0
+        gain = min(gain, 32_000 / max(max(part, default=1), -min(part, default=-1), 1))
+        if abs(gain - 1) > 0.05:
+            part = array.array("h", (int(v * gain) for v in part))
+        # つなぎ目で「プツッ」と鳴らないように、端だけなだらかにする。
+        for k in range(min(fade, len(part))):
+            if not first:
+                part[k] = part[k] * k // fade
+            if not last:
+                part[-1 - k] = part[-1 - k] * k // fade
+        out.extend(part)
+        if not last:
+            end_mark = next((c for c in reversed(text.rstrip()) if c not in "」』)）】\"”’'"), "")
+            pause = PAUSES.get(end_mark, JOIN_PAUSE)
+            out.extend(array.array("h", bytes(2 * int(RATE * pause))))
+            joints.append((len(out) - 1, pause))
+    # 息の音などで黙りが長くなった所を詰める(アプリと同じ大きさの見方で、全体に比べて小さい所)。
+    levels, step = _levels(out), RATE // 100
+    limit = max(sorted(levels, reverse=True)[len(levels) // 10] * 0.05, 30)
+    for at, pause in reversed(joints):
+        low = high = at // step
+        while low > 0 and levels[low - 1] <= limit:
+            low -= 1
+        while high + 1 < len(levels) and levels[high + 1] <= limit:
+            high += 1
+        extra = (high + 1 - low) - round((pause + JOIN_EDGES) * 100)
+        if extra > 0 and levels[at // step] <= limit:
+            middle = (low + high + 1 - extra) // 2 * step
+            del out[middle : middle + extra * step]
+    return out
+
+
 # ---- 作る
 
 
@@ -130,11 +315,11 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _google(text: str, voice: str, key: str) -> bytes:
+def _google(text: str, voice: str, key: str, language: str = JAPANESE) -> bytes:
     body = {
         "input": {"text": text},
-        "voice": {"languageCode": "ja-JP", "name": f"ja-JP-Chirp3-HD-{voice}"},
-        "audioConfig": {"audioEncoding": "LINEAR16", "sampleRateHertz": 24000},
+        "voice": {"languageCode": language, "name": f"{language}-Chirp3-HD-{voice}"},
+        "audioConfig": {"audioEncoding": "LINEAR16", "sampleRateHertz": RATE},
     }
     request = urllib.request.Request(URL, data=json.dumps(body).encode(), method="POST")
     request.add_header("Content-Type", "application/json; charset=utf-8")
@@ -176,8 +361,10 @@ def _key() -> str:
     return key
 
 
-def _cached(text: str, voice: str) -> pathlib.Path:
-    return DATA_DIR / "cache" / (hashlib.sha256(f"1\n{voice}\n{text}".encode()).hexdigest() + ".wav")
+def _cached(text: str, voice: str, language: str = JAPANESE) -> pathlib.Path:
+    # 日本語の声に頼む中身は前の版と同じなので、日本語だけの文は、前に作った音をそのまま使える。
+    name = voice if language == JAPANESE else f"{language}-{voice}"
+    return DATA_DIR / "cache" / (hashlib.sha256(f"1\n{name}\n{text}".encode()).hexdigest() + ".wav")
 
 
 def _trim() -> None:
@@ -197,23 +384,43 @@ def synthesize(text: str, voice: str = DEFAULT_VOICE) -> bytes:
         raise VoiceError(400, "text", f"文は1〜{MAX_CHARS}文字にしてください")
     if voice not in VOICES:
         raise VoiceError(400, "voice", "その名前の声はありません")
-    path = _cached(text, voice)
+    split = pieces(text)
+    if len(split) == 1 and split[0][0] == JAPANESE:
+        return _make(split, voice)[0]
+    sounds = [_samples(audio) for audio in _make(spoken(split), voice)]
+    return _wav(join([(part, sound) for (_, part), sound in zip(split, sounds)]))
+
+
+def _make(asked: list[tuple[str, str]], voice: str) -> list[bytes]:
+    """(言葉, 文字) ごとの音。無いものだけを、まとめて数えてから作る。"""
+    paths = [_cached(text, voice, language) for language, text in asked]
+    found: dict[pathlib.Path, bytes] = {}
     with _exclusive():
-        with contextlib.suppress(FileNotFoundError):
-            audio = path.read_bytes()
-            os.utime(path)
-            return audio
-        key = _key()
-        _add(text)  # 先に数える。途中で切れて、作られたか分からない時も、数えたままにする。
-        try:
-            audio = _google(text, voice, key)
-        except VoiceError as error:
-            if error.code == "refused":
-                _add(text, -1)
-            raise
-        _write(path, audio)
-        _trim()
-        return audio
+        missing: dict[pathlib.Path, tuple[str, str]] = {}
+        for path, piece in zip(paths, asked):
+            try:
+                found[path] = path.read_bytes()
+                os.utime(path)
+            except FileNotFoundError:
+                missing[path] = piece
+        if missing:
+            key = _key()
+            _add("".join(text for _, text in missing.values()))  # 先に数える。作られたか分からない時も、数えたまま。
+            failure: VoiceError | None = None
+            with concurrent.futures.ThreadPoolExecutor(4) as pool:
+                jobs = {path: pool.submit(_google, text, voice, key, language) for path, (language, text) in missing.items()}
+                for path, job in jobs.items():
+                    try:
+                        found[path] = job.result()
+                        _write(path, found[path])
+                    except VoiceError as error:
+                        if error.code == "refused":
+                            _add(missing[path][1], -1)
+                        failure = failure or error
+            _trim()
+            if failure:
+                raise failure
+    return [found[path] for path in paths]
 
 
 def handle(body: object) -> tuple[int, str, bytes]:
@@ -269,7 +476,15 @@ def main(args: list[str]) -> int:
             (out / f"{voice}.wav").write_bytes(synthesize(SAMPLE_TEXT, voice))
             print(out / f"{voice}.wav")
         return 0
-    print("使い方: tts_voice.py set-key | status | samples 置き場所")
+    if command == "try" and len(args) in (3, 4):
+        voice = args[3] if len(args) == 4 else DEFAULT_VOICE
+        audio = synthesize(args[1], voice)
+        pathlib.Path(args[2]).write_bytes(audio)
+        for language, part in pieces(" ".join(args[1].split())):
+            print(f"{language}: {part}")
+        print(f"{len(_samples(audio)) / RATE:.2f} 秒 → {args[2]}")
+        return 0
+    print("使い方: tts_voice.py set-key | status | samples 置き場所 | try 文 置き場所.wav [声]")
     return 2
 
 
