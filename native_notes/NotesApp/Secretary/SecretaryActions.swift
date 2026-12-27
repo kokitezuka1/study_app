@@ -249,6 +249,8 @@ struct SecretaryActionRegistry {
         registry.add(SecretaryPDFTocActions.definitions, SecretaryPDFTocActions.handlers())
         registry.add(SecretaryPageImageActions.definitions, SecretaryPageImageActions.handlers(.app))
         registry.add(SecretaryExplainActions.definitions, SecretaryExplainActions.handlers(.app))
+        SecretarySyncAction.install(into: &registry)
+        SecretaryLookupActions.install(into: &registry)
         // まとめて実行は、ほかの命令がそろってから足す（中で使う表を持つため）。
         SecretaryBatchAction.install(into: &registry)
         return registry

@@ -180,6 +180,8 @@ final class HomeSyncController {
             PDFBackgroundSyncBridge(pdfDirectory: directory, notesDirectory: notesDirectory, state: state)
         }
         pdfs?.onPDFArrived = { [weak self] noteID in self?.remotePDFChanged(noteID) }
+        // 自動の送り直しは、前もって保存と同じ条件（Wi-Fi など）の時だけ。
+        pdfs?.mayRetry = { [weak self] in self?.prefetchAllowedNow() ?? false }
         self.pdfBackgrounds = pdfs
         // 参考書を登録・編集したら、すぐ送る。授業でわからなかったことも同じ。
         refBooks.store.onLocalSave = { [weak self] in self?.refBooksChanged() }
@@ -229,7 +231,11 @@ final class HomeSyncController {
             send: { request in try await transport.send(request) },
             syncKey: syncKey,
             onChange: { message in
-                guard case .change(_, _, _, _, let device) = message else { return }
+                guard case .change(_, _, _, let key, let device) = message else { return }
+                // 秘書の命令なら、数秒おきの見張りを待たずに見に行く。
+                if let key, key.hasPrefix(SecretaryActionCenter.cmdPrefix) {
+                    await MainActor.run { AppServices.shared?.secretary.actions?.nudge() }
+                }
                 await engine.realtimeChanged(device: device)
             },
             onConnected: { connected in await engine.setRealtimeConnected(connected) }
@@ -411,14 +417,14 @@ final class HomeSyncController {
         Task { await engine.removeRemote(noteID, imageKeys: []) }
     }
 
-    /// 今すぐ送受信する。
-    func syncNow() async {
+    /// 今すぐ送受信する。firstPDF のノートの PDF は、ほかの本より先に送る。asked は、本人が頼んだ時。
+    func syncNow(firstPDF: String? = nil, asked: Bool = false) async {
         guard let engine else { return }
         await flushSmallKv(to: engine)
         await engine.syncNow()
         await engine.repairBlobs()
         if let recordings { await recordings.uploadPending(force: true) }
-        if let pdfs = pdfBackgrounds { await pdfs.pushAll(force: true) }
+        if let pdfs = pdfBackgrounds { await pdfs.pushAll(force: true, first: firstPDF, asked: asked) }
     }
 
     /// 小さなデータ（単語帳・参考書・授業でわからなかったこと・暗記の途中経過・フォルダ）の送る分を、エンジンへ渡す。
@@ -476,6 +482,8 @@ final class HomeSyncController {
         Task { [weak self] in
             await self?.flushSmallKv(to: engine)
             await engine.setActive(false)
+            // 本の PDF を送っている途中なら、もらえる時間の中で送り切る（途中で止めると、次は最初からになる）。
+            await self?.pdfBackgrounds?.waitForCurrentSend(seconds: 25)
             self?.endBackgroundTask()
         }
     }

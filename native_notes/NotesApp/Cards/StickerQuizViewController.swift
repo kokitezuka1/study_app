@@ -444,6 +444,8 @@ final class StickerQuizViewController: UIViewController {
         StickerSRS.apply(&r, grade: grade, now: Date())
         records[id] = r
         onAnswer(target, grade)
+        ActivityLog.shared.add(ActivityEntry(start: Date(), note: target.noteID, title: target.noteTitle, page: target.page.id,
+                                             number: target.pageIndex + 1, counts: [.reveal: 1]))
         session.answer(grade)
         persist()
         if session.finished { onFinished?() }

@@ -117,6 +117,12 @@ final class SecretaryActionCenter {
     /// 数秒おきの見張りで、もう見たキー（中身を何度も取りに行かないため。取りこぼしは `scanPending` が拾う）。
     private var glanced: Set<String> = []
     private var busyUntil: Date?
+    /// 結果がまだ無いことを、命令と並べて見た時刻（すぐ後に、もう一度聞きに行かないため）。
+    private var freshAt: [String: TimeInterval] = [:]
+    /// 読むだけの命令がこの秒数を超えたら、「実行中」と知らせる（すぐ終わるものは、結果だけを書く）。
+    var announceAfter: TimeInterval = 1.5
+    /// 動きの記録（nil なら残さない）。
+    var activity: ActivityLog?
     /// 画面を開く口（アプリの外枠が付ける）。開けなければ例外を投げる。
     var openHandler: (@MainActor (SecretaryObject) throws -> Void)?
     /// ノートのほかに触るもの（フォルダ・単語カード・予定など）。nil ならアプリのもの（`SecretaryResources.current`）。
@@ -294,6 +300,12 @@ final class SecretaryActionCenter {
         return savesPower() ? rest : min(quickPollInterval, rest)
     }
 
+    /// 家のサーバーから「命令が書かれた」と知らせが来た（同期の realtime。つながっている時だけ）。すぐ見に行く。
+    func nudge() {
+        guard started, foreground else { return }
+        Task { await scanNewest() }
+    }
+
     /// 新しい数件のキーだけを見て、まだ見ていない命令があれば受ける（数秒おきの見張り）。つながれば true。
     @discardableResult
     func scanNewest() async -> Bool {
@@ -311,9 +323,18 @@ final class SecretaryActionCenter {
                 glanced.insert(key)
                 continue
             }
+            // 命令と、もう結果があるかを、並べて読む（1往復で済ませる）。
+            async let command = try? transport.readKv(key)
+            async let result = Self.look(transport, Self.resPrefix + id)
+            let (found, known) = await (command, result)
             // 読めなかった命令は、見たことにしない（次にもう一度読む）。
-            guard let value = try? await transport.readKv(key) else { continue }
+            guard let value = found, !glanced.contains(key) else { continue }
             glanced.insert(key)
+            switch known {
+            case .value(let r): results[id] = r
+            case .none: freshAt[id] = ProcessInfo.processInfo.systemUptime
+            case .unknown: break
+            }
             if let cmd = value.object { await receive(id, cmd) }
         }
         if glanced.count > 200 { glanced = Set(keys) }
@@ -336,8 +357,23 @@ final class SecretaryActionCenter {
         return await task.value
     }
 
+    private enum Looked: Sendable {
+        case value(SecretaryObject), none, unknown
+    }
+
+    private nonisolated static func look(_ transport: any SecretaryTransport, _ key: String) async -> Looked {
+        do {
+            guard let read = try await transport.readKv(key) else { return .none }
+            return read.object.map { .value($0) } ?? .unknown
+        } catch {
+            return .unknown
+        }
+    }
+
     private func resultOf(_ id: String) async -> SecretaryObject? {
         if let seen = results[id] { return seen }
+        // たった今、結果が無いことを見たばかり。
+        if let at = freshAt.removeValue(forKey: id), ProcessInfo.processInfo.systemUptime - at < 2 { return nil }
         guard let r = try? await transport.readKv(Self.resPrefix + id)?.object else { return nil }
         results[id] = r
         return r
@@ -347,12 +383,17 @@ final class SecretaryActionCenter {
     func knownResult(_ id: String) -> SecretaryObject? { results[id] }
 
     private func writeResult(_ id: String, _ body: SecretaryObject) async {
+        let first = results[id] == nil
         var res = body
         res["id"] = .string(id)
         res["device"] = .string(transport.device)
         res["at"] = .string(SecretaryTime.jstISO(clock()))
         results[id] = res
-        try? await transport.writeKv(Self.resPrefix + id, .object(res))
+        if first {
+            try? await transport.createKv(Self.resPrefix + id, .object(res))
+        } else {
+            try? await transport.writeKv(Self.resPrefix + id, .object(res))
+        }
     }
 
     private func fail(_ id: String, _ summary: String, error: String? = nil, inverse: String? = nil,
@@ -461,8 +502,24 @@ final class SecretaryActionCenter {
     /// 実行する（running で名乗り、控えを取り、動かし、結果を書く）。実行したら true。
     private func execute(_ id: String, _ def: SecretaryActionDefinition, _ plan: SecretaryActionPlan,
                          args: SecretaryObject, directed: Bool) async -> Bool {
-        await writeResult(id, ["state": "running", "ok": false])
-        if !directed && claimSettle > 0 {
+        // 読むだけの命令は、2台が答えても害が無いので、名乗って待つことをしない（往復と待ちを減らす）。
+        var announcing: Task<Void, Never>?
+        if def.readOnly {
+            let wait = announceAfter
+            announcing = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                await self?.writeResult(id, ["state": "running", "ok": false])
+            }
+        } else {
+            await writeResult(id, ["state": "running", "ok": false])
+        }
+        /// 「実行中」を書き終えてから結果を書く（あとから上書きしないように）。
+        func settleAnnounce() async {
+            announcing?.cancel()
+            await announcing?.value
+        }
+        if !def.readOnly && !directed && claimSettle > 0 {
             try? await Task.sleep(nanoseconds: UInt64(claimSettle * 1_000_000_000))
             // 書いたあとの、サーバー上の最新を読む（覚えている自分の結果ではなく）。
             if let now = try? await transport.readKv(Self.resPrefix + id)?.object {
@@ -482,6 +539,7 @@ final class SecretaryActionCenter {
             // ここから先は、待たずに変え始める（控えを取ってから変えるまでに、本人の書き込みが入らないように）。
             let outcome = try await plan.run()
             // 途中の知らせを書き終えてから、結果を書く（あとから running で上書きしないように）。
+            await settleAnnounce()
             await endProgress(id)
             // 命令が自分で控えを書いた（まとめて実行）。
             if inverse == nil, let own = outcome.snapshotToken {
@@ -501,8 +559,10 @@ final class SecretaryActionCenter {
                                              undoOf: source?.id, touched: touched(token)))
             }
             await writeResult(id, body)
+            if !def.readOnly { SecretaryActivity.record(def, args, at: clock(), registry: registry, log: activity) }
             return true
         } catch let e as SecretaryActionError {
+            await settleAnnounce()
             await endProgress(id)
             // 控えを取っただけで何も変わっていなければ、記録に残しても戻すものは無いが、害も無い（前と同じ）。
             let undoToken = token ?? e.snapshotToken
@@ -515,6 +575,7 @@ final class SecretaryActionCenter {
                                              touched: touched(undoToken)))
             }
         } catch {
+            await settleAnnounce()
             await endProgress(id)
             await fail(id, "\(def.name) でエラーが起きました", error: "\(error)", inverse: token)
         }
@@ -697,6 +758,7 @@ final class SecretaryActionCenter {
             let outcome = try await plan.run()
             markAfter(newToken)
             setUndone(source)
+            activity?.add(ActivityEntry(start: clock(), counts: [.command: 1], detail: "Duetの変更を戻す"))
             record(SecretaryActionRecord(id: localID, name: def.name, title: "「\(source.title)」を戻す",
                                          summary: outcome.summary, at: clock(), inverseToken: newToken,
                                          undoOf: source.id, touched: touched(newToken)))

@@ -31,6 +31,8 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     /// 画面から離れる途中（戻る・ほかの画面へ）。タブの帯・ツールバーを片付けると安全な領域が変わり、
     /// その時にページを並べ直すと、戻る動きの間にノートが一瞬大きくなる（12/22）。離れる間は並べ直さない。
     private var isLeavingScreen = false
+    /// 動きの記録（いつ・どのページに・何をしたか。Activity/）。
+    let activity = EditorActivity()
     /// 全ページで1つの元に戻す履歴（ページをまたいで、描いた順に戻る）。
     let inkUndoManager = UndoManager()
     /// 元に戻す履歴の目印（同期で届いた変更とぶつかる操作だけを外す。Sync/RemoteDocumentDiff.swift）。
@@ -314,6 +316,11 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
         noteTabs.editorDidAppear()
         autoTitle.editorDidAppear()
         updatePageSubtitle()
+        // 前に見ていたページへ移った後（restoreLastPage は、表示の前に頼んである）に数え始める。
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isLeavingScreen, self.view.window != nil else { return }
+            self.activity.opened(self.document, at: self.currentPageIndex)
+        }
     }
 
     /// Apple標準の道具パレット（握ると出る）には、エディタが first responder である必要がある。
@@ -347,6 +354,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         isLeavingScreen = true
+        activity.closed()
         autoTitle.cancel()
         endTextEditing()
         rememberCurrentPage()
@@ -901,6 +909,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             self?.changeImages(pageID: pageID, from: after, to: before)
         }
         inkUndoManager.setActionName("画像の変更")
+        activity.did(.image, document, at: index)
         documentDidChange()
     }
 
@@ -1321,6 +1330,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             self?.changeStickers(pageID: pageID, from: after, to: before)
         }
         inkUndoManager.setActionName("暗記マーカーの変更")
+        activity.did(.sticker, document, at: index)
         documentDidChange()
         updateRevealButton()
     }
@@ -1336,6 +1346,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             self?.changeTextNotes(pageID: pageID, from: after, to: before)
         }
         inkUndoManager.setActionName("テキストの変更")
+        activity.did(.text, document, at: index)
         documentDidChange()
     }
 
@@ -1419,7 +1430,9 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
 
     func pageCanvas(_ page: PageCanvasView, didChangeStrokes strokes: [Stroke]) {
         guard let index = document.pages.firstIndex(where: { $0.id == page.pageID }) else { return }
+        let before = document.pages[index].strokes
         document.pages[index].strokes = strokes
+        activity.ink(document, at: index, from: before, to: strokes)
         documentDidChange()
     }
 
@@ -1460,6 +1473,7 @@ final class NoteEditorViewController: UIViewController, PageCanvasDelegate, UIPe
             revealedStickers.remove(stickerID)
         } else {
             revealedStickers.insert(stickerID)
+            activity.did(.reveal, document, at: document.pages.firstIndex { $0.id == page.pageID })
         }
         refreshStickerReveal()
     }
@@ -1776,6 +1790,7 @@ extension NoteEditorViewController: PageListDelegate {
             redoPages: changed.pages, redoExtraPatch: ExtraUndoPatch(from: beforeExtra, to: changed.extra),
             actionName: actionName
         )
+        if document.pages != beforePages { activity.did(.page, document, at: min(currentPageIndex, max(document.pages.count - 1, 0))) }
         updateUndoButtons()
     }
 
@@ -1911,7 +1926,9 @@ extension NoteEditorViewController: PageListDelegate {
 
     private func showPageNumber(index: Int? = nil) {
         guard pageViews.count > 1 else { return }
-        let text = PageNumberText.of(index ?? currentPageIndex, total: pageViews.count)
+        let current = index ?? currentPageIndex
+        activity.shown(document, at: current)
+        let text = PageNumberText.of(current, total: pageViews.count)
         pageNumberBadge.text = text
         updatePageSubtitle(text)
         if pageNumberBadge.alpha < 1 {
@@ -2665,7 +2682,7 @@ extension NoteEditorViewController: NoteAIHost {
     }
 
     func aiApplyDocumentChange(actionName: String, _ change: (inout StudyDocument) -> Void) {
-        changePages(actionName: actionName) { change(&$0) }
+        ActivityScope.by(.ai) { changePages(actionName: actionName) { change(&$0) } }
         if title != document.title { title = document.title }
     }
 

@@ -169,6 +169,47 @@ final class DocumentStore {
         return result.sorted { $0.updatedAt > $1.updatedAt }
     }
 
+    /// listNotes() と同じ一覧を、読む所はメインの外で作る（秘書の読むだけの命令用。書いている画面を止めない）。
+    /// 変わっていないファイルは、前に読んだものを使う。読んだものは、次の listNotes() のためにも覚える。
+    func listNotesInBackground() async -> [StudyDocument] {
+        flush()
+        let directory = self.directory, known = listCache, queue = writeQueue
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            queue.async { done.resume() }
+        }
+        let read = await Task.detached(priority: .userInitiated) { Self.readChanged(in: directory, known: known) }.value
+        for entry in read.changed {
+            // 待っている間にメインが新しく読んでいたら、そちらを残す。
+            if let now = listCache[entry.path], now.stamp != known[entry.path]?.stamp { continue }
+            listCache[entry.path] = (entry.stamp, entry.document)
+        }
+        return read.documents
+    }
+
+    private nonisolated static func readChanged(
+        in directory: URL, known: [String: (stamp: NoteFileCoordinator.FileStamp, document: StudyDocument)]
+    ) -> (documents: [StudyDocument], changed: [ListEntry]) {
+        let urls = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        let decoder = NoteJSON.decoder()
+        var documents: [StudyDocument] = [], changed: [ListEntry] = []
+        for url in urls where url.pathExtension == "json" {
+            let path = url.standardizedFileURL.path
+            guard let stamp = NoteFileCoordinator.stamp(of: url) else { continue }
+            if let cached = known[path], cached.stamp == stamp {
+                documents.append(cached.document)
+                continue
+            }
+            guard let data = try? Data(contentsOf: url),
+                  let document = try? decoder.decode(StudyDocument.self, from: data) else { continue }
+            documents.append(document)
+            // 読んでいる間に書き換わっていたら、使うだけで覚えない（次に読み直す）。
+            if NoteFileCoordinator.stamp(of: url) == stamp {
+                changed.append(ListEntry(path: path, stamp: stamp, document: document))
+            }
+        }
+        return (documents.sorted { $0.updatedAt > $1.updatedAt }, changed)
+    }
+
     /// ノートを読む。保存を待っている版があればそれを返す（別のウインドウが開いても、最新の中身から始める）。
     func load(id: String) throws -> StudyDocument {
         if let document = pending[id] { return document }

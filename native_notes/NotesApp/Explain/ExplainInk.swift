@@ -38,10 +38,10 @@ final class ExplainInk {
             undo.disableUndoRegistration()
             canvas.drawing = drawing
             undo.enableUndoRegistration()
-            page.syncStrokesFromCanvas()
+            ActivityScope.by(.duet) { page.syncStrokesFromCanvas() }
         } else {
             count += 1
-            page.replaceDrawing(drawing, layerID: layerID, actionName: action(count))
+            ActivityScope.by(.duet) { page.replaceDrawing(drawing, layerID: layerID, actionName: action(count)) }
             place = (page.pageID, layerID)
         }
         return true
@@ -51,7 +51,7 @@ final class ExplainInk {
     /// 解説の後に本人が書いた・消したなら、本人の分まで戻さないように、何もせず false。
     func undoAll(run: Int, undo: UndoManager, step: (String) -> Bool) -> Bool {
         guard self.run == run, isOnTop(undo) else { return false }
-        while count > 0, step(action(count)) { count -= 1 }
+        while count > 0, ActivityScope.by(.duet, { step(action(count)) }) { count -= 1 }
         let all = count == 0
         place = nil
         count = 0

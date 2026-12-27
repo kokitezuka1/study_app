@@ -6,9 +6,15 @@ import Foundation
 protocol SecretaryNoteRepository: AnyObject {
     /// すべてのノート（ゴミ箱のノートも含む）。
     func allNotes() -> [StudyDocument]
+    /// allNotes() と同じ中身を、ファイルを読む所はメインの外で読む（読むだけの命令用。書いている画面を止めない）。
+    func allNotesInBackground() async -> [StudyDocument]
     func note(id: String) -> StudyDocument?
     /// 書く（すぐディスクへ）。
     func save(_ document: StudyDocument) throws
+}
+
+extension SecretaryNoteRepository {
+    func allNotesInBackground() async -> [StudyDocument] { allNotes() }
 }
 
 extension Notification.Name {
@@ -36,6 +42,8 @@ final class DocumentStoreSecretaryRepository: SecretaryNoteRepository {
         store.flushAndWait()
         return store.listNotes()
     }
+
+    func allNotesInBackground() async -> [StudyDocument] { await store.listNotesInBackground() }
 
     func note(id: String) -> StudyDocument? {
         store.flushAndWait()

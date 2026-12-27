@@ -358,7 +358,7 @@ final class SecretaryTests: XCTestCase {
         XCTAssertNil(res?["inverse"])
         // 2回目は手を出さない。
         await center.scanPending()
-        XCTAssertEqual(transport.writes.filter { $0.hasSuffix("c1") }.count, 2) // running と done
+        XCTAssertEqual(transport.writes.filter { $0.hasSuffix("c1") }.count, 1) // 読むだけの命令は、done だけを書く
     }
 
     func testWriteCommandWaitsForConfirmationThenRunsWithSnapshot() async throws {

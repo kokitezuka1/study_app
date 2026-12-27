@@ -23,6 +23,8 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
   - `SecretaryPDFTocActions`（PDF の取り込み・目次を直す）
   - `SecretaryPageImageActions`（今開いている画面・ページの絵）
   - `SecretaryExplainActions`（ノートの上の解説）
+  - `SecretarySyncAction`（今すぐ同期）
+  - `SecretaryLookupActions`（動きの記録・文字を探す・まとめて読む）
   - `SecretaryBatchAction`（まとめて実行）
 - ノートのほかに触るもの（フォルダ・カード・予定・目標・録音・画像と PDF の置き場所・サーバーのファイル置き場 blobs を読む口）は `SecretaryResources` で渡す。アプリでは `AppServices` から作り、テストではメモリだけのものを `SecretaryActionCenter.resources`（または `SecretaryResources.override`）に入れる。無いものを使う命令は「この端末ではまだ使えません」で断る。
 - 新しく作るものの id は `<命令id>-<連番>`（`SecretaryActionContext.newID()`）。同じ命令を2回実行しても同じ id になるので、2回目は「すでに…してあります」で何もしない。
@@ -116,7 +118,7 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
 | `note_read` | 読む | `note`*, `maxChars` | ノート1冊の中身（各ページの文字=テキストボックス・手書きの読み取り・抽出文字・付箋・アウトライン） |
 | `devices_list` | 読む | — | 端末の一覧（前面にあるか・最後に動いた時刻。画面を開く命令の宛先選びに使う） |
 | `open` | 読む・端末指定 | `target`*, `note`, `page`, `deck`, `date` | 指定した端末の画面を開く（ノートとページ・単語カード・秘書の画面など。前面にある端末を選ぶ） |
-| `notes_search` | 読む | `query`*, `folder`, `subject`, `trashed`, `limit` | ノートの中の文字を全部のノートから探す（題・テキストボックス・手書きの読み取り・抽出文字。ノートとページと前後の文を返す） |
+| `notes_search` | 読む | `query`*, `folder`, `subject`, `trashed`, `limit`, `image` | ノートの中の文字を全部のノートから探す（題・テキストボックス・手書きの読み取り・抽出文字。ノートとページと前後の文を返す） |
 | `page_read` | 読む | `note`*, `page`, `maxChars` | ページ1枚の中身（テキストボックスの文字と書式・付箋・貼った画像・手書きの線の数・用紙・読み取った文字） |
 | `note_outline_read` | 読む | `note`* | ノートのしおり（アウトライン）と自動の目次を、ページ順にまとめて読む |
 | `toc_read` | 読む | `note`* | ノートの自動の目次（章の題・水準・ページ・要約・範囲・作り方） |
@@ -132,6 +134,23 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
 | `recordings_list` | 読む | `note`, `limit` | ノートに付けた録音の一覧（ノート・名前・長さ・始めた時刻・ページ。音声そのものは含まない） |
 | `screen_read` | 読む・端末指定 | — | 今開いているノートとページ（題・id・何ページ目か）。開いていなければ `open: false` |
 | `page_image` | 読む・端末指定 | `note`, `page`, `x`, `y`, `width`, `height` | ページ1枚を見たままの絵で受け取る（下の「ページの絵」）。省略なら今開いているページ |
+
+#### 速く調べる（`activity_log`・`read_many`・`notes_search` の `image`）
+
+| 命令 | 種類 | 引数（* は必須） | 説明 |
+|---|---|---|---|
+| `activity_log` | 読む・端末指定 | `from`, `to`, `note`, `kinds`, `by`, `form`, `limit`, `maxChars`, `image` | アプリの動きの記録を文字で読む。省略なら今日の分を、ページごとに新しい順で |
+| `read_many` | 読む・端末指定 | `steps`*, `maxChars` | 読むだけの命令を8個まで、1往復でまとめて行う（`steps` は `[{action, args}]`）。1つ失敗しても、ほかの結果は返る |
+| `sync_now` | 読む・端末指定 | `note`, `start`, `wait` | 家のサーバーとの同期を今すぐ始め、届いた本・残っている本と理由を返す |
+
+- 1回の命令ごとに数秒かかるので、続けて何度も頼まず、1回で済む形にする:
+  - 「今日書いたページは？」→ `activity_log`（引数なし）。`latest` にいちばん新しく書いたページが入る。`image: true` ならそのページの絵も付く。
+  - 「〇〇を書いたページを見せて」→ `notes_search` に `image: true`。いちばん多く当たったページの絵が付く。
+  - 違うものをいくつか → `read_many`。
+- 絵は1つの結果に1枚だけ（`data.image`。形は `page_image` と同じ）。
+- 動きの記録（`NotesApp/Activity/`）に残すのは、時刻・ノートとページの id と題・したことの種類（`open`・`view`・`write`・`marker`・`erase`・`move`・`text`・`sticker`・`reveal`・`image`・`page`・`cards`・`missed`・`command`）と数・誰がしたか（`me`・`duet`・`ai`）だけ。書いた文・カードの中身・探した言葉は残さない。端末の中（Application Support/ActivityLog の1日1ファイル、全部で5MBまで）だけに置き、同期しない。命令 `activity_log` に答える時だけ、その答えが家のサーバーを通る。
+- 記録を始める前の日は、残っている線の id に入っている時刻から「書いた」だけが分かる（`data.note` に断りが付く）。
+- `sync_now` でできるのは、同期を始めることと様子を読むことだけ。設定・アドレス・合言葉は、読むことも変えることもできない。大きな本は送り終わるまで待たない（既定8秒・最大20秒）。続きは `start: false` で確かめる。
 
 #### ページの絵（`page_image`）
 
@@ -172,7 +191,7 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
 
 #### 続けて命令が来る時の速さ
 
-アプリが前に出ている間は、3秒おきに新しい命令のキーだけを見に行く（`quickPollInterval`）。この端末あての命令が来てから90秒の間は1秒おき（`busyPollInterval`・`busyWindow`）。
+アプリが前に出ている間は、3秒おきに新しい命令のキーだけを見に行く（`quickPollInterval`）。この端末あての命令が来てから90秒の間は1秒おき（`busyPollInterval`・`busyWindow`）。読むだけの命令は、`running` を書かずに答えだけを1回書く（1.5秒より長くかかる時だけ `running` を書く）。同期の「すぐに受け取る」が入なら、命令が書かれた知らせを受けてすぐ見に行く。
 15秒おきの全部の見回り（`pollInterval`）は今までどおり。低電力モードの時と、家のサーバーにつながらない間は、15秒おきだけにする。裏へ回ったら止める。
 
 ### ノート・ページ・中身（前からある命令）
@@ -274,7 +293,7 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
 
 - `page_set_template` の `paper` は今のアプリと同じ用紙の種類（blank / horizontalLines / verticalLines / grid / dotGrid）。紙の色は Swift だけの `paperColor`（white / yellow / dark）。
 - `card_add` の `note`・`page` は Swift だけ。カードの `note_id`・`page_id` に入る（ノートへ戻るため）。
-- Swift だけの命令: `toc_add`・`toc_delete`・`toc_merge`・`notes_search`・`page_read`・`note_outline_read`・`note_export_text`・`explain_play`・`explain_control`・`explain_state`・`subjects_list`・`cards_list`・`recordings_list`・`note_merge`・`folder_move`・`page_reset_background`・`page_clear_ink`・`ink_delete`・`image_add`・`image_move`・`image_delete`・`sticker_set`・`sticker_delete`・`text_style`・`deck_delete`・`cards_add_many`・`card_move`・`batch`。
+- Swift だけの命令: `activity_log`・`read_many`・`sync_now`・`toc_add`・`toc_delete`・`toc_merge`・`notes_search`・`page_read`・`note_outline_read`・`note_export_text`・`explain_play`・`explain_control`・`explain_state`・`subjects_list`・`cards_list`・`recordings_list`・`note_merge`・`folder_move`・`page_reset_background`・`page_clear_ink`・`ink_delete`・`image_add`・`image_move`・`image_delete`・`sticker_set`・`sticker_delete`・`text_style`・`deck_delete`・`cards_add_many`・`card_move`・`batch`。
 - 予定の項目を足す・書き換える命令は無い（予定は家のサーバーが作る）。印（できた・隠す）だけを変える。
 - `toc_generate` は見出しの規則だけで作る（今のアプリは AI で章にまとめる。結果の `usedAi` はいつも false）。
 - `pdf_import`・`pdf_append` の `data`（base64 で直接渡す）は Swift だけ。今のアプリは `blob` だけ。

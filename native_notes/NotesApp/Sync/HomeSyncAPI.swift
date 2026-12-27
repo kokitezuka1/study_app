@@ -194,7 +194,10 @@ struct HomeSyncClient: HomeSyncAPI {
     private static func failure(_ what: String, _ r: HomeHTTPResponse) -> HomeSyncError {
         let json = r.json
         let message = SyncJSON.dartString(SyncJSON.nonNull(json["message"]) ?? SyncJSON.nonNull(json["error"]) ?? .string(""))
-        return .server(status: r.status, message: "\(what) に失敗しました(\(r.status)): \(message)")
+        // ファイルが断られた時は、なぜか（大きさの上限など）が中に入っている。
+        let detail = SyncJSON.object(SyncJSON.object(json["data"])?["file"]).flatMap { SyncJSON.string($0["message"]) }
+            .map { " " + $0 } ?? ""
+        return .server(status: r.status, message: "\(what) に失敗しました(\(r.status)): \(message)\(detail)")
     }
 
     private static func items(_ r: HomeHTTPResponse) -> [JSONObject] {

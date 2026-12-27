@@ -1472,7 +1472,7 @@ final class NotesListViewController: UICollectionViewController, UIDocumentPicke
             return
         }
         Task { @MainActor [weak control] in
-            await sync.syncNow()
+            await sync.syncNow(asked: true)
             control?.endRefreshing()
         }
         // 家のサーバーに届かない時も、くるくるを出したままにしない（同期は裏で続く）。

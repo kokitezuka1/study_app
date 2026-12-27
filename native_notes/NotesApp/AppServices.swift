@@ -59,12 +59,16 @@ final class AppServices {
         MorningAudio.shared.saveNow()
         RecordingStore.shared.flush()
         sync.sceneDidEnterBackground()
+        // 動きの記録も書き切る（見ていたページの時間を足してから）。
+        EditorActivity.pauseAll()
+        ActivityLog.shared.flush()
         // 閉じている間も、ときどき家のサーバーと送受信する（Platform/AppDelegate.swift）。
         BackgroundRefresh.schedule()
     }
 
     func willEnterForeground() {
         sync.sceneWillEnterForeground()
+        EditorActivity.resumeAll()
         SharedImportCoordinator.shared.refreshPending()
     }
 

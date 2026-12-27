@@ -1250,14 +1250,24 @@ actor HomeSyncEngine {
 
     /// 大きなファイルを、メモリに読み込まずに置く（すでにあれば何もしない）。置けた（すでにあった）ら true。
     func uploadBlobFile(_ key: String, from url: URL) async -> Bool {
-        if state.bool("blob:\(key)") { return true }
-        do {
-            try await api.uploadBlobFile(key, fileURL: url)
-            state.set("blob:\(key)", .bool(true))
-            return true
-        } catch {
-            return false
+        (try? await putBlobFile(key, from: url)) != nil
+    }
+
+    /// uploadBlobFile と同じ。置けなければ、その理由を投げる。
+    func putBlobFile(_ key: String, from url: URL) async throws {
+        if state.bool("blob:\(key)") { return }
+        try await api.uploadBlobFile(key, fileURL: url)
+        state.set("blob:\(key)", .bool(true))
+    }
+
+    /// 渡したキーのうち、いまサーバーに本当にあるもの（この端末の「置いた」の印ではなく、サーバーに聞く）。
+    /// 印があるのにサーバーに無ければ、印を消す（次の送信で置き直す）。
+    func confirmBlobsOnServer(_ keys: [String]) async throws -> Set<String> {
+        let found = Set(try await api.blobFilePaths(keys).keys)
+        for key in keys where state.bool("blob:\(key)") != found.contains(key) {
+            state.set("blob:\(key)", found.contains(key) ? .bool(true) : nil)
         }
+        return found
     }
 
     /// サーバーのファイルを、メモリに読み込まずに destination へ取る。取れたら true。

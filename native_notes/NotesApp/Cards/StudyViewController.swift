@@ -374,6 +374,8 @@ final class StudyViewController: UIViewController {
         let now = Date()
         let spent = Int((now.timeIntervalSince(cardShownAt) * 1000).rounded())
         StudyLogStore.shared.addStudyTime(deck: item.deck, millis: max(0, spent), at: now)
+        ActivityLog.shared.add(ActivityEntry(start: cardShownAt, end: now, counts: grade == .again ? [.cards: 1, .missed: 1] : [.cards: 1],
+                                             detail: store.decks[item.deck]?.title ?? ""))
         cardShownAt = now
         saveResume()
         UISelectionFeedbackGenerator().selectionChanged()

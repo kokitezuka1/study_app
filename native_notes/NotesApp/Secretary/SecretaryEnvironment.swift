@@ -43,6 +43,7 @@ final class SecretaryEnvironment {
             center.autoRun = .shared
             center.isLocked = { NoteLock.shared.isLocked($0) }
             center.undoStore = undoStore
+            center.activity = .shared
             // 中身を変える直前の版を、ノートの履歴にも残す（「⋯ › 履歴から復元」で、ノートごと戻せる）。
             center.keepVersion = { versions.saveBeforeSecretaryInBackground($0) }
         }

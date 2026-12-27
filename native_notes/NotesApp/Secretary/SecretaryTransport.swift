@@ -43,6 +43,8 @@ protocol SecretaryTransport: AnyObject, Sendable {
     func readKv(_ key: String) async throws -> SecretaryJSON?
     /// 1件書く（nil は消す）。
     func writeKv(_ key: String, _ value: SecretaryJSON?) async throws
+    /// まだ無いはずのキーに書く（あれば writeKv と同じ）。無いと分かっている時に、往復を1回減らすため。
+    func createKv(_ key: String, _ value: SecretaryJSON) async throws
     /// キーの頭が `prefix` の行（新しい順）。
     func listKv(prefix: String, limit: Int) async throws -> [SecretaryKVRow]
     /// キーだけ（新しい順）。数秒おきの見張りで、中身まで毎回受け取らないため。
@@ -50,6 +52,8 @@ protocol SecretaryTransport: AnyObject, Sendable {
 }
 
 extension SecretaryTransport {
+    func createKv(_ key: String, _ value: SecretaryJSON) async throws { try await writeKv(key, value) }
+
     func listKeys(prefix: String, limit: Int) async throws -> [String] {
         try await listKv(prefix: prefix, limit: limit).map(\.key)
     }
@@ -205,15 +209,27 @@ final class HomeKVSecretaryTransport: SecretaryTransport, @unchecked Sendable {
         return json?["data"]
     }
 
-    func writeKv(_ key: String, _ value: SecretaryJSON?) async throws {
-        let id = Self.recordID(forKey: key)
-        let body: SecretaryJSON = [
+    private func row(_ key: String, _ value: SecretaryJSON?) -> SecretaryJSON {
+        [
             "key": .string(key),
             "data": value ?? .object([:]),
             "edited": .number((Date().timeIntervalSince1970 * 1000).rounded()),
             "deleted": .bool(value == nil),
             "device": .string(device),
         ]
+    }
+
+    /// 先に「作る」を試す（ふつうの writeKv は「直す」を先に試すので、新しいキーでは2往復になる）。
+    func createKv(_ key: String, _ value: SecretaryJSON) async throws {
+        var created = row(key, value).object ?? [:]
+        created["id"] = .string(Self.recordID(forKey: key))
+        let (made, _) = try await request("POST", "api/collections/kv/records", body: .object(created))
+        if !(200..<300).contains(made) { try await writeKv(key, value) }
+    }
+
+    func writeKv(_ key: String, _ value: SecretaryJSON?) async throws {
+        let id = Self.recordID(forKey: key)
+        let body = row(key, value)
         let path = "api/collections/kv/records"
         let (patched, pj) = try await request("PATCH", "\(path)/\(id)", body: body)
         if (200..<300).contains(patched) { return }

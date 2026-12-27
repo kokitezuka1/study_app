@@ -225,7 +225,7 @@ final class HomeSyncSettingsViewController: UITableViewController, UITextFieldDe
         syncing = true
         tableView.reloadData()
         Task { [weak self] in
-            await self?.controller.syncNow()
+            await self?.controller.syncNow(asked: true)
             guard let self else { return }
             self.syncing = false
             self.tableView.reloadData()
