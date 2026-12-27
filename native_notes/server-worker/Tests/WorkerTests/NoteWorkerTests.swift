@@ -26,10 +26,10 @@ final class NoteWorkerTests: XCTestCase {
         return try NoteWorker(api: server, settings: .init(directory: folder.appendingPathComponent("worker"), now: { clock.date }))
     }
 
-    private var rebases = false
+    private var openScreens = false
 
     private func makeTablet(_ name: String = "ipad") -> Tablet {
-        Tablet(server, folder: folder.appendingPathComponent(name), name: name, clock: clock, rebasesOnReceive: rebases)
+        Tablet(server, folder: folder.appendingPathComponent(name), name: name, clock: clock, hasOpenScreen: openScreens)
     }
 
     /// iPad がノートを1冊持っていて、同期も済んでいる所から始める。
@@ -40,6 +40,7 @@ final class NoteWorkerTests: XCTestCase {
         _ = tablet.local.updateDocument("n1") { _ in try? ServerNoteRepository.json(doc) }
         await tablet.engine.schedulePush("n1")
         await tablet.sync()
+        await setLocks("ipad", [])
         let worker = try makeWorker()
         let ok = await worker.refresh()
         XCTAssertTrue(ok)
@@ -201,6 +202,25 @@ final class NoteWorkerTests: XCTestCase {
         XCTAssertEqual(doc.pages[0].textNotes.map(\.text), ["同時"])
     }
 
+    /// Duet が本人の線を消し、iPad がそれを受け取った後に Duet が戻した。iPad は戻したことを知らずに書き続ける。
+    func testStrokesDuetBroughtBackSurviveWritingOnTheTablet() async throws {
+        openScreens = true
+        let (tablet, worker) = try await start([page("p1", [stroke("s1"), stroke("s2")])])
+        await tablet.write("n1") { $0.pages[0].strokes.append(stroke("mine1", 50)) }
+        await tablet.sync()
+        await tablet.reload("n1")
+        let erased = await run(worker, "ink_delete", ["note": "n1", "page": 1, "ids": ["s1", "mine1"]])
+        ok(erased)
+        await tablet.sync()
+        await tablet.reload("n1")
+        let token = try XCTUnwrap(erased.result["inverse"]?["args"]?["token"])
+        ok(await run(worker, "restore_snapshot", ["token": token]))
+        clock.advance(5)
+        await tablet.write("n1") { $0.pages[0].strokes.append(stroke("mine2", 70)) }
+        let settled = await settle([tablet], worker)
+        XCTAssertEqual(Set(settled?.pages[0].strokes.map(\.id) ?? []), ["s1", "s2", "mine1", "mine2"])
+    }
+
     /// 逆: iPad が送る途中に、係が同じページを書いた。
     func testWorkerWritesBetweenTheTabletsReadAndWrite() async throws {
         let (tablet, worker) = try await start([page("p1", [stroke("s1")])])
@@ -301,15 +321,107 @@ final class NoteWorkerTests: XCTestCase {
         }
     }
 
-    func testLockedAndPDFNotesAreLeftToTheDevice() async throws {
+    func testPDFPagesAreLeftToTheDevice() async throws {
         let (_, worker) = try await start([page("p1")])
         await server.putKv("pdfPages:n1", .object(["pages": .object(["p1": .number(0)])]))
         await refused(worker, "page_duplicate", ["note": "n1", "page": 1])
         await refused(worker, "page_set_template", ["note": "n1", "page": 1, "paper": "grid"])
-        await server.putKv("secretary:presence:ipad", .object(["locked": .array([.string("n1")])]))
-        clock.advance(60)
-        await refused(worker, "text_add", ["note": "n1", "text": "a"])
+    }
+
+    // MARK: ロックしたノート
+
+    /// 端末の様子（アプリが書くもの）。ids が nil なら、一覧を書かない前の版。
+    private func setLocks(_ device: String, _ ids: [String]?) async {
+        var row: JSONObject = ["name": .string(device), "foreground": .bool(false)]
+        if let ids { row["locked"] = .array(ids.map { .string($0) }) }
+        await server.putKv("secretary:presence:\(device)", .object(row))
+    }
+
+    private func addSecondNote(_ tablet: Tablet) async {
+        var doc = StudyDocument.blank(title: "ひみつ", now: clock.date, id: "n2")
+        doc.pages = [page("q1", [stroke("s9")])]
+        doc.pages[0].textNotes = [TextNote(id: "t9", rect: CGRect(x: 0, y: 0, width: 200, height: 40), text: "見本の中身", color: 0xFF000000, fontSize: 20)]
+        _ = tablet.local.updateDocument("n2") { _ in try? ServerNoteRepository.json(doc) }
+        await tablet.engine.schedulePush("n2")
+        await tablet.sync()
+    }
+
+    func testLockedNotesAreNeitherReadNorChanged() async throws {
+        let (tablet, worker) = try await start([page("p1", [stroke("s1")])])
+        await addSecondNote(tablet)
+        let before = await run(worker, "text_add", ["note": "n2", "page": 1, "text": "まえ"])
+        ok(before)
+        let token = before.result["inverse"]?["args"]?["token"] ?? .null
+        await setLocks("ipad", ["n2"])
+        await server.clearWrites()
+
+        for (name, args) in [
+            ("note_read", ["note": "n2"]), ("page_read", ["note": "n2", "page": 1]), ("note_export_text", ["note": "n2"]),
+            ("page_image", ["note": "n2", "page": 1]), ("text_add", ["note": "n2", "text": "a"]), ("ink_delete", ["note": "n2", "ids": ["s9"]]),
+            ("note_rename", ["note": "n2", "title": "a"]), ("note_trash", ["note": "n2"]), ("restore_snapshot", ["token": token]),
+            ("batch", ["steps": [["action": "text_add", "args": ["note": "n1", "text": "a"]], ["action": "text_add", "args": ["note": "n2", "text": "a"]]]]),
+            ("read_many", ["steps": [["action": "note_read", "args": ["note": "n2"]]]]),
+        ] as [(String, SecretaryObject)] {
+            await refused(worker, name, args)
+        }
+        // たくさんのノートを見る命令にも、題も中身も出ない。
+        for (name, args) in [("notes_list", [:]), ("notes_search", ["query": "見本"]), ("notes_search", ["query": "ひみつ"])] as [(String, SecretaryObject)] {
+            let a = await run(worker, name, args)
+            ok(a)
+            let text = String(decoding: SecretaryJSON.object(a.result).canonicalData, as: UTF8.self)
+            XCTAssertFalse(text.contains("n2") || text.contains("見本の中身"), "\(name): \(text)")
+            XCTAssertEqual(a.result["lockedSkipped"], 1)
+        }
+        let writes = await server.writes
+        XCTAssertEqual(writes, [])
+
+        // ほかのノートは動く。ロックを外せば、すぐ動く。
+        ok(await run(worker, "text_add", ["note": "n1", "text": "ふつう"]))
+        await setLocks("ipad", [])
+        ok(await run(worker, "note_read", ["note": "n2"]))
+    }
+
+    /// 1台でも、ロックの一覧を知らせていない端末があれば、何も読まず、何も変えない。
+    func testNothingRunsWhileLocksAreUnknown() async throws {
+        let (_, worker) = try await start([page("p1", [stroke("s1")])])
+        await setLocks("iphone", nil)
+        await server.clearWrites()
+        for (name, args) in [("notes_list", [:]), ("note_read", ["note": "n1"]), ("text_add", ["note": "n1", "text": "a"]),
+                             ("note_create", ["title": "a"])] as [(String, SecretaryObject)] {
+            let a = await run(worker, name, args)
+            XCTAssertFalse(a.handled, name)
+            XCTAssertTrue(a.reason.contains("iphone"), a.reason)
+        }
+        let writes = await server.writes
+        XCTAssertEqual(writes, [])
+        let result = await server.kv("secretary:appres:c1")
+        XCTAssertNil(result, "端末が受け取れるように、結果は書かない")
+
+        // 本人に聞いて書いた一覧で補える。アプリが新しくなって一覧を書けば、そちらを使う。
+        let file = folder.appendingPathComponent("worker/locks.json")
+        try Data(#"{"iphone": ["n1"]}"#.utf8).write(to: file)
         await refused(worker, "note_read", ["note": "n1"])
+        await setLocks("iphone", [])
+        ok(await run(worker, "note_read", ["note": "n1"]))
+    }
+
+    /// どちらか1台でロックしていれば、ロックしたノート。
+    func testALockOnEitherDeviceCounts() async throws {
+        let (_, worker) = try await start([page("p1")])
+        await setLocks("iphone", ["n1"])
+        await refused(worker, "note_read", ["note": "n1"])
+        await setLocks("iphone", [])
+        await setLocks("ipad", ["n1"])
+        await refused(worker, "note_read", ["note": "n1"])
+    }
+
+    func testNoDevicesMeansUnknown() async throws {
+        let worker = try makeWorker()
+        let none = await worker.locks()
+        guard case .unknown = none else { return XCTFail() }
+        await server.setOffline(true)
+        let offline = await worker.locks()
+        guard case .unknown = offline else { return XCTFail() }
     }
 
     // MARK: つまずいた時
@@ -386,7 +498,7 @@ final class NoteWorkerTests: XCTestCase {
         let from = Int(env["WORKER_FUZZ_FROM"] ?? "") ?? 1
         for seed in from..<(from + (Int(env["WORKER_FUZZ"] ?? "") ?? 40)) {
             try await setUp()
-            rebases = seed.isMultiple(of: 2)
+            openScreens = seed.isMultiple(of: 2) // 直したアプリと、直す前のアプリ
             var random = Seeded(s: UInt64(seed))
             let (first, worker) = try await start((1...3).map { page("p\($0)", [stroke("b\($0)a"), stroke("b\($0)c")]) })
             let second = makeTablet("iphone")
@@ -416,6 +528,7 @@ final class NoteWorkerTests: XCTestCase {
                         erased = d.pages[i].strokes.remove(at: pick % d.pages[i].strokes.count).id
                     }
                     if let erased { alive.remove(erased); gone.insert(erased) }
+                    if Bool.random(using: &random) { await tablet.reload("n1") }
                 case 5, 6: // 同期する（しばらくしない端末もある）
                     if Bool.random(using: &random) {
                         await server.beforeNextWrite(to: "pages", by: tablet === first ? "ipad" : "iphone") { @MainActor in
@@ -433,7 +546,7 @@ final class NoteWorkerTests: XCTestCase {
                     }
                 case 8: // Duet が足す・並べ替える
                     let other = tablets.randomElement(using: &random)!
-                    await server.beforeNextWrite(to: "pages", by: worker.device) { await other.push() }
+                    await server.beforeNextWrite(to: "pages", by: worker.device) { await other.engine.flushPushes() }
                     ok(await run(worker, "text_add", ["note": "n1", "page": .string(pageID), "text": .string("t\(step)")], id: "t\(seed)-\(step)"))
                 case 9:
                     ok(await run(worker, "page_move", ["note": "n1", "page": .string(pageID), "to": .number(Double(Int.random(in: 1...3, using: &random)))], id: "m\(seed)-\(step)"))
@@ -450,9 +563,9 @@ final class NoteWorkerTests: XCTestCase {
             let now = Set(doc.pages.flatMap { $0.strokes.map(\.id) })
             // 本人が消したのを係がまだ知らずに「戻した」線は、戻ることがある（戻すほうが後なので）。消えるほうは1本も許さない。
             let lost = alive.subtracting(now)
-            // 今のアプリは、Duet が消した線を受け取った後の最初の書き込みで、その「消した」印に自分の新しい版を付ける。
+            // 直す前のアプリは、Duet が消した線を受け取った後の最初の書き込みで、その「消した」印に自分の新しい版を付ける。
             // ちょうどその前に Duet が戻していると、また消える（もう一度戻せる）。それ以外は1本も許さない。
-            XCTAssertEqual(rebases ? lost : lost.subtracting(broughtBack), [], "seed \(seed): 本人の線が消えた")
+            XCTAssertEqual(openScreens ? lost : lost.subtracting(broughtBack), [], "seed \(seed): 本人の線が消えた")
             if !lost.isEmpty { print("seed \(seed): 戻した線がまた消えた \(lost.count)") }
             XCTAssertEqual(doc.pages.count, 3, "seed \(seed)")
             if !failureMessages.isEmpty { break }

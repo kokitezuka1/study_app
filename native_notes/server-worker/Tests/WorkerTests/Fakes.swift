@@ -110,22 +110,41 @@ final class Tablet {
     let engine: HomeSyncEngine
     let local: FileHomeSyncLocal
     let clock: Clock
-    /// 届いた変更を画面が読み直した時に、差分の「もと」も新しくするか。
-    /// 今のアプリ（12/28）は、ノートを開いた時にしかしない（false）。両方で試す。
-    let rebasesOnReceive: Bool
+    /// ノートを開いたままの画面。自分の版を持ち続けて丸ごと保存し、`reload` した時だけ読み直して、同期に知らせる
+    /// （12/28 に直したアプリ）。false なら、直す前のアプリ（読み直しても知らせない）。
+    let hasOpenScreen: Bool
+    private let counter = OpenNoteCounter()
+    private var tokens: [OpenNoteCounter.Token] = []
+    private var screens: [String: StudyDocument] = [:]
 
-    init(_ server: FakeServer, folder: URL, name: String, clock: Clock, rebasesOnReceive: Bool = false) {
+    init(_ server: FakeServer, folder: URL, name: String, clock: Clock, hasOpenScreen: Bool = false) {
         self.clock = clock
-        self.rebasesOnReceive = rebasesOnReceive
+        self.hasOpenScreen = hasOpenScreen
+        let counter = self.counter
         let notes = folder.appendingPathComponent("notes")
         local = FileHomeSyncLocal(notesDirectory: notes, imagesDirectory: notes.appendingPathComponent("images"))
         engine = HomeSyncEngine(api: server, local: local, state: MemoryHomeSyncState(),
                                 clock: HybridLogicalClock(device: name, now: { clock.millis }), device: name, automatic: false,
-                                now: { clock.date })
+                                isNoteOpen: { counter.isOpen($0) }, now: { clock.date })
     }
 
     /// 本人が書く（つながっていなくても、手元には残る）。
     func write(_ id: String, _ change: (inout StudyDocument) -> Void) async {
+        if hasOpenScreen {
+            if screens[id] == nil {
+                tokens.append(counter.open(id))
+                await engine.noteOpened(id)
+                await reload(id)
+            }
+            guard var document = screens[id] else { return }
+            change(&document)
+            document.updatedAt = clock.date
+            screens[id] = document
+            try? DocumentStore.encodeAndWrite(document, to: url(id))
+            await engine.schedulePush(id)
+            await engine.stampLocal(id) // 1.2秒後の送信が、つながっていなくても版を付ける
+            return
+        }
         _ = local.updateDocument(id) { json in
             guard let json, var document = try? NoteJSON.decoder().decode(StudyDocument.self, from: SyncJSON.encode(json)) else { return nil }
             change(&document)
@@ -135,16 +154,23 @@ final class Tablet {
         await engine.schedulePush(id)
     }
 
+    private func url(_ id: String) -> URL { local.notesDirectory.appendingPathComponent("\(id).json") }
+
+    /// 画面がファイルを読み直す（届いてから少し後。NoteEditorViewController.reloadAfterOutsideChange と同じ順）。
+    func reload(_ id: String) async {
+        guard hasOpenScreen else { return }
+        let url = url(id)
+        let stamp = NoteFileCoordinator.shared.withLock(url) { () -> String? in
+            screens[id] = (try? NoteFileCoordinator.shared.readDocument(url)) ?? nil
+            return NoteFileCoordinator.stamp(of: url)?.text
+        }
+        await engine.noteReloaded(id, stamp: stamp ?? "")
+    }
+
     func sync() async {
         await engine.flushPushes()
         await engine.pullNow()
-        await push()
-    }
-
-    /// 送る（混ざったものを手元に書くこともある）。
-    func push() async {
         await engine.flushPushes()
-        if rebasesOnReceive { for id in local.documentIDs() { _ = await engine.stampLocal(id) } }
     }
 
     func document(_ id: String) -> StudyDocument? {

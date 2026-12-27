@@ -30,6 +30,9 @@ enum ServerPolicy {
         "vocab_add", "vocab_delete",
         "batch", "restore_snapshot",
     ]
+    /// ノートを指さずに、たくさんのノートを見る命令。
+    static func readsManyNotes(_ action: String) -> Bool { ["notes_list", "notes_search", "vocab_list", "read_many"].contains(action) }
+
     /// サーバーで戻せる控えの種類。
     static let snapshotKinds: Set<String> = [
         "doc", "page", "pageOrder", "item", "outline", "pageFields", "pageList", "vocabItem", "toc",

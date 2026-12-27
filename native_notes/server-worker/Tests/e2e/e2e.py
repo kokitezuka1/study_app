@@ -134,6 +134,7 @@ def main():
             list(pool.map(lambda r: put(*r), rows))
         print(f"作り物: {big[0] + 2} 冊 {sum(r[0] == 'pages' for r in rows)} ページ")
 
+        put("kv", "k", "secretary:presence:pad", {"key": "secretary:presence:pad", "data": {"name": "pad", "locked": ["m1"]}})
         path = folder + "/nw.sock"
         env = {**os.environ, "NOTE_WORKER_URL": f"http://127.0.0.1:{PORT}", "NOTE_WORKER_KEY": KEY, "NOTE_WORKER_DIR": folder + "/nw",
                "NOTE_WORKER_SOCKET": path, "NOTE_WORKER_HELPER": f"{sys.executable} {ROOT}/note_render.py"}
@@ -222,6 +223,14 @@ def main():
         timed("厚い本をもう一度", "text_add", {"note": "book", "page": 1, "text": "最初のページ"})
         check("厚い本のほかのページは書かない", sum(p["device"] != "ipad" for p in call(
             "GET", "/api/collections/pages/records?perPage=500&filter=" + urllib.request.quote('note_id="book"'))["items"]) == 2)
+        a = ask("note_read", {"note": "m1"})
+        check("ロックしたノートは断る", not a["handled"] and "result" not in a, a.get("reason", ""))
+        put("kv", "k", "secretary:presence:old", {"key": "secretary:presence:old", "data": {"name": "前の版"}})
+        a = ask("notes_list")
+        check("ロックの分からない端末があると、全部断る", not a["handled"], a.get("reason", ""))
+        with open(folder + "/nw/locks.json", "w") as f:
+            json.dump({"old": []}, f)
+        check("聞いて書いた一覧で補える", ask("notes_list")["handled"])
         a = ask("page_delete", {"note": "n1", "page": 1})
         check("ページを消すのは端末へ", not a["handled"], a.get("reason", ""))
         timed("無いノート", "text_add", {"note": "無い", "text": "a"}, want="failed")

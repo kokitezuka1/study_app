@@ -37,7 +37,7 @@ Import/FlutterNoteImporter
 Activity/ActivityEntry Activity/ActivityLog Activity/ActivityReport Activity/ActivityInk Secretary/SecretaryActivity Secretary/SecretaryLookupActions
 """.split()
 
-APP_TESTS = "HomeSyncEngineTests HomeSyncFirstPullTests HomeSyncHLCTests DocCRDTTests".split()
+APP_TESTS = "HomeSyncEngineTests HomeSyncFirstPullTests HomeSyncHLCTests HomeSyncOpenNoteTests DocCRDTTests SecretaryLockPresenceTests".split()
 
 
 def read(rel):

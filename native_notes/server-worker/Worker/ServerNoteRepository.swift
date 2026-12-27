@@ -17,6 +17,8 @@ final class ServerNoteRepository: SecretaryNoteRepository {
     private var recent: [(id: String, stamp: NoteFileCoordinator.FileStamp, document: StudyDocument)] = []
     private var light: [String: (stamp: NoteFileCoordinator.FileStamp, document: StudyDocument)] = [:]
     static let recentLimit = 3
+    /// 本人がロックしたノート。無いものとして扱う（読めない・一覧に出ない・書けない）。
+    var hidden: Set<String> = []
 
     init(directory: URL, files: NoteFileCoordinator = .shared) {
         self.directory = directory
@@ -39,6 +41,7 @@ final class ServerNoteRepository: SecretaryNoteRepository {
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).filter { $0.hasSuffix(".json") }
         var seen: Set<String> = []
         for name in names {
+            guard !hidden.contains(String(name.dropLast(5))) else { continue }
             let file = directory.appendingPathComponent(name)
             guard let stamp = NoteFileCoordinator.stamp(of: file) else { continue }
             seen.insert(name)
@@ -54,8 +57,11 @@ final class ServerNoteRepository: SecretaryNoteRepository {
         return light.values.map(\.document).sorted { $0.updatedAt > $1.updatedAt }
     }
 
+    /// 隠しているノートのうち、写しがあるものの数。
+    var hiddenCount: Int { hidden.filter { id in url(id).map { FileManager.default.fileExists(atPath: $0.path) } ?? false }.count }
+
     func note(id: String) -> StudyDocument? {
-        guard let url = url(id), let stamp = NoteFileCoordinator.stamp(of: url) else { return nil }
+        guard !hidden.contains(id), let url = url(id), let stamp = NoteFileCoordinator.stamp(of: url) else { return nil }
         if let hit = recent.first(where: { $0.id == id && $0.stamp == stamp }) { return hit.document }
         guard let document = try? files.readDocument(url) else { return nil }
         remember(id, stamp, document)
@@ -71,7 +77,7 @@ final class ServerNoteRepository: SecretaryNoteRepository {
     // MARK: 書く
 
     func save(_ document: StudyDocument) throws {
-        guard let url = url(document.id) else { throw SecretaryActionError("ノートの id が使えません") }
+        guard !hidden.contains(document.id), let url = url(document.id) else { throw SecretaryActionError("ノートの id が使えません") }
         try files.withLock(url) {
             let next: JSONObject
             if let original = files.readJSON(url) {

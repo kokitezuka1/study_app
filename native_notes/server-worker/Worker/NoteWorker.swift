@@ -73,7 +73,6 @@ final class NoteWorker {
     private let received = ReceivedNotes()
     private var listening = false
     private var tail: Task<Void, Never>?
-    private var lockedCache: (at: Date, ids: Set<String>)?
     private static let guardPrefix = "mine:"
 
     init(api base: any HomeSyncAPI, settings: Settings) throws {
@@ -210,13 +209,32 @@ final class NoteWorker {
         await inOrder { await self.process(id, action, args) }
     }
 
-    /// 本人がロックしたノート（端末の様子に入っていれば）。サーバーでは解けないので、端末に任せる。
-    private func lockedNotes() async -> Set<String> {
-        if let cached = lockedCache, settings.now().timeIntervalSince(cached.at) < 30 { return cached.ids }
-        let rows = (try? await kv.listKv(prefix: SecretaryActionCenter.presencePrefix, limit: 50)) ?? []
-        let ids = Set(rows.flatMap { ($0.data["locked"]?.array ?? []).compactMap(\.string) })
-        lockedCache = (settings.now(), ids)
-        return ids
+    /// 本人がロックしたノート。ロックは端末ごとの設定で、ノートの中身には書かれていない。
+    enum Locks: Equatable {
+        case known(Set<String>)
+        /// 見分けられない（理由）。何も読まず、何も変えない。
+        case unknown(String)
+    }
+
+    /// どの端末かが、ロックしたノートの一覧（端末の様子の `locked`）を1つでも書いていなければ「分からない」とする。
+    /// 一覧を書かない前の版の端末は、`locks.json`（本人に聞いて書く。`{"端末の名前": ["ノートの id", …]}`）で補える。
+    func locks() async -> Locks {
+        guard let rows = try? await kv.listKv(prefix: SecretaryActionCenter.presencePrefix, limit: 200) else {
+            return .unknown("端末の様子を読めませんでした")
+        }
+        guard !rows.isEmpty else { return .unknown("ロックの一覧を知らせた端末が、まだありません") }
+        let file = settings.directory.appendingPathComponent("locks.json")
+        let told = (try? Data(contentsOf: file)).flatMap { SecretaryJSON.parse($0)?.object } ?? [:]
+        var ids: Set<String> = [], silent: [String] = []
+        for row in rows {
+            let device = String(row.key.dropFirst(SecretaryActionCenter.presencePrefix.count))
+            guard let list = (row.data["locked"] ?? told[device])?.array else {
+                silent.append(row.data["name"]?.string ?? device)
+                continue
+            }
+            ids.formUnion(list.compactMap(\.string))
+        }
+        return silent.isEmpty ? .known(ids) : .unknown("ロックの一覧をまだ知らせていない端末があります（\(silent.joined(separator: "・"))）")
     }
 
     private func process(_ id: String, _ action: String, _ args: SecretaryObject) async -> Answer {
@@ -225,7 +243,12 @@ final class NoteWorker {
         // いちばん新しい中身から始める（iPad が送り終えた書き込みは、ここで入る）。
         guard await pull() || isReady else { return device("同期サーバーから受信できませんでした") }
         guard isReady else { return device("ノートの写しがまだそろっていません") }
-        let locked = await lockedNotes()
+        let locked: Set<String>
+        switch await locks() {
+        case .unknown(let why): return device("ロックしたノートを見分けられないので動かしません。" + why)
+        case .known(let ids): locked = ids
+        }
+        repo.hidden = locked // 一覧・検索・まとめて読むにも出さない
         if !locked.isDisjoint(with: SecretaryAutoRunPolicy.noteIDs(args)) { return device("ロックしたノートです") }
         if let why = await blocker(action, args, locked: locked) { return device(why) }
 
@@ -239,6 +262,8 @@ final class NoteWorker {
         guard var result = center.knownResult(id) else {
             return Answer(handled: true, result: ["state": "failed", "ok": false, "summary": "結果を読めませんでした", "error": "no result"])
         }
+        let skipped = repo.hiddenCount
+        if skipped > 0, ServerPolicy.readsManyNotes(action) { result["lockedSkipped"] = .number(Double(skipped)) }
         let edited = repo.takeEdited()
         guard !edited.isEmpty else { return Answer(handled: true, result: result) }
 
