@@ -2194,8 +2194,10 @@ extension NoteEditorViewController {
             }
         }
         store.flush()
-        guard let fresh = try? store.load(id: document.id) else { return }
-        applyOutsideChange(fresh)
+        guard let loaded = try? store.loadWithStamp(id: document.id) else { return }
+        applyOutsideChange(loaded.document)
+        // この画面が、届いた中身まで知ったことを同期に知らせる（次の保存の差分を、この中身から取る）。
+        if let stamp = loaded.stamp { AppServices.shared?.sync.noteReloaded(document.id, stamp: stamp) }
     }
 
     /// ほかの所（同期・秘書）が書いた版を、変わったページ・部品だけに当てる（丸ごと読み直さない。

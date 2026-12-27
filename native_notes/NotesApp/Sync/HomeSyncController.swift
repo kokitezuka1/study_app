@@ -371,7 +371,13 @@ final class HomeSyncController {
         }
     }
 
-    /// ノートを開いた・ファイルから読み直した。
+    /// 開いている画面が、受信で書き換わったファイルを読み直した（stamp は `DocumentStore.loadWithStamp` の見分け）。
+    func noteReloaded(_ noteID: String, stamp: String) {
+        guard let engine else { return }
+        Task { await engine.noteReloaded(noteID, stamp: stamp) }
+    }
+
+    /// ノートを開いた。
     func noteOpened(_ noteID: String) {
         guard let engine else { return }
         Task {

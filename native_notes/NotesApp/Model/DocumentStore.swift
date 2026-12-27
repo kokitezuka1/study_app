@@ -180,6 +180,17 @@ final class DocumentStore {
         return document
     }
 
+    /// ファイルから読み直し、読んだファイルの見分けも返す（保存を待っている版を返した時は、見分けは無い）。
+    /// 同期に「どの中身まで画面が知っているか」を知らせるため（HomeSyncController.noteReloaded）。
+    func loadWithStamp(id: String) throws -> (document: StudyDocument, stamp: String?) {
+        if let document = pending[id] { return (document, nil) }
+        waitForWrites(of: id)
+        let url = fileURL(id)
+        return try NoteFileCoordinator.shared.withLock(url) {
+            (try load(id: id), NoteFileCoordinator.stamp(of: url)?.text)
+        }
+    }
+
     /// 白紙の新しいノートを作り、すぐ書く。
     func create(title: String) throws -> StudyDocument {
         let document = StudyDocument.blank(title: title)

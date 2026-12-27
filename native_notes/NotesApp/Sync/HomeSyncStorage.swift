@@ -223,8 +223,8 @@ final class FileHomeSyncLocal: HomeSyncLocal, @unchecked Sendable {
     }
 
     func documentStamp(_ id: String) -> String? {
-        guard let url = url(id), let stamp = NoteFileCoordinator.stamp(of: url) else { return nil }
-        return "\(stamp.size):\(stamp.modified.timeIntervalSince1970):\(stamp.fileNumber)"
+        guard let url = url(id) else { return nil }
+        return NoteFileCoordinator.stamp(of: url)?.text
     }
 
     @discardableResult

@@ -120,6 +120,44 @@ final class OpenNoteRegistry {
     }
 }
 
+/// どのノートが編集画面で開いているか。同期（画面の外で動く）が、どこからでも見られるように別に持つ。
+final class OpenNoteCounter: @unchecked Sendable {
+    static let shared = OpenNoteCounter()
+
+    final class Token: Sendable {
+        private let noteID: String
+        private let counter: OpenNoteCounter
+        fileprivate init(_ noteID: String, _ counter: OpenNoteCounter) {
+            self.noteID = noteID
+            self.counter = counter
+        }
+        deinit { counter.change(noteID, by: -1) }
+    }
+
+    private let lock = NSLock()
+    private var counts: [String: Int] = [:]
+
+    init() {}
+
+    func open(_ noteID: String) -> Token {
+        change(noteID, by: 1)
+        return Token(noteID, self)
+    }
+
+    func isOpen(_ noteID: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return counts[noteID] != nil
+    }
+
+    private func change(_ noteID: String, by n: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        let count = (counts[noteID] ?? 0) + n
+        counts[noteID] = count > 0 ? count : nil
+    }
+}
+
 /// 編集画面1つぶんの、開いているノートとのつながり（画面が持つ）。
 @MainActor
 final class OpenNoteSession {
@@ -129,6 +167,8 @@ final class OpenNoteSession {
     private var base: StudyDocument
     private var baseVersion: Int
     private var closed = false
+    /// この画面がある間だけ持つ札（画面が消えると、勝手に外れる）。
+    private var token: OpenNoteCounter.Token?
     /// ほかの画面が同じノートを書いた時（画面は `adoptLatest()` で読み直す）。
     var onOtherWindowChange: (@MainActor () -> Void)?
 
@@ -141,6 +181,7 @@ final class OpenNoteSession {
         let (latest, version) = registry.register(self, document: document)
         base = latest
         baseVersion = version
+        token = OpenNoteCounter.shared.open(document.id)
     }
 
     /// 開いた時の版（ほかの画面が先に開いていれば、その最新）。
@@ -171,6 +212,7 @@ final class OpenNoteSession {
     func close() {
         guard !closed else { return }
         closed = true
+        token = nil
         registry.unregister(self)
     }
 

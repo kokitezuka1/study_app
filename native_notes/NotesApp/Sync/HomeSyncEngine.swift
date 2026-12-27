@@ -77,6 +77,15 @@ actor HomeSyncEngine {
     private var onStatus: (@Sendable (HomeSyncSnapshot) -> Void)?
     private var onRemoteChange: (@Sendable (String) -> Void)?
 
+    /// 受信で書いたが、開いている画面がまだ読み直していない中身（ノートの id → 書いた中身と、その時のファイルの見分け）。
+    ///
+    /// 画面が次に保存するのは、画面が持っている版（前の基準）から作った中身。だから基準は、画面が読み直すまで前のまま待つ。
+    /// - 早く新しくすると、画面がまだ知らない届いた部品を「この端末で消した」と数えてしまう。
+    /// - 読み直した後も前のままだと、届いた「消した」印に自分の新しい版が付き（ほかの端末が戻しても、また消える）、
+    ///   届いた部品を消しても「消した」印が付かない（消したのに戻ってくる）。
+    private var unread: [String: (stamp: String?, json: JSONObject)] = [:]
+    private let isNoteOpen: @Sendable (String) -> Bool
+
     private var pushQueue: [String]
     private var pushing = false
     private var pulling = false
@@ -130,8 +139,10 @@ actor HomeSyncEngine {
          device: String, automatic: Bool = true,
          pushBackoff: SyncBackoff = SyncBackoff(base: 15, maximum: 300),
          pullBackoff: SyncBackoff = SyncBackoff(base: 30, maximum: 600),
+         isNoteOpen: @escaping @Sendable (String) -> Bool = { OpenNoteCounter.shared.isOpen($0) },
          now: @escaping @Sendable () -> Date = { Date() }) {
         self.api = api
+        self.isNoteOpen = isNoteOpen
         self.local = local
         self.state = state
         self.clock = clock
@@ -344,21 +355,55 @@ actor HomeSyncEngine {
     @discardableResult
     func stampLocal(_ noteID: String) -> JSONObject? {
         var result: JSONObject?
-        let state = self.state, clock = self.clock
+        let state = self.state, clock = self.clock, hold = isUnread(noteID)
         local.updateDocument(noteID) { current in
             guard let current else { return nil }
-            let stamped = Self.stamped(noteID, current, state: state, clock: clock)
+            let stamped = Self.stamped(noteID, current, state: state, clock: clock, hold: hold)
             result = stamped
             return stamped == current ? nil : stamped
         }
         return result
     }
 
+    /// 受信で書いた中身を、開いている画面がまだ読み直していないか。
+    private func isUnread(_ noteID: String) -> Bool {
+        guard unread[noteID] != nil else { return false }
+        if isNoteOpen(noteID) { return true }
+        unread[noteID] = nil
+        return false
+    }
+
+    /// 受信で書いた。画面が開いていれば、読み直すまで基準を待たせる。
+    private func wroteReceived(_ noteID: String, _ json: JSONObject) {
+        unread[noteID] = nil
+        guard isNoteOpen(noteID) else { return }
+        // ファイルがまだこの中身の時だけ、見分けを覚える（間に画面が保存していたら、読み直しても別の中身）。
+        var stamp: String?
+        let local = self.local
+        local.updateDocument(noteID) { current in
+            if current == json { stamp = local.documentStamp(noteID) }
+            return nil
+        }
+        unread[noteID] = (stamp, json)
+    }
+
+    /// 開いている画面が、受信で書いた中身を読み直した（stamp は読んだファイルの見分け）。ここで基準を新しくする。
+    /// 読んだ後にまた届いていれば何もしない（その知らせで、もう一度読み直す）。
+    func noteReloaded(_ noteID: String, stamp: String) {
+        guard let received = unread[noteID], received.stamp == stamp,
+              state.string("written:\(noteID)") == jsonFingerprint(received.json) else { return }
+        state.setBasis(noteID, received.json)
+        state.set("written:\(noteID)", nil)
+        unread[noteID] = nil
+    }
+
     /// current（ファイルの今の内容）に版を付けたもの。基準も更新する。
+    /// hold: 開いている画面がまだ読み直していない（書いたままでも、基準を新しくしない）。
     static func stamped(_ noteID: String, _ current: JSONObject, state: HomeSyncStateStore,
-                        clock: HybridLogicalClock) -> JSONObject {
+                        clock: HybridLogicalClock, hold: Bool = false) -> JSONObject {
         // 同期エンジンが書いたまま（誰も直していない）なら、もう版は付いている。
         if let written = state.string("written:\(noteID)"), written == jsonFingerprint(current) {
+            if hold { return current }
             state.setBasis(noteID, current)
             state.set("written:\(noteID)", nil)
             return current
@@ -550,10 +595,10 @@ actor HomeSyncEngine {
             // 混ぜた結果を手元にも書く（書く直前の最新の内容とも混ぜる）。
             var wrote = false
             var latest: JSONObject?
-            let state = self.state, clock = self.clock
+            let state = self.state, clock = self.clock, hold = isUnread(noteID)
             local.updateDocument(noteID) { fresh in
                 guard let fresh else { return nil }
-                let stamped = Self.stamped(noteID, fresh, state: state, clock: clock)
+                let stamped = Self.stamped(noteID, fresh, state: state, clock: clock, hold: hold)
                 let m = DocCRDT.mergeDoc(stamped, frag, gcBeforeMs: nil)
                 if m == fresh {
                     latest = fresh
@@ -567,7 +612,10 @@ actor HomeSyncEngine {
                 latest = out
                 return out
             }
-            if wrote { onRemoteChange?(noteID) }
+            if wrote {
+                if let latest { wroteReceived(noteID, latest) }
+                onRemoteChange?(noteID)
+            }
             // 書いた中身をそのまま使う（ファイルを読み直さない）。
             json = latest ?? local.document(noteID) ?? json
         }
@@ -1057,7 +1105,8 @@ actor HomeSyncEngine {
         let gc = gcThreshold(for: noteID)
         var wrote = false
         var result: JSONObject?
-        let state = self.state, clock = self.clock
+        var written: JSONObject?
+        let state = self.state, clock = self.clock, hold = isUnread(noteID)
         local.updateDocument(noteID) { fresh in
             if fresh?["sync"] == .bool(false) { return nil }
             guard let fresh else {
@@ -1070,7 +1119,7 @@ actor HomeSyncEngine {
                 state.set("written:\(noteID)", nil)
                 return merged
             }
-            let stamped = Self.stamped(noteID, fresh, state: state, clock: clock)
+            let stamped = Self.stamped(noteID, fresh, state: state, clock: clock, hold: hold)
             let merged = DocCRDT.mergeDoc(stamped, frag, gcBeforeMs: gc)
             result = merged
             if merged == fresh { return nil }
@@ -1078,9 +1127,11 @@ actor HomeSyncEngine {
             wrote = true
             let out = Self.touched(merged, fresh: fresh, remoteEdited: remoteEdited)
             Self.rememberWritten(noteID, out, state: state)
+            written = out
             return out
         }
         guard let merged = result else { return }
+        if let written { wroteReceived(noteID, written) }
 
         // サーバーと同じになったページは「送り済み」。違うもの（手元にだけ足した分など）は送る。
         var needPush = false
