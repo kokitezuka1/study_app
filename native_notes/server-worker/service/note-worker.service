@@ -1,0 +1,18 @@
+# ~/.config/systemd/user/note-worker.service
+[Unit]
+Description=Note worker (reads and edits notes on the home server)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 %h/note-worker/note_worker.py serve
+Restart=on-failure
+RestartSec=20
+# もう1つ動いている時・設定が足りない時は、何度も起こさない
+RestartPreventExitStatus=2 3
+UMask=0077
+Nice=5
+MemoryHigh=1500M
+MemoryMax=2G
+
+[Install]
+WantedBy=default.target
