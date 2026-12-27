@@ -28,6 +28,8 @@ final class OpenNoteRegistry {
         /// 版の番号（書くたびに1つ増える）。
         var version: Int
         var sessions: [WeakSession]
+        /// 編集画面の外（秘書の命令）が最後に書いた版の番号。これより古い画面は、部品ごとに合わせてから書く。
+        var outsideVersion: Int?
     }
 
     private var entries: [String: Entry] = [:]
@@ -94,12 +96,31 @@ final class OpenNoteRegistry {
             return (local, baseVersion, false)
         }
         let merged = entry.version != baseVersion
-        let result = merged ? OpenNoteMerge.merge(base: base, local: local, remote: entry.latest) : local
+        let behindOutside = entry.outsideVersion.map { baseVersion < $0 } ?? false
+        let result = merged
+            ? OpenNoteMerge.merge(base: base, local: local, remote: entry.latest, byElement: behindOutside)
+            : local
         entry.latest = result
         entry.version += 1
         entries[id] = entry
         notifyOthers(of: id, except: session)
         return (result, entry.version, merged)
+    }
+
+    /// 編集画面の外（秘書の命令）が、いちばん新しい版の上に変更を重ねてファイルに書いた。
+    /// 開いている画面は、読み直すまでの保存でも、この版と部品ごとに合わせて書く（`commit`）。
+    func noteWrittenOutside(_ document: StudyDocument) {
+        prune(document.id)
+        guard var entry = entries[document.id] else { return }
+        entry.latest = document
+        entry.version += 1
+        entry.outsideVersion = entry.version
+        entries[document.id] = entry
+    }
+
+    fileprivate func isBehindOutside(_ noteID: String, baseVersion: Int) -> Bool {
+        guard let outside = entries[noteID]?.outsideVersion else { return false }
+        return baseVersion < outside
     }
 
     /// ノートを消した: 開いている版を捨てる。
@@ -159,6 +180,9 @@ final class OpenNoteSession {
         return result.document
     }
 
+    /// 秘書の命令が書いた変更を、この画面がまだ受け取っていないか。
+    var isBehindOutside: Bool { !closed && registry.isBehindOutside(noteID, baseVersion: baseVersion) }
+
     /// いちばん新しい版を受け取る（この画面はこれを表示する）。開いていなければ nil。
     func adoptLatest() -> StudyDocument? {
         guard !closed, let latest = registry.latest(of: noteID), let version = registry.version(of: noteID) else { return nil }
@@ -198,7 +222,9 @@ final class OpenNoteSession {
 /// - 両方が同じページを変えた時は、こちら（いま書いた画面）を取る。
 /// - ページの並びは、並びを変えた方を取り、もう一方が足したページは前のページの後ろに入れる。
 enum OpenNoteMerge {
-    nonisolated static func merge(base: StudyDocument, local: StudyDocument, remote: StudyDocument) -> StudyDocument {
+    /// - byElement: 両方が同じページを変えた時、こちらを丸ごと取るのではなく、部品（線・文字・付箋・画像）ごとに合わせる。
+    nonisolated static func merge(base: StudyDocument, local: StudyDocument, remote: StudyDocument,
+                                  byElement: Bool = false) -> StudyDocument {
         var result = local
         result.title = pick(base.title, local.title, remote.title)
         result.subject = pick(base.subject, local.subject, remote.subject)
@@ -207,7 +233,7 @@ enum OpenNoteMerge {
         result.createdAt = remote.createdAt
         result.updatedAt = max(local.updatedAt, remote.updatedAt)
         result.extra = mergeExtra(base: base.extra, local: local.extra, remote: remote.extra)
-        result.pages = mergePages(base: base.pages, local: local.pages, remote: remote.pages)
+        result.pages = mergePages(base: base.pages, local: local.pages, remote: remote.pages, byElement: byElement)
         return result
     }
 
@@ -227,7 +253,50 @@ enum OpenNoteMerge {
         return result
     }
 
-    nonisolated static func mergePages(base: [StudyPage], local: [StudyPage], remote: [StudyPage]) -> [StudyPage] {
+    /// 両方が変えた1ページを、部品ごとに合わせる。同じ部品を両方が変えた時は、こちらを取る。
+    nonisolated static func mergePage(base: StudyPage, local: StudyPage, remote: StudyPage) -> StudyPage {
+        var page = local
+        page.imageKey = pick(base.imageKey, local.imageKey, remote.imageKey)
+        if local.imageWidth == base.imageWidth, local.imageHeight == base.imageHeight {
+            page.imageWidth = remote.imageWidth
+            page.imageHeight = remote.imageHeight
+        }
+        page.extra = mergeExtra(base: base.extra, local: local.extra, remote: remote.extra)
+        page.strokes = mergeItems(base: base.strokes, local: local.strokes, remote: remote.strokes)
+        page.textNotes = mergeItems(base: base.textNotes, local: local.textNotes, remote: remote.textNotes)
+        page.stickers = mergeItems(base: base.stickers, local: local.stickers, remote: remote.stickers)
+        page.imageNotes = mergeItems(base: base.imageNotes, local: local.imageNotes, remote: remote.imageNotes)
+        return page
+    }
+
+    /// 部品の一覧の3方向の合わせ。並びはこちらのもの。あちらだけが足した部品は、あちらでの前の部品の後ろに入れる。
+    /// 片方が消して、もう片方が変えた部品は残す。
+    nonisolated static func mergeItems<T: Identifiable & Equatable>(base: [T], local: [T], remote: [T]) -> [T] where T.ID == String {
+        if remote == base { return local }
+        if local == base { return remote }
+        let b = Dictionary(base.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let l = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let r = Dictionary(remote.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var out: [T] = []
+        for item in local {
+            if let other = r[item.id] {
+                out.append(item == b[item.id] ? other : item)
+            } else if b[item.id] == nil || item != b[item.id] {
+                out.append(item)
+            }
+        }
+        var previous: String?
+        for item in remote {
+            defer { previous = item.id }
+            guard l[item.id] == nil, b[item.id] == nil || item != b[item.id] else { continue }
+            let at = previous.flatMap { p in out.firstIndex { $0.id == p }.map { $0 + 1 } } ?? (previous == nil ? 0 : out.count)
+            out.insert(item, at: at)
+        }
+        return out
+    }
+
+    nonisolated static func mergePages(base: [StudyPage], local: [StudyPage], remote: [StudyPage],
+                                       byElement: Bool = false) -> [StudyPage] {
         let baseByID = dictionary(base)
         let localByID = dictionary(local)
         let remoteByID = dictionary(remote)
@@ -237,7 +306,8 @@ enum OpenNoteMerge {
             let b = baseByID[id], l = localByID[id], r = remoteByID[id]
             if l == b { return r }
             if r == b { return l }
-            // 両方が変えた: こちらを取る（こちらが消して、あちらが変えた時は、あちらを残す）。
+            // 両方が変えた: 部品ごとに合わせるか、こちらを取る（こちらが消して、あちらが変えた時は、あちらを残す）。
+            if byElement, let b, let l, let r { return mergePage(base: b, local: l, remote: r) }
             return l ?? r
         }
 

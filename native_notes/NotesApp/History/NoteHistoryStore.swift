@@ -19,6 +19,8 @@ enum NoteVersionLabel {
     static let manual = "手動で保存"
     static let automatic = "自動保存"
     static let beforeRestore = "復元前"
+    /// 秘書（Duet）が中身を変える直前。
+    static let beforeSecretary = "Duetが変える前"
 }
 
 enum NoteHistoryError: Error, Equatable {
@@ -42,6 +44,9 @@ final class NoteHistoryStore: @unchecked Sendable {
     static let maxVersions = 20
     /// 自動保存の間隔（1日）。
     static let autoSaveInterval: TimeInterval = 24 * 60 * 60
+    /// 「Duetが変える前」の間隔と、残す数（自動・手動の版を押し出さないように、別に数える）。
+    static let beforeSecretaryInterval: TimeInterval = 10 * 60
+    static let maxBeforeSecretary = 6
 
     let directory: URL
     /// ノートの保存先（Documents/notes）。あれば、保存する前にディスクの版から「モデルに無い項目」を付け直す。
@@ -95,6 +100,23 @@ final class NoteHistoryStore: @unchecked Sendable {
             return nil
         }
         return try unlockedSave(document, label: NoteVersionLabel.automatic)
+    }
+
+    /// 秘書の命令が中身を変える直前の版を残す。続けて何度も変える時は、`beforeSecretaryInterval` に1つ。
+    @discardableResult
+    func saveBeforeSecretary(_ document: StudyDocument) throws -> NoteVersion? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let last = unlockedList(noteID: document.id).first(where: { $0.label == NoteVersionLabel.beforeSecretary })?.savedAt,
+           now().timeIntervalSince(last) < Self.beforeSecretaryInterval {
+            return nil
+        }
+        // ディスクから読んだ版なので、モデルに無い項目は付け直さない（もう変えたあとの版から付けてしまわないように）。
+        return try unlockedSave(document, label: NoteVersionLabel.beforeSecretary, carrying: false)
+    }
+
+    func saveBeforeSecretaryInBackground(_ document: StudyDocument) {
+        queue.async { [self] in _ = try? saveBeforeSecretary(document) }
     }
 
     // MARK: 読む・戻す・消す
@@ -213,13 +235,13 @@ final class NoteHistoryStore: @unchecked Sendable {
     }
 
     @discardableResult
-    private func unlockedSave(_ document: StudyDocument, label: String) throws -> NoteVersion {
+    private func unlockedSave(_ document: StudyDocument, label: String, carrying: Bool = true) throws -> NoteVersion {
         let folder = try noteFolder(document.id)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
         // ディスクにあるノートの版から、モデルに無い項目（線の shape など）を付け直す。
         var snapshot = document
-        if let notesDirectory {
+        if carrying, let notesDirectory {
             let noteURL = notesDirectory.appendingPathComponent("\(document.id).json")
             let previous = (try? Data(contentsOf: noteURL)).flatMap { try? NoteJSON.decoder().decode(StudyDocument.self, from: $0) }
             snapshot = ExtraCarry.carry(document, from: previous)
@@ -289,7 +311,10 @@ final class NoteHistoryStore: @unchecked Sendable {
 
     /// 最大数を超えたぶん（古いほう）。
     nonisolated static func overflow(_ versions: [NoteVersion], limit: Int = maxVersions) -> [NoteVersion] {
-        Array(newestFirst(versions).dropFirst(limit))
+        let sorted = newestFirst(versions)
+        let secretary = Set(sorted.filter { $0.label == NoteVersionLabel.beforeSecretary }.dropFirst(maxBeforeSecretary).map(\.id))
+        let others = sorted.filter { $0.label != NoteVersionLabel.beforeSecretary }.dropFirst(limit)
+        return newestFirst(sorted.filter { secretary.contains($0.id) } + others)
     }
 
     /// ノートが使っている画像のキー（ページの img・originalImageKey・貼った画像の imageKey）。今のアプリの `imageKeysOfNoteJson` と同じ。

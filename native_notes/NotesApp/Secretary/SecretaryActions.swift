@@ -5,7 +5,8 @@ import Foundation
 //
 // 命令は「定義」（名前・説明・引数の型・読むだけか・端末の指定が要るか）と「実行のしかた」（handler）に分けてある。
 // 定義は一覧（`secretary:appActions`）として秘書に渡る。通り道や置き場所を替えても、定義はそのまま使える。
-// このアプリでは、データを変える命令はすべて、秘書の画面のカードで本人が「実行」を押してから動く。
+// データを変える命令は、設定「確認なしで実行」が入なら控えを取ってすぐ動き、切なら秘書の画面のカードで本人が「実行」を押してから動く
+// （決まりは SecretaryAutoRun.swift）。
 
 /// 命令を実行できなかった理由（日本語1行）。
 struct SecretaryActionError: Error, Equatable, LocalizedError {
@@ -111,7 +112,7 @@ struct SecretaryActionDefinition: Sendable {
     var needsDevice = false
     /// 確認のカードの題（日本語。「ノートの題を変える」など）。省略なら description。
     var confirmTitle: String?
-    /// 消す・ゴミ箱へ入れるなど、取り消しに気をつけたい命令（任せるモードでも必ず確かめる）。
+    /// 消す・ゴミ箱へ入れるなど、取り消しに気をつけたい命令（カードを出す時は「実行」を赤くし、もう一度たずねる）。
     var destructive = false
     /// 出されてからこの秒数を過ぎたら動かさない（その場で見るためのもの。後でアプリを開いた時に急に動き出さないように）。
     var staleAfter: TimeInterval?

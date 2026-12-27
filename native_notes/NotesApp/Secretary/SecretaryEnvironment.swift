@@ -14,6 +14,10 @@ final class SecretaryEnvironment {
     var openHandler: (@MainActor (SecretaryObject) throws -> Void)? {
         didSet { actions?.openHandler = openHandler }
     }
+    /// 命令の受け口の用意（確認なしの設定・控えの置き場所など）。通り道を作り直すたびに当てる。
+    var configure: (@MainActor (SecretaryActionCenter) -> Void)? {
+        didSet { if let actions { configure?(actions) } }
+    }
     private let makeTransport: @MainActor () -> SecretaryTransport?
     private let registry: @MainActor () -> SecretaryActionRegistry
 
@@ -33,7 +37,17 @@ final class SecretaryEnvironment {
     static func bootstrap(store: DocumentStore) -> SecretaryEnvironment {
         if let shared { return shared }
         let env = SecretaryEnvironment(repo: DocumentStoreSecretaryRepository(store: store))
+        let undoStore = SecretaryUndoStore(directory: SecretaryUndoStore.defaultDirectory())
+        let versions = NoteHistory.store(for: store)
+        env.configure = { center in
+            center.autoRun = .shared
+            center.isLocked = { NoteLock.shared.isLocked($0) }
+            center.undoStore = undoStore
+            // 中身を変える直前の版を、ノートの履歴にも残す（「⋯ › 履歴から復元」で、ノートごと戻せる）。
+            center.keepVersion = { versions.saveBeforeSecretaryInBackground($0) }
+        }
         shared = env
+        SecretaryRunNotice.shared.start(environment: env)
         return env
     }
 
@@ -49,6 +63,7 @@ final class SecretaryEnvironment {
         if let transport {
             let center = SecretaryActionCenter(transport: transport, repo: repo, registry: registry())
             center.openHandler = openHandler
+            configure?(center)
             actions = center
             Task { await center.start() }
             Task { await self.service.refresh() }

@@ -22,6 +22,27 @@ enum SecretaryMoreSnapshots {
         return .null
     }
 
+    /// 控えの一覧（saved）から、ids の部品だけを今の一覧へ戻す。控えに無い ids は外す。ids のほかの部品には触らない。
+    /// ids が nil なら、控えの一覧をまるごと使う（前の形の控え）。
+    static func restoreList<T>(_ current: [T], saved: [T], ids: Set<String>?, idOf: (T) -> String) -> [T] {
+        guard let ids else { return saved }
+        let savedIDs = Set(saved.map(idOf))
+        var out = current.filter { !ids.contains(idOf($0)) || savedIDs.contains(idOf($0)) }
+        var present = Set(out.map(idOf))
+        var previous: String?
+        for item in saved {
+            let id = idOf(item)
+            if ids.contains(id), !present.contains(id) {
+                // もとの前の部品の、すぐ後ろへ（重なりの順を保つ）。
+                let at = previous.flatMap { p in out.firstIndex { idOf($0) == p } }.map { $0 + 1 } ?? 0
+                out.insert(item, at: at)
+                present.insert(id)
+            }
+            if present.contains(id) { previous = id }
+        }
+        return out
+    }
+
     // MARK: 今の中身を取る（知らない種類なら nil）
 
     @MainActor
@@ -213,15 +234,17 @@ enum SecretaryMoreSnapshots {
             try edit("note") { d in
                 guard let pageID = p["page"]?.string, let i = d.pages.firstIndex(where: { $0.id == pageID }),
                       let json = p["json"] else { return }
+                // ids があれば、その部品だけを出し入れする（無い古い控えは、一覧をまるごと戻す）。
+                let ids = p["ids"]?.array.map { Set($0.compactMap(\.string)) }
                 switch list {
                 case "textNotes":
-                    if let v = json.decoded([TextNote].self) { d.pages[i].textNotes = v }
+                    if let v = json.decoded([TextNote].self) { d.pages[i].textNotes = restoreList(d.pages[i].textNotes, saved: v, ids: ids, idOf: \.id) }
                 case "stickers":
-                    if let v = json.decoded([MarkerSticker].self) { d.pages[i].stickers = v }
+                    if let v = json.decoded([MarkerSticker].self) { d.pages[i].stickers = restoreList(d.pages[i].stickers, saved: v, ids: ids, idOf: \.id) }
                 case "imageNotes":
-                    if let v = json.decoded([ImageNote].self) { d.pages[i].imageNotes = v }
+                    if let v = json.decoded([ImageNote].self) { d.pages[i].imageNotes = restoreList(d.pages[i].imageNotes, saved: v, ids: ids, idOf: \.id) }
                 case "strokes":
-                    if let v = json.decoded([Stroke].self) { d.pages[i].strokes = v }
+                    if let v = json.decoded([Stroke].self) { d.pages[i].strokes = restoreList(d.pages[i].strokes, saved: v, ids: ids, idOf: \.id) }
                 default:
                     throw SecretaryActionError("知らない部品の種類: \(list)")
                 }
@@ -246,19 +269,30 @@ enum SecretaryMoreSnapshots {
         case "toc":
             guard exists else { return true }
             try edit("note") { d in
+                let now = d.toc
                 for key in ["toc", "tocMeta"] {
                     if let v = p[key], !v.isNull { d.extra[key] = SecretaryJSONBridge.flutter(v) } else { d.extra.removeValue(forKey: key) }
                 }
+                // 命令のあとで本人が足した章は残す。
+                let later = SecretarySnapshots.addedLater(now.map(\.id), p["after"], restored: Set(d.toc.map(\.id)))
+                if !later.isEmpty { d.toc = d.toc + now.filter { later.contains($0.id) } }
             }
         case "folderTree":
             let path = p["path"]?.string ?? ""
             var tree = try resources.requireFolders().tree
+            let current = tree
             tree.folders = tree.folders.filter { !FolderTree.isWithin($0.key, path) }
             tree.favorites = tree.favorites.filter { !FolderTree.isWithin($0, path) }
             for (key, color) in p["tree"]?.object ?? [:] where !key.isEmpty {
                 tree.folders[key] = color.number.map { Int($0) } ?? 0
             }
             for fav in (p["favs"]?.array ?? []).compactMap(\.string) where !fav.isEmpty { tree.favorites.insert(fav) }
+            // 命令のあとで本人が作ったフォルダは残す。
+            let inside = current.folders.keys.filter { FolderTree.isWithin($0, path) }
+            for key in SecretarySnapshots.addedLater(inside, p["after"], restored: Set(tree.folders.keys)) {
+                tree.folders[key] = current.folders[key]
+                if current.favorites.contains(key) { tree.favorites.insert(key) }
+            }
             try resources.updateFolders(tree, now: now)
         case "deckIndex":
             let cards = try resources.requireCards()
@@ -321,6 +355,11 @@ enum SecretaryMoreSnapshots {
             let cards = try resources.requireCards()
             let deck = p["deck"]?.string ?? ""
             for (id, value) in (p["all"]?.object ?? [:]).sorted(by: { $0.key < $1.key }) {
+                // 命令のあとで本人が覚え直したカードは、その記録を残す。
+                if let after = p["after"]?[id] {
+                    let state = cards.stateOf(deck, id)
+                    if after != (state.isNew ? .null : SecretaryJSONBridge.secretary(state.json())) { continue }
+                }
                 let before = value.object != nil ? CardProgress(json: SecretaryJSONBridge.value(value)) : CardProgress()
                 cards.restore(deck, id, to: before, now: now)
             }
@@ -355,7 +394,11 @@ enum SecretaryMoreSnapshots {
             }
             try edit("note") { d in
                 // 足したページのうち、控えに無いものだけを外す（ほかのページ・書き込みには触らない）。
-                let remaining = d.pages.filter { !SecretaryPDFTocActions.isAddedPage($0.id, prefix: prefix) || keep[$0.id] != nil }
+                // 本人があとから書き込んだページも外さない（足した直後のページには何も書かれていない）。
+                let remaining = d.pages.filter {
+                    !SecretaryPDFTocActions.isAddedPage($0.id, prefix: prefix) || keep[$0.id] != nil
+                        || !SecretarySnapshots.elementIDs($0).isEmpty
+                }
                 // ページが1枚も残らないときは外さない（ノートは1ページ以上）。
                 if !remaining.isEmpty { d.pages = remaining }
                 // 控えにあって今は無いページ（戻したことを戻す）は、元の位置に入れ直す。

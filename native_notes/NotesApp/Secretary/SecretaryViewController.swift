@@ -731,7 +731,7 @@ final class SecretaryViewController: UIViewController, UITableViewDataSource, UI
         alert.addAction(UIAlertAction(title: "元に戻す", style: .destructive) { [weak self] _ in
             Task {
                 if await actions.undo(record.id) == nil {
-                    self?.showMessage(title: "戻せませんでした", message: "控えが見つからないか、読めませんでした。")
+                    self?.showMessage(title: "戻せませんでした", message: actions.undoFailure ?? "控えが見つからないか、読めませんでした。")
                 }
             }
         })
