@@ -425,6 +425,45 @@ final class ExplainTests: XCTestCase {
         XCTAssertEqual(ExplainSpeech.runs("").count, 0)
     }
 
+    // MARK: 色と太さ
+
+    func testColorAndWidthReachTheNoteForEveryKindOfMark() async throws {
+        var p = page()
+        p.imageWidth = 1420
+        p.imageHeight = 2048
+        func strokes(_ extra: String) throws -> [Stroke] {
+            let place = #""box":[0.1,0.1,0.2,0.03]"#, points = #""points":[[0.1,0.5],[0.4,0.5]]"#
+            let actions = ["circle", "box", "underline"].map { #"{"type":"\#($0)",\#(place)\#(extra)}"# }
+                + ["line", "arrow"].map { #"{"type":"\#($0)",\#(points)\#(extra)}"# }
+                + [#"{"type":"write","text":"主",\#(place)\#(extra)}"#]
+            let moves = try ready(#"[{"do":[\#(actions.joined(separator: ","))]}]"#, page: p)[0].moves
+            XCTAssertEqual(moves.count, 6)
+            return moves.flatMap { move -> [Stroke] in
+                guard case .draw(let shape, let argb) = move.kind else { return [] }
+                return ExplainKeep.strokes(ExplainMark(id: 0, pageID: "p", shape: shape, argb: argb, step: 0))
+            }
+        }
+        let plain = try strokes("")
+        let thin = try strokes(#","color":"black","width":"thin""#)
+        let thick = try strokes(#","color":"black","width":"thick""#)
+        XCTAssertEqual(plain.count, 7, "字は2画")
+        // 指定が無ければ、今までの紫と太さ。
+        XCTAssertTrue(plain.allSatisfy { $0.color == 0xFF89_44D6 })
+        for stroke in plain.prefix(5) { XCTAssertEqual(stroke.width, 1420 * 0.0024, accuracy: 0.0001) }
+        XCTAssertEqual(plain[5].width, 1420 * 0.022 * 0.08, accuracy: 0.0001)
+        XCTAssertEqual(thin.map(\.width), plain.map(\.width), "細いは今までと同じ")
+        XCTAssertEqual(thin.map(\.points), plain.map(\.points))
+        XCTAssertTrue((thin + thick).allSatisfy { $0.color == 0xFF00_0000 && !$0.isMarker })
+        // 太いは、線は2倍より上、字も見て分かる差。
+        for (a, b) in zip(thin.prefix(5), thick) { XCTAssertGreaterThan(b.width, a.width * 2) }
+        for (a, b) in zip(thin.suffix(2), thick.suffix(2)) { XCTAssertGreaterThan(b.width, a.width * 1.4) }
+        // 太い下線も、字にかからない。
+        XCTAssertGreaterThan(bounds(thick[2].points).minY - thick[2].width / 2, 2048 * 0.13)
+        for bad in [#""bold""#, "3"] {
+            XCTAssertTrue(message { _ = try ready(#"[{"do":[{"type":"circle","box":[0.1,0.1,0.1,0.1],"width":\#(bad)}]}]"#) }.contains("thin / thick"))
+        }
+    }
+
     // MARK: ノートに入れる
 
     func testWritingBecomesOrdinaryPenStrokes() async throws {

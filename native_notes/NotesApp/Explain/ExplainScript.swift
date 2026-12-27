@@ -24,7 +24,7 @@ struct ExplainTarget: Equatable, Sendable {
 
 /// 解説の色（名前で受け取る）。
 enum ExplainColor: String, CaseIterable, Sendable {
-    case purple, red, blue, green, orange
+    case purple, red, blue, green, orange, black
 
     var argb: Int {
         switch self {
@@ -33,6 +33,28 @@ enum ExplainColor: String, CaseIterable, Sendable {
         case .blue: 0xFF1C_6FE0
         case .green: 0xFF1E_8E4A
         case .orange: 0xFFE0_7000
+        case .black: 0xFF00_0000
+        }
+    }
+}
+
+/// 線の太さ（丸・枠・下線・線・矢印と、書く字）。細いは、指定の無い時と同じ。
+enum ExplainWidth: String, CaseIterable, Sendable {
+    case thin, thick
+
+    /// 線の太さ（ページの幅に対する割合）。
+    var ratio: Double {
+        switch self {
+        case .thin: 0.0024
+        case .thick: 0.0054
+        }
+    }
+
+    /// 書く字の線の太さの上限（字の大きさに対する割合）。これより太いと、画の多い字がつぶれる。
+    var letterRatio: Double {
+        switch self {
+        case .thin: 0.08
+        case .thick: 0.125
         }
     }
 }
@@ -85,6 +107,7 @@ struct ExplainAction: Equatable, Sendable {
     var handwritten = true
     var size = ExplainTextSize.medium
     var color = ExplainColor.purple
+    var width = ExplainWidth.thin
     var seconds: Double = 0
     /// 話す文のこの語まで来たら始める。
     var on: String?
@@ -143,6 +166,12 @@ enum ExplainScript {
                 throw SecretaryActionError("\(place): color は \(ExplainColor.allCases.map(\.rawValue).joined(separator: " / ")) のどれかにしてください")
             }
             action.color = c
+        }
+        if let width = o["width"], !width.isNull {
+            guard let w = width.string.flatMap(ExplainWidth.init(rawValue:)) else {
+                throw SecretaryActionError("\(place): width は \(ExplainWidth.allCases.map(\.rawValue).joined(separator: " / ")) のどちらかにしてください")
+            }
+            action.width = w
         }
         if verb.needsTarget, action.target.isEmpty {
             throw SecretaryActionError("\(place): 場所（find か box か at）が必要です")

@@ -53,7 +53,7 @@ enum SecretaryExplainActions {
                     "steps": .array("手順の一覧。{say: 話す文, do: [動き], pause: 後の間（秒）}。"
                         + "動きは {type: move/circle/box/underline/highlight/line/arrow/write/wait, "
                         + "find: ページの中の文字, nth: 何番目, box: [左,上,幅,高さ], at: [横,縦], points: [[横,縦],…], "
-                        + "text: 書く文字（短く。絵文字は書けない）, style: hand/print, size: small/medium/large, color: purple/red/blue/green/orange, "
+                        + "text: 書く文字（短く。絵文字は書けない）, style: hand/print, size: small/medium/large, color: purple/red/blue/green/orange/black, width: thin/thick（線と字の太さ。省略なら thin）, "
                         + "seconds: 待つ秒, on: 話す文のこの語で始める}。場所は page_image の絵に対する割合 0〜1。"
                         + "find と box を両方書くと、box に近い所のその文字に合わせる", required: true),
                     "note": .string("ノートの id（省略なら今開いているノート。違うノートなら断る）"),

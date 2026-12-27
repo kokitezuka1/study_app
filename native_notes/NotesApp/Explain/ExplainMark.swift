@@ -249,8 +249,8 @@ enum ExplainResolver {
     /// 動き1つを、ページの座標の動きにする。折り返した言葉は、行ごとに囲む・引く。
     private static func make(_ action: ExplainAction, place: ExplainPlace, area: CGRect, pageWidth: Double,
                              glyph: (Character) -> ExplainGlyph?) -> [ExplainMove] {
-        // 本人のペンの線と並んでも浮かない、細めの線。
-        let pen = max(pageWidth * 0.0024, 1.5)
+        // 何も書かなければ、本人のペンの線と並んでも浮かない細めの線。
+        let pen = max(pageWidth * action.width.ratio, 1.5)
         let argb = action.color.argb
         // at だけ（大きさ0）で囲む・引く時は、指の先ほどの枠にする。
         let lines = place.lines.map { r -> CGRect in
@@ -296,7 +296,7 @@ enum ExplainResolver {
                 text = written(fits ? below : Double(r.minY - text.rect.height) - fontSize * 0.3)
             }
             guard !text.strokes.isEmpty else { return [] }
-            return [ExplainMove(kind: .draw(.ink(text.strokes, width: min(pen, fontSize * 0.08)), argb: argb), focus: text.rect)]
+            return [ExplainMove(kind: .draw(.ink(text.strokes, width: min(pen, fontSize * action.width.letterRatio)), argb: argb), focus: text.rect)]
         case .wait:
             return [ExplainMove(kind: .wait(action.seconds))]
         }
