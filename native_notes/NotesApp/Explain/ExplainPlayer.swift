@@ -10,6 +10,19 @@ protocol ExplainVoice: AnyObject {
     func pause()
     func resume()
     func stop()
+    /// これから話す文（声を先に作っておけるように）。
+    func prepare(_ texts: [String])
+    /// 声ができるのを待っている間 true（動きも始めずに待つ）。
+    var isLoading: Bool { get }
+    /// 再生中に毎フレーム呼ぶ。
+    func poll(_ dt: Double)
+}
+
+/// すぐ話せて、進み具合を自分から知らせる声（端末の読み上げ）には要らないもの。
+extension ExplainVoice {
+    func prepare(_ texts: [String]) {}
+    var isLoading: Bool { false }
+    func poll(_ dt: Double) {}
 }
 
 /// 解説の再生（時間と順番だけ。画面には触れない）。
@@ -81,6 +94,7 @@ final class ExplainPlayer {
     /// 今の解説の後ろに足す（止まっていれば始める）。一時停止の間は、足すだけで動かさない。
     func append(_ new: [ExplainReadyStep]) {
         guard !new.isEmpty else { return }
+        if speaksAloud { voice.prepare(new.map(\.say)) }
         if state == .idle || state == .finished { index = steps.count }
         steps += new
         if steps.count > Self.maxKept {
@@ -188,6 +202,11 @@ final class ExplainPlayer {
             begin(step)
             // begin の中で止められていることがある（ページが無くなったなど）。
             guard state == .playing else { return }
+        }
+        if usesVoice, !speechDone {
+            voice.poll(dt)
+            // 声ができるまでは、線も始めない。
+            guard !voice.isLoading else { return }
         }
         elapsed += dt
         updateSpeech(step, dt)

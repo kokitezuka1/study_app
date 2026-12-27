@@ -34,7 +34,10 @@ final class ExplainTests: XCTestCase {
         var speed: Double?
         init(voice: ExplainVoice) { player = ExplainPlayer(voice: voice) }
         func prepare(noteID: String) -> Bool { ready }
-        func configure(aloud: Bool?, speed: Double?) {
+        var voice: String?
+        var voiceNote = "自然な声"
+        func configure(aloud: Bool?, speed: Double?, voice: String?) {
+            self.voice = voice
             self.aloud = aloud
             self.speed = speed
             if let aloud { player.setSpeaksAloud(aloud) }

@@ -16,8 +16,10 @@ protocol ExplainStage: AnyObject {
     var player: ExplainPlayer { get }
     /// 開いている編集画面に解説の面を用意する（用意できなければ false）。
     func prepare(noteID: String) -> Bool
-    /// 声を出すか・話す速さを変える（nil なら今のまま）。
-    func configure(aloud: Bool?, speed: Double?)
+    /// 声を出すか・話す速さ・声の名前を変える（nil なら今のまま）。
+    func configure(aloud: Bool?, speed: Double?, voice: String?)
+    /// いま使う声（自然な声が使えなくて端末の読み上げに替えた時は、その訳も）。
+    var voiceNote: String { get }
     /// 書き終わった書き込みを、いまノートに入れる。
     func settle()
     /// この解説の書き込みをまとめて元に戻す。この後に本人が書いていて、まとめて戻せなければ false。
@@ -61,6 +63,8 @@ enum SecretaryExplainActions {
                     "mode": .string("append＝今の解説の後ろに足す（省略時） / replace＝今の解説をやめて始める（書いたものは残る）", values: ["append", "replace"]),
                     "aloud": .boolean("端末で読み上げるか（false なら字幕だけ。省略なら前のまま）"),
                     "speed": .number("話す速さ 0.5〜1.6（1 がふつう。省略なら前のまま）"),
+                    "voice": .string("声。auto＝自然な声（サーバーの決めた声） / device＝端末の読み上げ / 声の名前（Kore・Aoede・Charon・Puck など）。省略なら前のまま",
+                                     values: [ExplainNaturalVoice.automatic, ExplainNaturalVoice.device] + ExplainNaturalVoice.names),
                 ], readOnly: true, needsDevice: true, staleAfter: staleAfter),
             SecretaryActionDefinition(
                 name: "explain_control",
@@ -106,7 +110,7 @@ enum SecretaryExplainActions {
                 guard let stage = environment.stage(), stage.prepare(noteID: doc.id) else {
                     throw SecretaryActionError("ノートの画面に解説を出せませんでした（ノートを開いたままにしてください）")
                 }
-                stage.configure(aloud: a.secBool("aloud"), speed: speed)
+                stage.configure(aloud: a.secBool("aloud"), speed: speed, voice: a.secString("voice"))
                 let player = stage.player
                 let waiting = player.state == .playing || player.state == .paused
                 let replaces = a.secString("mode") == "replace"
@@ -117,7 +121,7 @@ enum SecretaryExplainActions {
                     player.append(ready)
                 }
                 let seconds = ready.reduce(0) { $0 + $1.estimatedSeconds }
-                var data = state(player)
+                var data = state(stage)
                 data["seconds"] = .number(seconds.rounded())
                 data["page"] = .string(page.id)
                 data["index"] = .number(Double(pageIndex + 1))
@@ -143,7 +147,7 @@ enum SecretaryExplainActions {
                     }
                 default: stage.close()
                 }
-                return SecretaryActionOutcome(label(player), data: state(player))
+                return SecretaryActionOutcome(label(player), data: state(stage))
             }
         }
 
@@ -151,7 +155,7 @@ enum SecretaryExplainActions {
             guard let stage = environment.stage() else {
                 return .read(SecretaryActionOutcome("解説は出ていません", data: ["state": "idle"]))
             }
-            return .read(SecretaryActionOutcome(label(stage.player), data: state(stage.player)))
+            return .read(SecretaryActionOutcome(label(stage.player), data: state(stage)))
         }
         return table
     }
@@ -167,14 +171,16 @@ enum SecretaryExplainActions {
     }
 
     @MainActor
-    private static func state(_ player: ExplainPlayer) -> SecretaryObject {
-        [
+    private static func state(_ stage: ExplainStage) -> SecretaryObject {
+        let player = stage.player
+        return [
             "state": .string(player.state.rawValue),
             "step": .number(Double(min(player.index + 1, player.steps.count))),
             "steps": .number(Double(player.steps.count)),
             "remainingSeconds": .number(player.remainingSeconds.rounded()),
             "marks": .number(Double(player.markCount)),
             "aloud": .bool(player.speaksAloud),
+            "voice": .string(player.speaksAloud ? stage.voiceNote : "声は出していない（字幕だけ）"),
         ]
     }
 }

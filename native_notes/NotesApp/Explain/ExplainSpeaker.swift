@@ -1,7 +1,6 @@
 import AVFoundation
 
 /// 端末の読み上げ（AVSpeechSynthesizer）で解説を話す。日本語の中の英語は、英語（イギリス）の声に替えて読む。
-/// ほかのアプリの音（Duet の通話など）を止めないように、いつも混ぜて鳴らす。
 @MainActor
 final class ExplainSpeaker: NSObject, ExplainVoice, AVSpeechSynthesizerDelegate {
     /// 話す速さ（1 がふつう）。
@@ -15,8 +14,6 @@ final class ExplainSpeaker: NSObject, ExplainVoice, AVSpeechSynthesizerDelegate 
     private var utterances: [AVSpeechUtterance] = []
     private var onProgress: (@MainActor (Int) -> Void)?
     private var onFinish: (@MainActor () -> Void)?
-    /// 音の設定を自分で入れたか（入れていないのに切って、ほかの再生を止めないように）。
-    private var ownsSession = false
 
     override init() {
         super.init()
@@ -25,7 +22,7 @@ final class ExplainSpeaker: NSObject, ExplainVoice, AVSpeechSynthesizerDelegate 
 
     func speak(_ text: String, onProgress: @escaping @MainActor (Int) -> Void, onFinish: @escaping @MainActor () -> Void) -> Bool {
         let runs = ExplainSpeech.runs(text)
-        guard !runs.isEmpty, activate() else { return false }
+        guard !runs.isEmpty, ExplainAudioSession.shared.activate() else { return false }
         stop()
         self.onProgress = onProgress
         self.onFinish = onFinish
@@ -53,29 +50,6 @@ final class ExplainSpeaker: NSObject, ExplainVoice, AVSpeechSynthesizerDelegate 
         last = nil
         utterances = []
         if synthesizer.isSpeaking || synthesizer.isPaused { synthesizer.stopSpeaking(at: .immediate) }
-    }
-
-    private func activate() -> Bool {
-        // 録音中は、録音の設定のまま鳴らす。
-        if NoteRecorder.shared.isRecording { return true }
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers])
-            try session.setActive(true)
-            ownsSession = true
-            return true
-        } catch {
-            return false
-        }
-    }
-
-    /// 解説が終わった・閉じた時。
-    func release() {
-        stop()
-        guard ownsSession else { return }
-        ownsSession = false
-        guard !NoteRecorder.shared.isRecording else { return }
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     // MARK: AVSpeechSynthesizerDelegate（どのスレッドで呼ばれてもよいように、番号だけを表へ渡す）

@@ -8,6 +8,7 @@ final class ExplainController: ExplainStage {
 
     let player: ExplainPlayer
     private let speaker = ExplainSpeaker()
+    private let voice: ExplainNaturalVoice
     private weak var editor: NoteEditorViewController?
     private var overlays: [String: ExplainOverlayView] = [:]
     private var panel: ExplainPanelView?
@@ -23,9 +24,14 @@ final class ExplainController: ExplainStage {
     private var observer: NSObjectProtocol?
 
     private static let aloudKey = "notes.explain.aloud"
+    private static let voiceKey = "notes.explain.voice"
 
     private init() {
-        player = ExplainPlayer(voice: speaker)
+        voice = ExplainNaturalVoice(fallback: speaker, output: ExplainAudioPlayer()) { text, voice in
+            try await ExplainVoiceServer.load(text, voice: voice)
+        }
+        player = ExplainPlayer(voice: voice)
+        if let saved = UserDefaults.standard.string(forKey: Self.voiceKey) { voice.voice = saved }
         player.setSpeaksAloud(UserDefaults.standard.object(forKey: Self.aloudKey) as? Bool ?? true)
         player.onStep = { [weak self] step in self?.stepBegan(step) }
         player.onFocus = { [weak self] move, step in self?.reveal(move, step) }
@@ -56,9 +62,22 @@ final class ExplainController: ExplainStage {
         return true
     }
 
-    func configure(aloud: Bool?, speed: Double?) {
-        if let speed { speaker.speed = speed }
+    func configure(aloud: Bool?, speed: Double?, voice name: String?) {
+        if let speed {
+            speaker.speed = speed
+            voice.speed = speed
+        }
+        if let name {
+            voice.voice = name
+            UserDefaults.standard.set(name, forKey: Self.voiceKey)
+        }
         if let aloud { setAloud(aloud) }
+    }
+
+    var voiceNote: String {
+        if voice.voice == ExplainNaturalVoice.device { return "iPadの読み上げ" }
+        if let trouble = voice.trouble { return "iPadの読み上げ（自然な声が使えない: \(trouble)）" }
+        return voice.voice == ExplainNaturalVoice.automatic ? "自然な声" : "自然な声（\(voice.voice)）"
     }
 
     func close() {
@@ -73,7 +92,7 @@ final class ExplainController: ExplainStage {
         overlays = [:]
         player.clearMarks()
         player.stop()
-        speaker.release()
+        ExplainAudioSession.shared.release()
         stopLink()
     }
 
@@ -93,7 +112,7 @@ final class ExplainController: ExplainStage {
 
     private func stateChanged() {
         if player.state == .playing { startLink() } else { stopLink() }
-        if player.state == .finished { speaker.release() }
+        if player.state == .finished { ExplainAudioSession.shared.release() }
         refresh()
     }
 
