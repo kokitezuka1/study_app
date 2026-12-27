@@ -45,7 +45,7 @@ enum SecretaryReadActions {
                 name: "subjects_list", description: "教科の一覧（ノートと単語カードの束の教科、それぞれの数）",
                 args: [:], readOnly: true),
             SecretaryActionDefinition(
-                name: "decks_list", description: "単語カードの束の一覧（題・教科・枚数・今日の復習・覚えた数）",
+                name: "decks_list", description: "単語カードの束の一覧（題・教科・枚数・期限が来た数=due・上限をかけた今日の復習=today・覚えた数）",
                 args: [:], readOnly: true),
             SecretaryActionDefinition(
                 name: "deck_read", description: "束のカードと進み具合の要約",
@@ -324,11 +324,13 @@ enum SecretaryReadActions {
 
         table["decks_list"] = { c, _ in
             let store = try c.resources.requireCards()
+            let today = store.todayCounts(now: c.now)
             let rows: [SecretaryJSON] = store.deckList.map { d -> SecretaryJSON in
                 let s = store.statsOf(d.id, now: c.now)
                 return [
                     "id": .string(d.id), "title": .string(d.title), "subject": .string(d.subject), "style": .string(d.style),
                     "count": .number(Double(store.cardsOf(d.id).count)), "due": .number(Double(s.due)),
+                    "today": .number(Double(today[d.id] ?? 0)),
                     "learned": .number(Double(s.learned)), "weak": .number(Double(s.weak)), "fresh": .number(Double(s.fresh)),
                 ]
             }
@@ -347,6 +349,7 @@ enum SecretaryReadActions {
             return .read(SecretaryActionOutcome("「\(info.title)」のカード \(out.count) 枚", data: [
                 "deck": .string(id), "title": .string(info.title), "total": .number(Double(cards.count)), "cards": .array(out),
                 "stats": ["learned": .number(Double(s.learned)), "due": .number(Double(s.due)),
+                          "today": .number(Double(store.todayCounts(now: c.now)[id] ?? 0)),
                           "weak": .number(Double(s.weak)), "fresh": .number(Double(s.fresh))],
             ]))
         }

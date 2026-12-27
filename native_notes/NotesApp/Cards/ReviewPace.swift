@@ -38,6 +38,13 @@ enum ReviewPace: String, CaseIterable, Sendable {
         return s
     }
 
+    /// 束の出す量（優先・少なめ）を重ねた設定。優先は短め、少なめは広めの間隔になる。
+    func scheduler(_ priority: ReviewPriority) -> FsrsScheduler {
+        var s = scheduler
+        s.desiredRetention = min(max(s.desiredRetention + priority.retentionOffset, 0.7), 0.97)
+        return s
+    }
+
     /// 初めて答えたカードの間隔の上限（日）。nil なら上限なし。
     func firstIntervalCapDays(_ grade: ReviewGrade) -> Int? {
         guard self == .words else { return nil }

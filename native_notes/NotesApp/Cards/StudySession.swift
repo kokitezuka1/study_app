@@ -104,6 +104,12 @@ struct StudySession: Equatable, Sendable {
 
     static func resumeKey(_ item: Item) -> String { "\(item.deck)|\(item.card.id)" }
 
+    /// 続きが、その日のうちに閉じたものか。
+    static func isSameDay(_ saved: JSONValue, as now: Date, calendar: Calendar = .current) -> Bool {
+        guard let at = saved.objectValue?["at"]?.numberValue else { return false }
+        return calendar.isDate(Date(millis: Int64(at)), inSameDayAs: now)
+    }
+
     /// まだめくっていないカードの順番と、やり直し待ちの間違えたカード。終わっていれば nil。
     func resumeJSON(now: Date) -> JSONValue? {
         guard !finished else { return nil }

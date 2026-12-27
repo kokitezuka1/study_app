@@ -63,7 +63,7 @@ extension TodayDashboard {
             if cards > 0 { parts.append("カード \(cards)枚") }
             return parts.joined(separator: " ・ ")
         }
-        if stickersDone { return "今日の分はすべて済みました" }
+        if stickersDone || cardsLater > 0 { return "今日の分はすべて済みました" }
         if let next = nextStickerReview {
             let c = calendar.dateComponents([.month, .day], from: next)
             return "次の復習は \(c.month ?? 0)/\(c.day ?? 0)"

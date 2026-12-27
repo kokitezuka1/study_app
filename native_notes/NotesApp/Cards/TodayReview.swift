@@ -3,7 +3,7 @@ import Foundation
 // 教科横断の「今日の復習」（今のアプリのホームの「暗記マーカー」「カード」と同じ選び方）。
 // - 暗記マーカー: 全部のノートの付箋から、復習の期限が来たもの（一度も出していない付箋も入る）。
 //   期限の古い（＝いちばん放置されている）順、期限の無いものが先、30問まで（library_screen.dart の _dueTargets）。
-// - カード: 全部の単語帳の「今日の復習」（CardStore.select の .due。flashcards_screen.dart の _startDue）。
+// - カード: 全部の単語帳の「今日の復習」から、1日の上限まで（選び方は ReviewLimit.swift）。
 // ノートの AI のカードの束（chat-<ノートid>）は、元のノートがゴミ箱にある・もう無い時は入れない（苦手の記録と同じ）。
 // 画面から切り離した値なので単体テストする。
 
@@ -32,6 +32,12 @@ enum TodayReview {
     struct Plan: Equatable, Sendable {
         var stickers: [StickerQuizTarget] = []
         var cards: [StudySession.Item] = []
+        /// 「もっとやる」で出すカード（今日の分の次の1回分）。
+        var moreCards: [StudySession.Item] = []
+        /// 上限に入らず、後の日に回るカードの数。
+        var cardsLater = 0
+        /// 今日もう復習したカードの数。
+        var cardsDone = 0
         var subjects: [SubjectCount] = []
         var next: NextReview?
 
@@ -80,7 +86,7 @@ enum TodayReview {
 
     // MARK: カード
 
-    /// 全部の単語帳の今日の復習（束は教科・題の順、束の中は本の順）。
+    /// 全部の単語帳の、期限が来たカード（上限をかける前。束は教科・題の順、束の中は本の順）。
     /// liveNoteIDs があれば、ノートの AI の束は元のノートがそこにある時だけ入れる。
     @MainActor
     static func dueCards(store: CardStore, liveNoteIDs: Set<String>?, now: Date,
@@ -123,16 +129,21 @@ enum TodayReview {
 
     /// ノートと単語帳から、今日の復習を組み立てる。store が nil なら付箋だけ。
     @MainActor
-    static func plan(documents: [StudyDocument], store: CardStore?, now: Date = Date(),
-                     calendar: Calendar = .current) -> Plan {
+    static func plan(documents: [StudyDocument], store: CardStore?, cardLimit: Int? = ReviewLimitSettings.limit(),
+                     now: Date = Date(), calendar: Calendar = .current) -> Plan {
         let live = documents.filter { !NoteWeakData.isTrashed($0) }
         let stickers = dueStickers(in: live, now: now)
-        let cards = store.map { dueCards(store: $0, liveNoteIDs: Set(live.map(\.id)), now: now, calendar: calendar) } ?? []
+        let picks = store?.reviewPicks(liveNoteIDs: Set(live.map(\.id)), limit: cardLimit, now: now, calendar: calendar)
+            ?? ReviewPicks()
+        let cards = picks.today
         let noteSubjects = Dictionary(live.map { ($0.id, $0.subject) }, uniquingKeysWith: { a, _ in a })
         let deckSubjects = Dictionary((store?.deckList ?? []).map { ($0.id, $0.subject) }, uniquingKeysWith: { a, _ in a })
         return Plan(
             stickers: stickers,
             cards: cards,
+            moreCards: picks.more,
+            cardsLater: picks.later,
+            cardsDone: picks.done,
             subjects: subjects(stickers: stickers, noteSubjects: noteSubjects, cards: cards, deckSubjects: deckSubjects),
             next: stickers.isEmpty ? nextStickerReview(in: live, calendar: calendar) : nil
         )

@@ -35,6 +35,10 @@ final class AppServices {
         guard shared == nil else { return }
         let services = AppServices(store: store, cards: cards)
         shared = services
+        cards.store.plannedRanges = { [weak agenda = services.agenda.agenda] in
+            guard let agenda, let today = agenda.agenda(for: agenda.today) else { return [] }
+            return today.blocks.flatMap { $0.items.compactMap(\.cards) }
+        }
         ExternalAccess.start()
         ThemeService.shared.start()
         PowerSaver.shared.start()

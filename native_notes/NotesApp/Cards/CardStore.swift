@@ -31,6 +31,8 @@ final class CardStore {
     private(set) var sessions: [String: JSONValue] = [:]
     private(set) var dirtySessions: Set<String> = []
     var onChange: (() -> Void)?
+    /// 今日の予定に入っているカードの範囲（AppServices がつなぐ）。「今日の復習」と二重に出さないために使う。
+    var plannedRanges: (@MainActor () -> [CardRange])?
 
     init(device: String) {
         self.device = device
@@ -290,7 +292,8 @@ final class CardStore {
     @discardableResult
     func answer(_ deck: String, _ cardId: String, grade: ReviewGrade, now: Date = Date()) -> CardProgress {
         let next = CardScheduling.schedule(stateOf(deck, cardId), grade: grade, now: now,
-                                           pace: reviewPace(deck, cardId: cardId), cardId: cardId)
+                                           pace: reviewPace(deck, cardId: cardId), priority: reviewPriority(deck),
+                                           cardId: cardId)
         progress[deck, default: [:]][device, default: DeviceCardProgress()].cards[cardId] = next
         dirtyProgress.insert(deck)
         onChange?()

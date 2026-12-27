@@ -288,7 +288,8 @@ final class StudyViewController: UIViewController {
 
     private func updateGradeButtons(_ item: StudySession.Item) {
         let preview = CardScheduling.preview(store.stateOf(item.deck, item.card.id), now: Date(),
-                                             pace: store.reviewPace(item.deck, cardId: item.card.id), cardId: item.card.id)
+                                             pace: store.reviewPace(item.deck, cardId: item.card.id),
+                                             priority: store.reviewPriority(item.deck), cardId: item.card.id)
         for (grade, button) in gradeButtons {
             var config = grade == .good ? LiquidGlass.borderedProminent() : LiquidGlass.gray()
             config.title = grade.label

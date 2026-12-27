@@ -44,6 +44,8 @@ struct TodayDashboard: Equatable, Sendable {
     var nextStickerReview: Date?
     /// カードの今日の復習の枚数（単語帳が無ければ nil）。
     var cardsDue: Int?
+    /// 1日の上限に入らず、後の日に回るカードの枚数。
+    var cardsLater = 0
     /// 未提出の問題の数（取り組む日が今日まで）。
     var assignmentsTodo = 0
     /// まだ振り返っていない「授業でわからなかったこと」。
@@ -159,7 +161,7 @@ extension TodayDashboard {
         let today = hub?.agenda.today ?? AgendaTime.dateKey(now, calendar: calendar)
         let done = reviewDoneStore.isDone(now: now, calendar: calendar) || (hub?.reviewDone.todayReviewDone ?? false)
         let agendaService = hub?.agenda
-        return make(
+        var dashboard = make(
             agenda: agendaService?.agenda(for: today),
             isChecked: { agendaService?.isChecked(today, $0) ?? false },
             today: today,
@@ -173,6 +175,8 @@ extension TodayDashboard {
             goal: hub?.goals.main,
             calendar: calendar
         )
+        dashboard.cardsLater = plan.cardsLater
+        return dashboard
     }
 }
 

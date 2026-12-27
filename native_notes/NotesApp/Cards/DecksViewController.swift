@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 final class DecksViewController: UITableViewController, UIDocumentPickerDelegate {
     private let library: CardLibrary
     private var sections: [(subject: String, decks: [DeckInfo])] = []
+    /// 束ごとの、今日の復習の枚数（1日の上限から割り当てたもの）。
+    private var todayCounts: [String: Int] = [:]
     /// ノートの保存先（あれば「苦手の記録」にノートの付箋・AI 問題も入る）。ノート一覧がつなぐ。
     var noteStore: DocumentStore?
     /// 苦手の記録からノートを開く（ページの id があればそのページへ）。ノート一覧がつなぐ。
@@ -68,6 +70,7 @@ final class DecksViewController: UITableViewController, UIDocumentPickerDelegate
             if a.isEmpty != b.isEmpty { return !a.isEmpty }
             return a < b
         }.map { ($0, bySubject[$0] ?? []) }
+        todayCounts = library.store.todayCounts()
         tableView.reloadData()
         updateEmptyState()
     }
@@ -108,7 +111,9 @@ final class DecksViewController: UITableViewController, UIDocumentPickerDelegate
         var content = UIListContentConfiguration.subtitleCell()
         content.text = deck.title
         var detail = "\(deck.styleLabel) · \(deck.count)枚"
-        if stats.due > 0 { detail += " · 今日の復習 \(stats.due)" }
+        let today = todayCounts[deck.id] ?? 0
+        if today > 0 { detail += " · 今日の復習 \(today)" }
+        if stats.due > today { detail += " · 後の日 \(stats.due - today)" }
         if stats.fresh > 0 { detail += " · 新しい \(stats.fresh)" }
         content.secondaryText = detail
         content.secondaryTextProperties.color = .secondaryLabel

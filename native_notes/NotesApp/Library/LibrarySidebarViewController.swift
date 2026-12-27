@@ -116,8 +116,8 @@ final class LibrarySidebarViewController: UICollectionViewController, UICollecti
         }
         counts.secretary = AppServices.shared?.secretary.badgeCount ?? 0
         if let store = library.cards?.store {
-            // 今のアプリの _cardsDue と同じく、全部の束の「今日の復習」を足す。
-            counts.cardsDue = store.deckList.reduce(0) { $0 + store.statsOf($1.id).due }
+            // 1日の上限をかけた「今日の復習」（今日の復習の画面・ホームと同じ選び方）。
+            counts.cardsDue = store.reviewPicks().today.count
         }
         return counts
     }

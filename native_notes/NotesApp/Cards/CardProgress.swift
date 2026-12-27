@@ -96,16 +96,14 @@ extension Date {
 }
 
 enum CardScheduling {
-    static let scheduler = FsrsScheduler()
-
     private static func elapsed(_ p: CardProgress, _ now: Date) -> TimeInterval {
         p.last == 0 ? 0 : now.timeIntervalSince(Date(millis: p.last))
     }
 
-    /// 束の種類（pace）に合わせた間隔。cardId があれば、同じ日に固まらないよう少しずらす。
+    /// 束の種類（pace）と出す量（priority）に合わせた間隔。cardId があれば、同じ日に固まらないよう少しずらす。
     private static func interval(_ p: CardProgress, grade: ReviewGrade, now: Date,
-                                 pace: ReviewPace, cardId: String?) -> FsrsResult {
-        let s = pace == .standard ? scheduler : pace.scheduler
+                                 pace: ReviewPace, priority: ReviewPriority, cardId: String?) -> FsrsResult {
+        let s = pace.scheduler(priority)
         var result = s.review(memory: p.memory, state: p.phase, elapsed: elapsed(p, now), grade: grade)
         guard grade != .again else { return result }
         var days = Int((result.interval / FsrsScheduler.day).rounded())
@@ -121,8 +119,9 @@ enum CardScheduling {
 
     /// 答えを反映した、次の覚え具合。
     static func schedule(_ p: CardProgress, grade: ReviewGrade, now: Date,
-                         pace: ReviewPace = .standard, cardId: String? = nil) -> CardProgress {
-        let result = interval(p, grade: grade, now: now, pace: pace, cardId: cardId)
+                         pace: ReviewPace = .standard, priority: ReviewPriority = .normal,
+                         cardId: String? = nil) -> CardProgress {
+        let result = interval(p, grade: grade, now: now, pace: pace, priority: priority, cardId: cardId)
         let t = now.millis
         var next = CardProgress(
             stability: result.memory.stability,
@@ -140,10 +139,11 @@ enum CardScheduling {
 
     /// ボタンに出す、次に出すまでの間隔。
     static func preview(_ p: CardProgress, now: Date,
-                        pace: ReviewPace = .standard, cardId: String? = nil) -> [ReviewGrade: TimeInterval] {
+                        pace: ReviewPace = .standard, priority: ReviewPriority = .normal,
+                        cardId: String? = nil) -> [ReviewGrade: TimeInterval] {
         var out: [ReviewGrade: TimeInterval] = [:]
         for grade in ReviewGrade.allCases {
-            out[grade] = interval(p, grade: grade, now: now, pace: pace, cardId: cardId).interval
+            out[grade] = interval(p, grade: grade, now: now, pace: pace, priority: priority, cardId: cardId).interval
         }
         return out
     }

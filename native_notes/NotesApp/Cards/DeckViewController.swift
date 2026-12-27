@@ -5,6 +5,8 @@ import UIKit
 final class DeckViewController: UITableViewController {
     private enum Row {
         case range(CardRange.By, title: String, symbol: String)
+        /// この束の、今日の復習の分（1日の上限から割り当てたもの）。
+        case today
         case part(DeckPart)
         case test(CardTestRange)
         case setTest
@@ -13,6 +15,7 @@ final class DeckViewController: UITableViewController {
     private let library: CardLibrary
     private let deckID: String
     private var sections: [(title: String?, rows: [Row])] = []
+    private var todayCards: [Flashcard] = []
 
     init(library: CardLibrary, deckID: String) {
         self.library = library
@@ -42,7 +45,7 @@ final class DeckViewController: UITableViewController {
         ]))
         share.accessibilityLabel = "書き出す"
         let pace = UIBarButtonItem(image: UIImage(systemName: "calendar.badge.clock"), menu: paceMenu())
-        pace.accessibilityLabel = "復習の間隔"
+        pace.accessibilityLabel = "復習の間隔と出す量"
         navigationItem.rightBarButtonItems = [share, pace]
     }
 
@@ -59,9 +62,17 @@ final class DeckViewController: UITableViewController {
                 self?.setPace(pace)
             }
         }
-        return UIMenu(title: "復習の間隔", options: .singleSelection, children: [
-            auto,
-            UIMenu(title: "この束は全部", options: .displayInline, children: fixed),
+        return UIMenu(children: [
+            UIMenu(title: "復習の間隔", options: [.displayInline, .singleSelection], children: [auto] + fixed),
+            ReviewPriorityMenu.make(
+                title: "今日の復習に出す量", chosen: ReviewLimitSettings.deckOverride(deckID),
+                automatic: ReviewLimitSettings.automatic(for: deckID, info: info)
+            ) { [weak self] priority in
+                guard let self else { return }
+                ReviewLimitSettings.setDeckOverride(priority, for: self.deckID)
+                self.navigationItem.rightBarButtonItems?.last?.menu = self.paceMenu()
+                self.reload()
+            },
         ])
     }
 
@@ -77,11 +88,13 @@ final class DeckViewController: UITableViewController {
 
     private func reload() {
         title = info?.title ?? "単語帳"
+        todayCards = store.reviewPicks().today.filter { $0.deck == deckID }.map(\.card)
         let testRow: Row = store.testRangeOf(deckID).map { Row.test($0) } ?? .setTest
         sections = [
             ("次のテスト", [testRow]),
             (nil, [
-                .range(.due, title: "今日の復習", symbol: "clock.arrow.circlepath"),
+                .today,
+                .range(.due, title: "期限が来たカード全部", symbol: "tray.full"),
                 .range(.new, title: "新しいカード", symbol: "sparkles"),
                 .range(.weak, title: "苦手", symbol: "exclamationmark.triangle"),
                 .range(.all, title: "全部", symbol: "rectangle.stack"),
@@ -102,7 +115,7 @@ final class DeckViewController: UITableViewController {
         stack.axis = .horizontal
         stack.distribution = .fillEqually
         stack.spacing = 12
-        for (value, label) in [(stats.learned, "覚えた"), (stats.due, "今日の復習"), (stats.weak, "苦手")] {
+        for (value, label) in [(stats.learned, "覚えた"), (todayCards.count, "今日の復習"), (stats.weak, "苦手")] {
             let number = UILabel()
             number.font = .systemFont(ofSize: 28, weight: .semibold)
             number.text = "\(value)"
@@ -158,6 +171,11 @@ final class DeckViewController: UITableViewController {
             default: content.secondaryText = "\(store.cardsOf(deckID).count)"
             }
             cell.accessibilityIdentifier = "range-\(by.rawValue)"
+        case .today:
+            content.text = "今日の復習"
+            content.image = UIImage(systemName: "clock.arrow.circlepath")
+            content.secondaryText = "\(todayCards.count)"
+            cell.accessibilityIdentifier = "range-today"
         case .part(let part):
             content.text = part.label
             content.secondaryText = "\(cards(of: part).count)"
@@ -203,10 +221,14 @@ final class DeckViewController: UITableViewController {
         let list: [Flashcard]
         let name: String
         switch sections[indexPath.section].rows[indexPath.row] {
-        case .range(let by, _, _):
+        case .range(let by, let title, _):
             let range = CardRange(deck: deckID, by: by)
             list = store.select(range)
-            name = range.describe(info)
+            // 「今日の復習」の続きと混ざらないように、期限が来た全部は別の名前にする。
+            name = by == .due ? "\(info?.title ?? deckID) \(title)" : range.describe(info)
+        case .today:
+            list = todayCards
+            name = CardRange(deck: deckID, by: .due).describe(info)
         case .part(let part):
             if let n = Int(part.part) {
                 let range = CardRange(deck: deckID, by: .part, from: n, to: n)

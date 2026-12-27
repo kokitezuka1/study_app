@@ -5,13 +5,15 @@ import UIKit
 /// 裏で読んでから最初の段を上に重ねて積む（prepareFirstStep）。
 /// - 暗記マーカー: 全部のノートの、期限の来た付箋（期限の古い順・30問）。答えは付箋の記録と暗記の記録に書く。
 ///   最後まで答えると、今日は済み（日付が変わると戻る）。途中で閉じたら、今日のうちは続きから。
-/// - 単語帳のカード: 全部の単語帳の今日の復習を続けてめくる。
+/// - 単語帳のカード: 全部の単語帳の今日の復習を、1日の上限まで続けてめくる（右上のボタンで上限と教科ごとの量を変える）。
+/// - もっとやる: 上限に入らなかったカードを、30枚ずつ足す。
 /// - 教科別: 教科ごとの数。押すと、その教科の分だけを始める。
 @MainActor
 final class TodayReviewViewController: UITableViewController {
     private enum Row {
         case stickers
         case cards
+        case moreCards
         case subject(TodayReview.SubjectCount)
     }
 
@@ -52,6 +54,14 @@ final class TodayReviewViewController: UITableViewController {
         tableView.accessibilityIdentifier = "todayReview"
         refreshControl = UIRefreshControl()
         refreshControl?.addAction(UIAction { [weak self] _ in self?.load() }, for: .valueChanged)
+        if let library {
+            let amount = UIBarButtonItem(image: UIImage(systemName: "slider.horizontal.3"), primaryAction: UIAction { [weak self] _ in
+                self?.navigationController?.pushViewController(ReviewLimitViewController(library: library), animated: true)
+            })
+            amount.accessibilityLabel = "復習の量"
+            amount.accessibilityIdentifier = "reviewLimit"
+            navigationItem.rightBarButtonItem = amount
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(themeDidChange), name: ThemeService.didChange, object: nil)
         applyThemeBackground()
     }
@@ -108,6 +118,7 @@ final class TodayReviewViewController: UITableViewController {
         var list: [(title: String, rows: [Row])] = []
         var main: [Row] = [.stickers]
         if library != nil { main.append(.cards) }
+        if !plan.moreCards.isEmpty { main.append(.moreCards) }
         list.append(("今日の復習", main))
         let subjects = plan.subjects.filter { $0.total > 0 }
         if !subjects.isEmpty { list.append(("教科別", subjects.map { Row.subject($0) })) }
@@ -160,6 +171,9 @@ final class TodayReviewViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         guard section == 0 else { return "押すと、その教科の分だけを始めます。" }
+        if plan.isEmpty, plan.cardsLater > 0 {
+            return "今日の分は終わりです。残りの\(plan.cardsLater)枚は、明日からの分に回ります。"
+        }
         if plan.isEmpty {
             if let next = plan.next {
                 let day = next.date.formatted(.dateTime.month(.defaultDigits).day())
@@ -167,7 +181,11 @@ final class TodayReviewViewController: UITableViewController {
             }
             return "今日の復習はありません。ノートの暗記マーカーや単語帳を覚えると、復習の日がここに来ます。"
         }
-        return "暗記マーカーは全部のノートから、復習の日が古い順に\(TodayReview.stickerLimit)問まで出します。"
+        var text = "暗記マーカーは全部のノートから、復習の日が古い順に\(TodayReview.stickerLimit)問まで出します。"
+        if plan.cardsLater > 0 {
+            text += "カードは大事な教科と忘れかけのものから出します。残りの\(plan.cardsLater)枚は、明日からの分に回ります。"
+        }
+        return text
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -198,13 +216,22 @@ final class TodayReviewViewController: UITableViewController {
             let n = plan.cards.count
             let decks = Set(plan.cards.map(\.deck)).count
             content.text = "単語帳のカード"
-            content.secondaryText = n == 0 ? "今日の復習のカードはありません" : "\(decks)冊の今日の復習"
+            content.secondaryText = n > 0 ? "\(decks)冊の今日の復習"
+                : plan.cardsDone > 0 ? "今日は\(plan.cardsDone)枚の復習をしました" : "今日の復習のカードはありません"
             content.image = UIImage(systemName: "rectangle.on.rectangle.angled")
             content.imageProperties.tintColor = dot ? DotTheme.textSecondary : .systemOrange
             cell.accessoryView = Self.countView(n, unit: "枚", done: false)
             cell.selectionStyle = n > 0 ? .default : .none
             cell.accessibilityIdentifier = "todayReviewCards"
             cell.accessibilityLabel = "単語帳のカード、\(n)枚"
+        case .moreCards:
+            let n = plan.moreCards.count
+            content.text = "もっとやる"
+            content.secondaryText = "残りの\(plan.cardsLater)枚から、次の\(n)枚"
+            content.image = UIImage(systemName: "plus.rectangle.on.rectangle")
+            content.imageProperties.tintColor = dot ? DotTheme.textSecondary : .secondaryLabel
+            cell.accessoryType = .disclosureIndicator
+            cell.accessibilityIdentifier = "todayReviewMore"
         case .subject(let s):
             content.text = s.subject
             var parts: [String] = []
@@ -246,6 +273,8 @@ final class TodayReviewViewController: UITableViewController {
             startStickers(plan.stickers, progressKey: QuizProgress.keyForToday(Date()), marksDone: true, title: "今日の復習")
         case .cards:
             startCards(plan.cards, name: Self.allCardsSessionName)
+        case .moreCards:
+            startCards(plan.moreCards, name: "今日の復習（もっとやる）")
         case .subject(let s):
             let picked = TodayReview.filter(plan, subject: s.subject, noteSubjects: noteSubjects, deckSubjects: deckSubjects)
             chooseSubject(s.subject, stickers: picked.stickers, cards: picked.cards, from: cell)
@@ -287,7 +316,8 @@ final class TodayReviewViewController: UITableViewController {
     }
 
     /// 全部の単語帳の今日の復習の名前（途中で閉じた続きを覚える鍵にもなる）。
-    static let allCardsSessionName = "今日の復習（すべての単語帳）"
+    /// 上限を付ける前の続き（何百枚もの並び）を引き継がないよう、前の「すべての単語帳」から名前を変えてある。
+    static let allCardsSessionName = "今日の復習（カード）"
 
     private func startStickers(_ targets: [StickerQuizTarget], progressKey: String?, marksDone: Bool, title: String) {
         guard let quiz = makeStickers(targets, progressKey: progressKey, marksDone: marksDone, title: title) else { return }
@@ -319,8 +349,10 @@ final class TodayReviewViewController: UITableViewController {
 
     private func makeCards(_ items: [StudySession.Item], name: String) -> UIViewController? {
         guard let library, !items.isEmpty else { return nil }
-        // 前回途中で閉じていれば、その続きから（単語帳の1冊の画面と同じ）。
-        let session = library.store.session(name).flatMap { StudySession(items: items, resume: $0, now: Date()) }
+        // 今日のうちに途中で閉じていれば、その続きから。日が変われば、その日に選んだ順で始める。
+        let now = Date()
+        let session = library.store.session(name)
+            .flatMap { StudySession.isSameDay($0, as: now) ? StudySession(items: items, resume: $0, now: now) : nil }
             ?? StudySession(items: items)
         return StudyViewController(library: library, title: name, session: session)
     }
