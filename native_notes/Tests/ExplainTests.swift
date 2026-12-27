@@ -166,7 +166,7 @@ final class ExplainTests: XCTestCase {
         p.imageWidth = 1420
         p.imageHeight = 2048
         let box = CGRect(x: 113.6, y: 163.84, width: 1249.6, height: 196.15)
-        let found = ExplainWords.find("celebrate", in: textBoxLines("Every morning the birds in town celebrate"))
+        let found = ExplainWords.find("celebrate", in: textBoxLines("Every morning the birds celebrate"))
         XCTAssertEqual(found.count, 1)
         let word = try XCTUnwrap(found.first).bounds
         XCTAssertEqual(word.width, 9 * 28, accuracy: 0.01)
