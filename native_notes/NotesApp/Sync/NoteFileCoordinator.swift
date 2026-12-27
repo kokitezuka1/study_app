@@ -17,6 +17,9 @@ final class NoteFileCoordinator: @unchecked Sendable {
         var size: Int64
         var modified: Date
         var fileNumber: UInt64
+
+        /// 文字にした見分け（HomeSyncLocal.documentStamp と、画面の読み直しの知らせで同じものを使う）。
+        var text: String { "\(size):\(modified.timeIntervalSince1970):\(fileNumber)" }
     }
 
     private struct Cached {
