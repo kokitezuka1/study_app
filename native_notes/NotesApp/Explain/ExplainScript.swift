@@ -54,7 +54,7 @@ enum ExplainWidth: String, CaseIterable, Sendable {
     var letterRatio: Double {
         switch self {
         case .thin: 0.08
-        case .thick: 0.125
+        case .thick: 0.1
         }
     }
 }

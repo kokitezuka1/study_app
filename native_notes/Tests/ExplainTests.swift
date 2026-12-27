@@ -456,7 +456,7 @@ final class ExplainTests: XCTestCase {
         XCTAssertTrue((thin + thick).allSatisfy { $0.color == 0xFF00_0000 && !$0.isMarker })
         // 太いは、線は2倍より上、字も見て分かる差。
         for (a, b) in zip(thin.prefix(5), thick) { XCTAssertGreaterThan(b.width, a.width * 2) }
-        for (a, b) in zip(thin.suffix(2), thick.suffix(2)) { XCTAssertGreaterThan(b.width, a.width * 1.4) }
+        for (a, b) in zip(thin.suffix(2), thick.suffix(2)) { XCTAssertGreaterThan(b.width, a.width * 1.2) }
         // 太い下線も、字にかからない。
         XCTAssertGreaterThan(bounds(thick[2].points).minY - thick[2].width / 2, 2048 * 0.13)
         for bad in [#""bold""#, "3"] {
