@@ -290,6 +290,13 @@ protocol AITransport: Sendable {
     /// 応答が text/event-stream なら、届いた行ごとに onLine を呼び、body は空で返す。
     /// そうでなければ（409 など）、中身を body に入れて返す。
     func stream(_ request: URLRequest, onLine: @Sendable (String) -> Void) async throws -> AIHTTPResponse
+    /// このアドレスに家のサーバーがいるか（合言葉も本文も付けずに軽く確かめる）。
+    func answers(_ base: String) async -> Bool
+}
+
+extension AITransport {
+    /// 既定（テストの偽物など）: 確かめずに、そのまま送る。
+    func answers(_ base: String) async -> Bool { true }
 }
 
 /// URLSession を使う本物。ルート証明書（PEM）があれば、それでもサーバーの証明書を確かめる（HomeServerTrust）。
@@ -343,6 +350,16 @@ final class URLSessionAITransport: NSObject, AITransport, URLSessionDelegate, @u
             data.append(byte)
         }
         return AIHTTPResponse(statusCode: status, contentType: type, body: data)
+    }
+
+    /// 確かめを待つ秒数。
+    static let answerTimeout: TimeInterval = 5
+
+    /// 証明書を確かめられて、何か返事があれば true（状態の番号は見ない）。
+    func answers(_ base: String) async -> Bool {
+        guard let url = URL(string: base + "/api/health") else { return false }
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Self.answerTimeout)
+        return (try? await session.data(for: request)) != nil
     }
 
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
@@ -462,13 +479,26 @@ final class AIClient: Sendable {
         return collector.result
     }
 
+    /// 送る順。アドレスが2つ以上あるときは、先に軽く確かめて、最初に答えたものを先頭にする。
+    /// AI の返事は何分もかかるので、時間切れでは次のアドレスを試せない（同じ依頼を二重に送るため）。
+    /// 確かめずに送ると、外で家の LAN のアドレスに何も答えないとき、長く待ったあとそこで終わってしまう。
+    /// どれも答えなければ、順は変えない。
+    private func basesToTry() async -> [String] {
+        let bases = settings.bases(lastWorking: Self.lastWorkingBase.value)
+        guard bases.count > 1 else { return bases }
+        for base in bases {
+            if await transport.answers(base) { return [base] + bases.filter { $0 != base } }
+        }
+        return bases
+    }
+
     /// アドレスを順に試す（つながらないとき・証明書を確かめられないときだけ次へ）。makeRequest はアドレスごとの
     /// 問い合わせを作る。全部だめで、証明書の失敗が混ざっていれば、それを投げる。
     private func perform<T: Sendable>(
         makeRequest: (String) -> URLRequest?,
         _ call: (URLRequest) async throws -> T
     ) async throws -> T {
-        let bases = settings.bases(lastWorking: Self.lastWorkingBase.value)
+        let bases = await basesToTry()
         guard !bases.isEmpty else { throw AIError.notConfigured }
         var certificateFailed = false
         for (index, base) in bases.enumerated() {

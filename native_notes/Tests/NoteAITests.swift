@@ -13,9 +13,16 @@ final class FakeAITransport: AITransport, @unchecked Sendable {
     private let lock = NSLock()
     private var replies: [Reply]
     private(set) var requests: [URLRequest] = []
+    /// 先の確かめ（answers）に答えないホスト。
+    let silentHosts: Set<String>
 
-    init(_ replies: [Reply]) {
+    init(_ replies: [Reply], silentHosts: Set<String> = []) {
         self.replies = replies
+        self.silentHosts = silentHosts
+    }
+
+    func answers(_ base: String) async -> Bool {
+        !silentHosts.contains(URL(string: base)?.host ?? "")
     }
 
     var sentBodies: [[String: Any]] {
@@ -203,6 +210,36 @@ final class NoteAITests: XCTestCase {
             }
             XCTAssertEqual(fake.requests.count, 2)
         }
+    }
+
+    func testTheAddressThatAnswersGetsTheRequest() async throws {
+        // 外で、家の LAN のアドレスに何も答えないとき。時間切れを待たずに VPN へ1回だけ送る。
+        let two = AIServerSettings(baseURL: "https://lan-silent.example", alternateURL: "https://vpn-silent.example", token: "t", rootCertificatePEM: "")
+        HomeServerAddresses.lastWorking.value = "https://lan-silent.example"
+        let fake = FakeAITransport([.json(200, ["text": "ok"])], silentHosts: ["lan-silent.example"])
+        let text = try await AIClient(settings: two, transport: fake).generate(AIGenerateRequest(prompt: "x"))
+        XCTAssertEqual(text, "ok")
+        XCTAssertEqual(fake.requests.map { $0.url?.host }, ["vpn-silent.example"])
+        XCTAssertEqual(HomeServerAddresses.lastWorking.value, "https://vpn-silent.example")
+
+        // どれも答えなければ、前と同じ順でそのまま送る。
+        HomeServerAddresses.lastWorking.value = nil
+        let none = FakeAITransport([.json(200, ["text": "ok"])], silentHosts: ["lan-silent.example", "vpn-silent.example"])
+        _ = try await AIClient(settings: two, transport: none).generate(AIGenerateRequest(prompt: "x"))
+        XCTAssertEqual(none.requests.map { $0.url?.host }, ["lan-silent.example"])
+        HomeServerAddresses.lastWorking.value = nil
+    }
+
+    func testATimeoutIsNotSentTwice() async {
+        let two = AIServerSettings(baseURL: "https://lan-slow.example", alternateURL: "https://vpn-slow.example", token: "t", rootCertificatePEM: "")
+        let fake = FakeAITransport([.failure(URLError(.timedOut)), .json(200, ["text": "ok"])])
+        do {
+            _ = try await AIClient(settings: two, transport: fake).generate(AIGenerateRequest(prompt: "x"))
+            XCTFail("失敗するはず")
+        } catch {
+            XCTAssertEqual(error as? AIError, .timeout)
+        }
+        XCTAssertEqual(fake.requests.count, 1, "AI が動き始めているかもしれないので、二重に送らない")
     }
 
     func testRequestJSONHasOnlyTheKeysThatAreSet() {
