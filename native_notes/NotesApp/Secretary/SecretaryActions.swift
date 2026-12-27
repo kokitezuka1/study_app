@@ -248,6 +248,8 @@ struct SecretaryActionRegistry {
         registry.add(SecretaryPDFTocActions.definitions, SecretaryPDFTocActions.handlers())
         registry.add(SecretaryPageImageActions.definitions, SecretaryPageImageActions.handlers(.app))
         registry.add(SecretaryExplainActions.definitions, SecretaryExplainActions.handlers(.app))
+        // 図を貼る命令がそろった後、read_many と batch の前に足す（図を貼る命令を包むため）。
+        SecretaryDrawingWaitActions.install(into: &registry, .app)
         // まとめて実行は、ほかの命令がそろってから足す（中で使う表を持つため）。
         SecretaryBatchAction.install(into: &registry)
         return registry

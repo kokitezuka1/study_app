@@ -162,6 +162,18 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
 - 書くレイヤーをロック・非表示にしている時は断る（`move` だけなら動く）。絵文字のように線にできない字も断る。
 - 出してから2分を過ぎた命令は動かさない（`staleAfter`。後でアプリを開いた時に急に話し出さないように）。
 
+#### 図を待つ間の表示（`drawing_wait`）
+
+| 命令 | 種類 | 引数（* は必須） | 説明 |
+|---|---|---|---|
+| `drawing_wait` | 読む・端末指定 | `do`, `note`, `page`, `place`, `seconds` | 開いているノートに「画像生成中」の動く表示を出す（`do: hide` で消す） |
+
+- 図を待つ時間のほとんどは、図を書いている間（まだ `board_add` を送っていない間）なので、図を頼まれたらすぐ、書き始める前に送る。`page_image` も要る時は、`read_many` に `drawing_wait`・`page_image` の順で入れると1往復で済む。
+- `board_add`・`figure_add`・`image_add` が終わると自動で消える（同じノートのものだけ）。失敗した時は、やり直しを待って最長60秒だけ残る。
+- 図が来なくても `seconds`（5〜180、省略なら120）で必ず消える。ノートを閉じた時・別のノートを開いた時・ほかの端末で画像が増えた時も消える。図をやめた時は `do: hide`。
+- `place`（`board_add` と同じ [左, 上, 幅]）を書くと、そこに枠が出る。省略・枠が見えていない・枠が小さい時は、画面の下に札が出る（本人が×で消せる）。
+- 画面に出すだけで、ノートには何も書かない（`page_image` の絵にも写らない）。出してから60秒を過ぎた命令は動かさない。
+
 #### 続けて命令が来る時の速さ
 
 アプリが前に出ている間は、3秒おきに新しい命令のキーだけを見に行く（`quickPollInterval`）。この端末あての命令が来てから90秒の間は1秒おき（`busyPollInterval`・`busyWindow`）。
@@ -266,7 +278,7 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
 
 - `page_set_template` の `paper` は今のアプリと同じ用紙の種類（blank / horizontalLines / verticalLines / grid / dotGrid）。紙の色は Swift だけの `paperColor`（white / yellow / dark）。
 - `card_add` の `note`・`page` は Swift だけ。カードの `note_id`・`page_id` に入る（ノートへ戻るため）。
-- Swift だけの命令: `toc_add`・`toc_delete`・`toc_merge`・`notes_search`・`page_read`・`note_outline_read`・`note_export_text`・`explain_play`・`explain_control`・`explain_state`・`subjects_list`・`cards_list`・`recordings_list`・`note_merge`・`folder_move`・`page_reset_background`・`page_clear_ink`・`ink_delete`・`image_add`・`image_move`・`image_delete`・`sticker_set`・`sticker_delete`・`text_style`・`deck_delete`・`cards_add_many`・`card_move`・`batch`。
+- Swift だけの命令: `toc_add`・`toc_delete`・`toc_merge`・`notes_search`・`page_read`・`note_outline_read`・`note_export_text`・`explain_play`・`explain_control`・`explain_state`・`drawing_wait`・`subjects_list`・`cards_list`・`recordings_list`・`note_merge`・`folder_move`・`page_reset_background`・`page_clear_ink`・`ink_delete`・`image_add`・`image_move`・`image_delete`・`sticker_set`・`sticker_delete`・`text_style`・`deck_delete`・`cards_add_many`・`card_move`・`batch`。
 - 予定の項目を足す・書き換える命令は無い（予定は家のサーバーが作る）。印（できた・隠す）だけを変える。
 - `toc_generate` は見出しの規則だけで作る（今のアプリは AI で章にまとめる。結果の `usedAi` はいつも false）。
 - `pdf_import`・`pdf_append` の `data`（base64 で直接渡す）は Swift だけ。今のアプリは `blob` だけ。

@@ -97,7 +97,7 @@ final class ExplainController: ExplainStage {
     }
 
     /// 見えているウインドウで、そのノートを開いている編集画面。
-    private static func visibleEditor(noteID: String) -> NoteEditorViewController? {
+    static func visibleEditor(noteID: String) -> NoteEditorViewController? {
         let router = NotesWindowRouter.shared
         let front = router.activeSplit()
         let visible = router.windows.filter { split in
