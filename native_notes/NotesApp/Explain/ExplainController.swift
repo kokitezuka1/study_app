@@ -15,6 +15,11 @@ final class ExplainController: ExplainStage {
     private var lastTick: CFTimeInterval = 0
     /// 止まっている間も、ページの絵が作り直されたら面を付け直すための、ゆっくりした見張り。
     private var watch: Timer?
+    private let writer = ExplainWriter()
+    private let ink = ExplainInk()
+    /// 解説が最後に動いていた時刻。しばらくしてからの解説は、別にまとめて戻せるようにする。
+    private var lastActive: CFTimeInterval = 0
+    private static let runGap: CFTimeInterval = 60
     private var observer: NSObjectProtocol?
 
     private static let aloudKey = "notes.explain.aloud"
@@ -27,7 +32,10 @@ final class ExplainController: ExplainStage {
         player.onStateChange = { [weak self] in self?.stateChanged() }
         // 裏へ回ったら止める（見えない所で話し続けない）。
         observer = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.player.pause() }
+            MainActor.assumeIsolated {
+                self?.player.pause()
+                self?.settle()
+            }
         }
     }
 
@@ -38,6 +46,10 @@ final class ExplainController: ExplainStage {
         if found !== editor {
             close()
             editor = found
+        }
+        if player.state == .idle || player.state == .finished, CACurrentMediaTime() - lastActive > Self.runGap {
+            settle()
+            player.startRun()
         }
         player.reducesMotion = UIAccessibility.isReduceMotionEnabled
         showPanel(in: found)
@@ -50,6 +62,7 @@ final class ExplainController: ExplainStage {
     }
 
     func close() {
+        settle()
         // 先に手放す（下の stop の知らせで、もう一度ここへ来ないように）。
         editor = nil
         panel?.removeFromSuperview()
@@ -102,6 +115,7 @@ final class ExplainController: ExplainStage {
         let dt = now - lastTick
         lastTick = now
         player.advance(dt)
+        lastActive = now
         refresh()
     }
 
@@ -112,6 +126,7 @@ final class ExplainController: ExplainStage {
             if panel != nil { close() }
             return
         }
+        settle()
         var pages = Set(player.marks.map(\.pageID))
         if player.cursor != nil, let page = player.cursorPageID { pages.insert(page) }
         for (id, overlay) in overlays where !pages.contains(id) {
@@ -200,10 +215,14 @@ final class ExplainController: ExplainStage {
             self.setAloud(!self.player.speaksAloud)
         }
         panel.onErase = { [weak self] in
-            self?.player.clearMarks()
-            self?.refresh()
+            guard let self else { return }
+            if self.undoWriting() {
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } else {
+                self.panel?.setCaption("この後にほかの書き込みがあるので、まとめて戻せません。「元に戻す」か消しゴムで消してください。")
+            }
+            self.refresh()
         }
-        panel.onKeep = { [weak self] in self?.keep() }
         panel.onClose = { [weak self] in self?.close() }
         panel.install(in: editor.view)
         self.panel = panel
@@ -221,18 +240,29 @@ final class ExplainController: ExplainStage {
         player.setSpeaksAloud(on)
     }
 
-    /// 本人が「ノートに残す」を押した。書き込みを、手書きの線とテキストにして足す（元に戻せる）。
-    private func keep() {
-        guard let editor else { return }
-        let marks = player.marks.filter { $0.progress >= 1 }
-        guard !marks.isEmpty else { return }
-        editor.aiApplyDocumentChange(actionName: "Duetの解説を残す") { document in
-            _ = ExplainKeep.apply(marks, to: &document)
+    // MARK: ノートに入れる（本人のペンの線と同じ手書きとして）
+
+    func settle() {
+        guard editor != nil else { return }
+        writer.settle(player, now: CACurrentMediaTime()) { [weak self] pageID, strokes in
+            self?.write(strokes, pageID: pageID) ?? false
         }
-        // 同じものが二重に見えないように、重ねていた方は消す。
+    }
+
+    /// 本人がペンを動かしている間は足さない（途中の線が消えるため。離したら入れる）。
+    private func write(_ strokes: [Stroke], pageID: String) -> Bool {
+        guard let editor, let page = editor.pageViews.first(where: { $0.pageID == pageID }),
+              !editor.pageViews.contains(where: { $0.isDrawing }) else { return false }
+        return ink.add(strokes, to: page, undo: editor.inkUndoManager, run: player.run)
+    }
+
+    /// この解説で書いた線を、まとめて元に戻す。
+    func undoWriting() -> Bool {
+        settle()
+        guard let editor, ink.undoAll(run: player.run, undo: editor.inkUndoManager, step: { editor.aiUndoLastEdit(actionName: $0) }) else { return false }
         player.clearMarks()
-        refresh()
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        player.forgetWritten()
+        return true
     }
 }
 
@@ -251,7 +281,6 @@ final class ExplainPanelView: UIView {
     var onPlayPause: (() -> Void)?
     var onSpeaker: (() -> Void)?
     var onErase: (() -> Void)?
-    var onKeep: (() -> Void)?
     var onClose: (() -> Void)?
 
     private let glass = UIVisualEffectView(effect: LiquidGlass.effect(interactive: true))
@@ -259,7 +288,6 @@ final class ExplainPanelView: UIView {
     private var playButton = UIButton()
     private var speakerButton = UIButton()
     private var eraseButton = UIButton()
-    private var keepButton = UIButton()
     /// いま出している様子（毎フレーム作り直さないため）。
     private var shown: (state: ExplainPlayer.State, aloud: Bool, marks: Bool)?
 
@@ -280,10 +308,9 @@ final class ExplainPanelView: UIView {
         let back = makeButton("もう一度", "gobackward") { [weak self] in self?.onBack?() }
         playButton = makeButton("一時停止", "pause.fill") { [weak self] in self?.onPlayPause?() }
         speakerButton = makeButton("声を消す", "speaker.wave.2.fill") { [weak self] in self?.onSpeaker?() }
-        eraseButton = makeButton("解説の書き込みを消す", "eraser") { [weak self] in self?.onErase?() }
-        keepButton = makeButton("解説の書き込みをノートに残す", "square.and.arrow.down") { [weak self] in self?.onKeep?() }
+        eraseButton = makeButton("この解説の書き込みをまとめて戻す", "arrow.uturn.backward") { [weak self] in self?.onErase?() }
         let close = makeButton("解説を終わる", "xmark") { [weak self] in self?.onClose?() }
-        let buttons = UIStackView(arrangedSubviews: [back, playButton, speakerButton, UIView(), eraseButton, keepButton, close])
+        let buttons = UIStackView(arrangedSubviews: [back, playButton, speakerButton, UIView(), eraseButton, close])
         buttons.spacing = 4
         buttons.alignment = .center
 
@@ -336,7 +363,7 @@ final class ExplainPanelView: UIView {
     }
 
     func update(_ player: ExplainPlayer) {
-        let now = (state: player.state, aloud: player.speaksAloud, marks: player.marks.contains { $0.progress >= 1 })
+        let now = (state: player.state, aloud: player.speaksAloud, marks: !player.written.isEmpty)
         if let shown, shown.state == now.state, shown.aloud == now.aloud, shown.marks == now.marks { return }
         shown = now
         let playing = now.state == .playing
@@ -345,7 +372,6 @@ final class ExplainPanelView: UIView {
         speakerButton.configuration?.image = UIImage(systemName: now.aloud ? "speaker.wave.2.fill" : "speaker.slash.fill")
         speakerButton.accessibilityLabel = now.aloud ? "声を消す" : "声を出す"
         eraseButton.isEnabled = now.marks
-        keepButton.isEnabled = now.marks
     }
 }
 
@@ -357,6 +383,7 @@ extension SecretaryExplainEnvironment {
         openPage: { SecretaryOpenPage.current() },
         isLocked: { NoteLock.shared.needsUnlock($0) },
         find: { page, words in await ExplainTextFinder.find(words, page: page) },
+        glyph: { character, handwritten in ExplainGlyphs.glyph(character, handwritten: handwritten) },
         stage: { ExplainController.shared }
     )
 }
@@ -364,7 +391,7 @@ extension SecretaryExplainEnvironment {
 /// ページの中の文字を探す（ノート内検索と同じ読み取り。端末の中だけ）。
 @MainActor
 enum ExplainTextFinder {
-    static func find(_ words: [String], page: StudyPage) async -> [String: [CGRect]] {
+    static func find(_ words: [String], page: StudyPage) async -> [String: [ExplainPlace]] {
         guard let editor = SecretaryOpenPageEditor.editor(holding: page.id), let index = editor.aiTextIndex else { return [:] }
         if index.cached(page) == nil {
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
@@ -372,10 +399,12 @@ enum ExplainTextFinder {
             }
         }
         let layout = index.cached(page)
-        var out: [String: [CGRect]] = [:]
+        var out: [String: [ExplainPlace]] = [:]
         for word in words {
-            let rects = NoteSearch.highlightRects(word, page: page, layout: layout).filter { !$0.isNull && $0.width > 0 && $0.height > 0 }
-            if !rects.isEmpty { out[word] = rects }
+            // 印刷・手書きを読み取った文字は検索と同じ枠、テキストボックスは箱ではなく言葉の枠。
+            let printed = (layout?.findAll(word) ?? []).filter { !$0.isNull && $0.width > 0 && $0.height > 0 }.map { ExplainPlace($0) }
+            let places = printed + TextNoteWords.find(word, in: page)
+            if !places.isEmpty { out[word] = places }
         }
         return out
     }

@@ -27,7 +27,12 @@ final class ExplainPlayer {
     /// カーソル（今の手順のページの画像座標）。無ければ出さない。
     private(set) var cursor: CGPoint?
     private(set) var cursorPageID: String?
+    /// 画面に重ねている書き込み（書いている途中のものと、ノートに入れたばかりのもの）。
     private(set) var marks: [ExplainMark] = []
+    /// もうノートに入れた書き込み（ExplainMark.key）。「もう一度」で書いて見せても、2回は入れない。
+    private(set) var written: Set<String> = []
+    /// この解説で書いた数（ノートに入れたもの＋これから入れるもの）。
+    var markCount: Int { written.union(marks.map(\.key)).count }
     /// 声を出すか（出さなければ、字幕の長さに合わせて進む）。
     private(set) var speaksAloud = true
     /// カーソルを滑らせずに移す（視差効果を減らす設定）。
@@ -42,6 +47,10 @@ final class ExplainPlayer {
 
     private let voice: ExplainVoice
     private var serial = 0
+    /// これまでに前から捨てた手順の数（手順の通し番号を変えないため）。
+    private var dropped = 0
+    /// 何回目の解説か（書き込みの key が前の解説と重ならないため）。
+    private(set) var run = 0
     private var started = false
     private var elapsed = 0.0
     private var spoken = 0
@@ -78,6 +87,7 @@ final class ExplainPlayer {
             let drop = min(steps.count - Self.maxKept, index)
             steps.removeFirst(drop)
             index -= drop
+            dropped += drop
             for i in marks.indices { marks[i].step -= drop }
         }
         if state == .idle || state == .finished {
@@ -86,9 +96,10 @@ final class ExplainPlayer {
         }
     }
 
-    /// 今の解説をやめて、新しく始める（書き込みも消す）。
+    /// 今の解説をやめて、新しく始める（ノートに入れた書き込みは残る）。
     func replace(with new: [ExplainReadyStep]) {
         stopVoice()
+        startRun()
         marks = []
         steps = []
         index = 0
@@ -108,9 +119,10 @@ final class ExplainPlayer {
         set(.playing)
     }
 
-    /// 終わりにする（書き込みは残す。カーソルは消す）。
+    /// 終わりにする（カーソルは消す）。
     func stop() {
         stopVoice()
+        startRun()
         steps = []
         index = 0
         cursor = nil
@@ -119,7 +131,23 @@ final class ExplainPlayer {
         set(.idle)
     }
 
+    /// 画面に重ねている書き込みを消す（ノートに入れたものには触れない）。
     func clearMarks() { marks = [] }
+
+    /// 重ねていた書き込みを外す（ノートに入れて、そちらで見えるようになったもの）。
+    func removeMarks(ids: Set<Int>) { marks.removeAll { ids.contains($0.id) } }
+
+    /// ノートに入れた。
+    func didWrite(_ keys: [String]) { written.formUnion(keys) }
+
+    /// ノートに入れた書き込みを、まとめて元に戻した（もう一度見せたら、また入れる）。
+    func forgetWritten() { written = [] }
+
+    /// 新しい解説の始まり（前の書き込みとは、別にまとめて戻せるようにする）。
+    func startRun() {
+        run += 1
+        written = []
+    }
 
     /// もう一度: 今の手順の頭から。始めてすぐ（1.5秒より前）なら、1つ前の手順から。
     func back() {
@@ -236,7 +264,8 @@ final class ExplainPlayer {
             travel = nil
             if case .draw(let shape, let argb) = move.kind {
                 serial += 1
-                marks.append(ExplainMark(id: serial, pageID: step.pageID, shape: shape, argb: argb, step: index))
+                marks.append(ExplainMark(id: serial, pageID: step.pageID, shape: shape, argb: argb, step: index,
+                                         key: "\(run)-\(dropped + index)-\(moveIndex)"))
             }
         }
         moveElapsed += dt
@@ -247,7 +276,6 @@ final class ExplainPlayer {
             cursor = marks[last].tip(at: progress)
         }
         guard progress >= 1 else { return }
-        if case .clear = move.kind { marks.removeAll { $0.pageID == step.pageID } }
         moveIndex += 1
         moveBegan = false
         travel = nil

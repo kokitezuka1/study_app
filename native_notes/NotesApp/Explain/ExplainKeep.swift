@@ -1,50 +1,21 @@
 import CoreGraphics
 import Foundation
 
-// 「ノートに残す」: 解説の書き込みを、今ある形（手書きの線・テキストボックス）にしてノートに足す。
-// 本人がボタンを押した時だけ。前からある線・文字には触れない。保存の形も新しくしない
-// （線は「Duetの解説」という手書きのレイヤーに入れるので、あとでまとめて隠す・消すができる）。
+// 解説の書き込みを、本人がペンで書いた線と同じ手書き（Stroke）にしてノートに入れる。
+// 印も別のレイヤーも付けない（消しゴム・投げ縄は書くレイヤーの線にだけ効くので、本人が今書いているレイヤーに入れる）。
+// 前からある線・文字には触れない。
 
 enum ExplainKeep {
-    static let layerID = "duet-explain"
-    static let layerName = "Duetの解説"
-
-    /// 書き終えた書き込みを、そのページに足す。足した数を返す。
-    @discardableResult
-    static func apply(_ marks: [ExplainMark], to document: inout StudyDocument, now: Date = Date(),
-                      newID: () -> String = { NoteID.make() }) -> Int {
-        var count = 0
-        for index in document.pages.indices {
-            let mine = marks.filter { $0.pageID == document.pages[index].id && $0.progress >= 1 }
-            guard !mine.isEmpty else { continue }
-            var page = document.pages[index]
-            var strokes: [Stroke] = []
-            for mark in mine {
-                switch mark.shape {
-                case .path(let points, let width):
-                    strokes.append(Stroke(id: newID(), color: mark.argb, width: width, isMarker: false, points: dense(points, step: max(width * 3, 4))))
-                case .band(let points, let width):
-                    strokes.append(Stroke(id: newID(), color: mark.argb, width: width, isMarker: true, points: dense(points, step: max(width, 8))))
-                case .text(let text, let rect, let fontSize, _):
-                    page.textNotes.append(TextNote(id: newID(), rect: rect, text: text, color: mark.argb, fontSize: fontSize,
-                                                   editedAt: Int(now.timeIntervalSince1970 * 1000)))
-                }
+    /// 書き込み1つの線（画像座標）。文字も、字の画ごとの線になる。
+    static func strokes(_ mark: ExplainMark) -> [Stroke] {
+        switch mark.shape {
+        case .ink(let lines, let width):
+            lines.filter { !$0.isEmpty }.map {
+                Stroke(id: "", color: mark.argb, width: width, isMarker: false, points: dense($0, step: max(width * 3, 4)))
             }
-            if !strokes.isEmpty {
-                var settings = page.layerSettings
-                if settings.inkLayer(id: layerID) == nil {
-                    // 本人が書くレイヤーは変えない。
-                    let active = settings.activeInkLayerID
-                    settings.addInkLayer(id: layerID, name: layerName)
-                    settings.setActive(active)
-                }
-                page.strokes = settings.ordered(page.strokes + strokes.map { settings.tagged($0, layerID: layerID) })
-                page.layerSettings = settings
-            }
-            document.pages[index] = page
-            count += mine.count
+        case .band(let points, let width):
+            [Stroke(id: "", color: mark.argb, width: width, isMarker: true, points: dense(points, step: max(width, 8)))]
         }
-        return count
     }
 
     /// 点の間が離れすぎないように足す（PencilKit の線は点をなめらかにつなぐので、角が丸くならないように）。
@@ -59,5 +30,34 @@ enum ExplainKeep {
             }
         }
         return out
+    }
+}
+
+/// 書き終わった書き込みを、順にノートへ移す（いつ入れて、いつ重ねていた絵を外すか。画面には触れない）。
+@MainActor
+final class ExplainWriter {
+    /// ノートの線が画面に出るまで、重ねていた絵を残しておく長さ（秒）。一瞬消えて見えないように。
+    static let overlap = 0.3
+    private var leaving: [Int: Double] = [:]
+
+    /// `put` はページに線を足す（いまは足せなければ false。次に呼ばれた時にもう一度試す）。
+    func settle(_ player: ExplainPlayer, now: Double, put: (String, [Stroke]) -> Bool) {
+        let done = player.marks.filter { $0.progress >= 1 && leaving[$0.id] == nil }
+        var pages: [String] = []
+        for mark in done where !pages.contains(mark.pageID) { pages.append(mark.pageID) }
+        for pageID in pages {
+            let mine = done.filter { $0.pageID == pageID }
+            let fresh = mine.filter { !player.written.contains($0.key) }
+            if !fresh.isEmpty {
+                guard put(pageID, fresh.flatMap(ExplainKeep.strokes)) else { continue }
+                player.didWrite(fresh.map(\.key))
+            }
+            for mark in mine { leaving[mark.id] = now + Self.overlap }
+        }
+        let gone = Set(leaving.filter { $0.value <= now }.keys)
+        if !gone.isEmpty { player.removeMarks(ids: gone) }
+        // もう無い書き込み（「もう一度」・終わり）の分は忘れる。
+        let shown = Set(player.marks.map(\.id))
+        leaving = leaving.filter { shown.contains($0.key) }
     }
 }

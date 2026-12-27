@@ -1,8 +1,8 @@
-import CoreText
 import UIKit
 
 /// 解説のカーソルと書き込みを、ページの上に重ねて描く面（触れない。ペン・指はそのまま下のページへ行く）。
-/// ページの絵（PageCanvasView）の子として置くので、スクロール・拡大に付いて動く。ノートのデータには何も書かない。
+/// ページの絵（PageCanvasView）の子として置くので、スクロール・拡大に付いて動く。
+/// 書き終わったものは、ノートの線に入れ替わる（ExplainWriter）。ここはノートのデータに何も書かない。
 @MainActor
 final class ExplainOverlayView: UIView {
     /// ページの画像座標の大きさ。
@@ -20,7 +20,6 @@ final class ExplainOverlayView: UIView {
     private struct MarkLayer {
         var layer: CAShapeLayer
         var scale: CGFloat
-        var characters: Int
     }
 
     override init(frame: CGRect) {
@@ -73,95 +72,35 @@ final class ExplainOverlayView: UIView {
 
     private func update(_ mark: ExplainMark, _ k: CGFloat) {
         let fresh = layers[mark.id] == nil
-        var item = layers[mark.id] ?? MarkLayer(layer: CAShapeLayer(), scale: 0, characters: -1)
+        var item = layers[mark.id] ?? MarkLayer(layer: CAShapeLayer(), scale: 0)
         let layer = item.layer
         let color = InkBridge.uiColor(mark.argb)
-        switch mark.shape {
-        case .path(let points, let width), .band(let points, let width):
-            if item.scale != k {
-                let path = CGMutablePath()
-                path.addLines(between: points.map { CGPoint(x: $0.x * k, y: $0.y * k) })
-                layer.path = path
-                layer.fillColor = nil
-                layer.lineJoin = .round
-                if case .band = mark.shape {
-                    layer.lineCap = .butt
-                    layer.lineWidth = width * k
-                    layer.strokeColor = color.withAlphaComponent(0.32).cgColor
-                    layer.compositingFilter = "multiplyBlendMode"
-                } else {
-                    layer.lineCap = .round
-                    layer.lineWidth = max(width * k, 2)
-                    layer.strokeColor = color.cgColor
-                }
+        if item.scale != k {
+            let path = CGMutablePath()
+            for line in mark.shape.lines where line.count > 1 {
+                path.addLines(between: line.map { CGPoint(x: $0.x * k, y: $0.y * k) })
             }
-            layer.strokeEnd = mark.progress
-        case .text(let text, let rect, let fontSize, let handwritten):
-            let count = Int((Double(text.count) * mark.progress).rounded())
-            if item.scale != k || item.characters != count {
-                let shown = String(text.prefix(count))
-                layer.path = Self.textPath(shown, rect: CGRect(x: rect.minX * k, y: rect.minY * k, width: rect.width * k, height: rect.height * k),
-                                           fontSize: fontSize * k, handwritten: handwritten)
-                layer.fillColor = color.cgColor
-                // 下の字と重なっても読めるように、細い白の縁を付ける。
-                layer.shadowColor = UIColor.white.cgColor
-                layer.shadowOpacity = 1
-                layer.shadowRadius = 1.5
-                layer.shadowOffset = .zero
-                item.characters = count
+            layer.path = path
+            layer.fillColor = nil
+            layer.lineJoin = .round
+            switch mark.shape {
+            case .band(_, let width):
+                layer.lineCap = .butt
+                layer.lineWidth = width * k
+                layer.strokeColor = color.withAlphaComponent(0.32).cgColor
+                layer.compositingFilter = "multiplyBlendMode"
+            case .ink(_, let width):
+                layer.lineCap = .round
+                layer.lineWidth = max(width * k, 1)
+                layer.strokeColor = color.cgColor
             }
         }
+        layer.strokeEnd = mark.progress
         // 自分で作った層は、粗い絵（1倍）のままにしない。
         layer.contentsScale = max(traitCollection.displayScale, 2)
         item.scale = k
         layers[mark.id] = item
         if fresh { marksView.layer.addSublayer(layer) }
-    }
-
-    /// 手書き風の書体（端末にある順）。
-    static func font(size: CGFloat, handwritten: Bool) -> UIFont {
-        if handwritten {
-            for name in ["Klee-Medium", "KleeOne-Regular", "HiraMaruProN-W4"] {
-                if let font = UIFont(name: name, size: size) { return font }
-            }
-        }
-        return .systemFont(ofSize: size, weight: .medium)
-    }
-
-    /// 文字の形（枠の左上から、枠の幅で折り返す）。
-    static func textPath(_ text: String, rect: CGRect, fontSize: CGFloat, handwritten: Bool) -> CGPath {
-        let out = CGMutablePath()
-        guard !text.isEmpty, fontSize > 0 else { return out }
-        let string = NSAttributedString(string: text, attributes: [.font: font(size: fontSize, handwritten: handwritten)])
-        let setter = CTFramesetterCreateWithAttributedString(string)
-        // 高さは切れないように余らせる。
-        let size = CGSize(width: rect.width, height: max(rect.height, fontSize * 2) * 3)
-        let frame = CTFramesetterCreateFrame(setter, CFRange(location: 0, length: 0), CGPath(rect: CGRect(origin: .zero, size: size), transform: nil), nil)
-        guard let lines = CTFrameGetLines(frame) as? [CTLine] else { return out }
-        var origins = [CGPoint](repeating: .zero, count: lines.count)
-        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
-        for (line, origin) in zip(lines, origins) {
-            guard let runs = CTLineGetGlyphRuns(line) as? [CTRun] else { continue }
-            for run in runs {
-                let attributes = CTRunGetAttributes(run) as NSDictionary
-                guard let value = attributes[kCTFontAttributeName as String] else { continue }
-                // CTRun の書体の属性は、いつも CTFont（代わりの書体に替わった字もここで分かる）。
-                let font = value as! CTFont
-                let count = CTRunGetGlyphCount(run)
-                var glyphs = [CGGlyph](repeating: 0, count: count)
-                var positions = [CGPoint](repeating: .zero, count: count)
-                CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &glyphs)
-                CTRunGetPositions(run, CFRange(location: 0, length: 0), &positions)
-                for (glyph, position) in zip(glyphs, positions) {
-                    guard let path = CTFontCreatePathForGlyph(font, glyph, nil) else { continue }
-                    // CoreText は上が正。画面の向きに返す。
-                    let x = rect.minX + origin.x + position.x
-                    let y = rect.minY + size.height - origin.y - position.y
-                    out.addPath(path, transform: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: x, ty: y))
-                }
-            }
-        }
-        return out
     }
 }
 

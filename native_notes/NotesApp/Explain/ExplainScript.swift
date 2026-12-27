@@ -61,8 +61,9 @@ enum ExplainVerb: String, CaseIterable, Sendable {
     case write
     /// 待つ（seconds）。
     case wait
-    /// これまでの解説の書き込みを消す。
-    case clear
+
+    /// ノートに線を書く動きか。
+    var draws: Bool { self != .move && self != .wait }
 
     var needsTarget: Bool {
         switch self {
@@ -80,7 +81,7 @@ struct ExplainAction: Equatable, Sendable {
     var points: [CGPoint] = []
     /// write の文字。
     var text = ""
-    /// 手書き風（false なら活字）。
+    /// 字の形（true なら手書き風の書体、false なら活字の書体。どちらもペンの線で書く）。
     var handwritten = true
     var size = ExplainTextSize.medium
     var color = ExplainColor.purple
@@ -128,6 +129,9 @@ enum ExplainScript {
 
     private static func action(_ json: SecretaryJSON, place: String) throws -> ExplainAction {
         guard let o = json.object, let name = o["type"]?.string, let verb = ExplainVerb(rawValue: name) else {
+            if json.object?["type"]?.string == "clear" {
+                throw SecretaryActionError("\(place): clear はありません（書いた線はノートに残ります。まとめて消す時は explain_control の undo）")
+            }
             let names = ExplainVerb.allCases.map(\.rawValue).joined(separator: " / ")
             throw SecretaryActionError("\(place): type は \(names) のどれかにしてください")
         }

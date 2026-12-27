@@ -39,6 +39,13 @@ final class ExplainTests: XCTestCase {
             self.speed = speed
             if let aloud { player.setSpeaksAloud(aloud) }
         }
+        var settled = 0
+        var canUndo = true
+        func settle() { settled += 1 }
+        func undoWriting() -> Bool {
+            if canUndo { player.clearMarks(); player.forgetWritten() }
+            return canUndo
+        }
         func close() {
             closed += 1
             player.clearMarks()
@@ -57,8 +64,38 @@ final class ExplainTests: XCTestCase {
         try XCTUnwrap(SecretaryJSON.parse(Data(text.utf8)))
     }
 
+    /// にせの字（縦の1本と横の1本）。「☃」だけは線にできない字とする。
+    private static func glyph(_ character: Character) -> ExplainGlyph? {
+        guard character != "☃" else { return nil }
+        return ExplainGlyph(strokes: [[CGPoint(x: 0.5, y: -0.8), CGPoint(x: 0.5, y: 0)], [CGPoint(x: 0.1, y: -0.4), CGPoint(x: 0.9, y: -0.4)]], advance: 1)
+    }
+
     private func ready(_ text: String, matches: [String: [CGRect]] = [:], page: StudyPage? = nil) throws -> [ExplainReadyStep] {
-        try ExplainResolver.resolve(try ExplainScript.parse(try json(text)), page: page ?? self.page(), matches: matches)
+        try ready(text, places: matches.mapValues { $0.map { ExplainPlace($0) } }, page: page)
+    }
+
+    private func ready(_ text: String, places: [String: [ExplainPlace]], page: StudyPage? = nil) throws -> [ExplainReadyStep] {
+        try ExplainResolver.resolve(try ExplainScript.parse(try json(text)), page: page ?? self.page(), matches: places,
+                                    glyph: { character, _ in Self.glyph(character) })
+    }
+
+    /// 動きの書く線（書かない動きなら空）。
+    private func ink(_ move: ExplainMove) -> [[CGPoint]] {
+        guard case .draw(let shape, _) = move.kind else { return [] }
+        return shape.lines
+    }
+
+    private func bounds(_ points: [CGPoint]) -> CGRect {
+        points.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
+    }
+
+    /// 点が、閉じた線の中にあるか。
+    private func inside(_ p: CGPoint, _ line: [CGPoint]) -> Bool {
+        var odd = false
+        for (a, b) in zip(line, line.dropFirst() + [line[0]]) where (a.y > p.y) != (b.y > p.y) {
+            if p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x { odd.toggle() }
+        }
+        return odd
     }
 
     private func run(_ player: ExplainPlayer, _ seconds: Double, step: Double = 1.0 / 60) {
@@ -87,18 +124,118 @@ final class ExplainTests: XCTestCase {
         let words = ["who": [CGRect(x: 100, y: 100, width: 40, height: 20), CGRect(x: 600, y: 900, width: 40, height: 20)]]
         // box に近い方の who を選ぶ（目で測った box は少しずれている）。
         let near = try ready(#"[{"do":[{"type":"box","find":"who","box":[0.58,0.66,0.05,0.02]}]}]"#, matches: words)
-        guard case .draw(.path(let points, _), _) = near[0].moves[0].kind else { return XCTFail() }
-        XCTAssertEqual(points[0].x, 593, accuracy: 0.01)
-        XCTAssertEqual(points[0].y, 893, accuracy: 0.01)
+        let points = ink(near[0].moves[0])[0]
+        XCTAssertEqual(points[0].x, 592.8, accuracy: 0.01)
+        XCTAssertEqual(points[0].y, 892.8, accuracy: 0.01)
         // どの who からも遠ければ、box をそのまま使う。
-        let far = ExplainResolver.locate(ExplainTarget(find: "who", box: CGRect(x: 0.3, y: 0.4, width: 0.05, height: 0.02)),
-                                         area: CGRect(x: 0, y: 0, width: 1000, height: 1400), matches: words)
-        XCTAssertEqual(far?.minX ?? 0, 300, accuracy: 0.01)
-        // nth は順番。box が無ければ最初。
         let area = CGRect(x: 0, y: 0, width: 1000, height: 1400)
-        XCTAssertEqual(ExplainResolver.locate(ExplainTarget(find: "who", nth: 2), area: area, matches: words)?.minX, 600)
-        XCTAssertNil(ExplainResolver.locate(ExplainTarget(find: "who", nth: 3), area: area, matches: words))
-        XCTAssertEqual(ExplainResolver.locate(ExplainTarget(find: "who"), area: area, matches: words)?.minX, 100)
+        let places = words.mapValues { $0.map { ExplainPlace($0) } }
+        func at(_ target: ExplainTarget) -> Double? { ExplainResolver.locate(target, area: area, matches: places).map { Double($0.bounds.minX) } }
+        XCTAssertEqual(at(ExplainTarget(find: "who", box: CGRect(x: 0.3, y: 0.4, width: 0.05, height: 0.02))) ?? 0, 300, accuracy: 0.01)
+        // nth は順番。box が無ければ最初。
+        XCTAssertEqual(at(ExplainTarget(find: "who", nth: 2)), 600)
+        XCTAssertNil(at(ExplainTarget(find: "who", nth: 3)))
+        XCTAssertEqual(at(ExplainTarget(find: "who")), 100)
+    }
+
+    /// 実機で線がずれたページと同じ大きさ（箱の高さは字の約4倍）。
+    private func textBoxLines(_ text: String, width: Double = 1233.7) -> [TextLine] {
+        let size = 53.01, step = 28.0
+        var out: [TextLine] = []
+        var row = "", x = 0.0
+        func flush() {
+            guard !row.isEmpty else { return }
+            let top = 171.8 + Double(out.count) * size * 1.25 + size * 0.14
+            let chars = row.indices.enumerated().map { i, _ in CGRect(x: 121.6 + Double(i) * step, y: top, width: step, height: size * 1.04) }
+            out.append(TextLine(text: row, bounds: chars.reduce(CGRect.null) { $0.union($1) }, chars: chars))
+            row = ""
+            x = 0
+        }
+        for word in text.split(separator: " ") {
+            let w = Double(word.count + 1) * step
+            if x + w > width { flush() }
+            row += word + " "
+            x += w
+        }
+        flush()
+        return out
+    }
+
+    func testAWordInATextBoxIsMarkedAtTheWordNotTheBox() async throws {
+        var p = page()
+        p.imageWidth = 1420
+        p.imageHeight = 2048
+        let box = CGRect(x: 113.6, y: 163.84, width: 1249.6, height: 196.15)
+        let found = ExplainWords.find("celebrate", in: textBoxLines("Every morning the birds in town celebrate"))
+        XCTAssertEqual(found.count, 1)
+        let word = try XCTUnwrap(found.first).bounds
+        XCTAssertEqual(word.width, 9 * 28, accuracy: 0.01)
+        // 目で測った box（箱全体）を一緒に書いても、語に合う。
+        let steps = try ready(#"[{"do":[{"type":"underline","find":"celebrate","box":[0.5,0.08,0.2,0.05]},{"type":"circle","find":"celebrate"}]}]"#,
+                              places: ["celebrate": found], page: p)
+        let line = bounds(ink(steps[0].moves[0])[0])
+        XCTAssertEqual(line.minX, word.minX, accuracy: 0.01)
+        XCTAssertEqual(line.maxX, word.maxX, accuracy: 0.01)
+        XCTAssertLessThan(line.maxY - word.maxY, 53.01 * 0.2, "字のすぐ下")
+        XCTAssertGreaterThan(line.minY, word.maxY)
+        XCTAssertLessThan(line.maxY, box.maxY - 80, "箱の下の端ではない")
+        let circle = bounds(ink(steps[0].moves[1])[0])
+        XCTAssertLessThan(circle.height, word.height * 1.8)
+        XCTAssertLessThan(circle.width, word.width * 1.35)
+    }
+
+    func testAPhraseThatWrapsIsMarkedLineByLine() async throws {
+        let lines = textBoxLines("the small garden of my grandmother", width: 700)
+        XCTAssertEqual(lines.count, 2)
+        let found = ExplainWords.find("garden of my Ｇrandmother", in: lines)
+        XCTAssertEqual(found.count, 1)
+        XCTAssertEqual(found[0].lines.count, 2)
+        let steps = try ready(#"[{"say":"この garden です","do":[{"type":"underline","find":"x","on":"garden"},{"type":"circle","find":"x"},{"type":"write","text":"語","find":"x"}]}]"#,
+                              places: ["x": found])
+        let moves = steps[0].moves
+        XCTAssertEqual(moves.count, 5, "下線2本・丸2つ・文字1つ")
+        XCTAssertEqual(moves[0].startsAt, 3)
+        XCTAssertNil(moves[1].startsAt)
+        for (move, line) in zip(moves, found[0].lines) {
+            XCTAssertEqual(bounds(ink(move)[0]).minX, line.minX, accuracy: 0.01)
+            XCTAssertEqual(bounds(ink(move)[0]).minY, line.maxY, accuracy: 6)
+        }
+        XCTAssertGreaterThan(moves[4].focus?.minY ?? 0, found[0].bounds.maxY)
+        // 同じ語が2回・行の頭と終わり・無い語。
+        XCTAssertEqual(ExplainWords.find("gr", in: lines).count, 1)
+        XCTAssertEqual(ExplainWords.find("m", in: lines).count, 3)
+        XCTAssertEqual(ExplainWords.find("code", in: lines).count, 0)
+        XCTAssertEqual(ExplainWords.find(" ", in: lines).count, 0)
+    }
+
+    func testARotatedBoxIsMeasuredWhereItIsDrawn() async throws {
+        let r = CGRect(x: 10, y: 0, width: 20, height: 10)
+        XCTAssertEqual(ExplainWords.rotated(r, by: 0, around: .zero), r)
+        let turned = ExplainWords.rotated(r, by: 90, around: .zero)
+        XCTAssertEqual(turned.minX, -10, accuracy: 0.001)
+        XCTAssertEqual(turned.minY, 10, accuracy: 0.001)
+        XCTAssertEqual(turned.height, 20, accuracy: 0.001)
+    }
+
+    func testACircleGoesAroundTheLettersAndStaysClose() async throws {
+        // 1字・短い語・長い語句・低い枠・大きい枠。
+        for r in [CGRect(x: 100, y: 100, width: 24, height: 40), CGRect(x: 300, y: 80, width: 150, height: 45), CGRect(x: 60, y: 500, width: 1100, height: 42),
+                  CGRect(x: 200, y: 700, width: 400, height: 8), CGRect(x: 200, y: 900, width: 500, height: 400)] {
+            let line = ExplainGeometry.circle(around: r, unit: 1420 * 0.045)
+            for p in [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)] {
+                XCTAssertTrue(inside(p, line), "角の字に線がかかる \(r)")
+            }
+            let b = bounds(line)
+            let unit = min(Double(r.height), 1420 * 0.045)
+            XCTAssertLessThan(Double(b.height - r.height) / 2, max(unit * 0.6, Double(r.height) * 0.12, 6), "上下の字まで届かない \(r)")
+            XCTAssertLessThan(Double(b.width - r.width) / 2, max(unit * 0.5, Double(r.width) * 0.12, 8), "\(r)")
+            // 書き終わりは書き始めを通り過ぎ、ぴったりは重ならない。急な角も無い。
+            XCTAssertGreaterThan(hypot(line[0].x - line[line.count - 1].x, line[0].y - line[line.count - 1].y), unit * 0.05)
+            XCTAssertEqual(ExplainGeometry.circle(around: r, unit: 1420 * 0.045), line, "同じ所はいつも同じ形")
+        }
+        // 長い語句は平たい輪（だ円だと端の字にかかる）。
+        let long = CGRect(x: 60, y: 500, width: 1100, height: 42)
+        XCTAssertLessThan(bounds(ExplainGeometry.circle(around: long, unit: 64)).height, 42 * 2)
     }
 
     func testAWordThatIsNowhereIsRefused() async throws {
@@ -112,8 +249,9 @@ final class ExplainTests: XCTestCase {
         let area = CGRect(x: 0, y: 0, width: 1000, height: 1400)
         for at in ["[0.98,0.99]", "[0,0]", "[1,1]"] {
             let steps = try ready(#"[{"do":[{"type":"write","text":"関係代名詞の主格なので後ろに動詞が来る","at":"# + at + "}]}]")
-            guard case .draw(.text(_, let rect, _, _), _) = steps[0].moves[0].kind else { return XCTFail() }
-            XCTAssertTrue(area.contains(rect), "\(rect)")
+            let lines = ink(steps[0].moves[0])
+            XCTAssertEqual(lines.count, 19 * 2)
+            for p in lines.joined() { XCTAssertTrue(area.contains(p), "\(p)") }
         }
         // 語を指したら、そのすぐ下に書く。いちばん下の語なら上。
         let low = ["終わり": [CGRect(x: 100, y: 1370, width: 80, height: 25)]]
@@ -237,16 +375,11 @@ final class ExplainTests: XCTestCase {
         XCTAssertEqual(player.state, .finished)
     }
 
-    func testClearAndReplaceAndStop() async throws {
+    func testReplaceAndStop() async throws {
         let voice = FakeVoice()
         voice.works = false
         let player = ExplainPlayer(voice: voice)
-        player.append(try ready(#"[{"do":[{"type":"box","box":[0.1,0.1,0.1,0.1]},{"type":"wait","seconds":1},{"type":"clear"}],"pause":0}]"#))
-        run(player, 1.5)
-        XCTAssertEqual(player.marks.count, 1)
-        run(player, 2)
-        XCTAssertTrue(player.marks.isEmpty)
-        XCTAssertEqual(player.state, .finished)
+        XCTAssertTrue(message { _ = try ready(#"[{"do":[{"type":"clear"}]}]"#) }.contains("undo"))
         // 書いている途中で消しても、落ちずに進む。
         player.append(try ready(#"[{"do":[{"type":"box","box":[0.1,0.1,0.5,0.5]}],"pause":0}]"#))
         run(player, 0.3)
@@ -292,39 +425,106 @@ final class ExplainTests: XCTestCase {
         XCTAssertEqual(ExplainSpeech.runs("").count, 0)
     }
 
-    // MARK: 残す
+    // MARK: ノートに入れる
 
-    func testKeepingAddsALayerAndLeavesOwnInkAlone() async throws {
-        var doc = StudyDocument.blank(title: "n", id: "n1")
-        var p = page()
-        let own = Stroke(id: "own", color: 0xFF000000, width: 3, isMarker: false, points: [CGPoint(x: 1, y: 1), CGPoint(x: 5, y: 5)])
-        p.strokes = [own]
-        doc.pages = [p, page("p2")]
+    func testWritingBecomesOrdinaryPenStrokes() async throws {
         let player = ExplainPlayer(voice: FakeVoice())
         player.setSpeaksAloud(false)
-        player.append(try ready(#"[{"do":[{"type":"circle","box":[0.1,0.1,0.1,0.05]},{"type":"highlight","box":[0.3,0.3,0.2,0.02]},{"type":"write","text":"主格","at":[0.5,0.5]}]}]"#))
+        player.append(try ready(#"[{"do":[{"type":"circle","box":[0.1,0.1,0.1,0.05]},{"type":"highlight","box":[0.3,0.3,0.2,0.02]},{"type":"write","text":"主 格","at":[0.5,0.5]}],"pause":0}]"#))
         run(player, 8)
-        let before = doc
-        XCTAssertEqual(ExplainKeep.apply(player.marks, to: &doc), 3)
-        XCTAssertEqual(doc.pages[1], before.pages[1])
-        XCTAssertEqual(doc.pages[0].strokes.first { $0.id == "own" }, own)
-        XCTAssertEqual(doc.pages[0].strokes.count, 3)
-        XCTAssertEqual(doc.pages[0].strokes.filter(\.isMarker).count, 1)
-        XCTAssertEqual(doc.pages[0].textNotes.map(\.text), ["主格"])
-        let settings = doc.pages[0].layerSettings
-        XCTAssertEqual(settings.activeInkLayerID, PageLayerSettings.baseLayerID, "書くレイヤーは変えない")
-        XCTAssertEqual(settings.strokes(doc.pages[0].strokes, inLayer: ExplainKeep.layerID).count, 2)
-        // 保存の形は今のまま（書いて読んでも同じ）。レイヤーごと消せば元の線だけになる。
-        let data = try JSONEncoder().encode(doc.pages[0])
-        let back = try JSONDecoder().decode(StudyPage.self, from: data)
-        XCTAssertEqual(back.strokes.count, 3)
-        XCTAssertEqual(back.layerSettings, settings)
-        // もう一度残しても、レイヤーは増えない。
-        ExplainKeep.apply(player.marks, to: &doc)
-        XCTAssertEqual(doc.pages[0].layerSettings.inkLayers.count, 2)
-        var removed = doc.pages[0]
-        XCTAssertTrue(removed.removeInkLayer(id: ExplainKeep.layerID))
-        XCTAssertEqual(removed.strokes, [own])
+        XCTAssertEqual(player.state, .finished)
+        let strokes = player.marks.map(ExplainKeep.strokes)
+        XCTAssertEqual(strokes.map(\.count), [1, 1, 4], "文字も字の画ごとの線（空白は線にしない）")
+        XCTAssertEqual(strokes.joined().filter(\.isMarker).count, 1)
+        for stroke in strokes.joined() {
+            XCTAssertTrue(stroke.extra.isEmpty, "本人の線に無い印は付けない")
+            XCTAssertNil(stroke.shape)
+            XCTAssertGreaterThan(stroke.points.count, 1)
+        }
+        XCTAssertLessThan(strokes[0][0].width, 3)
+        // 線にできない字は、書けたふりをせずに断る。
+        let text = message { _ = try ready(#"[{"do":[{"type":"write","text":"雪☃","at":[0.5,0.5]}]}]"#) }
+        XCTAssertTrue(text.contains("「☃」"), text)
+    }
+
+    func testEachMarkGoesIntoTheNoteOnce() async throws {
+        let player = ExplainPlayer(voice: FakeVoice())
+        player.setSpeaksAloud(false)
+        let writer = ExplainWriter()
+        var note: [(String, Int)] = []
+        var open = true
+        var clock = 0.0
+        func play(_ seconds: Double) {
+            for _ in 0..<Int(seconds * 60) {
+                player.advance(1.0 / 60)
+                clock += 1.0 / 60
+                writer.settle(player, now: clock) { page, strokes in
+                    guard open else { return false }
+                    note.append((page, strokes.count))
+                    return true
+                }
+            }
+        }
+        player.append(try ready(#"[{"do":[{"type":"circle","box":[0.1,0.1,0.1,0.05]},{"type":"underline","box":[0.5,0.5,0.1,0.02]}],"pause":0}]"#))
+        play(0.1)
+        XCTAssertTrue(note.isEmpty, "書き終わるまで入れない")
+        // 本人が書いている間は待ち、離したら入れる（重ねた絵は出たまま）。
+        open = false
+        play(4)
+        XCTAssertEqual(player.state, .finished)
+        XCTAssertEqual(player.marks.count, 2)
+        XCTAssertEqual(player.markCount, 2)
+        open = true
+        play(0.05)
+        XCTAssertEqual(note.map(\.1), [2])
+        XCTAssertEqual(player.marks.count, 2, "ノートの線が出るまで、少し残す")
+        play(0.4)
+        XCTAssertTrue(player.marks.isEmpty)
+        XCTAssertEqual(player.markCount, 2)
+        // もう一度: 書いて見せるが、ノートには2本目を入れない。
+        player.back()
+        play(4)
+        XCTAssertEqual(note.count, 1)
+        XCTAssertTrue(player.marks.isEmpty)
+        // 続きは足される。まとめて元に戻した後にもう一度見せたら、また入れる。
+        player.append(try ready(#"[{"do":[{"type":"circle","box":[0.3,0.3,0.1,0.05]}],"pause":0}]"#))
+        play(3)
+        XCTAssertEqual(note.count, 2)
+        XCTAssertEqual(player.markCount, 3)
+        player.forgetWritten()
+        player.back()
+        play(3)
+        XCTAssertEqual(note.count, 3)
+        // 新しい解説の書き込みは、前の回と別に数える。
+        let before = player.run
+        player.replace(with: try ready(#"[{"do":[{"type":"circle","box":[0.1,0.1,0.1,0.05]}],"pause":0}]"#))
+        XCTAssertGreaterThan(player.run, before)
+        play(3)
+        XCTAssertEqual(note.count, 4)
+        XCTAssertEqual(player.markCount, 1)
+    }
+
+    // MARK: 字を線にする
+
+    private func bitmap(_ rows: [String], times k: Int) -> ExplainBitmap {
+        let on = rows.flatMap { row in Array(repeating: row.flatMap { Array(repeating: $0 == "#", count: k) }, count: k).flatMap { $0 } }
+        return ExplainBitmap(width: rows[0].count * k, height: rows.count * k, on: on)
+    }
+
+    func testAFilledLetterBecomesPenLines() async throws {
+        // 十: 縦と横の2本。
+        let cross = ExplainLetters.centerlines(bitmap([".......", "...#...", "...#...", ".#####.", "...#...", "...#...", "......."], times: 8))
+        XCTAssertEqual(cross.count, 2)
+        for line in cross { XCTAssertGreaterThan(ExplainGeometry.length(line), 30) }
+        // 口: ひと続きの輪。
+        let ring = ExplainLetters.centerlines(bitmap([".......", ".#####.", ".#...#.", ".#...#.", ".#...#.", ".#####.", "......."], times: 8))
+        XCTAssertEqual(ring.count, 1)
+        XCTAssertEqual(ExplainGeometry.length(ring[0]), 128, accuracy: 24)
+        // 点は短い線（遠くまで延びない）。何も無ければ線も無い。
+        let dot = ExplainLetters.centerlines(bitmap([".....", ".....", "..#..", ".....", "....."], times: 8))
+        XCTAssertEqual(dot.count, 1)
+        XCTAssertLessThan(ExplainGeometry.length(dot[0]), 14)
+        XCTAssertTrue(ExplainLetters.centerlines(bitmap(["..", ".."], times: 8)).isEmpty)
     }
 
     // MARK: 命令の口
@@ -332,12 +532,13 @@ final class ExplainTests: XCTestCase {
     private var now = Date(timeIntervalSince1970: 1_797_044_400)
 
     private func center(_ stage: ExplainStage?, open: SecretaryOpenPage?, repo: InMemorySecretaryRepository,
-                        find: @escaping @MainActor (StudyPage, [String]) async -> [String: [CGRect]] = { _, _ in [:] })
+                        find: @escaping @MainActor (StudyPage, [String]) async -> [String: [ExplainPlace]] = { _, _ in [:] })
         -> (SecretaryActionCenter, InMemorySecretaryTransport) {
         let transport = InMemorySecretaryTransport(device: "ipad-1")
         var registry = SecretaryActionRegistry.standard()
         registry.add(SecretaryExplainActions.definitions, SecretaryExplainActions.handlers(SecretaryExplainEnvironment(
-            openPage: { open }, isLocked: { $0 == "locked" }, find: find, stage: { stage })))
+            openPage: { open }, isLocked: { $0 == "locked" }, find: find, glyph: { character, _ in Self.glyph(character) },
+            stage: { stage })))
         let center = SecretaryActionCenter(transport: transport, repo: repo, registry: registry, clock: { [unowned self] in self.now })
         center.claimSettle = 0
         return (center, transport)
@@ -353,7 +554,7 @@ final class ExplainTests: XCTestCase {
         return c.1.value(SecretaryActionCenter.resPrefix + id)?.object
     }
 
-    func testPlayStartsAtOnceAndDoesNotTouchTheNote() async throws {
+    func testPlayStartsAtOnceWithoutACard() async throws {
         var doc = StudyDocument.blank(title: "英語", id: "n1")
         doc.pages = [page("p1"), page("p2")]
         let repo = InMemorySecretaryRepository([doc])
@@ -361,7 +562,7 @@ final class ExplainTests: XCTestCase {
         var asked: [String] = []
         let c = center(stage, open: SecretaryOpenPage(document: doc, pageIndex: 1), repo: repo) { page, words in
             asked = [page.id] + words
-            return ["who": [CGRect(x: 100, y: 100, width: 40, height: 20)]]
+            return ["who": [ExplainPlace(CGRect(x: 100, y: 100, width: 40, height: 20))]]
         }
         let res = try await send("c1", "explain_play", #"{"steps":[{"say":"ここの who を見て","do":[{"type":"circle","find":"who","on":"who"}]}],"speed":1.2}"#, c)
         XCTAssertEqual(res?["state"], "done", res?["summary"]?.string ?? "")
@@ -381,6 +582,15 @@ final class ExplainTests: XCTestCase {
         XCTAssertEqual(paused?["data"]?["state"], "paused")
         let state = try await send("c4", "explain_state", "{}", c)
         XCTAssertEqual(state?["data"]?["steps"]?.integer, 2)
+        // まとめて元に戻す。後に本人の書き込みがあれば、断って何もしない。
+        let undone = try await send("c4b", "explain_control", #"{"do":"undo"}"#, c)
+        XCTAssertEqual(undone?["state"], "done")
+        XCTAssertEqual(undone?["data"]?["marks"]?.integer, 0)
+        stage.canUndo = false
+        let kept = try await send("c4c", "explain_control", #"{"do":"undo"}"#, c)
+        XCTAssertTrue(kept?["summary"]?.string?.contains("まとめて戻せません") ?? false)
+        let gone = try await send("c4d", "explain_control", #"{"do":"clear"}"#, c)
+        XCTAssertEqual(gone?["state"], "failed")
         _ = try await send("c5", "explain_control", #"{"do":"close"}"#, c)
         XCTAssertEqual(stage.closed, 1)
         let none = try await send("c6", "explain_control", #"{"do":"pause"}"#, c)
@@ -409,6 +619,17 @@ final class ExplainTests: XCTestCase {
         doc.id = "locked"
         let locked = try await send("e", "explain_play", steps + "}", center(stage, open: SecretaryOpenPage(document: doc, pageIndex: 0), repo: repo))
         XCTAssertTrue(locked?["summary"]?.string?.contains("ロック") ?? false)
+        // 本人が書くレイヤーをロックしていたら、書かない（指すだけならできる）。
+        doc.id = "n1"
+        stage.ready = true
+        var settings = doc.pages[0].layerSettings
+        settings.updateInkLayer(id: PageLayerSettings.baseLayerID) { $0.locked = true }
+        doc.pages[0].layerSettings = settings
+        let shut = SecretaryOpenPage(document: doc, pageIndex: 0)
+        let noInk = try await send("f", "explain_play", #"{"steps":[{"do":[{"type":"circle","box":[0.1,0.1,0.1,0.1]}]}]}"#, center(stage, open: shut, repo: repo))
+        XCTAssertTrue(noInk?["summary"]?.string?.contains("書くレイヤー") ?? false)
+        let point = try await send("g", "explain_play", #"{"steps":[{"do":[{"type":"move","at":[0.1,0.1]}]}]}"#, center(stage, open: shut, repo: repo))
+        XCTAssertEqual(point?["state"], "done")
     }
 
     func testAfterACommandForThisDeviceTheNextOneIsLookedForEverySecond() async throws {
@@ -431,7 +652,7 @@ final class ExplainTests: XCTestCase {
         let stage = FakeStage(voice: FakeVoice())
         var registry = SecretaryActionRegistry.standard()
         registry.add(SecretaryExplainActions.definitions, SecretaryExplainActions.handlers(SecretaryExplainEnvironment(
-            openPage: { nil }, isLocked: { _ in false }, find: { _, _ in [:] }, stage: { stage })))
+            openPage: { nil }, isLocked: { _ in false }, find: { _, _ in [:] }, glyph: { _, _ in nil }, stage: { stage })))
         return SecretaryActionCenter(transport: transport, repo: InMemorySecretaryRepository([]), registry: registry)
     }
 
