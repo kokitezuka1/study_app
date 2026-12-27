@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @testable import PrintNoteNotes
 
 /// ノートの上の解説（台本の読み取り・場所合わせ・再生の順番・残す形・命令の口）。画面・声は使わない。
@@ -424,33 +427,97 @@ final class ExplainTests: XCTestCase {
         XCTAssertFalse(c.0.isBusy)
     }
 
-    /// 見張りを本当に回して、続けて来た命令を待たせないことを確かめる（いつもは 1.5 秒おき、続く間は 0.05 秒おきにして）。
-    func testTheWatchSpeedsUpWhileCommandsKeepComing() async throws {
-        let transport = InMemorySecretaryTransport(device: "ipad-1")
+    private func watcher(_ transport: InMemorySecretaryTransport) -> SecretaryActionCenter {
         let stage = FakeStage(voice: FakeVoice())
         var registry = SecretaryActionRegistry.standard()
         registry.add(SecretaryExplainActions.definitions, SecretaryExplainActions.handlers(SecretaryExplainEnvironment(
             openPage: { nil }, isLocked: { _ in false }, find: { _, _ in [:] }, stage: { stage })))
-        let center = SecretaryActionCenter(transport: transport, repo: InMemorySecretaryRepository([]), registry: registry)
-        center.pollInterval = 1.5
+        return SecretaryActionCenter(transport: transport, repo: InMemorySecretaryRepository([]), registry: registry)
+    }
+
+    /// 命令を置いてから、結果が書かれるまでの秒数。
+    private func roundTrip(_ id: String, _ transport: InMemorySecretaryTransport) async throws -> TimeInterval {
+        let began = Date()
+        transport.put(SecretaryActionCenter.cmdPrefix + id, .object([
+            "action": "explain_state", "args": [:], "device": "ipad-1", "at": .string(SecretaryTime.jstISO(began))]))
+        while transport.value(SecretaryActionCenter.resPrefix + id)?["state"] != "done", Date().timeIntervalSince(began) < 6 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        return Date().timeIntervalSince(began)
+    }
+
+    /// 見張りを本当に回して、最初の命令も続きの命令も長く待たせないことを確かめる（全部の見回りは30秒おきにして、当てにしない）。
+    func testTheFirstCommandAndTheNextOnesArePickedUpQuickly() async throws {
+        let transport = InMemorySecretaryTransport(device: "ipad-1")
+        let center = watcher(transport)
+        center.pollInterval = 30
+        center.quickPollInterval = 0.4
         center.busyPollInterval = 0.05
+        center.savesPower = { false }
         await center.start()
         defer { center.stop() }
-        func wait(_ id: String) async throws -> TimeInterval {
-            let began = Date()
-            transport.put(SecretaryActionCenter.cmdPrefix + id, .object([
-                "action": "explain_state", "args": [:], "device": "ipad-1", "at": .string(SecretaryTime.jstISO(began))]))
-            while transport.value(SecretaryActionCenter.resPrefix + id)?["state"] != "done", Date().timeIntervalSince(began) < 5 {
-                try await Task.sleep(nanoseconds: 10_000_000)
-            }
-            return Date().timeIntervalSince(began)
-        }
-        let first = try await wait("c1")
-        XCTAssertGreaterThan(first, 0.5)
-        XCTAssertLessThan(first, 3)
+        let first = try await roundTrip("c1", transport)
+        XCTAssertLessThan(first, 1.2)
         for i in 2...6 {
-            let next = try await wait("c\(i)")
-            XCTAssertLessThan(next, 0.8)
+            let next = try await roundTrip("c\(i)", transport)
+            XCTAssertLessThan(next, 0.35)
         }
+    }
+
+    func testTheWatchSlowsDownToSavePowerAndWhenTheServerIsAway() async throws {
+        let transport = InMemorySecretaryTransport(device: "ipad-1")
+        let center = watcher(transport)
+        center.savesPower = { false }
+        XCTAssertEqual(center.nextWait(sinceScan: 0, reachable: true), 3)
+        XCTAssertEqual(center.nextWait(sinceScan: 13, reachable: true), 2)
+        XCTAssertEqual(center.nextWait(sinceScan: 0, reachable: false), 15)
+        center.savesPower = { true }
+        XCTAssertEqual(center.nextWait(sinceScan: 0, reachable: true), 15)
+        _ = try await roundTripByHand("c1", transport, center)
+        XCTAssertEqual(center.nextWait(sinceScan: 0, reachable: true), 1, "解説の間は、低電力モードでも速く")
+        transport.failing = true
+        let away = await center.scanNewest()
+        XCTAssertFalse(away)
+        transport.failing = false
+        // 読めなかった間に来た命令も、つながれば動く。
+        let after = try await roundTripByHand("c2", transport, center)
+        XCTAssertEqual(after, "done")
+    }
+
+    private func roundTripByHand(_ id: String, _ transport: InMemorySecretaryTransport, _ center: SecretaryActionCenter) async throws -> String? {
+        transport.put(SecretaryActionCenter.cmdPrefix + id, .object([
+            "action": "explain_state", "args": [:], "device": "ipad-1", "at": .string(SecretaryTime.jstISO(Date()))]))
+        await center.scanNewest()
+        return transport.value(SecretaryActionCenter.resPrefix + id)?["state"]?.string
+    }
+
+    /// 数秒おきの見張りは、サーバーにキーだけを頼む（範囲で絞る。合言葉はヘッダーだけ）。
+    func testTheQuickWatchAsksTheServerForKeysOnly() async throws {
+        final class Server: NotifyHTTPTransport, @unchecked Sendable {
+            var requests: [URLRequest] = []
+            var status = 200
+            func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+                requests.append(request)
+                let body = #"{"items":[{"key":"secretary:appcmd:c2"},{"key":"secretary:appcmd:c1"},{"key":"secretary:appres:c1"}]}"#
+                return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+            }
+        }
+        let server = Server()
+        let transport = HomeKVSecretaryTransport(baseURL: URL(string: "https://home.example")!, passphrase: "himitsu", device: "ipad-1", transport: server)
+        let keys = try await transport.listKeys(prefix: SecretaryActionCenter.cmdPrefix, limit: 5)
+        XCTAssertEqual(keys, ["secretary:appcmd:c2", "secretary:appcmd:c1"])
+        let url = try XCTUnwrap(server.requests.first?.url)
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(items.first { $0.name == "fields" }?.value, "key")
+        XCTAssertEqual(items.first { $0.name == "perPage" }?.value, "5")
+        XCTAssertEqual(items.first { $0.name == "filter" }?.value,
+                       #"key >= "secretary:appcmd:" && key < "secretary:appcmd;" && deleted != true"#)
+        XCTAssertFalse(url.absoluteString.contains("himitsu"))
+        // サーバーが断ったら例外（見張りは、いつもの15秒おきに戻る）。
+        server.status = 400
+        do {
+            _ = try await transport.listKeys(prefix: SecretaryActionCenter.cmdPrefix, limit: 5)
+            XCTFail("例外になるはず")
+        } catch {}
     }
 }

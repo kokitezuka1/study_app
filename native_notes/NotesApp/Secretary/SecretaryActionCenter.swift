@@ -94,10 +94,15 @@ final class SecretaryActionCenter {
     var staleRunning: TimeInterval = 10 * 60
     /// 前面にいる間、新しい命令を見に行く間隔。
     var pollInterval: TimeInterval = 15
-    /// 命令が続いて来そうな間（この端末あての命令が来てから `busyWindow` 秒）は、この間隔で新しい命令だけを見に行く。
-    /// 話しながらの解説などで、次の命令を最大15秒待たせないため。
+    /// 前面にいる間、新しい命令のキーだけを見に行く間隔（最初の命令も長く待たせないため）。
+    var quickPollInterval: TimeInterval = 3
+    /// 命令が続いて来そうな間（この端末あての命令が来てから `busyWindow` 秒）の、その間隔。
     var busyPollInterval: TimeInterval = 1
     var busyWindow: TimeInterval = 90
+    /// 電池を節約する時（低電力モード）は、いつもの間隔（`pollInterval`）だけにする。
+    var savesPower: @MainActor () -> Bool = { ProcessInfo.processInfo.isLowPowerModeEnabled }
+    /// 数秒おきの見張りで、もう見たキー（中身を何度も取りに行かないため。取りこぼしは `scanPending` が拾う）。
+    private var glanced: Set<String> = []
     private var busyUntil: Date?
     /// 画面を開く口（アプリの外枠が付ける）。開けなければ例外を投げる。
     var openHandler: (@MainActor (SecretaryObject) throws -> Void)?
@@ -183,19 +188,21 @@ final class SecretaryActionCenter {
         guard foreground, pollInterval > 0 else { return }
         pollTask = Task { [weak self] in
             var sinceScan = 0.0, sincePresence = 0.0
+            // つながらない間は、数秒おきに頼み続けない。
+            var reachable = true
             while !Task.isCancelled {
-                let busy = self?.isBusy ?? false
-                let every = self?.pollInterval ?? 15
-                let seconds = busy ? min(self?.busyPollInterval ?? 1, every) : max(every - sinceScan, 0.1)
+                guard let seconds = self?.nextWait(sinceScan: sinceScan, reachable: reachable) else { return }
                 try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
                 guard !Task.isCancelled, let self else { return }
                 sinceScan += seconds
                 sincePresence += seconds
-                if sinceScan >= every {
+                if sinceScan >= self.pollInterval - 0.001 {
                     sinceScan = 0
                     await self.scanPending()
+                    // つながらなかった後は、いつもの見回りの時に1回だけ確かめ直す。
+                    if !reachable { reachable = await self.scanNewest() }
                 } else {
-                    await self.scanNewest()
+                    reachable = await self.scanNewest()
                 }
                 // 5分ごとに presence を書き直す。
                 if sincePresence >= 300 {
@@ -243,15 +250,31 @@ final class SecretaryActionCenter {
     /// 命令が続いて来そうな間か。
     var isBusy: Bool { busyUntil.map { clock() < $0 } ?? false }
 
-    /// 新しい数件だけを見る（続けて命令が来そうな間の、1秒ごとの見張り。取りこぼしは、いつもの間隔の `scanPending` が拾う）。
-    func scanNewest() async {
-        guard let rows = try? await transport.listKv(prefix: Self.cmdPrefix, limit: 5) else { return }
-        for row in rows.reversed() {
-            guard let cmd = row.data.object else { continue }
-            let id = String(row.key.dropFirst(Self.cmdPrefix.count))
-            if results[id] != nil { continue }
-            await receive(id, cmd)
+    /// 次に見に行くまでの秒数。
+    func nextWait(sinceScan: TimeInterval, reachable: Bool) -> TimeInterval {
+        let rest = max(pollInterval - sinceScan, 0.05)
+        guard reachable else { return rest }
+        if isBusy { return min(busyPollInterval, rest) }
+        return savesPower() ? rest : min(quickPollInterval, rest)
+    }
+
+    /// 新しい数件のキーだけを見て、まだ見ていない命令があれば受ける（数秒おきの見張り）。つながれば true。
+    @discardableResult
+    func scanNewest() async -> Bool {
+        guard let keys = try? await transport.listKeys(prefix: Self.cmdPrefix, limit: 5) else { return false }
+        for key in keys.reversed() where !glanced.contains(key) {
+            let id = String(key.dropFirst(Self.cmdPrefix.count))
+            guard results[id] == nil else {
+                glanced.insert(key)
+                continue
+            }
+            // 読めなかった命令は、見たことにしない（次にもう一度読む）。
+            guard let value = try? await transport.readKv(key) else { continue }
+            glanced.insert(key)
+            if let cmd = value.object { await receive(id, cmd) }
         }
+        if glanced.count > 200 { glanced = Set(keys) }
+        return true
     }
 
     /// 命令を1つずつ（順番に）処理する。

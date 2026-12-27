@@ -45,6 +45,14 @@ protocol SecretaryTransport: AnyObject, Sendable {
     func writeKv(_ key: String, _ value: SecretaryJSON?) async throws
     /// キーの頭が `prefix` の行（新しい順）。
     func listKv(prefix: String, limit: Int) async throws -> [SecretaryKVRow]
+    /// キーだけ（新しい順）。数秒おきの見張りで、中身まで毎回受け取らないため。
+    func listKeys(prefix: String, limit: Int) async throws -> [String]
+}
+
+extension SecretaryTransport {
+    func listKeys(prefix: String, limit: Int) async throws -> [String] {
+        try await listKv(prefix: prefix, limit: limit).map(\.key)
+    }
 }
 
 // MARK: - 端末の中だけ（サーバーなし・テスト）
@@ -151,7 +159,7 @@ final class HomeKVSecretaryTransport: SecretaryTransport, @unchecked Sendable {
         return String(digest.map { String(format: "%02x", $0) }.joined().prefix(15))
     }
 
-    private func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: SecretaryJSON? = nil) async throws -> (Int, SecretaryJSON?) {
+    fileprivate func request(_ method: String, _ path: String, query: [URLQueryItem] = [], body: SecretaryJSON? = nil) async throws -> (Int, SecretaryJSON?) {
         // アドレスごとの URL（文字の形で覚える。最後につながったアドレスは、ほかの機能と共通）。
         var urls: [String: URL] = [:]
         for base in baseURLs {
@@ -185,7 +193,7 @@ final class HomeKVSecretaryTransport: SecretaryTransport, @unchecked Sendable {
         HomeServerDefaults.cleanList([url.absoluteString]).first ?? url.absoluteString
     }
 
-    private static func message(_ json: SecretaryJSON?) -> String {
+    fileprivate static func message(_ json: SecretaryJSON?) -> String {
         json?["message"]?.string ?? json?["error"]?.string ?? ""
     }
 
@@ -232,6 +240,24 @@ final class HomeKVSecretaryTransport: SecretaryTransport, @unchecked Sendable {
             guard let key = row["key"]?.string, key.hasPrefix(prefix), let data = row["data"], data.object != nil else { return nil }
             return SecretaryKVRow(key: key, data: data)
         }
+    }
+}
+
+extension HomeKVSecretaryTransport {
+    /// キーだけを受け取る（`fields`）。範囲で絞るので、サーバーは kv の全部の行を読まずに済む。
+    func listKeys(prefix: String, limit: Int) async throws -> [String] {
+        let safe = prefix.replacingOccurrences(of: "\"", with: "")
+        guard let last = safe.unicodeScalars.last, let after = Unicode.Scalar(last.value + 1) else { return [] }
+        let end = String(safe.dropLast()) + String(after)
+        let (code, json) = try await request("GET", "api/collections/kv/records", query: [
+            URLQueryItem(name: "perPage", value: "\(max(1, min(limit, 100)))"),
+            URLQueryItem(name: "sort", value: "-updated"),
+            URLQueryItem(name: "skipTotal", value: "1"),
+            URLQueryItem(name: "fields", value: "key"),
+            URLQueryItem(name: "filter", value: "key >= \"\(safe)\" && key < \"\(end)\" && deleted != true"),
+        ])
+        guard (200..<300).contains(code) else { throw SecretaryTransportError.badResponse(code, Self.message(json)) }
+        return (json?["items"]?.array ?? []).compactMap { $0["key"]?.string }.filter { $0.hasPrefix(prefix) }
     }
 }
 
