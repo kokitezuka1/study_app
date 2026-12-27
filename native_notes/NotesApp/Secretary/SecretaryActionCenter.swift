@@ -94,6 +94,11 @@ final class SecretaryActionCenter {
     var staleRunning: TimeInterval = 10 * 60
     /// 前面にいる間、新しい命令を見に行く間隔。
     var pollInterval: TimeInterval = 15
+    /// 命令が続いて来そうな間（この端末あての命令が来てから `busyWindow` 秒）は、この間隔で新しい命令だけを見に行く。
+    /// 話しながらの解説などで、次の命令を最大15秒待たせないため。
+    var busyPollInterval: TimeInterval = 1
+    var busyWindow: TimeInterval = 90
+    private var busyUntil: Date?
     /// 画面を開く口（アプリの外枠が付ける）。開けなければ例外を投げる。
     var openHandler: (@MainActor (SecretaryObject) throws -> Void)?
     /// ノートのほかに触るもの（フォルダ・単語カード・予定など）。nil ならアプリのもの（`SecretaryResources.current`）。
@@ -177,16 +182,24 @@ final class SecretaryActionCenter {
         pollTask?.cancel()
         guard foreground, pollInterval > 0 else { return }
         pollTask = Task { [weak self] in
-            var beats = 0
+            var sinceScan = 0.0, sincePresence = 0.0
             while !Task.isCancelled {
-                let seconds = self?.pollInterval ?? 15
+                let busy = self?.isBusy ?? false
+                let every = self?.pollInterval ?? 15
+                let seconds = busy ? min(self?.busyPollInterval ?? 1, every) : max(every - sinceScan, 0.1)
                 try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
                 guard !Task.isCancelled, let self else { return }
-                beats += 1
-                await self.scanPending()
+                sinceScan += seconds
+                sincePresence += seconds
+                if sinceScan >= every {
+                    sinceScan = 0
+                    await self.scanPending()
+                } else {
+                    await self.scanNewest()
+                }
                 // 5分ごとに presence を書き直す。
-                if Double(beats) * seconds >= 300 {
-                    beats = 0
+                if sincePresence >= 300 {
+                    sincePresence = 0
                     try? await self.writePresence()
                 }
             }
@@ -224,6 +237,20 @@ final class SecretaryActionCenter {
         for row in rows.reversed() {
             guard let cmd = row.data.object else { continue }
             await receive(String(row.key.dropFirst(Self.cmdPrefix.count)), cmd)
+        }
+    }
+
+    /// 命令が続いて来そうな間か。
+    var isBusy: Bool { busyUntil.map { clock() < $0 } ?? false }
+
+    /// 新しい数件だけを見る（続けて命令が来そうな間の、1秒ごとの見張り。取りこぼしは、いつもの間隔の `scanPending` が拾う）。
+    func scanNewest() async {
+        guard let rows = try? await transport.listKv(prefix: Self.cmdPrefix, limit: 5) else { return }
+        for row in rows.reversed() {
+            guard let cmd = row.data.object else { continue }
+            let id = String(row.key.dropFirst(Self.cmdPrefix.count))
+            if results[id] != nil { continue }
+            await receive(id, cmd)
         }
     }
 
@@ -309,6 +336,10 @@ final class SecretaryActionCenter {
             await fail(id, "知らない命令です: \(name)", error: "知らない命令: \(name)")
             return
         }
+        if let limit = def.staleAfter, let at, clock().timeIntervalSince(at) > limit {
+            await fail(id, "出してから時間がたっていたので実行しませんでした（もう一度出してください）", error: "時間切れ")
+            return
+        }
         let args = cmd["args"]?.object ?? [:]
         if def.needsDevice && !directed {
             await fail(id, "\(name) は端末（device）の指定が必要です", error: "device の指定が必要です")
@@ -316,6 +347,7 @@ final class SecretaryActionCenter {
         }
         do {
             try def.validate(args)
+            if directed { busyUntil = clock().addingTimeInterval(busyWindow) }
             let ctx = context(id)
             let plan = try await handler(ctx, args)
             if def.readOnly {

@@ -113,6 +113,8 @@ struct SecretaryActionDefinition: Sendable {
     var confirmTitle: String?
     /// 消す・ゴミ箱へ入れるなど、取り消しに気をつけたい命令（任せるモードでも必ず確かめる）。
     var destructive = false
+    /// 出されてからこの秒数を過ぎたら動かさない（その場で見るためのもの。後でアプリを開いた時に急に動き出さないように）。
+    var staleAfter: TimeInterval?
 
     /// 本人の確認が要るか（データを変える命令はすべて）。
     var needsConfirmation: Bool { !readOnly }
@@ -245,6 +247,7 @@ struct SecretaryActionRegistry {
         registry.add(SecretaryAgendaActions.definitions, SecretaryAgendaActions.handlers())
         registry.add(SecretaryPDFTocActions.definitions, SecretaryPDFTocActions.handlers())
         registry.add(SecretaryPageImageActions.definitions, SecretaryPageImageActions.handlers(.app))
+        registry.add(SecretaryExplainActions.definitions, SecretaryExplainActions.handlers(.app))
         // まとめて実行は、ほかの命令がそろってから足す（中で使う表を持つため）。
         SecretaryBatchAction.install(into: &registry)
         return registry

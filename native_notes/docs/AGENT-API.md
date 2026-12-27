@@ -22,6 +22,7 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
   - `SecretaryAgendaActions`（予定・目標）
   - `SecretaryPDFTocActions`（PDF の取り込み・目次を直す）
   - `SecretaryPageImageActions`（今開いている画面・ページの絵）
+  - `SecretaryExplainActions`（ノートの上の解説）
   - `SecretaryBatchAction`（まとめて実行）
 - ノートのほかに触るもの（フォルダ・カード・予定・目標・録音・画像と PDF の置き場所・サーバーのファイル置き場 blobs を読む口）は `SecretaryResources` で渡す。アプリでは `AppServices` から作り、テストではメモリだけのものを `SecretaryActionCenter.resources`（または `SecretaryResources.override`）に入れる。無いものを使う命令は「この端末ではまだ使えません」で断る。
 - 新しく作るものの id は `<命令id>-<連番>`（`SecretaryActionContext.newID()`）。同じ命令を2回実行しても同じ id になるので、2回目は「すでに…してあります」で何もしない。
@@ -130,6 +131,34 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
 - 背景がまだこの端末に無いときは `backgroundMissing: true`（書いたものだけの絵）。
 - ロックしたノートは断る。エージェント（アプリの中の AI）には出さない（自分の `look_at_pages` を使う）。
 
+#### ノートの上の解説（`explain_play`・`explain_control`・`explain_state`）
+
+| 命令 | 種類 | 引数（* は必須） | 説明 |
+|---|---|---|---|
+| `explain_play` | 読む・端末指定 | `steps`*, `note`, `page`, `mode`, `aloud`, `speed` | 開いているページの上で解説する（端末が文を読み上げながら、カーソル・丸・下線・矢印・文字を出す） |
+| `explain_control` | 読む・端末指定 | `do`* | pause・resume・back（今の手順をもう一度）・clear（書き込みを消す）・close（終わり） |
+| `explain_state` | 読む・端末指定 | — | どこまで進んだか（`state`・`step`・`steps`・`remainingSeconds`） |
+
+```json
+{"steps": [
+  {"say": "まず、この who を見て。", "do": [{"type": "circle", "find": "who", "box": [0.31, 0.22, 0.05, 0.02], "on": "who"}]},
+  {"say": "後ろにすぐ動詞が来ているから、主格だね。", "do": [
+    {"type": "underline", "find": "lives", "on": "動詞"},
+    {"type": "write", "text": "主格", "find": "who", "on": "主格"}]}
+], "speed": 1.1}
+```
+
+- 解説1区切り分を1つの命令で受け取り、この端末が声と動きを合わせて再生する（`NotesApp/Explain/`）。命令はすぐ終わり、再生は後で進む。手順は30個、1手順の動きは12個、`say` は300字まで。
+- 動きの `type`: `move`（指す）・`circle`・`box`・`underline`・`highlight`（場所が要る）、`line`・`arrow`（`points`）、`write`（`text`。`at` は文字の左上、`find`・`box` ならそのすぐ下）、`wait`（`seconds`）、`clear`（このページの解説の書き込みを消す）。
+- 場所は `find`（ページの中の文字。端末で読み取った位置に合わせる。1行の中の短い語）か、`box`・`at`（`page_image` の全体の絵に対する割合）。両方書くと、`box` に近い所のその文字に合わせ、見つからなければ `box` を使う。`find` だけで見つからなければ、全体を断る。
+- `on` は話す文の中の語。声がそこまで来たら動きを始める。書かない動きは、手順の始めから順に。
+- 書き込みは画面に重ねるだけで、ノートのデータ・本人の手書きは変えない（`page_image` の絵にも入らない）。残すのは本人が画面の「ノートに残す」を押した時だけで、線は「Duetの解説」という手書きのレイヤー、文字はテキストボックスになる（元に戻せる）。
+- 出してから2分を過ぎた命令は動かさない（`staleAfter`。後でアプリを開いた時に急に話し出さないように）。
+
+#### 続けて命令が来る時の速さ
+
+ふだんは15秒おきに新しい命令を見に行く。この端末あての命令が来てから90秒の間は、1秒おきに新しい数件だけを見に行く（`busyPollInterval`・`busyWindow`）。
+
 ### ノート・ページ・中身（前からある命令）
 | 命令 | 種類 | 引数（* は必須） | 説明 |
 |---|---|---|---|
@@ -229,7 +258,7 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
 
 - `page_set_template` の `paper` は今のアプリと同じ用紙の種類（blank / horizontalLines / verticalLines / grid / dotGrid）。紙の色は Swift だけの `paperColor`（white / yellow / dark）。
 - `card_add` の `note`・`page` は Swift だけ。カードの `note_id`・`page_id` に入る（ノートへ戻るため）。
-- Swift だけの命令: `toc_add`・`toc_delete`・`toc_merge`・`notes_search`・`page_read`・`note_outline_read`・`note_export_text`・`subjects_list`・`cards_list`・`recordings_list`・`note_merge`・`folder_move`・`page_reset_background`・`page_clear_ink`・`ink_delete`・`image_add`・`image_move`・`image_delete`・`sticker_set`・`sticker_delete`・`text_style`・`deck_delete`・`cards_add_many`・`card_move`・`batch`。
+- Swift だけの命令: `toc_add`・`toc_delete`・`toc_merge`・`notes_search`・`page_read`・`note_outline_read`・`note_export_text`・`explain_play`・`explain_control`・`explain_state`・`subjects_list`・`cards_list`・`recordings_list`・`note_merge`・`folder_move`・`page_reset_background`・`page_clear_ink`・`ink_delete`・`image_add`・`image_move`・`image_delete`・`sticker_set`・`sticker_delete`・`text_style`・`deck_delete`・`cards_add_many`・`card_move`・`batch`。
 - 予定の項目を足す・書き換える命令は無い（予定は家のサーバーが作る）。印（できた・隠す）だけを変える。
 - `toc_generate` は見出しの規則だけで作る（今のアプリは AI で章にまとめる。結果の `usedAi` はいつも false）。
 - `pdf_import`・`pdf_append` の `data`（base64 で直接渡す）は Swift だけ。今のアプリは `blob` だけ。
