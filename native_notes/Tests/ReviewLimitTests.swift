@@ -153,7 +153,8 @@ final class ReviewLimitTests: XCTestCase {
         XCTAssertEqual(p(kobun), .high)
         XCTAssertEqual(p(exam), .low)
         XCTAssertEqual(p(DeckInfo(id: "w", title: "単語", subject: "英語")), .normal)
-        XCTAssertEqual(p(DeckInfo(id: "miss-1", title: "間違えた問題", subject: "英語")), .high)
+        XCTAssertEqual(p(DeckInfo(id: "miss-1", title: "間違えた問題", subject: "英語")), .top)
+        XCTAssertEqual(p(DeckInfo(id: "c", title: "古文単語", subject: "古文")), .top)
         ReviewLimitSettings.setSubjectOverride(.high, for: "英語", defaults: d)
         XCTAssertEqual(p(DeckInfo(id: "w", title: "単語", subject: "英語")), .high)
         XCTAssertEqual(p(exam), .low, "題で決まる束は、教科の設定より先")
@@ -167,6 +168,39 @@ final class ReviewLimitTests: XCTestCase {
         XCTAssertEqual(ReviewLimitSettings.limit(defaults: d), 100)
         ReviewLimitSettings.setLimit(nil, defaults: d)
         XCTAssertNil(ReviewLimitSettings.limit(defaults: d))
+    }
+
+    func testTopDeckTakesItsCardsFirst() {
+        let store = CardStore(device: "ipad")
+        add(store, "core", subject: "古文", title: "古文単語", due: 60)
+        add(store, "kobunGrammar", subject: "古文", due: 300)
+        add(store, "kanbun", subject: "漢文", due: 300)
+        add(store, "words", subject: "英語", due: 500)
+        let picks = store.reviewPicks(limit: 100, now: now, calendar: calendar)
+        let c = counts(picks.today)
+        XCTAssertEqual(picks.today.count, 100)
+        XCTAssertEqual(c["core"], 60, "最優先の束は、期限が来た分を全部")
+        XCTAssertEqual(picks.today.first?.deck, "core")
+        XCTAssertEqual(c["kobunGrammar"], c["kanbun"], "残りの枠は、今までどおり教科で分ける")
+        XCTAssertGreaterThan(c["words"] ?? 0, 0)
+        XCTAssertEqual(counts(store.reviewPicks(limit: 40, now: now, calendar: calendar).today), ["core": 40], "上限は超えない")
+        // 最優先を途中までめくっても、残りはまだ先に出る。
+        for item in picks.today.prefix(20) { store.answer(item.deck, item.card.id, grade: .good, now: now) }
+        let rest = store.reviewPicks(limit: 100, now: now.addingTimeInterval(60), calendar: calendar)
+        XCTAssertEqual(rest.today.count, 80)
+        XCTAssertEqual(counts(rest.today)["core"], 40)
+        XCTAssertTrue(Set(rest.today.map(StudySession.resumeKey)).isDisjoint(with: rest.more.map(StudySession.resumeKey)))
+    }
+
+    func testCardsNeverOpenedComeAfterReviews() {
+        let store = CardStore(device: "ipad")
+        add(store, "words", subject: "英語", due: 20)
+        let old = store.cardsOf("words")
+        store.setDeck(DeckInfo(id: "words", title: "words", subject: "英語"), cards:
+            (0..<30).map { Flashcard(id: "new:\($0)", front: "n\($0)", answer: "a", dueFrom: "2030-01-01") } + old)
+        let ids = store.reviewPicks(limit: 25, now: now, calendar: calendar).today.map(\.card.id)
+        XCTAssertTrue(ids.prefix(20).allSatisfy { $0.hasPrefix("words:") }, "めくったことのあるカードが先")
+        XCTAssertTrue(ids.suffix(5).allSatisfy { $0.hasPrefix("new:") })
     }
 
     func testRestDeckIsLeftOut() {

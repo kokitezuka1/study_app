@@ -4,9 +4,11 @@ import Foundation
 // 前は期限の来たカードを全部、束の順に出していたので、たまると1000枚を超え、大事な教科も後ろに埋もれた。
 //
 // - 1日に出すのは上限まで。上限に入らないカードは消えず、期限も書き換えない。次の日からまた候補になる。
-// - 上限は、教科ごと → その中の束ごとに、出す量（優先・ふつう・少なめ・休み）の割合で分ける。
+// - 「最優先」の束（古文単語・間違えた問題）の、期限が来たカードを先に全部入れる。
+// - 残りの枠は、教科ごと → その中の束ごとに、出す量（優先・ふつう・少なめ・休み）の割合で分ける。
 //   カードが足りない教科の分は、ほかの教科に回る。
 // - 束の中は、次のテストの範囲・間違えた問題 → 忘れかけのカードの順。3枚に1枚は、苦手・長く待っているカード。
+//   まだ一度もめくっていないカード（日付だけが付いているもの）は、めくったことのあるカードの後。
 // - 出す量は、次に出すまでの間隔にも使う（優先は短め、少なめは広め）。単語・文法の違い（ReviewPace）に重ねる。
 // - 予定の「カード」（範囲の指定）とテストの範囲からめくる分は、ここを通らないので減らない。
 //   今日の予定に範囲で入っているカードは、予定の方で出すので「今日の復習」には入れない（二重に出さない）。
@@ -15,6 +17,8 @@ import Foundation
 // MARK: 出す量
 
 enum ReviewPriority: String, CaseIterable, Sendable {
+    /// 期限が来たカードを、上限の中でいちばん先に全部出す。
+    case top
     case high
     case normal
     case low
@@ -23,6 +27,7 @@ enum ReviewPriority: String, CaseIterable, Sendable {
 
     var label: String {
         switch self {
+        case .top: "最優先"
         case .high: "優先"
         case .normal: "ふつう"
         case .low: "少なめ"
@@ -30,9 +35,10 @@ enum ReviewPriority: String, CaseIterable, Sendable {
         }
     }
 
-    /// 1日の上限を分ける割合。
+    /// 1日の上限を分ける割合（最優先は分ける前に取るので、並べる順にだけ使う）。
     var weight: Int {
         switch self {
+        case .top: 9
         case .high: 8
         case .normal: 2
         case .low: 1
@@ -43,7 +49,7 @@ enum ReviewPriority: String, CaseIterable, Sendable {
     /// 思い出せる見込みの目標に足す分（大きいほど間隔が短い）。
     var retentionOffset: Double {
         switch self {
-        case .high: 0.02
+        case .top, .high: 0.02
         case .normal: 0
         case .low, .rest: -0.05
         }
@@ -52,11 +58,12 @@ enum ReviewPriority: String, CaseIterable, Sendable {
     private static let highSubjects = ["古文", "漢文", "古典", "国語", "現代文"]
     private static let lowSubjects = ["日本史"]
     private static let lowTitles = ["英検", "漢検"]
+    private static let topTitles = ["古文単語"]
 
     /// 束の題から決まるもの（教科の設定より先に見る）。無ければ nil。
     static func detect(title: String, deckId: String) -> ReviewPriority? {
         // 採点で×だった問題の束（GradingMistakes）。
-        if deckId.hasPrefix("miss-") { return .high }
+        if deckId.hasPrefix("miss-") || topTitles.contains(where: { title.contains($0) }) { return .top }
         return lowTitles.contains(where: { title.contains($0) }) ? .low : nil
     }
 
@@ -239,11 +246,18 @@ struct ReviewPicks: Equatable, Sendable {
         return out
     }
 
-    /// 教科に分けてから、その中の束に分ける（束の多い教科ばかりにならないように）。
+    /// 最優先の束に先に配り、残りを教科に分けてから、その中の束に分ける（束の多い教科ばかりにならないように）。
     private static func counts(_ pools: [ReviewDeckPool], total: Int) -> [Int] {
+        var out = [Int](repeating: 0, count: pools.count)
+        let top = pools.indices.filter { pools[$0].priority == .top }
+        let firsts = ReviewAllocation.share(total, among: top.map {
+            ReviewAllocation.Group(weight: 1, given: pools[$0].done, left: pools[$0].cards.count)
+        })
+        for (k, i) in top.enumerated() { out[i] = firsts[k] }
+        let total = total - firsts.reduce(0, +)
         var subjects: [String] = []
-        for p in pools where !subjects.contains(p.subject) { subjects.append(p.subject) }
-        let members = subjects.map { s in pools.indices.filter { pools[$0].subject == s } }
+        for p in pools where p.priority != .top && !subjects.contains(p.subject) { subjects.append(p.subject) }
+        let members = subjects.map { s in pools.indices.filter { pools[$0].subject == s && pools[$0].priority != .top } }
         let bySubject = ReviewAllocation.share(total, among: members.map { list in
             ReviewAllocation.Group(
                 // カードの残っていない束の重みで、教科の割合を決めない。
@@ -252,7 +266,6 @@ struct ReviewPicks: Equatable, Sendable {
                 left: list.reduce(0) { $0 + pools[$1].cards.count }
             )
         })
-        var out = [Int](repeating: 0, count: pools.count)
         for (s, list) in members.enumerated() {
             let shares = ReviewAllocation.share(bySubject[s], among: list.map {
                 ReviewAllocation.Group(weight: pools[$0].priority.weight, given: pools[$0].done, left: pools[$0].cards.count)
@@ -287,7 +300,7 @@ extension CardStore {
             var test: Set<String> = []
             if let range = testRangeOf(info.id, now: now, calendar: calendar) {
                 test = Set(testRangeCards(range, now: now, calendar: calendar).map(\.id))
-                if range.isSoon(on: now, calendar: calendar) { priority = .high }
+                if range.isSoon(on: now, calendar: calendar), priority != .top { priority = .high }
             }
             var due: [Flashcard] = []
             var candidates: [ReviewCandidate] = []
@@ -301,10 +314,10 @@ extension CardStore {
                 }
                 due.append(card)
                 candidates.append(ReviewCandidate(
-                    urgent: test.contains(card.id) || s.isNew || s.phase == .learning || s.phase == .relearning,
+                    urgent: test.contains(card.id) || s.phase == .learning || s.phase == .relearning,
                     weak: s.weak,
                     margin: reviewMargin(s, pace: ReviewPaceSettings.pace(for: info.id, info: info, card: card), at: start),
-                    due: s.due
+                    due: s.isNew ? .max : s.due
                 ))
             }
             guard !due.isEmpty || done > 0 else { return nil }
@@ -327,7 +340,8 @@ extension CardStore {
 
 /// その日の始まりで比べる（同じ日のうちに順番が変わらないように）。
 private func reviewMargin(_ s: CardProgress, pace: ReviewPace, at start: Date) -> Double {
-    guard let memory = s.memory, memory.stability > 0 else { return 0 }
+    // まだ一度もめくっていないカードは最後。
+    guard let memory = s.memory, memory.stability > 0 else { return -1 }
     let scheduler = pace.scheduler
     let days = start.timeIntervalSince(Date(millis: s.last)) / FsrsScheduler.day
     return scheduler.retrievability(memory, elapsedDays: days) - scheduler.desiredRetention

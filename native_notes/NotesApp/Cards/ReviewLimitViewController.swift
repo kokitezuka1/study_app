@@ -1,6 +1,6 @@
 import UIKit
 
-/// 束・教科の「出す量」を選ぶメニュー（自動・優先・ふつう・少なめ・休み）。
+/// 束・教科の「出す量」を選ぶメニュー（自動・最優先・優先・ふつう・少なめ・休み）。
 @MainActor
 enum ReviewPriorityMenu {
     static func make(title: String, chosen: ReviewPriority?, automatic: ReviewPriority,
@@ -88,7 +88,7 @@ final class ReviewLimitViewController: UITableViewController {
             return "いま期限が来ているカードは\(due)枚です。上限に入らないカードは消えず、後の日に回ります。"
                 + "分は見積もりで、日数に新しく覚えるカードは入っていません。予定の「カード」から開く分は、上限と関係なく全部出ます。"
         }
-        return "優先は多めに、間隔も短めに出します。少なめはその逆です。休みは「今日の復習」に出しません。"
+        return "最優先は、期限が来た分を先に全部出します。優先は多めに、間隔も短めに出します。少なめはその逆です。休みは「今日の復習」に出しません。"
             + "束ごとに変えるときは、その束の右上のカレンダーのボタンから選びます。この設定はこの端末だけです。"
     }
 
