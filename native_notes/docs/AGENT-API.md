@@ -21,6 +21,7 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
   - `SecretaryCardActions`（単語カード）
   - `SecretaryAgendaActions`（予定・目標）
   - `SecretaryPDFTocActions`（PDF の取り込み・目次を直す）
+  - `SecretaryPageImageActions`（今開いている画面・ページの絵）
   - `SecretaryBatchAction`（まとめて実行）
 - ノートのほかに触るもの（フォルダ・カード・予定・目標・録音・画像と PDF の置き場所・サーバーのファイル置き場 blobs を読む口）は `SecretaryResources` で渡す。アプリでは `AppServices` から作り、テストではメモリだけのものを `SecretaryActionCenter.resources`（または `SecretaryResources.override`）に入れる。無いものを使う命令は「この端末ではまだ使えません」で断る。
 - 新しく作るものの id は `<命令id>-<連番>`（`SecretaryActionContext.newID()`）。同じ命令を2回実行しても同じ id になるので、2回目は「すでに…してあります」で何もしない。
@@ -117,6 +118,17 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
 | `goals_list` | 読む | — | 目標の日（試験日など）の一覧 |
 | `vocab_list` | 読む | `note` | ノートの単語帳（ノートを指定しなければ、単語のあるノートすべて） |
 | `recordings_list` | 読む | `note`, `limit` | ノートに付けた録音の一覧（ノート・名前・長さ・始めた時刻・ページ。音声そのものは含まない） |
+| `screen_read` | 読む・端末指定 | — | 今開いているノートとページ（題・id・何ページ目か）。開いていなければ `open: false` |
+| `page_image` | 読む・端末指定 | `note`, `page`, `x`, `y`, `width`, `height` | ページ1枚を見たままの絵で受け取る（下の「ページの絵」）。省略なら今開いているページ |
+
+#### ページの絵（`page_image`）
+
+- 絵は、紙（プリントの写真・PDF）→ 貼った画像 → 手書き・蛍光ペン → 文字 → 付箋の順に重ねた JPEG（長い辺 1568px まで、およそ 1MB まで）。隠したレイヤーは描かない。付箋は、めくってあれば薄く、隠れていれば塗って描く（隠れている数は `hiddenStickers`）。
+- `x`・`y`・`width`・`height` を書くと、全体の絵のその部分だけを大きく描き直す（小さい字を読むとき）。ここの割合は、ページの外に広げたページでは「広げた所も入れた全体の絵」に対するもの。
+- 絵は結果の文字には入れない。家のサーバーの blobs に置き、結果の `data.image` に `{blob, mediaType, width, height, bytes, until}` を書く。受け取る側は、`blob` のキーで取ってきて、読んだら blobs の行を消す。
+- 受け取られなくても、アプリが5分後（裏へ回ったときは15秒後）に消す。消せなかったものは、次に使うときに消す。キーの頭は `duet-page/`。
+- 背景がまだこの端末に無いときは `backgroundMissing: true`（書いたものだけの絵）。
+- ロックしたノートは断る。エージェント（アプリの中の AI）には出さない（自分の `look_at_pages` を使う）。
 
 ### ノート・ページ・中身（前からある命令）
 | 命令 | 種類 | 引数（* は必須） | 説明 |
