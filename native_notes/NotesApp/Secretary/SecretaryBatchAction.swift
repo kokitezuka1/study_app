@@ -16,7 +16,7 @@ enum SecretaryBatchAction {
     static var definition: SecretaryActionDefinition {
         SecretaryActionDefinition(
             name: name,
-            description: "いくつかの命令を書いた順にまとめて実行する（確認は1回、戻すのも1回。途中で失敗したらそこで止める。手順の中で作るものの id は <命令id>-s<手順>-<連番>）",
+            description: "いくつかの命令を書いた順にまとめて実行する（戻すのは1回。途中で失敗したらそこで止める。手順の中で作るものの id は <命令id>-s<手順>-<連番>）",
             args: [
                 "steps": .array("手順の配列（[{action, args}]。\(maxSteps)個まで。batch と open は入れられない）", required: true),
             ],
@@ -139,20 +139,15 @@ enum SecretaryBatchAction {
             } catch {
                 throw failure(s, "\(error)")
             }
-            if !s.definition.readOnly && !p.capture.isEmpty {
+            if !s.definition.readOnly && p.capture.isEmpty {
+                throw failure(s, "戻すための控えを取れない命令なので、実行しません")
+            }
+            if !s.definition.readOnly {
                 do {
-                    var added = false
-                    for d in p.capture {
-                        let key = SecretaryJSON.object(d).fingerprint
-                        if seen.contains(key) { continue }
-                        var part = try SecretarySnapshots.capture(d, repo: c.repo, resources: c.resources)
-                        part["_d"] = .object(d)
-                        parts.append(.object(part))
-                        seen.insert(key)
-                        added = true
-                    }
-                    if added {
-                        try await center.storeSnapshot(token: token, action: name, parts: parts, order: "reverse")
+                    let fresh = p.capture.filter { seen.insert(SecretaryJSON.object($0).fingerprint).inserted }
+                    if !fresh.isEmpty {
+                        parts = try await center.secureSnapshot(token: token, action: name, earlier: parts, capture: fresh,
+                                                                order: "reverse")
                         written = true
                     }
                 } catch let e as SecretaryActionError {

@@ -100,6 +100,7 @@ final class SecretarySettingsViewController: UITableViewController, UITextFieldD
     private let urlField = UITextField()
     private let keyField = UITextField()
     private let dockSwitch = UISwitch()
+    private let autoRunSwitch = UISwitch()
 
     init(environment: SecretaryEnvironment) {
         self.environment = environment
@@ -137,16 +138,20 @@ final class SecretarySettingsViewController: UITableViewController, UITextFieldD
         dockSwitch.addAction(UIAction { [weak self] _ in
             SecretaryDockButton.enabled = self?.dockSwitch.isOn ?? true
         }, for: .valueChanged)
+        autoRunSwitch.isOn = SecretaryAutoRunSettings.shared.enabled
+        autoRunSwitch.addAction(UIAction { [weak self] _ in
+            SecretaryAutoRunSettings.shared.enabled = self?.autoRunSwitch.isOn ?? true
+        }, for: .valueChanged)
     }
 
-    override func numberOfSections(in tableView: UITableView) -> Int { 2 }
+    override func numberOfSections(in tableView: UITableView) -> Int { 3 }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         section == 0 ? 2 : 1
     }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        section == 0 ? "つなぎ先" : "表示"
+        ["つなぎ先", "表示", "Duet・秘書の操作"][section]
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
@@ -154,17 +159,20 @@ final class SecretarySettingsViewController: UITableViewController, UITextFieldD
             return "ふだんは設定の「つなぐ先」で入れます（同期と同じサーバーと「合言葉」）。ここは、秘書だけ別の値を使うときの欄です。"
                 + "秘書とのやりとり（会話・承認・依頼）は、ここに入れたサーバーを通ります。空のままなら、端末の中の写しだけを見られます。合言葉はキーチェーンに保存します。この端末の名前: \(SecretaryConnectionSettings.deviceID)"
         }
-        return "画面の右下に秘書のボタンを出します。"
+        if section == 1 { return "画面の右下に秘書のボタンを出します。" }
+        return "Duetや秘書に頼んだ変更（ノート・カード・予定など）を、「実行」を押さなくても動かします。変える前の版を毎回残し、"
+            + "画面の知らせの「元に戻す」か、秘書の画面の「秘書がやったこと」から戻せます。"
+            + "前の版を残せない変更と、ロックしたノートの変更は、これまでどおり確かめます。切ると、毎回確かめます。この端末だけの設定です。"
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        if indexPath.section == 1 {
+        if indexPath.section > 0 {
             let cell = tableView.dequeueReusableCell(withIdentifier: "switch", for: indexPath)
             cell.selectionStyle = .none
             var c = UIListContentConfiguration.valueCell()
-            c.text = "秘書のボタンを表示"
+            c.text = indexPath.section == 1 ? "秘書のボタンを表示" : "確認なしで実行"
             cell.contentConfiguration = c
-            cell.accessoryView = dockSwitch
+            cell.accessoryView = indexPath.section == 1 ? dockSwitch : autoRunSwitch
             return cell
         }
         let cell = tableView.dequeueReusableCell(withIdentifier: "field", for: indexPath)

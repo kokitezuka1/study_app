@@ -16,6 +16,10 @@ struct SecretaryPendingAction: Identifiable, Equatable {
     var directed: Bool
     /// 消す・外す・上書きする命令か（定義の `destructive`）。「実行」を赤くし、もう一度たずねる。
     var destructive = false
+    /// 確認なしの設定なのに聞く理由（空なら、設定で毎回聞くことにしている）。
+    var reason = ""
+    /// 前のカードの結果しだいで動かせるか決まる依頼（前のカードが片付くまで待つ）。
+    var waitsForEarlier = false
 }
 
 /// 実行中の、データを変える命令（長い命令の途中の知らせ）。
@@ -46,7 +50,7 @@ struct SecretaryRunningAction: Identifiable, Equatable {
 }
 
 /// この端末で実行した、データを変える命令の記録（元に戻す口つき）。
-struct SecretaryActionRecord: Identifiable, Equatable {
+struct SecretaryActionRecord: Identifiable, Equatable, Codable, Sendable {
     var id: String
     var name: String
     var title: String
@@ -55,6 +59,10 @@ struct SecretaryActionRecord: Identifiable, Equatable {
     /// 戻すための控えの token（無ければ戻せない）。
     var inverseToken: String?
     var undone = false
+    /// これが「戻す」なら、戻した記録の id。
+    var undoOf: String?
+    /// 触ったもの（控えの記述）。戻す順番の決まりに使う。
+    var touched: [SecretaryObject] = []
 }
 
 /// 秘書（家のサーバーの秘書など）が、アプリの中を操作するための受け口。今のアプリの SecretaryActions と同じ通り道:
@@ -65,12 +73,17 @@ struct SecretaryActionRecord: Identifiable, Equatable {
 /// - `secretary:presence:<端末>` アプリが書く: どの端末が前面にあるか
 ///
 /// 守ること:
-/// - 読むだけの命令はすぐ実行する。データを変える命令は、カードで本人が「実行」を押してから動く（「やめる」なら failed を返す）。
+/// - 読むだけの命令はすぐ実行する。データを変える命令は、設定「確認なしで実行」が入（はじめは入）なら控えを取ってすぐ動かし、
+///   小さな知らせに「元に戻す」を出す。切なら、カードで本人が「実行」を押してから動く（「やめる」なら failed を返す）。
+///   控えを取れないもの・設定より前に出た依頼などは、入でもカードで聞く（SecretaryAutoRun.swift）。
+/// - 命令は出された順に動かす（カードの「実行」と「元に戻す」も同じ列に並ぶ）。
 /// - 書く命令は、実行の直前に触るものの控えを書き、結果に「戻す命令」（restore_snapshot）を付ける。
 /// - 完全な削除はしない（ノートはゴミ箱へ）。同じ命令を2台が受けても、実行するのは1台。
 @MainActor
 final class SecretaryActionCenter {
     nonisolated static let didChange = Notification.Name("SecretaryActionCenterDidChange")
+    /// 確認なしで動かした（userInfo["record"] に記録の id）。画面の小さな知らせを出す。
+    nonisolated static let didAutoRun = Notification.Name("SecretaryActionCenterDidAutoRun")
 
     nonisolated static let cmdPrefix = "secretary:appcmd:"
     nonisolated static let resPrefix = "secretary:appres:"
@@ -108,6 +121,22 @@ final class SecretaryActionCenter {
     var openHandler: (@MainActor (SecretaryObject) throws -> Void)?
     /// ノートのほかに触るもの（フォルダ・単語カード・予定など）。nil ならアプリのもの（`SecretaryResources.current`）。
     var resources: SecretaryResources?
+
+    /// 「確認なしで実行」の設定。nil なら毎回カードで聞く（アプリでは SecretaryEnvironment が付ける）。
+    var autoRun: SecretaryAutoRunSettings?
+    /// ロックしたノートか（ロックしたノートを変える命令は、必ずカードで聞く）。
+    var isLocked: @MainActor (String) -> Bool = { _ in false }
+    /// 記録と控えの、この端末の写し。付けると、前に開いた時の記録を読む。
+    var undoStore: SecretaryUndoStore? {
+        didSet { if let undoStore, history.isEmpty { history = undoStore.loadRecords() } }
+    }
+    /// ノートの中身を変える直前に、今の版を渡す（ノートの履歴に残すため）。
+    var keepVersion: (@MainActor (StudyDocument) -> Void)?
+    private var keptVersionAt: [String: Date] = [:]
+    /// 直前の「元に戻す」が戻せなかった理由。
+    private(set) var undoFailure: String?
+    /// 前のカードを待っている命令の中身。
+    private var held: [String: SecretaryObject] = [:]
 
     /// 確認を待っている命令（古い順）。
     private(set) var pending: [SecretaryPendingAction] = []
@@ -150,6 +179,9 @@ final class SecretaryActionCenter {
         guard !started else { return }
         started = true
         let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: SecretaryAutoRunSettings.didChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in try? await self?.writePresence() }
+        })
         observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in await self?.setForeground(true) }
         })
@@ -232,19 +264,23 @@ final class SecretaryActionCenter {
             "foreground": .bool(foreground),
             "platform": .string(device.userInterfaceIdiom == .pad ? "iPadOS" : "iOS"),
             "name": .string(device.name),
+            // 秘書が「実行を押して」と言うべきかを知るため。
+            "autoRun": .bool(autoRun?.enabled ?? false),
         ])
     }
 
     // MARK: 命令を受ける
 
     /// サーバーにある命令を、古い順に受ける（起動時・前面に戻った時・見張りのたび）。
-    func scanPending() async {
+    @discardableResult
+    func scanPending() async -> Bool {
         await dropHandledCards()
-        guard let rows = try? await transport.listKv(prefix: Self.cmdPrefix, limit: 100) else { return }
+        guard let rows = try? await transport.listKv(prefix: Self.cmdPrefix, limit: 100) else { return false }
         for row in rows.reversed() {
             guard let cmd = row.data.object else { continue }
             await receive(String(row.key.dropFirst(Self.cmdPrefix.count)), cmd)
         }
+        return true
     }
 
     /// 命令が続いて来そうな間か。
@@ -261,7 +297,14 @@ final class SecretaryActionCenter {
     /// 新しい数件のキーだけを見て、まだ見ていない命令があれば受ける（数秒おきの見張り）。つながれば true。
     @discardableResult
     func scanNewest() async -> Bool {
-        guard let keys = try? await transport.listKeys(prefix: Self.cmdPrefix, limit: 5) else { return false }
+        let limit = 5
+        guard let keys = try? await transport.listKeys(prefix: Self.cmdPrefix, limit: limit) else { return false }
+        // 見えた分が全部新しい時は、その前にもっと来ているかもしれない。古い順に受けられるよう、全部を見る。
+        if keys.count == limit, keys.allSatisfy({ !glanced.contains($0) && results[String($0.dropFirst(Self.cmdPrefix.count))] == nil }) {
+            guard await scanPending() else { return false }
+            glanced.formUnion(keys)
+            return true
+        }
         for key in keys.reversed() where !glanced.contains(key) {
             let id = String(key.dropFirst(Self.cmdPrefix.count))
             guard results[id] == nil else {
@@ -279,13 +322,18 @@ final class SecretaryActionCenter {
 
     /// 命令を1つずつ（順番に）処理する。
     func receive(_ id: String, _ cmd: SecretaryObject) async {
+        await inOrder { await self.process(id, cmd) }
+    }
+
+    /// 前の仕事が終わってから行う（命令・カードの「実行」・「元に戻す」が、途中で入れ違いにならないように）。
+    private func inOrder<T: Sendable>(_ work: @escaping @MainActor () async -> T) async -> T {
         let previous = tail
         let task = Task { @MainActor in
             await previous?.value
-            await self.process(id, cmd)
+            return await work()
         }
-        tail = task
-        await task.value
+        tail = Task { @MainActor in _ = await task.value }
+        return await task.value
     }
 
     private func resultOf(_ id: String) async -> SecretaryObject? {
@@ -371,17 +419,37 @@ final class SecretaryActionCenter {
         do {
             try def.validate(args)
             if directed { busyUntil = clock().addingTimeInterval(busyWindow) }
-            let ctx = context(id)
-            let plan = try await handler(ctx, args)
-            if def.readOnly {
-                _ = await execute(id, def, plan, directed: directed)
-            } else {
-                // データを変える命令は、本人が確かめてから。
+            func card(_ detail: String, reason: String = "", waits: Bool = false) {
                 pending.append(SecretaryPendingAction(
-                    id: id, name: name, title: def.confirmTitle ?? def.description, detail: plan.detail, args: args,
-                    receivedAt: clock(), expires: expires, directed: directed, destructive: def.destructive
+                    id: id, name: name, title: def.confirmTitle ?? def.description, detail: detail, args: args,
+                    receivedAt: clock(), expires: expires, directed: directed, destructive: def.destructive,
+                    reason: reason, waitsForEarlier: waits
                 ))
                 changed()
+            }
+            let plan: SecretaryActionPlan
+            do {
+                plan = try await handler(context(id), args)
+            } catch let e as SecretaryActionError where !def.readOnly && !pending.isEmpty {
+                // 前の依頼（まだカードのまま）が作るものを指しているのかもしれない。失敗にせず、前のカードが片付くまで待つ。
+                held[id] = cmd
+                card("前の依頼が済んでから確かめます（今は: \(e.message)）", waits: true)
+                return
+            }
+            if def.readOnly {
+                _ = await execute(id, def, plan, args: args, directed: directed)
+                return
+            }
+            let locked = SecretaryAutoRunPolicy.noteIDs(args).contains { isLocked($0) }
+                || plan.capture.contains { ($0["note"]?.string ?? ($0["t"] == "doc" ? $0["id"]?.string : nil)).map(isLocked) ?? false }
+            let reason = SecretaryAutoRunPolicy.reasonToAsk(
+                enabled: autoRun?.enabled ?? false, since: autoRun?.since ?? .distantPast, issuedAt: at,
+                capturesNothing: plan.capture.isEmpty && name != SecretaryBatchAction.name, touchesLockedNote: locked)
+            if let reason {
+                // 本人が確かめてから。
+                card(plan.detail, reason: reason)
+            } else if await execute(id, def, plan, args: args, directed: directed), history.first?.id == id {
+                NotificationCenter.default.post(name: Self.didAutoRun, object: self, userInfo: ["record": id])
             }
         } catch let e as SecretaryActionError {
             await fail(id, e.message)
@@ -391,7 +459,8 @@ final class SecretaryActionCenter {
     }
 
     /// 実行する（running で名乗り、控えを取り、動かし、結果を書く）。実行したら true。
-    private func execute(_ id: String, _ def: SecretaryActionDefinition, _ plan: SecretaryActionPlan, directed: Bool) async -> Bool {
+    private func execute(_ id: String, _ def: SecretaryActionDefinition, _ plan: SecretaryActionPlan,
+                         args: SecretaryObject, directed: Bool) async -> Bool {
         await writeResult(id, ["state": "running", "ok": false])
         if !directed && claimSettle > 0 {
             try? await Task.sleep(nanoseconds: UInt64(claimSettle * 1_000_000_000))
@@ -410,6 +479,7 @@ final class SecretaryActionCenter {
                 token = t
                 inverse = Self.inverse(t)
             }
+            // ここから先は、待たずに変え始める（控えを取ってから変えるまでに、本人の書き込みが入らないように）。
             let outcome = try await plan.run()
             // 途中の知らせを書き終えてから、結果を書く（あとから running で上書きしないように）。
             await endProgress(id)
@@ -421,20 +491,28 @@ final class SecretaryActionCenter {
             var body: SecretaryObject = ["state": "done", "ok": true, "summary": .string(outcome.summary)]
             if let data = outcome.data { body["data"] = .object(Self.fit(data)) }
             if let inverse { body["inverse"] = inverse }
-            await writeResult(id, body)
+            if let token { markAfter(token) }
             if !def.readOnly {
+                // 秘書が「戻す」を出した時は、戻した記録にも「戻した」と付ける。
+                let source = def.name == "restore_snapshot" ? history.first { $0.inverseToken == args["token"]?.string } : nil
+                if let source { setUndone(source) }
                 record(SecretaryActionRecord(id: id, name: def.name, title: def.confirmTitle ?? def.description,
-                                             summary: outcome.summary, at: clock(), inverseToken: token))
+                                             summary: outcome.summary, at: clock(), inverseToken: token,
+                                             undoOf: source?.id, touched: touched(token)))
             }
+            await writeResult(id, body)
             return true
         } catch let e as SecretaryActionError {
             await endProgress(id)
+            // 控えを取っただけで何も変わっていなければ、記録に残しても戻すものは無いが、害も無い（前と同じ）。
             let undoToken = token ?? e.snapshotToken
+            if let undoToken { markAfter(undoToken) }
             await fail(id, e.message, inverse: undoToken, data: e.data)
             // 途中まで変えてから止まったものも、この端末の記録から戻せるようにする。
             if !def.readOnly, let undoToken {
                 record(SecretaryActionRecord(id: id, name: def.name, title: def.confirmTitle ?? def.description,
-                                             summary: e.message, at: clock(), inverseToken: undoToken))
+                                             summary: e.message, at: clock(), inverseToken: undoToken,
+                                             touched: touched(undoToken)))
             }
         } catch {
             await endProgress(id)
@@ -488,7 +566,21 @@ final class SecretaryActionCenter {
 
     private func record(_ r: SecretaryActionRecord) {
         history.insert(r, at: 0)
-        if history.count > 50 { history.removeLast(history.count - 50) }
+        if history.count > SecretaryUndoStore.maxRecords { history.removeLast(history.count - SecretaryUndoStore.maxRecords) }
+        undoStore?.saveRecords(history)
+        changed()
+    }
+
+    /// 戻した印を付ける。戻したのが「戻す」の記録なら、もとの変更はまた効いている。
+    private func setUndone(_ r: SecretaryActionRecord) {
+        if let i = history.firstIndex(where: { $0.id == r.id }) { history[i].undone = true }
+        if let original = r.undoOf, let i = history.firstIndex(where: { $0.id == original }) { history[i].undone = false }
+    }
+
+    /// 控えが触ったものの記述。新しく作ったものは入れない（戻すのは外すだけなので、あとの変更を先に戻さなくてよい）。
+    private func touched(_ token: String?) -> [SecretaryObject] {
+        guard let token else { return [] }
+        return (snapCache[token]?["parts"]?.array ?? []).filter { $0["exists"]?.bool != false }.compactMap { $0["_d"]?.object }
     }
 
     // MARK: 本人の確認
@@ -496,8 +588,27 @@ final class SecretaryActionCenter {
     /// カードの「実行」。直前に計画を立て直してから実行する（その間に変わっていても、今の中身で動く）。
     @discardableResult
     func confirm(_ id: String) async -> Bool {
+        let ok = await inOrder { await self.runCard(id) }
+        await releaseHeld()
+        return ok
+    }
+
+    /// 前のカードを待っていた依頼を、出された順に受け直す（待つカードだけが残った時）。
+    private func releaseHeld() async {
+        guard !pending.isEmpty, pending.allSatisfy(\.waitsForEarlier) else { return }
+        let waiting = pending
+        pending = []
+        changed()
+        for card in waiting {
+            guard let cmd = held.removeValue(forKey: card.id) else { continue }
+            await receive(card.id, cmd)
+        }
+    }
+
+    private func runCard(_ id: String) async -> Bool {
         guard let index = pending.firstIndex(where: { $0.id == id }) else { return false }
         let card = pending.remove(at: index)
+        held[id] = nil
         changed()
         inflight.insert(id)
         defer {
@@ -514,7 +625,7 @@ final class SecretaryActionCenter {
         guard let def = registry.definition(card.name), let handler = registry.handlers[card.name] else { return false }
         do {
             let plan = try await handler(context(id), card.args)
-            return await execute(id, def, plan, directed: card.directed)
+            return await execute(id, def, plan, args: card.args, directed: card.directed)
         } catch let e as SecretaryActionError {
             await fail(id, e.message)
         } catch {
@@ -527,9 +638,11 @@ final class SecretaryActionCenter {
     func decline(_ id: String) async {
         guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
         pending.remove(at: index)
+        held[id] = nil
         changed()
         await fail(id, "本人がやめました", error: "declined")
         changed()
+        await releaseHeld()
     }
 
     /// ほかの端末が実行・お断りした命令と、期限の切れた命令のカードを外す。
@@ -550,31 +663,46 @@ final class SecretaryActionCenter {
         if keep.count != pending.count {
             pending = keep
             changed()
+            await releaseHeld()
         }
     }
 
     // MARK: この端末で元に戻す
 
-    /// 記録の「元に戻す」（本人が確かめたあとで呼ぶ）。戻したことも記録に残し、さらに戻せる。
+    /// 記録の「元に戻す」（本人が押した時に呼ぶ）。戻したことも記録に残し、さらに戻せる。
+    /// 戻せなければ nil（理由は `undoFailure`）。
     @discardableResult
     func undo(_ recordID: String) async -> String? {
-        guard let i = history.firstIndex(where: { $0.id == recordID }), let token = history[i].inverseToken,
-              !history[i].undone, let handler = registry.handlers["restore_snapshot"],
-              let def = registry.definition("restore_snapshot") else { return nil }
+        await inOrder { await self.runUndo(recordID) }
+    }
+
+    private func runUndo(_ recordID: String) async -> String? {
+        undoFailure = nil
+        guard let source = history.first(where: { $0.id == recordID }), let token = source.inverseToken,
+              !source.undone, let handler = registry.handlers["restore_snapshot"],
+              let def = registry.definition("restore_snapshot") else {
+            undoFailure = "もう戻してあるか、戻すための控えがありません。"
+            return nil
+        }
+        if let blocker = SecretaryUndoOrder.blocker(for: recordID, in: history) {
+            undoFailure = "あとの変更「\(blocker.title)」が同じ所を変えています。そちらを先に戻してください。"
+            return nil
+        }
         localSerial += 1
         let localID = "local-\(transport.device)-\(Int64(clock().timeIntervalSince1970 * 1000))-\(localSerial)"
         do {
             let plan = try await handler(context(localID), ["token": .string(token)])
             let newToken = try await writeSnapshot(token: localID, action: def.name, capture: plan.capture,
-                                                   order: plan.snapshotOrder)
+                                                   order: plan.snapshotOrder, needsServer: false)
             let outcome = try await plan.run()
-            let originalTitle = history.first(where: { $0.id == recordID })?.title ?? ""
-            if let j = history.firstIndex(where: { $0.id == recordID }) { history[j].undone = true }
-            record(SecretaryActionRecord(id: localID, name: def.name, title: "「\(originalTitle)」を戻す",
-                                         summary: outcome.summary, at: clock(), inverseToken: newToken))
-            changed()
+            markAfter(newToken)
+            setUndone(source)
+            record(SecretaryActionRecord(id: localID, name: def.name, title: "「\(source.title)」を戻す",
+                                         summary: outcome.summary, at: clock(), inverseToken: newToken,
+                                         undoOf: source.id, touched: touched(newToken)))
             return outcome.summary
         } catch {
+            undoFailure = (error as? SecretaryActionError)?.message ?? "控えが見つからないか、読めませんでした。"
             changed()
             return nil
         }
@@ -582,36 +710,110 @@ final class SecretaryActionCenter {
 
     // MARK: 控え
 
-    private func writeSnapshot(token: String, action: String, capture: [SecretaryObject], order: String? = nil) async throws -> String {
+    private func captureParts(_ capture: [SecretaryObject]) throws -> [SecretaryJSON] {
         let resources = currentResources
-        var parts: [SecretaryJSON] = []
-        for d in capture {
+        return try capture.map { d in
             var part = try SecretarySnapshots.capture(d, repo: repo, resources: resources)
             part["_d"] = .object(d)
-            parts.append(.object(part))
+            return .object(part)
         }
-        return try await storeSnapshot(token: token, action: action, parts: parts, order: order)
     }
 
-    /// 取り終えた控え（`_d` 付きの部分の並び）を書く。まとめて実行は、手順ごとに足しながら書き直す。
+    /// 触るものの、今の中身の控えを取る。戻ってきたら、待たずに（await を挟まずに）変え始めること。
+    /// - needsServer: サーバーに書けなければ取れなかったことにする（本人がこの端末で戻す時は、端末の控えだけでよい）。
+    private func writeSnapshot(token: String, action: String, capture: [SecretaryObject], order: String? = nil,
+                               needsServer: Bool = true) async throws -> String {
+        try await secureSnapshot(token: token, action: action, earlier: [], capture: capture, order: order, needsServer: needsServer)
+        return token
+    }
+
+    /// 前の部分（earlier）に、触るもの（capture）の控えを足して書く。書いている間に中身が変わったら（本人が書いた線など）、
+    /// 今の中身で取り直してから返す。足した後の全部を返す。
     @discardableResult
-    func storeSnapshot(token: String, action: String, parts: [SecretaryJSON], order: String? = nil) async throws -> String {
+    func secureSnapshot(token: String, action: String, earlier: [SecretaryJSON], capture: [SecretaryObject],
+                        order: String? = nil, needsServer: Bool = true) async throws -> [SecretaryJSON] {
+        let parts = earlier + (try captureParts(capture))
+        do {
+            try await storeSnapshot(token: token, action: action, parts: parts, order: order)
+        } catch {
+            // 大きすぎる時（SecretaryActionError）は、どこにも書けていない。通信の失敗だけなら、端末の控えがあれば続けられる。
+            if needsServer || error is SecretaryActionError || undoStore == nil { throw error }
+        }
+        keepVersions(of: capture)
+        let now = earlier + (try captureParts(capture))
+        if now != parts {
+            keepSnapshot(token, snapshot(token: token, action: action, parts: now, order: order))
+            uploadLater(token)
+        }
+        return now
+    }
+
+    private func snapshot(token: String, action: String, parts: [SecretaryJSON], order: String?) -> SecretaryObject {
         var snap: SecretaryObject = [
             "token": .string(token), "cmd": .string(token), "action": .string(action),
             "at": .string(SecretaryTime.jstISO(clock())), "device": .string(transport.device), "parts": .array(parts),
         ]
         if let order { snap["order"] = .string(order) }
+        return snap
+    }
+
+    private func keepSnapshot(_ token: String, _ snap: SecretaryObject) {
+        snapCache[token] = snap
+        if snapCache.count > 20, let first = snapCache.keys.filter({ $0 != token }).sorted().first { snapCache[first] = nil }
+        undoStore?.saveSnapshot(token, snap)
+    }
+
+    /// 取り終えた控え（`_d` 付きの部分の並び）を書く。まとめて実行は、手順ごとに足しながら書き直す。
+    @discardableResult
+    func storeSnapshot(token: String, action: String, parts: [SecretaryJSON], order: String? = nil) async throws -> String {
+        let snap = snapshot(token: token, action: action, parts: parts, order: order)
         if SecretaryJSON.object(snap).byteCount > Self.maxSnapshotBytes {
             throw SecretaryActionError("触るものが大きすぎて、戻すための控えを取れないので実行しません")
         }
-        snapCache[token] = snap
-        if snapCache.count > 20, let first = snapCache.keys.sorted().first { snapCache[first] = nil }
+        keepSnapshot(token, snap)
         try await transport.writeKv(Self.snapPrefix + token, .object(snap))
         return token
     }
 
+    /// サーバーの控えを、端末の控えに合わせて書き直す（待たない）。
+    private func uploadLater(_ token: String) {
+        guard let snap = snapCache[token] else { return }
+        let transport = transport
+        Task { try? await transport.writeKv(Self.snapPrefix + token, .object(snap)) }
+    }
+
+    /// 変え終えた直後の様子を控えに添える（`after`）。戻す時に「命令がしたこと」と「そのあと本人がしたこと」を見分け、
+    /// 本人が足したものを消さないため（SecretarySnapshots.afterMark）。
+    private func markAfter(_ token: String) {
+        guard var snap = snapCache[token], let parts = snap["parts"]?.array else { return }
+        let resources = currentResources
+        var marked = false
+        snap["parts"] = .array(parts.map { part in
+            guard var o = part.object, let after = SecretarySnapshots.afterMark(o, repo: repo, resources: resources) else { return part }
+            o["after"] = after
+            marked = true
+            return .object(o)
+        })
+        guard marked else { return }
+        keepSnapshot(token, snap)
+        // 大きいものは、サーバーへ2度は送らない（端末の控えには入っている）。
+        if SecretaryJSON.object(snap).byteCount < 256 * 1024 { uploadLater(token) }
+    }
+
+    /// 中身（ページ・線・文字など）を変えるノートの、今の版を履歴に残す。
+    private func keepVersions(of capture: [SecretaryObject]) {
+        guard let keepVersion else { return }
+        for id in Set(capture.compactMap { $0["note"]?.string }).sorted() {
+            // ノート丸ごとの版は、続けて変える間は1つだけ（まとめて実行の手順ごとに、丸ごとの写しを作らない）。
+            if let last = keptVersionAt[id], clock().timeIntervalSince(last) < NoteHistoryStore.beforeSecretaryInterval { continue }
+            guard let document = repo.note(id: id) else { continue }
+            keptVersionAt[id] = clock()
+            keepVersion(document)
+        }
+    }
+
     func readSnapshot(_ token: String) async -> SecretaryObject? {
-        if let cached = snapCache[token] { return cached }
+        if let cached = snapCache[token] ?? undoStore?.loadSnapshot(token) { return cached }
         return try? await transport.readKv(Self.snapPrefix + token)?.object
     }
 

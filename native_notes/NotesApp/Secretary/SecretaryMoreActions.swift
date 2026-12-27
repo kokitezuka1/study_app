@@ -219,8 +219,10 @@ enum SecretaryMoreActions {
         ["t": "item", "note": .string(note), "page": .string(page), "list": .string(list), "id": .string(id)]
     }
 
-    static func pageListCapture(_ note: String, _ page: String, _ list: String) -> SecretaryObject {
-        ["t": "pageList", "note": .string(note), "page": .string(page), "list": .string(list)]
+    /// ids は、この命令が触る部品。戻す時は ids の部品だけを出し入れする（そのあと本人が書いた線に触らないため）。
+    static func pageListCapture(_ note: String, _ page: String, _ list: String, ids: Set<String>) -> SecretaryObject {
+        ["t": "pageList", "note": .string(note), "page": .string(page), "list": .string(list),
+         "ids": .array(ids.sorted().map { .string($0) })]
     }
 
     static func docFields(_ id: String, _ fields: [String]) -> SecretaryObject {
@@ -686,18 +688,20 @@ enum SecretaryMoreActions {
                 default: false
                 }
             }
+            // 消すのは、今ある線だけ（控えを取っている間に本人が書いた線は消さない）。
+            let gone = Set(target.page.strokes.filter { !keep($0) }.map(\.id))
             let count = target.page.strokes.filter { !keep($0) }.count
             if count == 0 { throw SecretaryActionError("消す線がありません") }
             let pageID = target.page.id
             let what = kind == "pen" ? "ペンの線" : (kind == "marker" ? "蛍光ペンの線" : "手書きの線")
             return SecretaryActionPlan(
-                capture: [pageListCapture(doc.id, pageID, "strokes")],
+                capture: [pageListCapture(doc.id, pageID, "strokes", ids: gone)],
                 detail: "「\(doc.title)」の \(target.index + 1) ページ目の\(what) \(count) 本を消します（戻せます）"
             ) {
                 var removed = 0
                 try editPage(c, doc.id, pageID) { p in
                     let before = p.strokes.count
-                    p.strokes = p.strokes.filter(keep)
+                    p.strokes.removeAll { gone.contains($0.id) }
                     removed = before - p.strokes.count
                 }
                 return SecretaryActionOutcome("\(what)を \(removed) 本消しました")
@@ -713,7 +717,7 @@ enum SecretaryMoreActions {
             if found == 0 { throw SecretaryActionError("線が見つかりません（page_read で id を調べてください）") }
             let pageID = target.page.id
             return SecretaryActionPlan(
-                capture: [pageListCapture(doc.id, pageID, "strokes")],
+                capture: [pageListCapture(doc.id, pageID, "strokes", ids: ids)],
                 detail: "「\(doc.title)」の \(target.index + 1) ページ目の手書きの線 \(found) 本を消します（戻せます）"
             ) {
                 var removed = 0

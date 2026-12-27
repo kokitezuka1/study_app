@@ -131,7 +131,8 @@ enum SecretarySnapshots {
                 guard let id = p["id"]?.string else { return }
                 let i = d.pages.firstIndex { $0.id == id }
                 if !exists {
-                    if let i, d.pages.count > 1 { d.pages.remove(at: i) }
+                    // 命令が足したページ。本人があとから書き込んでいたら、外さずに残す。
+                    if let i, d.pages.count > 1, addedLater(elementIDs(d.pages[i]), p["after"]).isEmpty { d.pages.remove(at: i) }
                 } else if i == nil, let page = p["json"]?.decoded(StudyPage.self) {
                     let at = min(max(p["index"]?.number.map { Int($0) } ?? d.pages.count, 0), d.pages.count)
                     d.pages.insert(page, at: at)
@@ -167,16 +168,60 @@ enum SecretarySnapshots {
             }
         case "outline":
             try edit("note") { d in
-                d.outline = (p["list"]?.array ?? []).compactMap { (o: SecretaryJSON) -> OutlineEntry? in
+                let now = d.outline
+                let saved = (p["list"]?.array ?? []).compactMap { (o: SecretaryJSON) -> OutlineEntry? in
                     guard let page = o["page"]?.string else { return nil }
                     return OutlineEntry(id: o["id"]?.string ?? "", pageID: page, title: o["title"]?.string ?? "")
                 }
+                // 命令のあとで本人が足したしおりは残す。
+                let later = addedLater(now.map(\.id), p["after"], restored: Set(saved.map(\.id)))
+                d.outline = saved + now.filter { later.contains($0.id) }
             }
         default:
             if try SecretaryMoreSnapshots.apply(p, repo: repo, now: now, resources: resources ?? SecretaryResources.current) {
                 return
             }
             throw SecretaryActionError("知らない控えの種類: \(t)")
+        }
+    }
+
+    // MARK: 命令のあとの様子（本人があとから足したものを、戻す時に消さないため）
+
+    /// ページの中の部品（線・文字・付箋・画像）の id。
+    static func elementIDs(_ page: StudyPage) -> [String] {
+        page.strokes.map(\.id) + page.textNotes.map(\.id) + page.stickers.map(\.id) + page.imageNotes.map(\.id)
+    }
+
+    /// 今ある id のうち、命令のすぐ後（after。id の配列）にも、戻した中身にも無いもの ＝ 本人があとから足したもの。
+    /// after の無い控え（前の形・ほかの端末で取った控え）では、見分けられないので空。
+    static func addedLater(_ now: [String], _ after: SecretaryJSON?, restored: Set<String> = []) -> Set<String> {
+        guard let known = after?.array else { return [] }
+        return Set(now).subtracting(known.compactMap(\.string)).subtracting(restored)
+    }
+
+    /// 命令が済んだ直後に、控えの1つに添える印（要らない種類は nil）。
+    @MainActor
+    static func afterMark(_ part: SecretaryObject, repo: SecretaryNoteRepository, resources: SecretaryResources) -> SecretaryJSON? {
+        func ids(_ list: [String]) -> SecretaryJSON { .array(list.map { .string($0) }) }
+        let created = part["exists"]?.bool == false
+        switch part["t"]?.string ?? "" {
+        case "page" where created:
+            guard let id = part["id"]?.string, let document = part["note"]?.string.flatMap({ repo.note(id: $0) }),
+                  let page = document.pages.first(where: { $0.id == id }) else { return nil }
+            return ids(elementIDs(page))
+        case "outline":
+            return part["note"]?.string.flatMap { repo.note(id: $0) }.map { ids($0.outline.map(\.id)) }
+        case "toc":
+            return part["note"]?.string.flatMap { repo.note(id: $0) }.map { ids($0.toc.map(\.id)) }
+        case "folderTree":
+            guard let tree = resources.folders?.tree else { return nil }
+            let path = part["path"]?.string ?? ""
+            return ids(tree.folders.keys.filter { FolderTree.isWithin($0, path) }.sorted())
+        case "progress":
+            guard let d = part["_d"]?.object else { return nil }
+            return (try? capture(d, repo: repo, resources: resources))?["all"]
+        default:
+            return nil
         }
     }
 

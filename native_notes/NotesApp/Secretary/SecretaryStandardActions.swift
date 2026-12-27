@@ -634,7 +634,14 @@ enum SecretaryStandardActions {
                 snapshotOrder: redoOrder
             ) {
                 for p in applying { try SecretarySnapshots.apply(p, repo: c.repo, now: c.now, resources: c.resources) }
-                return SecretaryActionOutcome("控え（\(token)）の内容に戻しました（\(parts.count) 件）")
+                // 本人があとから書き込んだので残したページ。
+                let kept = applying.filter { p in
+                    guard p["t"] == "page", p["exists"]?.bool == false, let id = p["id"]?.string,
+                          let doc = p["note"]?.string.flatMap({ c.repo.note(id: $0) }) else { return false }
+                    return doc.pages.count > 1 && doc.pages.contains { $0.id == id }
+                }.count
+                return SecretaryActionOutcome("控え（\(token)）の内容に戻しました（\(parts.count) 件）"
+                    + (kept > 0 ? "。あとから書き込みのある \(kept) ページは残しました" : ""))
             }
         }
 

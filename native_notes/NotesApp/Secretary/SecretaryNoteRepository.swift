@@ -20,10 +20,16 @@ extension Notification.Name {
 @MainActor
 final class DocumentStoreSecretaryRepository: SecretaryNoteRepository {
     let store: DocumentStore
+    private let registry: OpenNoteRegistry
+    /// 最後に読んだノートと、その時のファイルの見分け（書く時に、間にほかの所が書いていないかを見る）。
+    private var lastRead: (document: StudyDocument, stamp: NoteFileCoordinator.FileStamp)?
 
-    init(store: DocumentStore) {
+    init(store: DocumentStore, registry: OpenNoteRegistry = .shared) {
         self.store = store
+        self.registry = registry
     }
+
+    private func fileURL(_ id: String) -> URL { store.directory.appendingPathComponent("\(id).json") }
 
     /// 読む前に、編集画面のまだ書いていない保存を書く（古い中身に秘書の変更を重ねて、本人の変更を消さないため）。
     func allNotes() -> [StudyDocument] {
@@ -34,7 +40,10 @@ final class DocumentStoreSecretaryRepository: SecretaryNoteRepository {
     func note(id: String) -> StudyDocument? {
         store.flushAndWait()
         guard store.exists(id: id) else { return nil }
-        return try? store.load(id: id)
+        let stamp = NoteFileCoordinator.stamp(of: fileURL(id))
+        guard let document = try? store.load(id: id) else { return nil }
+        lastRead = stamp.map { (document, $0) }
+        return document
     }
 
     /// 秘書は、ノートを丸ごと読んで（知らない項目も extra に入る）直してから書くので、前の版の項目を付け直さずに
@@ -42,8 +51,22 @@ final class DocumentStoreSecretaryRepository: SecretaryNoteRepository {
     func save(_ document: StudyDocument) throws {
         // ほかのノートの、まだ書いていない保存を先に書く（予定の保存は1冊分しか持てないので、上書きしない）。
         store.flushAndWait()
-        let data = try NoteJSON.encoder().encode(document)
-        try data.write(to: store.directory.appendingPathComponent("\(document.id).json"), options: .atomic)
+        let url = fileURL(document.id)
+        let files = NoteFileCoordinator.shared
+        var written = document
+        // 同期の混ぜ合わせ（裏のキュー）と同じ鍵の中で書く。
+        try files.withLock(url) {
+            // 読んでから書くまでに同期が書いていたら、その変更を消さないように、部品ごとに合わせる。
+            if let read = lastRead, read.document.id == document.id, NoteFileCoordinator.stamp(of: url) != read.stamp,
+               let current = (try? Data(contentsOf: url)).flatMap({ try? NoteJSON.decoder().decode(StudyDocument.self, from: $0) }) {
+                written = OpenNoteMerge.merge(base: read.document, local: document, remote: current, byElement: true)
+            }
+            try NoteJSON.encoder().encode(written).write(to: url, options: .atomic)
+            files.forget(url)
+        }
+        lastRead = nil
+        // 開いている編集画面が次に保存する時、この変更の上に合わせて書くように（古い版で上書きしない）。
+        registry.noteWrittenOutside(written)
         NotificationCenter.default.post(name: .secretaryDidEditNote, object: nil, userInfo: ["id": document.id])
     }
 }

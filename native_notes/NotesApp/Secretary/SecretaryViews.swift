@@ -228,8 +228,9 @@ final class SecretaryActionCardView: UIView {
         iconView.setContentHuggingPriority(.required, for: .horizontal)
         let caption = SecretaryStyle.label("秘書からの依頼・\(SecretaryStyle.time(card.receivedAt))", style: .caption1, color: .secondaryLabel)
         let title = SecretaryStyle.label(card.title, style: .headline)
-        let detail = SecretaryStyle.label(card.detail, style: .subheadline, color: .secondaryLabel)
-        detail.isHidden = card.detail.isEmpty
+        let text = [card.detail, card.reason].filter { !$0.isEmpty }.joined(separator: "\n")
+        let detail = SecretaryStyle.label(text, style: .subheadline, color: .secondaryLabel)
+        detail.isHidden = text.isEmpty
         let note = SecretaryStyle.label("実行すると、やる前の控えを取るので、あとで元に戻せます。", style: .caption2, color: .tertiaryLabel)
         let destructive = SecretaryActionCardView.isDestructive(card)
         let decline = SecretaryStyle.button("やめる", prominent: false, action: onDecline)

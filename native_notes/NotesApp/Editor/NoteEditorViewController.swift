@@ -2185,6 +2185,10 @@ extension NoteEditorViewController {
             }
             return
         }
+        if !fromSync, openSession?.isBehindOutside == true {
+            adoptSecretaryEdit()
+            return
+        }
         if fromSync {
             endTextEditing()
             if store.hasPendingSave(id: document.id) {
@@ -2196,6 +2200,33 @@ extension NoteEditorViewController {
         store.flush()
         guard let fresh = try? store.load(id: document.id) else { return }
         applyOutsideChange(fresh)
+    }
+
+    /// 秘書の命令が書いた版を受け取る（この画面の変更と部品ごとに合わせた、いちばん新しい版）。
+    /// 文字を打っている間は待つ（キーボードを閉じない）。待つ間に保存しても、秘書の変更は合わせて書かれるので消えない
+    /// （OpenNoteSession.commit）。
+    private func adoptSecretaryEdit() {
+        if pageViews.contains(where: { $0.textLayer.isEditing }) {
+            outsideReloadTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                guard !Task.isCancelled, let self else { return }
+                self.outsideReloadTask = nil
+                self.reloadAfterOutsideChange(fromSync: false)
+            }
+            return
+        }
+        // 書いたばかりの線を、先にこの画面の版へ入れる（変わっていれば保存に回り、秘書の変更と合わさる）。
+        syncAfterUndoOrRedo()
+        guard let latest = openSession?.adoptLatest() else { return }
+        applyingOtherWindowEdit = true
+        applyOutsideChange(latest)
+        document.group = latest.group
+        document.syncEnabled = latest.syncEnabled
+        document.createdAt = latest.createdAt
+        document.updatedAt = latest.updatedAt
+        applyingOtherWindowEdit = false
+        // ファイルにはもう書いてある。同期にだけ知らせる。
+        AppServices.shared?.sync.noteSaved(document.id)
     }
 
     /// ほかの所（同期・秘書）が書いた版を、変わったページ・部品だけに当てる（丸ごと読み直さない。
@@ -2961,6 +2992,11 @@ extension NoteEditorViewController {
     /// 別のウインドウが同じノートを書いた: 最新の版を読み直す（元に戻す履歴は捨てる）。
     private func adoptOtherWindowEdit() {
         guard !noteWasDeleted, isViewLoaded else { return }
+        // 秘書の変更と合わさった時は、ペンを離してから、変わった所だけを当てる。
+        if openSession?.isBehindOutside == true {
+            reloadAfterOutsideChange(fromSync: false)
+            return
+        }
         // 書きかけの文字は、先にこの画面の変更として確定する（合わせてから読み直す）。
         endTextEditing()
         guard let latest = openSession?.adoptLatest() else { return }
