@@ -36,13 +36,31 @@ struct TextLine: Equatable, Sendable {
         self.bounds = bounds
         let count = text.count
         if chars.count == count {
-            self.chars = chars
+            self.chars = Self.inLine(chars, bounds)
         } else {
             let step = bounds.width / CGFloat(max(1, count))
             self.chars = (0..<count).map {
                 CGRect(x: bounds.minX + step * CGFloat($0), y: bounds.minY, width: step, height: bounds.height)
             }
         }
+    }
+
+    /// 行から外れた枠を、前の文字の右に細く置き直す。写真の読み取りでは、空白などの枠がページの隅
+    /// （大きさ0）で返ることがあり、そのまま合わせると、言葉の枠が隅まで広がってしまう。
+    private static func inLine(_ chars: [CGRect], _ bounds: CGRect) -> [CGRect] {
+        guard bounds.width > 0, bounds.height > 0 else { return chars }
+        // 傾いた行や、枠が少しはみ出した字は、そのまま使う。
+        let near = bounds.insetBy(dx: -bounds.height, dy: -bounds.height)
+        var out: [CGRect] = []
+        for r in chars {
+            if !r.isNull, near.contains(CGPoint(x: r.midX, y: r.midY)) {
+                out.append(r)
+            } else {
+                let prev = out.last ?? CGRect(x: bounds.minX, y: bounds.minY, width: 0, height: bounds.height)
+                out.append(CGRect(x: prev.maxX, y: prev.minY, width: 0, height: prev.height))
+            }
+        }
+        return out
     }
 }
 

@@ -425,7 +425,45 @@ final class ExplainTests: XCTestCase {
         XCTAssertEqual(ExplainSpeech.runs("").count, 0)
     }
 
+    func testWordOnAPhotoPageDoesNotReachThePageCorner() async throws {
+        // 写真のページ: 読み取りが、空白の枠だけをページの左上の隅（大きさ0）で返した行。
+        let text = "It is a little change that"
+        var x = 200.0
+        let chars = text.map { ch -> CGRect in
+            defer { x += 10 }
+            return ch == " " ? .zero : CGRect(x: x, y: 780, width: 10, height: 28)
+        }
+        let line = TextLine(text: text, bounds: CGRect(x: 200, y: 780, width: 260, height: 28), chars: chars)
+        let layout = PageTextLayout([line])
+        let word = CGRect(x: 260, y: 780, width: 150, height: 28)
+        XCTAssertEqual(layout.findAll("a little change"), [word])
+        XCTAssertEqual(ExplainWords.find("a little change", in: [line]).map(\.bounds), [word])
+        XCTAssertEqual(line.chars[0], chars[0], "ちゃんとした枠は変えない")
+
+        // それでも隅まで広がった枠が来たら、box をそのまま使う（丸・下線・蛍光ペンのどれも）。
+        let bad = ["a little change": [CGRect(x: 0, y: 0, width: 420, height: 810)]]
+        for type in ["circle", "box", "underline", "highlight"] {
+            let both = try ready(#"[{"do":[{"type":"\#(type)","find":"a little change","box":[0.268,0.558,0.152,0.021]}]}]"#, matches: bad)
+            let only = try ready(#"[{"do":[{"type":"\#(type)","box":[0.268,0.558,0.152,0.021]}]}]"#)
+            XCTAssertEqual(both, only, type)
+        }
+        // 正しい枠が近くにもあれば、そちらに合わせる。
+        let mixed = ["a little change": bad["a little change"]! + [word]]
+        let steps = try ready(#"[{"do":[{"type":"highlight","find":"a little change","box":[0.268,0.558,0.152,0.021]}]}]"#, matches: mixed)
+        XCTAssertEqual(steps[0].moves[0].focus, word)
+    }
+
     // MARK: 色と太さ
+
+    func testBlackHighlighterIsNotGray() async throws {
+        func color(_ name: String) throws -> Int? {
+            let move = try ready(#"[{"do":[{"type":"highlight","box":[0.1,0.1,0.2,0.03],"color":"\#(name)"}]}]"#)[0].moves[0]
+            guard case .draw(.band, let argb) = move.kind else { return nil }
+            return argb
+        }
+        XCTAssertEqual(try color("black"), ExplainColor.orange.argb)
+        XCTAssertEqual(try color("red"), ExplainColor.red.argb)
+    }
 
     func testColorAndWidthReachTheNoteForEveryKindOfMark() async throws {
         var p = page()

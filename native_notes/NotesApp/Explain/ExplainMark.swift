@@ -242,7 +242,13 @@ enum ExplainResolver {
             let r = place.bounds
             return Double(hypot(r.midX - near.midX, r.midY - near.midY))
         }
-        guard let best = found.min(by: { distance($0) < distance($1) }) else { return hint }
+        // 書いてある大きさと比べて大きすぎる所は、読み取りの間違いとみて使わない（ページの隅まで広がる丸を書かない）。
+        let tallest = max(Double(near.height) * 2, Double(area.width) * 0.05)
+        let widest = max(Double(near.width) * 4, Double(area.width) * 0.3)
+        let sane = found.filter { place in
+            place.lines.allSatisfy { Double($0.height) <= tallest && Double($0.width) <= widest }
+        }
+        guard let best = sane.min(by: { distance($0) < distance($1) }) else { return hint }
         return distance(best) <= maxDrift * Double(area.width) || best.bounds.intersects(near) ? best : hint
     }
 
@@ -275,7 +281,7 @@ enum ExplainResolver {
             return lines.map { draw(ExplainGeometry.underline($0, pen: pen), $0) }
         case .highlight:
             return lines.map { r in
-                ExplainMove(kind: .draw(.band([CGPoint(x: r.minX, y: r.midY), CGPoint(x: r.maxX, y: r.midY)], width: r.height), argb: argb), focus: r)
+                ExplainMove(kind: .draw(.band([CGPoint(x: r.minX, y: r.midY), CGPoint(x: r.maxX, y: r.midY)], width: r.height), argb: action.color.bandARGB), focus: r)
             }
         case .line, .arrow:
             var points = action.points.map { scale(CGRect(origin: $0, size: .zero), area).origin }

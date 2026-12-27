@@ -36,6 +36,9 @@ enum ExplainColor: String, CaseIterable, Sendable {
         case .black: 0xFF00_0000
         }
     }
+
+    /// 蛍光ペンの色。黒は薄くすると灰色に見えるので、オレンジにする。
+    var bandARGB: Int { self == .black ? ExplainColor.orange.argb : argb }
 }
 
 /// 線の太さ（丸・枠・下線・線・矢印と、書く字）。細いは、指定の無い時と同じ。
