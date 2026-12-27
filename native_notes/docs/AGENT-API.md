@@ -142,6 +142,33 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
 - 背景がまだこの端末に無いときは `backgroundMissing: true`（書いたものだけの絵）。
 - ロックしたノートは断る。エージェント（アプリの中の AI）には出さない（自分の `look_at_pages` を使う）。
 
+#### 図の書き方（`figure_add`）
+
+`figures` は図の配列（8枚まで）。1枚は次の形で、使わない項目は省く。座標・範囲・値は、数でも `"v0/g"` のような式でもよい。
+
+| 項目 | 中身 |
+|---|---|
+| `at` | `[左, 上, 幅]` か `[左, 上, 幅, 高さ]`（ページの割合。省略は `[0.1, 0.1, 0.5]`） |
+| `id` | 前に貼った図・画像の id。その場所の絵を描き直す（戻すと前の絵に戻る） |
+| `vars` | 式の文字の値 `{"v0": 2, "g": 1}` |
+| `axes` | 軸の名前 `["t", "v"]`（省略は x・y。`false` で軸なし）。横軸の名前は式の変数としても使える |
+| `x`・`y` | 見せる範囲 `[最小, 最大]`（省略は中身に合わせる） |
+| `xt`・`yt` | 目盛り。`true` で数字、`[[値, "字"], ...]` で決めた所だけ（省略はなし） |
+| `grid`・`equal`・`size`・`bg`・`dark` | 方眼・縦横の1を同じ長さに・文字の倍率・下地の色・黒い紙用 |
+| `draw` | 描くもの（下の表。80個まで） |
+
+| `draw` の種類 | 例 |
+|---|---|
+| 曲線 | `{"f": "v0-g t", "on": [0, 4]}`。`fill` を付けると横軸との間（`to` の式があればその線との間）を塗る |
+| 折れ線・多角形 | `{"line": [[4, 0], [4, -2]]}`・`{"poly": [[0, 0], [4, 0], [4, 2]], "fill": "red"}` |
+| 矢印 | `{"arrow": [[0, 0], [2, 1]], "both": true}` |
+| 円・弧 | `{"circle": [0, 0, 1]}`・`{"circle": [0, 0, 1, 0, 60]}`（中心・半径・角の度） |
+| 点 | `{"dot": [2, 0], "open": true}` |
+| 文字 | `{"text": "½gt²", "at": [3, 1], "side": "ur"}`（`side` は点のどちら側か。`l` `r` `u` `d` の組み合わせ。`F_N`・`x^2` も書ける） |
+
+共通: `c` 線の色（`"none"` で線なし）・`fill` 塗る色・`w` 太さの倍率・`dash`。文字は `s` 倍率・`b` 太字。
+色は black red blue green orange purple gray white か `#RRGGBB`。sin などの後は括弧を付ける。
+
 #### ノートの上の解説（`explain_play`・`explain_control`・`explain_state`）
 
 | 命令 | 種類 | 引数（* は必須） | 説明 |
@@ -210,6 +237,7 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
 | `page_clear_ink` | 消す | `note`*, `page`, `kind` | ページの手書きの線をまとめて消す（ペンだけ・蛍光ペンだけも選べる。控えがあるので戻せる） |
 | `ink_delete` | 消す | `note`*, `page`, `ids`* | 手書きの線を id を指定して消す（id は page_read で調べる。控えがあるので戻せる） |
 | `image_add` | 変える | `note`*, `page`, `data`*, `x`, `y`, `width`, `height` | ページに画像（PNG か JPEG、base64、4MBまで）を貼る。位置・幅は割合 0〜1（省略はページの半分に収める） |
+| `figure_add` | 変える | `note`*, `page`, `figures`* | 式と点を送るだけで、グラフや図をアプリが描いてページに貼る（下地は透明。何枚でも1回で貼り、戻すのも1回）。下の「図の書き方」 |
 | `image_move` | 変える | `note`*, `page`, `id`*, `x`, `y`, `width`, `height`, `rotation` | 貼った画像の位置・大きさ・回転を変える（幅だけなら縦横比を保つ） |
 | `image_delete` | 消す | `note`*, `page`, `id`* | 貼った画像を外す（控えがあるので戻せる） |
 | `sticker_add` | 変える | `note`*, `page`, `x`, `y`, `width`, `height`, `label`, `color` | ページに暗記付箋（隠して覚える四角）を足す。位置は割合 0〜1 |
@@ -270,7 +298,7 @@ Swift の実装は `NotesApp/Secretary/` にある。名前・引数・控えの
 
 - `page_set_template` の `paper` は今のアプリと同じ用紙の種類（blank / horizontalLines / verticalLines / grid / dotGrid）。紙の色は Swift だけの `paperColor`（white / yellow / dark）。
 - `card_add` の `note`・`page` は Swift だけ。カードの `note_id`・`page_id` に入る（ノートへ戻るため）。
-- Swift だけの命令: `toc_add`・`toc_delete`・`toc_merge`・`notes_search`・`page_read`・`note_outline_read`・`note_export_text`・`explain_play`・`explain_control`・`explain_state`・`subjects_list`・`cards_list`・`recordings_list`・`note_merge`・`folder_move`・`page_reset_background`・`page_clear_ink`・`ink_delete`・`image_add`・`image_move`・`image_delete`・`sticker_set`・`sticker_delete`・`text_style`・`deck_delete`・`cards_add_many`・`card_move`・`batch`。
+- Swift だけの命令: `toc_add`・`toc_delete`・`toc_merge`・`notes_search`・`page_read`・`note_outline_read`・`note_export_text`・`explain_play`・`explain_control`・`explain_state`・`subjects_list`・`cards_list`・`recordings_list`・`note_merge`・`folder_move`・`page_reset_background`・`page_clear_ink`・`ink_delete`・`image_add`・`figure_add`・`image_move`・`image_delete`・`sticker_set`・`sticker_delete`・`text_style`・`deck_delete`・`cards_add_many`・`card_move`・`batch`。
 - 予定の項目を足す・書き換える命令は無い（予定は家のサーバーが作る）。印（できた・隠す）だけを変える。
 - `toc_generate` は見出しの規則だけで作る（今のアプリは AI で章にまとめる。結果の `usedAi` はいつも false）。
 - `pdf_import`・`pdf_append` の `data`（base64 で直接渡す）は Swift だけ。今のアプリは `blob` だけ。
