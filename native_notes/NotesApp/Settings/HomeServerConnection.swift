@@ -131,9 +131,18 @@ enum HomeServerAddresses {
 
 /// アドレスを順に試す（今のアプリの HomeServerClient.request と同じく、つながらないときだけ次のアドレスへ）。
 enum HomeServerFallback {
-    /// 次のアドレスを試す価値がある失敗か（つながらない・見つからない・時間切れ・アドレスの形）。
-    /// 証明書の失敗（`.cancelled` も、確かめで断ったとき）は、ほかのアドレスでも同じなので試さない。
+    /// サーバーの証明書を確かめられなかった失敗か（`.cancelled` は HomeServerTrust が断ったとき。
+    /// 利用者の取り消しは、呼ぶ側が先に Task.isCancelled で見る）。
+    nonisolated static func isCertificateFailure(_ error: URLError) -> Bool {
+        HomeServerProblem.from(urlErrorCode: error.code) == .certificate
+    }
+
+    /// 次のアドレスを試す価値がある失敗か（つながらない・見つからない・時間切れ・アドレスの形・証明書）。
+    /// 外の Wi-Fi では、家の LAN のアドレスに別の機械が答えて証明書の失敗になることがある。VPN のアドレスなら
+    /// 家のサーバーに届くので、次も試す。証明書を確かめられなかった相手には、合言葉も本文も送られない
+    /// （TLS の途中で断るため）。次のアドレスでも、同じように証明書を確かめる。
     nonisolated static func shouldTryNext(_ error: URLError) -> Bool {
+        if isCertificateFailure(error) { return true }
         switch error.code {
         case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .networkConnectionLost,
              .notConnectedToInternet, .timedOut, .badURL, .unsupportedURL, .internationalRoamingOff,
@@ -146,6 +155,7 @@ enum HomeServerFallback {
 
     /// addresses を順に（最後につながったものを先に）試し、つながったアドレスを覚える。
     /// call はアドレス（末尾の / なし）を受け取って1回送る。URLError のほかの失敗はそのまま投げる。
+    /// 全部だめで、証明書の失敗が混ざっていれば、それを投げる。
     static func run<T: Sendable>(
         addresses: [String],
         memory: AILockedValue<String?> = HomeServerAddresses.lastWorking,
@@ -154,6 +164,7 @@ enum HomeServerFallback {
         let list = HomeServerAddresses.ordered(addresses, lastWorking: memory.value)
         guard !list.isEmpty else { throw URLError(.badURL) }
         var lastError = URLError(.cannotConnectToHost)
+        var certificateError: URLError?
         for (index, base) in list.enumerated() {
             do {
                 let value = try await call(base)
@@ -162,8 +173,9 @@ enum HomeServerFallback {
             } catch let error as URLError {
                 if Task.isCancelled { throw CancellationError() }
                 lastError = error
+                if certificateError == nil, isCertificateFailure(error) { certificateError = error }
                 if index < list.count - 1, shouldTryNext(error) { continue }
-                throw error
+                throw certificateError ?? error
             }
         }
         throw lastError

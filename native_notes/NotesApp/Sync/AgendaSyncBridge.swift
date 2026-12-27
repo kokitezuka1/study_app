@@ -117,7 +117,8 @@ struct HomeSyncAgendaRemote: AgendaRemote {
                 let response = try await transport.send(request)
                 return (response.statusCode, SyncJSON.decodeObject(response.body) ?? [:])
             } catch let error as URLError {
-                if error.code == .cancelled { throw CancellationError() }
+                // 証明書を断ったときも .cancelled になるので、本当の取り消しだけで止める（次のアドレスを試す）。
+                if Task.isCancelled { throw CancellationError() }
                 lastError = AgendaServerError(HomeServerProblem.from(urlErrorCode: error.code).currentMessage)
             }
         }

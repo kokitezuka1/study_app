@@ -179,6 +179,32 @@ final class NoteAITests: XCTestCase {
         XCTAssertEqual(fake.requests.map { $0.url?.host }, ["lan-test.example", "vpn-test.example"])
     }
 
+    func testCertificateFailureFallsBackToTheAlternate() async throws {
+        let two = AIServerSettings(baseURL: "https://lan-cert.example", alternateURL: "https://vpn-cert.example", token: "t", rootCertificatePEM: "")
+        for code in [URLError.Code.serverCertificateUntrusted, .cancelled] {
+            HomeServerAddresses.lastWorking.value = nil
+            let fake = FakeAITransport([.failure(URLError(code)), .json(200, ["text": "ok"])])
+            let text = try await AIClient(settings: two, transport: fake).generate(AIGenerateRequest(prompt: "x"))
+            XCTAssertEqual(text, "ok")
+            XCTAssertEqual(fake.requests.map { $0.url?.host }, ["lan-cert.example", "vpn-cert.example"])
+        }
+        HomeServerAddresses.lastWorking.value = nil
+    }
+
+    func testCertificateFailureIsReportedWhenEveryAddressFails() async {
+        let two = AIServerSettings(baseURL: "https://lan-cert.example", alternateURL: "https://vpn-cert.example", token: "t", rootCertificatePEM: "")
+        for second in [URLError.Code.serverCertificateUntrusted, .cannotConnectToHost] {
+            let fake = FakeAITransport([.failure(URLError(.serverCertificateUntrusted)), .failure(URLError(second))])
+            do {
+                _ = try await AIClient(settings: two, transport: fake).generate(AIGenerateRequest(prompt: "x"))
+                XCTFail("失敗するはず")
+            } catch {
+                XCTAssertEqual(error as? AIError, .certificate)
+            }
+            XCTAssertEqual(fake.requests.count, 2)
+        }
+    }
+
     func testRequestJSONHasOnlyTheKeysThatAreSet() {
         var request = AIGenerateRequest(prompt: "p", images: [Data([1, 2, 3])])
         request.json = true

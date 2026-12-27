@@ -312,6 +312,21 @@ final class HomeSyncBridgeTests: XCTestCase {
         XCTAssertEqual(fake.sentBodies.first?["request"] as? String, "数学を多めに")
     }
 
+    func testAgendaJobsTryTheNextAddressAfterACertificateFailure() async throws {
+        let server = FakeHomeServer()
+        let a = device("dA", server)
+        // .cancelled は、アプリが証明書を断ったとき（取り消しではない）。
+        let fake = FakeAITransport([.failure(URLError(.cancelled)), .json(200, ["job": "j2"])])
+        var remote = HomeSyncAgendaRemote(engine: a.engine, api: server)
+        remote.aiSettings = {
+            AIServerSettings(baseURL: "https://lan.example", alternateURL: "https://vpn.example", token: "tok", rootCertificatePEM: "")
+        }
+        remote.makeAITransport = { _ in fake }
+        let job = try await remote.startAgendaJob(date: "2026-12-12", request: "")
+        XCTAssertEqual(job, "j2")
+        XCTAssertEqual(fake.requests.map { $0.url?.host }, ["lan.example", "vpn.example"])
+    }
+
     func testAgendaJobsNeedTheAISettings() async {
         let server = FakeHomeServer()
         let a = device("dA", server)

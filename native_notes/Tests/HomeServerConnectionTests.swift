@@ -207,12 +207,15 @@ final class HomeServerConnectionTests: XCTestCase {
         XCTAssertEqual(HomeServerAddresses.ordered([lan + "/", " ", lan, vpn], lastWorking: lan), [lan, vpn])
     }
 
-    func testOnlyConnectionProblemsTryTheNextAddress() {
+    func testConnectionAndCertificateProblemsTryTheNextAddress() {
         XCTAssertTrue(HomeServerFallback.shouldTryNext(URLError(.cannotConnectToHost)))
         XCTAssertTrue(HomeServerFallback.shouldTryNext(URLError(.timedOut)))
         XCTAssertTrue(HomeServerFallback.shouldTryNext(URLError(.cannotFindHost)))
-        XCTAssertFalse(HomeServerFallback.shouldTryNext(URLError(.serverCertificateUntrusted)))
-        XCTAssertFalse(HomeServerFallback.shouldTryNext(URLError(.cancelled)))
+        // 外の Wi-Fi で、家の LAN のアドレスに別の機械が答えたとき（.cancelled は、アプリが証明書を断ったとき）。
+        XCTAssertTrue(HomeServerFallback.shouldTryNext(URLError(.serverCertificateUntrusted)))
+        XCTAssertTrue(HomeServerFallback.shouldTryNext(URLError(.secureConnectionFailed)))
+        XCTAssertTrue(HomeServerFallback.shouldTryNext(URLError(.cancelled)))
+        XCTAssertFalse(HomeServerFallback.shouldTryNext(URLError(.cannotParseResponse)))
     }
 
     func testFallbackTriesTheNextAddressAndRemembersIt() async throws {
@@ -237,22 +240,44 @@ final class HomeServerConnectionTests: XCTestCase {
         XCTAssertEqual(tried.value, [vpn])
     }
 
-    func testCertificateFailureDoesNotTryTheOtherAddress() async {
-        let memory = AILockedValue<String?>(nil)
-        let tried = AILockedValue<Int>(0)
-        do {
-            _ = try await HomeServerFallback.run(addresses: [lan, vpn], memory: memory) { _ -> String in
-                tried.value += 1
-                throw URLError(.serverCertificateUntrusted)
+    func testCertificateFailureTriesTheOtherAddress() async throws {
+        for code in [URLError.Code.serverCertificateUntrusted, .cancelled] {
+            let memory = AILockedValue<String?>(nil)
+            let lan = self.lan
+            let result = try await HomeServerFallback.run(addresses: [lan, vpn], memory: memory) { (base: String) -> String in
+                if base == lan { throw URLError(code) }
+                return base
             }
-            XCTFail("失敗するはず")
-        } catch let error as URLError {
-            XCTAssertEqual(error.code, .serverCertificateUntrusted)
-        } catch {
-            XCTFail("思わぬ失敗: \(error)")
+            XCTAssertEqual(result, vpn)
+            XCTAssertEqual(memory.value, vpn, "証明書を確かめられたアドレスだけを覚える")
         }
-        XCTAssertEqual(tried.value, 1)
-        XCTAssertNil(memory.value)
+    }
+
+    func testCertificateFailureIsReportedWhenEveryAddressFails() async {
+        // 2つとも証明書・2つ目は届かない・1つ目が届かない。どれも証明書の失敗を知らせる。
+        let cases: [[URLError.Code]] = [
+            [.serverCertificateUntrusted, .serverCertificateUntrusted],
+            [.serverCertificateUntrusted, .timedOut],
+            [.cannotConnectToHost, .serverCertificateUntrusted],
+        ]
+        for codes in cases {
+            let memory = AILockedValue<String?>(nil)
+            let tried = AILockedValue<Int>(0)
+            do {
+                _ = try await HomeServerFallback.run(addresses: [lan, vpn], memory: memory) { _ -> String in
+                    let index = tried.value
+                    tried.value = index + 1
+                    throw URLError(codes[index])
+                }
+                XCTFail("失敗するはず")
+            } catch let error as URLError {
+                XCTAssertEqual(error.code, .serverCertificateUntrusted)
+            } catch {
+                XCTFail("思わぬ失敗: \(error)")
+            }
+            XCTAssertEqual(tried.value, 2)
+            XCTAssertNil(memory.value)
+        }
     }
 
     func testNoAddressFails() async {
@@ -283,7 +308,7 @@ final class HomeServerConnectionTests: XCTestCase {
 
         func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
             requests.append(request)
-            if request.url?.host == downHost { throw URLError(failure) }
+            if request.url?.host?.hasPrefix(downHost) == true { throw URLError(failure) }
             let status = okPaths.contains(request.url?.path ?? "") ? 200 : 404
             return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
@@ -306,7 +331,7 @@ final class HomeServerConnectionTests: XCTestCase {
     }
 
     func testMorningAudioClientReportsCertificateProblems() async {
-        let transport = FlakyTransport(downHost: "notify-cert.example.test", failure: .serverCertificateUntrusted)
+        let transport = FlakyTransport(downHost: "notify-cert", failure: .serverCertificateUntrusted)
         let client = NotifyHomeServerClient(
             settings: NotifyServerSettings(baseURL: "https://notify-cert.example.test", aiToken: "t",
                                            alternateURLs: ["https://notify-cert-2.example.test"]),
@@ -320,8 +345,8 @@ final class HomeServerConnectionTests: XCTestCase {
         } catch {
             XCTFail("思わぬ失敗: \(error)")
         }
-        let count = await transport.requests.count
-        XCTAssertEqual(count, 1, "証明書の失敗では、ほかのアドレスを試さない")
+        let hosts = await transport.requests.map { $0.url?.host }
+        XCTAssertEqual(hosts, ["notify-cert.example.test", "notify-cert-2.example.test"], "ほかのアドレスも試す")
     }
 
     func testSecretaryTransportFallsBackAndSendsTheSyncKey() async throws {

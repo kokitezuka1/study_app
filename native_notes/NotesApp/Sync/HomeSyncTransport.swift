@@ -2,7 +2,8 @@ import Foundation
 import Security
 
 /// URLSession で家のサーバーへ送る。
-/// - アドレスは複数（家の LAN と WireGuard など）。つながらなければ次を試し、最後につながったものを先に使う。
+/// - アドレスは複数（家の LAN と WireGuard など）。つながらない・証明書を確かめられないときは次を試し、
+///   最後につながったものを先に使う。
 /// - 自己署名（Caddy の内部 CA）のときは、設定に貼り付けたルート証明書（PEM）で確かめる。
 final class URLSessionHomeTransport: NSObject, HomeHTTPTransport, URLSessionDelegate, @unchecked Sendable {
     private let bases: [String]
@@ -119,6 +120,8 @@ final class URLSessionHomeTransport: NSObject, HomeHTTPTransport, URLSessionDele
         let list = orderedBases()
         guard !list.isEmpty else { throw HomeSyncError.notConfigured }
         var lastError: HomeSyncError = .notConfigured
+        // 証明書を確かめられないアドレスがあったか（全部だめなら、これを知らせる）。
+        var certificateFailed = false
         for (i, base) in list.enumerated() {
             guard let url = URL(string: base + request.path) else {
                 lastError = .unreachable("\(base) のアドレスが正しくありません")
@@ -138,25 +141,29 @@ final class URLSessionHomeTransport: NSObject, HomeHTTPTransport, URLSessionDele
             } catch let error as URLError {
                 switch error.code {
                 case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid,
-                     .serverCertificateHasUnknownRoot, .secureConnectionFailed, .clientCertificateRejected:
-                    throw HomeSyncError.certificate
+                     .serverCertificateHasUnknownRoot, .secureConnectionFailed, .clientCertificateRejected,
+                     .cancelled:
+                    // 下の確かめで証明書を断ったときも .cancelled になる。本当の取り消しと見分ける。
+                    if Task.isCancelled { throw CancellationError() }
+                    // 外の Wi-Fi で、家の LAN のアドレスに別の機械が答えたときなど。次のアドレスを試す
+                    // （断った相手には、合言葉も本文も送られていない）。
+                    certificateFailed = true
+                    if i == list.count - 1 { throw HomeSyncError.certificate }
                 case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .networkConnectionLost,
                      .notConnectedToInternet, .badURL, .unsupportedURL, .internationalRoamingOff,
                      .dataNotAllowed, .callIsActive:
                     lastError = .unreachable(error.localizedDescription)
-                    if i == list.count - 1 { throw lastError }
+                    if i == list.count - 1 { throw certificateFailed ? HomeSyncError.certificate : lastError }
                 case .timedOut:
                     // まだ1つも答えていないなら、別のアドレスを試す。
                     lastError = .timeout
-                    if i == list.count - 1 { throw lastError }
-                case .cancelled:
-                    throw CancellationError()
+                    if i == list.count - 1 { throw certificateFailed ? HomeSyncError.certificate : lastError }
                 default:
-                    throw HomeSyncError.unreachable(error.localizedDescription)
+                    throw certificateFailed ? HomeSyncError.certificate : HomeSyncError.unreachable(error.localizedDescription)
                 }
             }
         }
-        throw lastError
+        throw certificateFailed ? HomeSyncError.certificate : lastError
     }
 
     // MARK: URLSessionDelegate

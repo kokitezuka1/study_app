@@ -184,9 +184,10 @@ enum AIError: LocalizedError, Equatable {
     static let badURLDetail = "URLが正しくありません"
 
     /// 次のアドレス（家の LAN と VPN）を試す価値がある失敗か。
+    /// 証明書の失敗も試す（外の Wi-Fi で、家の LAN のアドレスに別の機械が答えたとき。HomeServerFallback と同じ）。
     var triesNextAddress: Bool {
         switch self {
-        case .unreachable, .refused: true
+        case .unreachable, .refused, .certificate: true
         default: false
         }
     }
@@ -461,16 +462,20 @@ final class AIClient: Sendable {
         return collector.result
     }
 
-    /// アドレスを順に試す（つながらないときだけ次へ）。makeRequest はアドレスごとの問い合わせを作る。
+    /// アドレスを順に試す（つながらないとき・証明書を確かめられないときだけ次へ）。makeRequest はアドレスごとの
+    /// 問い合わせを作る。全部だめで、証明書の失敗が混ざっていれば、それを投げる。
     private func perform<T: Sendable>(
         makeRequest: (String) -> URLRequest?,
         _ call: (URLRequest) async throws -> T
     ) async throws -> T {
         let bases = settings.bases(lastWorking: Self.lastWorkingBase.value)
         guard !bases.isEmpty else { throw AIError.notConfigured }
+        var certificateFailed = false
         for (index, base) in bases.enumerated() {
             guard let request = makeRequest(base) else {
-                if index == bases.count - 1 { throw AIError.unreachable(AIError.badURLDetail) }
+                if index == bases.count - 1 {
+                    throw certificateFailed ? AIError.certificate : AIError.unreachable(AIError.badURLDetail)
+                }
                 continue
             }
             do {
@@ -480,8 +485,9 @@ final class AIClient: Sendable {
             } catch let error as URLError {
                 if Task.isCancelled { throw CancellationError() }
                 let mapped = Self.map(error)
+                if mapped == .certificate { certificateFailed = true }
                 if mapped.triesNextAddress, index < bases.count - 1 { continue }
-                throw mapped
+                throw certificateFailed ? AIError.certificate : mapped
             }
         }
         throw AIError.notConfigured

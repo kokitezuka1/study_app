@@ -257,7 +257,8 @@ enum HomeServerProblem: Equatable, Sendable {
             return "家のサーバーには届きましたが、\(passphrase.title)が違います。"
                 + "設定の「つなぐ先」で\(passphrase.title)（\(passphrase.usedBy)に使う合言葉）を入れ直してください。"
         case .certificate:
-            return "家のサーバーの証明書を確かめられません。設定の「つなぐ先」でルート証明書を貼り付けるか、端末にルート証明書を入れてください。"
+            return "家のサーバーの証明書を確かめられません。外のWi-Fiにいるなら、WireGuard（VPN）をオンにしてからもう一度試してください。"
+                + "家のWi-Fiなら、設定の「つなぐ先」でルート証明書を貼り付けるか、端末にルート証明書を入れてください。"
         case .notFound:
             return "家のサーバーには届きましたが、置き場が見つかりません。アドレスのポート番号が合っているか確かめてください。"
         case .busy:
