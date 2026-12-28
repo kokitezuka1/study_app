@@ -250,6 +250,12 @@ final class NoteWorker {
         }
         repo.hidden = locked // 一覧・検索・まとめて読むにも出さない
         if !locked.isDisjoint(with: SecretaryAutoRunPolicy.noteIDs(args)) { return device("ロックしたノートです") }
+        // サーバーに無いノート（「この端末だけに保存」・まだ送っていないもの）は、持っている端末が動かせるように回す。
+        // この命令の中で作るノート（id は「命令の id-番号」）は除く。
+        let unknown = SecretaryAutoRunPolicy.noteIDs(args).filter {
+            !$0.hasPrefix(id + "-") && repo.note(id: $0) == nil
+        }
+        if !unknown.isEmpty { return device("サーバーに無いノートです") }
         if let why = await blocker(action, args, locked: locked) { return device(why) }
 
         await center.receive(id, ["action": .string(action), "args": .object(args), "at": .string(SecretaryTime.jstISO(settings.now())),

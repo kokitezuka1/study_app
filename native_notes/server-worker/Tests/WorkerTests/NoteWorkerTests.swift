@@ -436,11 +436,27 @@ final class NoteWorkerTests: XCTestCase {
     func testBadArgumentsFailWithoutChanges() async throws {
         let (_, worker) = try await start([page("p1")])
         await server.clearWrites()
-        let a = await run(worker, "text_add", ["note": "無い", "text": "a"])
+        let a = await run(worker, "text_add", ["note": "n1", "page": 9, "text": "a"])
         XCTAssertTrue(a.handled)
         XCTAssertEqual(a.result["state"]?.string, "failed")
         let writes = await server.writes
         XCTAssertEqual(writes, [])
+    }
+
+    /// サーバーに無いノート（端末だけに保存したもの）は、失敗にせず、持っている端末に回す。
+    func testNotesTheServerDoesNotHaveAreLeftToTheDevice() async throws {
+        let (tablet, worker) = try await start([page("p1")])
+        var doc = StudyDocument.blank(title: "端末だけ", now: clock.date, id: "local")
+        doc.pages = [page("l1")]
+        doc.syncEnabled = false
+        _ = tablet.local.updateDocument("local") { _ in try? ServerNoteRepository.json(doc) }
+        await tablet.engine.schedulePush("local")
+        await tablet.sync()
+        await refused(worker, "note_read", ["note": "local"])
+        await refused(worker, "text_add", ["note": "local", "text": "a"])
+        await refused(worker, "read_many", ["steps": [["action": "note_read", "args": ["note": "n1"]], ["action": "note_read", "args": ["note": "local"]]]])
+        let result = await server.kv("secretary:appres:c1")
+        XCTAssertNil(result)
     }
 
     func testUnsentEditIsSentAfterReconnectAndRestart() async throws {

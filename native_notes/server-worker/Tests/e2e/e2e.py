@@ -233,7 +233,8 @@ def main():
         check("聞いて書いた一覧で補える", ask("notes_list")["handled"])
         a = ask("page_delete", {"note": "n1", "page": 1})
         check("ページを消すのは端末へ", not a["handled"], a.get("reason", ""))
-        timed("無いノート", "text_add", {"note": "無い", "text": "a"}, want="failed")
+        check("サーバーに無いノートは端末へ", not ask("text_add", {"note": "無い", "text": "a"})["handled"])
+        timed("無いページ", "text_add", {"note": "n1", "page": 99, "text": "a"}, want="failed")
         print(f"メモリ {rss()} MB")
 
         # 途中で止まって、立ち上げ直す。
